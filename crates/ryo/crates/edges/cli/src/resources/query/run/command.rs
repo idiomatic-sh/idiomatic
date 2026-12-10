@@ -1,5 +1,6 @@
 //! `query run`: parses, checks, composes, calls the service, presents.
 
+use super::schemas::RunSchemaError as RunRefusal;
 use crate::outcome::Outcome;
 use ryo_query::RowLimit;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
@@ -34,7 +35,7 @@ fn write_finished(
     report: &ryo_query::RunReport,
     render: &dyn crate::output::render::interface::Render,
     out: Box<dyn std::io::Write + Send>,
-) -> Result<(), super::schemas::RunSchemaError> {
+) -> Result<(), RunRefusal> {
     let document = render.document();
     crate::output::written(
         render,
@@ -71,14 +72,12 @@ impl<U: RowsUseCase> RunExecutor<'_, U> {
     ///
     /// # Errors
     ///
-    /// Returns [`super::schemas::RunSchemaError::Failed`] on execution refusal or failure.
+    /// Returns [`RunRefusal::Failed`] on execution refusal or failure.
     pub(crate) fn execute(
         &self,
         request: ryo_query::RunRequest,
-    ) -> Result<ryo_query::RunReport, super::schemas::RunSchemaError> {
-        self.rows_use_case
-            .rows(request)
-            .map_err(super::schemas::RunSchemaError::Failed)
+    ) -> Result<ryo_query::RunReport, RunRefusal> {
+        self.rows_use_case.rows(request).map_err(RunRefusal::Failed)
     }
 
     /// Executes `request` once and writes the finished report to `out` in the render's framing
@@ -86,15 +85,15 @@ impl<U: RowsUseCase> RunExecutor<'_, U> {
     ///
     /// # Errors
     ///
-    /// Returns [`super::schemas::RunSchemaError::Failed`] when `rows_use_case` refuses or fails,
-    /// or [`super::schemas::RunSchemaError::OutputClosed`] / [`super::schemas::RunSchemaError::Output`]
+    /// Returns [`RunRefusal::Failed`] when `rows_use_case` refuses or fails,
+    /// or [`RunRefusal::OutputClosed`] / [`RunRefusal::Output`]
     /// when writing to `out` fails.
     #[cfg(test)]
     pub(super) fn answer(
         &self,
         request: ryo_query::RunRequest,
         out: Box<dyn std::io::Write + Send>,
-    ) -> Result<(), super::schemas::RunSchemaError> {
+    ) -> Result<(), RunRefusal> {
         let report = self.execute(request)?;
         write_finished(&report, self.render, out)
     }
@@ -152,36 +151,31 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
             self.edge,
             super::schemas::memory(arguments.memory_budget),
         );
-        let executor = match super::composition::compose(
+        let rows_use_case = match super::composition::build_rows(
             &settings,
             &self.edge.registered,
-            render,
             self.edge.kit.clone(),
         ) {
-            Ok(executor) => executor,
+            Ok(rows_use_case) => rows_use_case,
             Err(error) => {
-                return crate::output::fail(
-                    render,
-                    &super::schemas::RunSchemaError::Failed(error),
-                    Outcome::Error,
-                );
+                return crate::output::fail(render, &RunRefusal::Failed(error), Outcome::Error);
             }
         };
-        executor.deliver(request)
+        RunExecutor::new(rows_use_case, render).deliver(request)
     }
 
     /// Validates `arguments`, composes one [`RunExecutor`], and writes the answer to `out`.
     ///
     /// # Errors
     ///
-    /// Returns [`super::schemas::RunSchemaError`] on blank text, composition/execution refusal, or
+    /// Returns [`RunRefusal`] on blank text, composition/execution refusal, or
     /// output write failure.
     #[cfg(test)]
     pub(super) fn answer(
         &self,
         arguments: &RunArguments,
         out: Box<dyn std::io::Write + Send>,
-    ) -> Result<(), super::schemas::RunSchemaError> {
+    ) -> Result<(), RunRefusal> {
         let request = super::schemas::request(
             self.edge.start.as_ref().to_owned(),
             &arguments.text,
@@ -191,13 +185,9 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
             self.edge,
             super::schemas::memory(arguments.memory_budget),
         );
-        let executor = super::composition::compose(
-            &settings,
-            &self.edge.registered,
-            self.edge.render.as_ref(),
-            self.edge.kit.clone(),
-        )
-        .map_err(super::schemas::RunSchemaError::Failed)?;
-        executor.answer(request, out)
+        let rows_use_case =
+            super::composition::build_rows(&settings, &self.edge.registered, self.edge.kit.clone())
+                .map_err(RunRefusal::Failed)?;
+        RunExecutor::new(rows_use_case, self.edge.render.as_ref()).answer(request, out)
     }
 }

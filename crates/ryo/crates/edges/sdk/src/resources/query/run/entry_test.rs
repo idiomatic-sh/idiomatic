@@ -1,16 +1,16 @@
 //! Unit tests for `query::run`, `Linter`, `WorkerPool`, `Measured`, `SdkRefusal`, `SdkHeadings`,
 //! `LanguageRegistrations`, and single-probe memory enforcement.
 
-use super::composition::build_and_run_rows_with_memory;
+use super::composition::{Measured, build_runner_with_memory};
 use super::connections::{connect, host_parallelism};
-use super::entry::{run as run_query, run_instrumented};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
-use super::types::{Linter, WorkerPool};
+use super::types::{Linter, Runner, WorkerPool};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::capacity::types::Workers;
-use crate::domain::language::types::{LanguageRegistrations, RegistrationError};
+use crate::domain::language::errors::RegistrationError;
+use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{
-    Measured, SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
+    SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
 };
 use core::num::NonZeroUsize;
 use instrumentation::{
@@ -541,26 +541,27 @@ fn empty_request(root: PathBuf, corpus: Corpus) -> QueryRequest {
 /// Checks `Send + Sync`, `try_default` host sizing, `From<Workers>` clamping, and empty lint.
 fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
     assert_send_sync::<Linter>();
+    assert_send_sync::<Runner>();
     assert_send_sync::<WorkerPool>();
-    let host = WorkerCount::from(host_parallelism());
+    let host = WorkerCount::from(u32::from(host_parallelism()));
     let kit = RecordingKit::default();
-    let pool = WorkerPool::try_default(kit.clone()).expect("default rayon pool");
+    let pool = WorkerPool::default_with(kit.clone());
+    pool.verify().expect("default rayon pool");
     let default_matches_host = pool.workers() == host;
 
     let huge = Workers(NonZeroUsize::new(4096_usize).expect("non-zero"));
     let clamped = WorkerPool::from(huge);
     let clamped_matches_host = clamped.workers() == host;
 
-    let checked_pool =
-        WorkerPool::try_from_workers(Workers(NonZeroUsize::new(1_usize).expect("non-zero")))
-            .expect("try_from_workers succeeds");
+    let checked_pool = WorkerPool::from(Workers(NonZeroUsize::new(1_usize).expect("non-zero")));
+    checked_pool.verify().expect("verified worker pool");
     assert_eq!(checked_pool.workers(), WorkerCount::from(1_u32));
 
     let with_kit = WorkerPool::with_workers(
         Workers(NonZeroUsize::new(1_usize).expect("non-zero")),
         kit.clone(),
-    )
-    .expect("with_workers succeeds");
+    );
+    with_kit.verify().expect("with_workers succeeds");
     assert_eq!(with_kit.workers(), WorkerCount::from(1_u32));
 
     let linter = Linter::instrumented(
@@ -664,7 +665,10 @@ fn check_measured_forwarding_and_panic_guard() -> RunVerdict {
             Corpus::Given(Vec::new()),
         )]));
     }));
-    assert!(caught.is_err(), "panicking use case must unwind");
+    assert!(
+        matches!(&caught, Err(payload) if payload.downcast_ref::<&str>().is_some()),
+        "panicking use case must unwind with string payload"
+    );
     let panic_left_point = panic_kit
         .log
         .lock()
@@ -876,7 +880,10 @@ fn check_headings_spec_parity() -> RunVerdict {
         NumberedWalk::new(NamedWalkB, InstrumentsOff).expect("walk b"),
         MiniProjectEngine,
     );
-    let conflicting_named_refused = collect_named_declarations(&[conn_a, conn_b]).is_err();
+    let conflicting_named_refused = matches!(
+        &collect_named_declarations(&[conn_a, conn_b]),
+        Err(reason) if !reason.as_ref().is_empty()
+    );
 
     RunVerdict::HeadingsParity {
         unknown_kind_headings,
@@ -901,10 +908,11 @@ fn check_worker_pool_over() -> RunVerdict {
     let ans_a = linter_a.lint(vec![request.clone()]);
     assert_eq!(ans_a, vec![Ok(QueryReport::default())]);
 
-    let sched_b = Arc::new(CountingScheduler::default());
+    let sched_b = CountingScheduler::default();
+    let shared_pool = WorkerPool::over(sched_b.clone(), WorkerCount::from(2_u32));
     let linter_b = Linter::new(
         LanguageRegistrations::default(),
-        WorkerPool::over_shared(Arc::clone(&sched_b), WorkerCount::from(2_u32)),
+        shared_pool,
         crate::resources::query::cache::entry::off(),
     );
     let ans_b = linter_b.lint(vec![request]);
@@ -1357,31 +1365,24 @@ fn check_run_over_disk_repo() -> RunVerdict {
         )
         .expect("unique registration");
     let pool = WorkerPool::current_thread(InstrumentsOff);
-    let report = run_query(
-        languages.clone(),
-        &pool,
-        MemoryBudget::Unbounded,
-        RunRequest {
+    let runner = Runner::new(languages.clone(), pool.clone(), MemoryBudget::Unbounded);
+    let report = runner
+        .run(RunRequest {
             root: dir.path().to_path_buf(),
             queries: vec![query.clone()],
             limit: RowLimit::default(),
-        },
-    )
-    .expect("query::run succeeds");
+        })
+        .expect("Runner::run succeeds");
 
     let kit = RecordingKit::default();
-    let inst_report = run_instrumented(
-        languages,
-        &pool,
-        MemoryBudget::Unbounded,
-        RunRequest {
+    let inst_runner = Runner::instrumented(languages, pool, MemoryBudget::Unbounded, kit.clone());
+    let inst_report = inst_runner
+        .run(RunRequest {
             root: dir.path().to_path_buf(),
             queries: vec![query],
             limit: RowLimit::default(),
-        },
-        kit.clone(),
-    )
-    .expect("query::run_instrumented succeeds");
+        })
+        .expect("Runner::instrumented succeeds");
     assert_eq!(inst_report.rows, report.rows);
     let instrumented_saw_rows = kit
         .log
@@ -1416,18 +1417,18 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
         resident: 64_u64,
     };
     let pool = WorkerPool::current_thread(InstrumentsOff);
-    let result = build_and_run_rows_with_memory(
+    let runner = build_runner_with_memory(
         connect(),
         LanguageRegistrations::<InstrumentsOff>::default(),
-        &pool,
+        pool,
         memory_double,
-        RunRequest {
-            root: dir.path().to_path_buf(),
-            queries: vec![query],
-            limit: RowLimit::default(),
-        },
         InstrumentsOff,
     );
+    let result = runner.run(RunRequest {
+        root: dir.path().to_path_buf(),
+        queries: vec![query],
+        limit: RowLimit::default(),
+    });
     match result {
         Err(RowsError::MemoryBudgetExceeded { budget, .. }) => {
             Err(RunCaseError::MemoryBudgetExceeded {
@@ -1453,7 +1454,10 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
         NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
         MiniProjectEngine,
     );
-    assert!(first.is_ok(), "first registration must succeed");
+    assert!(
+        matches!(first, Ok(number) if u32::from(number) == 0_u32),
+        "first registration must yield ordinal 0"
+    );
 
     let duplicate = bundle.register(
         LanguageName::from(String::from("lang-a")),
@@ -1497,16 +1501,16 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
         RunCase::RunRefusesEmptyQueries => {
             let dir = tempfile::tempdir().expect("tempdir");
             let pool = WorkerPool::current_thread(InstrumentsOff);
-            match run_query(
+            let runner = Runner::new(
                 LanguageRegistrations::<InstrumentsOff>::default(),
-                &pool,
+                pool,
                 MemoryBudget::Unbounded,
-                RunRequest {
-                    root: dir.path().to_path_buf(),
-                    queries: Vec::new(),
-                    limit: RowLimit::default(),
-                },
-            ) {
+            );
+            match runner.run(RunRequest {
+                root: dir.path().to_path_buf(),
+                queries: Vec::new(),
+                limit: RowLimit::default(),
+            }) {
                 Err(RowsError::Query { .. }) => Err(RunCaseError::Query),
                 other => panic!("expected RowsError::Query for 0 queries, got {other:?}"),
             }
@@ -1518,16 +1522,16 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
             )))
             .expect("non-blank");
             let pool = WorkerPool::current_thread(InstrumentsOff);
-            match run_query(
+            let runner = Runner::new(
                 LanguageRegistrations::<InstrumentsOff>::default(),
-                &pool,
+                pool,
                 MemoryBudget::Unbounded,
-                RunRequest {
-                    root: dir.path().to_path_buf(),
-                    queries: vec![query],
-                    limit: RowLimit::default(),
-                },
-            ) {
+            );
+            match runner.run(RunRequest {
+                root: dir.path().to_path_buf(),
+                queries: vec![query],
+                limit: RowLimit::default(),
+            }) {
                 Err(RowsError::Query { .. }) => Err(RunCaseError::Query),
                 other => panic!("expected RowsError::Query, got {other:?}"),
             }

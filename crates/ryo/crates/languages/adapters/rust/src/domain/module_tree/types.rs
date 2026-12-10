@@ -6,7 +6,7 @@ use ryo_language::Offset;
 
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 
 /// One crate's declared module tree, discovered from its root file. A module path is relative to the crate root; the root module is the empty path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,7 +208,7 @@ pub(crate) struct WrittenPathRef {
     /// Where it ends, in bytes.
     pub end: Offset,
     /// The path as the file writes it, its whitespace left out.
-    pub text: Spelling,
+    pub text: ModuleSpelling,
     /// The name a `use` leaf binds in its module: its `as` name, or else its last segment; none for a glob, an `as _` or a path
     /// that is not a `use` leaf.
     pub bound: Option<ModuleSegment>,
@@ -219,7 +219,7 @@ pub(crate) struct WrittenPathRef {
 
 /// A path as the file writes it from where it starts to where it ends, its whitespace left out: `crate::a::<T>::b`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Spelling(pub Box<str>);
+pub(crate) struct ModuleSpelling(pub Box<str>);
 
 /// What one source file says about the modules of its crate.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

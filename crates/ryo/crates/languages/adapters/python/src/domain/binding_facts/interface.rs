@@ -3,7 +3,8 @@
 use crate::domain::model_flow::types::{FlowContext, FlowEventKind, FlowRead, FlowShadow};
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticsAccess};
+use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::types::{ModelPart, ModelRead};
 use ryo_language::{
     BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow,
     Dictionary, LookupScopeRow, NameText, Rows,

@@ -1,5 +1,6 @@
 //! Spec-aligned [`SdkRefusal`], [`SdkHeadings`], and single-probe [`FixedBudgetMemory`] adapters.
 
+use super::constants::ROOT_SOURCE_ID;
 use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SharedCheck, SharedLower};
 use core::fmt;
 use instrumentation::Instruments;
@@ -22,18 +23,27 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::{ValidateError, ValidateRequest};
 use std::sync::Arc;
 
-/// Source identifier assigned to the root RyoQL query document.
-const ROOT_SOURCE_ID: &str = "<query>";
-
-/// Returns `true` when `origin` points to an imported module or carries a non-empty macro/call
-/// trace (matching `fit.rs:408,426` and spec Decision #15).
-fn is_external_origin(origin: &QueryOrigin) -> bool {
-    <&str>::from(query_source_id_text(&origin.source_id)) != ROOT_SOURCE_ID
-        || !trace_sites(&origin.trace).is_empty()
+/// Classification of whether an attribution points to the root query or an external/traced module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OriginScope {
+    /// Attribution points directly to the root query with no call trace.
+    Root,
+    /// Attribution points to an imported module or carries a non-empty call trace.
+    External,
 }
 
-/// Translates `ValidateUseCase` answers into `ryo_query`'s [`RefusalPort`] span attributions,
-/// matching `design/contracts/edges/sdk/tests/fit.rs:389-440` and spec Decision #15.
+/// Classifies whether `origin` points to an imported module or carries a non-empty macro/call trace.
+fn origin_scope(origin: &QueryOrigin) -> OriginScope {
+    if <&str>::from(query_source_id_text(&origin.source_id)) != ROOT_SOURCE_ID
+        || !trace_sites(&origin.trace).is_empty()
+    {
+        OriginScope::External
+    } else {
+        OriginScope::Root
+    }
+}
+
+/// Translates `ValidateUseCase` answers into `ryo_query`'s [`RefusalPort`] span attributions.
 #[derive(Debug)]
 pub(crate) struct SdkRefusal<V> {
     /// Composed validator explaining refused rule queries.
@@ -67,7 +77,9 @@ impl<V: ValidateUseCase> RefusalPort for SdkRefusal<V> {
             Err(ValidateError::Uncompilable { error }) => {
                 let rendered = error.to_string();
                 let diagnostic = match error.origin {
-                    Attribution::Located(origin) if is_external_origin(&origin) => {
+                    Attribution::Located(origin)
+                        if origin_scope(&origin) == OriginScope::External =>
+                    {
                         let invalid = CheckError::Invalid {
                             span: error.span,
                             message: error.message,
@@ -94,7 +106,9 @@ impl<V: ValidateUseCase> RefusalPort for SdkRefusal<V> {
                     message: reason,
                 };
                 let diagnostic = match origin {
-                    Attribution::Located(origin) if is_external_origin(&origin) => {
+                    Attribution::Located(origin)
+                        if origin_scope(&origin) == OriginScope::External =>
+                    {
                         CheckError::Located {
                             origin,
                             error: Box::new(invalid),
@@ -141,7 +155,7 @@ pub(crate) fn collect_named_declarations(
 }
 
 /// Ordered projection headings resolver backing `query::run` over the SDK's `CheckService` and
-/// `LowerService`, matching `design/contracts/edges/sdk/tests/fit.rs:838-868`.
+/// `LowerService`.
 ///
 /// Pre-computes named declarations once at construction, judges with an empty kind vocabulary so
 /// unknown kinds take the run's direct refusal path, and formats check/refused errors through
@@ -153,6 +167,16 @@ pub(crate) struct SdkHeadings<K: Instruments> {
     lower: SharedLower<LowerService<SdkLowerEnv<K>>>,
     /// Pre-computed named relation schemas across all linked languages.
     named: Vec<NamedRelationSchema>,
+}
+
+impl<K: Instruments> Clone for SdkHeadings<K> {
+    fn clone(&self) -> Self {
+        Self {
+            check: self.check.clone(),
+            lower: self.lower.clone(),
+            named: self.named.clone(),
+        }
+    }
 }
 
 impl<K: Instruments> fmt::Debug for SdkHeadings<K> {

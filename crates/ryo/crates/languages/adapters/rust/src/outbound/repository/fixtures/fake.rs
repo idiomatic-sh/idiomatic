@@ -14,7 +14,7 @@ use crate::domain::paths::types::Placement;
 use crate::domain::paths::types::Relative;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::types::{Entries, Looks};
 
 /// What the language's tests stand in for `repository` with: files held in memory, found by their path from the root; nothing is above

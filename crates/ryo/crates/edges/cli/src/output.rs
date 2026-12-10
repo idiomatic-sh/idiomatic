@@ -23,6 +23,7 @@ use crate::outcome::Outcome;
 use crate::outcome::remedy::Remedy;
 use crate::output::render::interface::{Encoded, Render};
 use crate::output::render::types::{Document, Format};
+use schemas::RowsSchemaError as RowsWriteError;
 
 /// The `--format` switch every command flattens into its arguments, with `--json` and
 /// `-q/--quiet`, the spellings other command lines use.
@@ -51,6 +52,22 @@ impl FormatSwitch {
             self.format
         }
     }
+}
+
+/// Writes a finished [`ryo_query::RunReport`] to `out` in `document` framing.
+///
+/// # Errors
+///
+/// Returns `Closed` on `BrokenPipe` or `Failed` on any other write or flush failure.
+pub(crate) fn write_rows<W>(
+    out: W,
+    document: Document,
+    report: &ryo_query::RunReport,
+) -> Result<(), RowsWriteError>
+where
+    W: std::io::Write,
+{
+    schemas::write_rows(out, document, report)
 }
 
 /// Prints `answer` through `render` and ends the command as `outcome`, or as

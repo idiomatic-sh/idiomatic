@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::errors::WorkspacesError;
 use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration};
 use crate::domain::paths::types::{RepoPath, Settlement};
-use crate::domain::targets::types::{Manifest, WorkspaceSection};
+use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
 
 /// Operations provided by the `workspaces` domain concept.
 pub(crate) trait Workspaces {

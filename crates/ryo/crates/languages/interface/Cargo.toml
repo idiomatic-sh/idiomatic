@@ -1,7 +1,6 @@
 [package]
 name = "idiomatic-sh-ryo-language"
 description = "The language contract, author library, and linked language port for Ryo."
-workspace = "../../../tmp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

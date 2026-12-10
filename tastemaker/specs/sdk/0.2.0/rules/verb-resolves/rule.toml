@@ -1,0 +1,125 @@
+description = "Every verb of a resource resolves cleanly at `<resource>::<verb>` as a callable function, a public sub-resource module re-exporting its entry constructors, or a composed handle type exported by `<resource>.rs` whose inherent methods live in `<verb>/entry.rs`."
+why = "An SDK entry directory under `src/resources/<resource>/<verb>/` must be reachable on `<resource>`'s public surface: either `<resource>::<verb>(..)` (verb function), `<resource>::<verb>::<selector>(..)` (public sub-resource module), or `<resource>::<Handle>` (composed handle whose methods live in `<verb>/entry.rs`)."
+
+query = '''
+let listed-files = select l."path" as "file" from "filesystem.file" as l;
+let files = project(from=listed-files, columns=["file"]);
+let verbs = capture(from=files, path="file", pattern="{*root}/src/resources/{resource}/{verb}/entry.rs", captures=["root", "resource", "verb"]);
+let imports = select * from "static-import" where binding != "";
+let resource-imports = capture(from=imports, path="file", pattern="{*root}/src/resources/{resource}.rs", captures=["root", "resource"]);
+let entry-mod-imports = capture(from=imports, path="file", pattern="{*root}/src/resources/{resource}/{verb}.rs", captures=["root", "resource", "verb"]);
+let functions = select * from "function" where name != "";
+let verb-functions = capture(from=functions, path="file", pattern="{*root}/src/resources/{resource}/{verb}/entry.rs", captures=["root", "resource", "verb"]);
+let declared-fn = select l."file" as "file" from verbs as l join resource-imports as r on l."root" = r."root" and l."resource" = r."resource" and l."verb" = r."binding";
+let defined-fn = select l."file" as "file" from verbs as l join verb-functions as r on l."file" = r."file" and l."verb" = r."name";
+let classic-ok = select l."file" as "file" from declared-fn as l join defined-fn as r on l."file" = r."file";
+let sub-resource-exports = select l."file" as "file" from verbs as l join entry-mod-imports as r on l."root" = r."root" and l."resource" = r."resource" and l."verb" = r."verb" where glob_any(r."target", "{entry::*,self::entry::*}");
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let impls = select * from tree-nodes where kind = "impl";
+let impl-kids = select l."id" as "impl_id", l."file" as "file", r."child" as "child" from impls as l join "syntax-child" as r on l."id" = r."parent";
+let ptypes = select * from tree-nodes where kind = "path-type";
+let impl-ptypes = select l."impl_id" as "impl_id", l."file" as "file", r."id" as "id" from impl-kids as l join ptypes as r on l."child" = r."id";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let ptype-desc = axis(from=impl-ptypes, relation="syntax-child", direction=descendant, domain=name-refs);
+let ptype-toks = select l."id" as "ptype", r."child" as "tok" from ptype-desc as l join "syntax-child" as r on l."related" = r."parent";
+let ptype-names = select l."ptype" as "ptype", r."text" as "tname" from ptype-toks as l join tree-tokens as r on l."tok" = r."id";
+let impl-types = select l."file" as "file", r."tname" as "tname" from impl-ptypes as l join ptype-names as r on l."id" = r."ptype";
+let verb-impls = capture(from=impl-types, path="file", pattern="{*root}/src/resources/{resource}/{verb}/entry.rs", captures=["root", "resource", "verb"]);
+let composed-ok = select l."file" as "file" from verb-impls as l join resource-imports as r on l."root" = r."root" and l."resource" = r."resource" and l."tname" = r."binding";
+let ok-1 = union(left=classic-ok, right=sub-resource-exports);
+let ok-all = union(left=ok-1, right=composed-ok);
+let unresolved = antijoin(left=verbs, right=ok-all, left-on=["file"], right-on=["file"]);
+let found = project(from=unresolved, columns=["file"]);
+emit found subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "this verb is not a callable function, public sub-resource, or exported composed handle at `<resource>`"
+help = "Expose this entry via `<resource>::<verb>` (`pub use <verb>::entry::<verb>;`), via a public sub-resource module (`pub mod <verb>;` re-exporting from `entry`), or via an exported composed handle (`pub use <verb>::types::<Handle>;` with `impl <Handle>` in `entry.rs`)."
+
+[given]
+include = ['**/*.rs']
+files.'demo/src/resources/query.rs' = '''
+//! `query`.
+
+pub(crate) mod run;
+
+pub use run::entry::run;
+'''
+files.'demo/src/resources/query/run/entry.rs' = '''
+//! The verb.
+
+pub fn run() {}
+'''
+
+[[scenarios]]
+id = 'verb-function-re-exported'
+scenario = 'A verb with its function re-exported.'
+
+[[scenarios]]
+id = 'composed-handle-re-exported'
+scenario = 'A verb exposing a composed handle re-exported at the resource module passes.'
+given.files.'demo/src/resources/query.rs' = '''
+//! `query`.
+
+pub(crate) mod run;
+
+pub use run::types::Runner;
+'''
+given.files.'demo/src/resources/query/run/entry.rs' = '''
+//! Composed handle entry.
+
+impl Runner {
+    pub fn run(&self) {}
+}
+'''
+
+[[scenarios]]
+id = 'sub-resource-module-re-exported'
+scenario = 'A verb exposing a public sub-resource module re-exporting from entry passes.'
+given.files.'demo/src/resources/query.rs' = '''
+//! `query`.
+
+pub mod cache;
+pub(crate) mod run;
+
+pub use run::entry::run;
+'''
+given.files.'demo/src/resources/query/cache.rs' = '''
+//! `query cache`.
+
+pub(crate) mod entry;
+
+pub use entry::off;
+'''
+given.files.'demo/src/resources/query/cache/entry.rs' = '''
+//! Cache selector.
+
+pub fn off() {}
+'''
+
+[[scenarios]]
+id = 'not-reexported'
+scenario = 'A verb whose function the resource module does not re-export.'
+given.files.'demo/src/resources/query.rs' = '''
+//! `query`.
+
+pub mod run;
+'''
+then.findings = [
+  { path = 'demo/src/resources/query/run/entry.rs' },
+]
+
+[[scenarios]]
+id = 'no-function'
+scenario = 'A verb whose entry defines no function of its name.'
+given.files.'demo/src/resources/query/run/entry.rs' = '''
+//! The verb.
+
+pub fn walk() {}
+'''
+then.findings = [
+  { path = 'demo/src/resources/query/run/entry.rs' },
+]

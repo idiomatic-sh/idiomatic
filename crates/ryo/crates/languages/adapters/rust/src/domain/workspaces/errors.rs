@@ -2,7 +2,7 @@
 
 use super::types::Reason;
 use crate::domain::paths::types::RepoPath;
-use crate::domain::targets::types::Pattern;
+use crate::domain::rust_targets::types::Pattern;
 
 /// Why the packages of a workspace cannot be told.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

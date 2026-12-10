@@ -19,9 +19,12 @@ fn reports_fits_when_resident_bytes_are_within_budget() {
         Ok(BudgetCheck::Fits),
         "resident bytes under budget must fit"
     );
+    let snapshot = recorder
+        .snapshot()
+        .expect("budget probe must record balanced instrumentation spans");
     assert!(
-        recorder.snapshot().is_ok(),
-        "budget probe must record balanced instrumentation spans"
+        !snapshot.threads.is_empty(),
+        "budget probe must record at least one instrumentation point"
     );
 }
 

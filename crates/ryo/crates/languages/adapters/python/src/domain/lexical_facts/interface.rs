@@ -2,8 +2,9 @@
 
 use super::types::NameProvenance;
 use crate::domain::model_names::types::{FactWords, NameCode};
+use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{ModelRead, SemanticModel, SemanticsAccess};
+use crate::domain::model_view::types::{ModelRead, SemanticModel};
 
 use ryo_language::{
     ByteSpan, DefinesRow, Dictionary, ImplicitSymbolRow, NodeId, Position, QualifiedNameRow,

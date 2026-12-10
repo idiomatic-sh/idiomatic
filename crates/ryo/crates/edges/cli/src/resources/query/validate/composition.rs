@@ -14,7 +14,6 @@ use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, SyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 
 use super::command::ValidateCommand;
 
@@ -54,7 +53,7 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
 
 /// Builds a composed [`ValidateCommand`] over the edge's registered languages, render, and kit.
 #[must_use = "invoke run() or answer() on the returned ValidateCommand"]
-pub(crate) fn compose<I>(
+pub(crate) fn build<I>(
     edge: &crate::edge::Edge<I>,
 ) -> ValidateCommand<'_, impl ValidateUseCase, OperatorCatalogService<I>>
 where
@@ -81,7 +80,9 @@ where
         instruments: kit.clone(),
     });
     let language = LanguagePortService::new(languages, kit.clone());
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, I>>::new(
+    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
+        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
+    >::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
         language,

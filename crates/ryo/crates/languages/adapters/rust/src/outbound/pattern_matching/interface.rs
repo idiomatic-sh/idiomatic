@@ -3,7 +3,7 @@
 use super::errors::PatternMatchingError;
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
-use crate::domain::targets::types::Pattern;
+use crate::domain::rust_targets::types::Pattern;
 
 /// What every `pattern_matching` adapter implements.
 pub(crate) trait PatternMatchingPort: Send + Sync {

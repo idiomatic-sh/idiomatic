@@ -2,7 +2,7 @@
 //! inline module between them; elsewhere the path names what it writes.
 use super::super::{Repository, declares, facts, writes};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::module_tree::types::{ModuleSegment, Spelling, WrittenPathRef};
+use crate::domain::module_tree::types::{ModuleSegment, ModuleSpelling, WrittenPathRef};
 use ryo_language::{ByteSpan, Offset};
 
 /// `engine::query::f`, written at `place` inside the inline modules `enclosing`.
@@ -28,7 +28,7 @@ fn engine_alias(
 ) -> WrittenPathRef {
     WrittenPathRef {
         segments: vec![ModuleSegment("crate".into()), ModuleSegment(module.into())],
-        text: Spelling(format!("crate::{module}asengine").into()),
+        text: ModuleSpelling(format!("crate::{module}asengine").into()),
         bound: Some(ModuleSegment("engine".into())),
         scope: scope.map(|(start, end)| ByteSpan {
             start: Offset::from(start),

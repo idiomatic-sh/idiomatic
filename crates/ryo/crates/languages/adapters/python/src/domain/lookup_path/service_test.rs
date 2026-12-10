@@ -8,7 +8,8 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::{
     model_flow::types::FlowContext,
     model_lexical::constants::MODULE,
-    model_view::types::{ModelPart, ModelRead, SemanticsAccess as _},
+    model_view::interface::SemanticsAccess as _,
+    model_view::types::{ModelPart, ModelRead},
 };
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, Position};

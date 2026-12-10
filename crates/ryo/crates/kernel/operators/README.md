@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-operators
 
-Typed relational calls, their schemas and worker-local query execution. The [capture recipe](../../../design/contracts/domain/operators/qa.md#reproduce-the-django-operator-capture) reproduces the original operator inputs, outputs and measurements.
+Typed relational calls, their schemas and worker-local query execution.
 
 ## Domains
 

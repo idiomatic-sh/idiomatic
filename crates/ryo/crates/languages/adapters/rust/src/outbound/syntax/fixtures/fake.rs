@@ -1,8 +1,9 @@
 //! The fake of the `syntax` port: replays a tree written by hand (`script.rs`) into any `Output`.
 
 use super::script::{Piece, replay_output};
+use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SyntaxSource};
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{SourceWords, WalkError};
 
 /// Fake syntax adapter that replays its scripted `Piece` tree.

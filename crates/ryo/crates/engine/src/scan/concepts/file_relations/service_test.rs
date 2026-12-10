@@ -442,7 +442,15 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     let good_table = loaded.get(&good).expect("good host").as_ref().expect("ok");
     let reader = ryo_operators::run::service::read(&mut buffers, good_table);
     assert_eq!(reader.rows(), RowCount::from(1_usize));
-    assert!(loaded.get(&bad).expect("bad host").is_err());
+    let bad_err = loaded
+        .get(&bad)
+        .expect("bad host")
+        .as_ref()
+        .expect_err("failing second host supplier must record an error");
+    assert!(
+        !bad_err.to_string().is_empty(),
+        "host error message must be non-empty"
+    );
 
     let tree = FileTree::default();
     let project = NoopProject {

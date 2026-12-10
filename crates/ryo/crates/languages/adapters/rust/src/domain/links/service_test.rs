@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::types::{ExternCrate, Externs, LinkRun, Linked, SourceDependencyLink};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, Spelling, WrittenPathRef,
+    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
 
 use crate::domain::package_index::types::ListIndex;
@@ -57,7 +57,7 @@ pub(super) fn writes(segments: &[&str]) -> WrittenPathRef {
         enclosing: Vec::new(),
         start: Offset::from(1),
         end: Offset::from(2),
-        text: Spelling(segments.join("::").into()),
+        text: ModuleSpelling(segments.join("::").into()),
         bound: None,
         scope: None,
     }

@@ -1,22 +1,20 @@
 //! Session report adapter wiring over `ryo_query`'s session report factories.
 
-use super::schemas::{RoundCountSchema, RoundCountSchemaError};
-use super::types::CheckSessionLineReport;
+use super::connections::QueryReportConnections;
+use super::schemas::read as read_round_count;
+use super::types::{CheckSessionLineReport, NodeCountersEventReport, OffReport, RoundPresence};
+use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_query::outbound::session_report::factory::CheckSessionLineConnection;
 use ryo_query::{RoundTally, SessionReportPort};
-use ryo_table::Count;
 use std::io::{self, Write};
 
 impl<I: Instruments> SessionReportPort for CheckSessionLineReport<I> {
     fn round(&self, tally: &RoundTally) {
-        if let Err(RoundCountSchemaError::Zero) = Count::try_from(RoundCountSchema {
-            rounds: tally.calls,
-        }) {
+        if matches!(read_round_count(tally.calls), RoundPresence::Zero) {
             return;
         }
         ryo_query::outbound::session_report::factory::check_session_line(
-            self.connection.clone(),
+            self.connection.inner(),
             self.instruments.clone(),
         )
         .round(tally);
@@ -50,27 +48,35 @@ pub(crate) fn compose<R>(parts: QueryReportParts<R>) -> R {
 
 /// Builds the silent session report sink that discards every round tally.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub(crate) fn build_off() -> impl SessionReportPort {
-    compose(QueryReportParts {
-        sink: ryo_query::outbound::session_report::factory::off(InstrumentsOff),
-    })
+pub(crate) fn build_off() -> OffReport<InstrumentsOff, impl SessionReportPort> {
+    OffReport {
+        inner: compose(QueryReportParts {
+            sink: ryo_query::outbound::session_report::factory::off(InstrumentsOff),
+        }),
+        kit: PhantomData,
+    }
 }
 
 /// Builds an uninstrumented cloneable `CHECK_SESSION live` report sink.
 #[must_use = "clone the report handle, pass one clone to Linter::instrumented, and write after the run"]
-pub(crate) fn build_check_session_line_silent() -> CheckSessionLineReport<InstrumentsOff> {
-    build_check_session_line(InstrumentsOff)
+pub(crate) fn build_check_session_line_silent(
+    connections: QueryReportConnections,
+) -> CheckSessionLineReport<InstrumentsOff> {
+    build_check_session_line(connections, InstrumentsOff)
 }
 
 /// Builds a cloneable `CHECK_SESSION live` report sink instrumented with `kit`.
 #[must_use = "clone the report handle, pass one clone to Linter::instrumented, and write after the run"]
-pub(crate) fn build_check_session_line<I>(kit: I) -> CheckSessionLineReport<I>
+pub(crate) fn build_check_session_line<I>(
+    connections: QueryReportConnections,
+    kit: I,
+) -> CheckSessionLineReport<I>
 where
     I: Instruments,
 {
     compose(QueryReportParts {
         sink: CheckSessionLineReport {
-            connection: CheckSessionLineConnection::new(),
+            connection: connections.into_session_line(),
             instruments: kit,
         },
     })
@@ -78,17 +84,23 @@ where
 
 /// Builds an uninstrumented tracing `ryo::node_counters` report sink.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub(crate) fn build_node_counters_event_silent() -> impl SessionReportPort {
+pub(crate) fn build_node_counters_event_silent()
+-> NodeCountersEventReport<InstrumentsOff, impl SessionReportPort> {
     build_node_counters_event(InstrumentsOff)
 }
 
 /// Builds the tracing `ryo::node_counters` report sink instrumented with `kit`.
 #[must_use = "pass the session report sink into Linter::instrumented"]
-pub(crate) fn build_node_counters_event<I>(kit: I) -> impl SessionReportPort
+pub(crate) fn build_node_counters_event<I>(
+    kit: I,
+) -> NodeCountersEventReport<I, impl SessionReportPort>
 where
     I: Instruments,
 {
-    compose(QueryReportParts {
-        sink: ryo_query::outbound::session_report::factory::node_counters_event(kit),
-    })
+    NodeCountersEventReport {
+        inner: compose(QueryReportParts {
+            sink: ryo_query::outbound::session_report::factory::node_counters_event(kit),
+        }),
+        kit: PhantomData,
+    }
 }

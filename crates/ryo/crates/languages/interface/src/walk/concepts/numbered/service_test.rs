@@ -244,77 +244,73 @@ impl FileProject for NoProject {
 
 #[test]
 fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
-    let walk = NumberedWalk::new(SpelledWalk, Off);
-    assert!(walk.is_ok(), "valid vocabulary constructs NumberedWalk");
-    if let Ok(walk) = walk {
-        let mut reader = walk.open();
-        let mut tree = FileTree::default();
-        let mut symbols = Symbols::default();
-        let project = NoProject(ProjectSearchScope::Undeclared);
-        let request = WalkRequest {
-            path: SourcePath::from("bad.src"),
-            file: FileId::from(0_u32),
-            source: ByteSlice::from(&b"bad"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            fields: FieldRequest::Unwanted,
-        };
-        let visited = reader.visit(
-            VisitRequest {
-                request,
-                needs: RelationNeeds(&[]),
-                named: &[],
-                project: &project,
-            },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        );
-        assert_eq!(
-            visited,
-            Err(WalkError::Unsupported),
-            "numbered visit maps parser failure to WalkError::Unsupported"
-        );
-        assert_eq!(
-            WalkError::Unsupported.to_string(),
-            "the language does not read this file",
-            "Unsupported prints build 139 message"
-        );
-    }
+    let walk =
+        NumberedWalk::new(SpelledWalk, Off).expect("valid vocabulary constructs NumberedWalk");
+    let mut reader = walk.open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let project = NoProject(ProjectSearchScope::Undeclared);
+    let request = WalkRequest {
+        path: SourcePath::from("bad.src"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(&b"bad"[..]),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Unwanted,
+    };
+    let visited = reader.visit(
+        VisitRequest {
+            request,
+            needs: RelationNeeds(&[]),
+            named: &[],
+            project: &project,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    );
+    assert_eq!(
+        visited,
+        Err(WalkError::Unsupported),
+        "numbered visit maps parser failure to WalkError::Unsupported"
+    );
+    assert_eq!(
+        WalkError::Unsupported.to_string(),
+        "the language does not read this file",
+        "Unsupported prints build 139 message"
+    );
 }
 
 #[test]
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
-    let walk = NumberedWalk::new(ZeroVisitWalk, Off);
-    assert!(walk.is_ok(), "valid vocabulary constructs NumberedWalk");
-    if let Ok(walk) = walk {
-        let mut reader = walk.open();
-        let mut tree = FileTree::default();
-        let mut symbols = Symbols::default();
-        let project = NoProject(ProjectSearchScope::Undeclared);
-        let request = WalkRequest {
-            path: SourcePath::from("silent.src"),
-            file: FileId::from(1_u32),
-            source: ByteSlice::from(&b"ok"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            fields: FieldRequest::Unwanted,
-        };
-        let visited = reader.visit(
-            VisitRequest {
-                request,
-                needs: RelationNeeds(&[]),
-                named: &[],
-                project: &project,
-            },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        );
-        assert_eq!(
-            visited,
-            Err(WalkError::Unsupported),
-            "walk returning Ok(()) without invoking FileVisit::visit fails with Unsupported"
-        );
-    }
+    let walk =
+        NumberedWalk::new(ZeroVisitWalk, Off).expect("valid vocabulary constructs NumberedWalk");
+    let mut reader = walk.open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let project = NoProject(ProjectSearchScope::Undeclared);
+    let request = WalkRequest {
+        path: SourcePath::from("silent.src"),
+        file: FileId::from(1_u32),
+        source: ByteSlice::from(&b"ok"[..]),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Unwanted,
+    };
+    let visited = reader.visit(
+        VisitRequest {
+            request,
+            needs: RelationNeeds(&[]),
+            named: &[],
+            project: &project,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    );
+    assert_eq!(
+        visited,
+        Err(WalkError::Unsupported),
+        "walk returning Ok(()) without invoking FileVisit::visit fails with Unsupported"
+    );
 }

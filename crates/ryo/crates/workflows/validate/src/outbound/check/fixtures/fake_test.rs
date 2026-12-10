@@ -71,16 +71,22 @@ fn scripted_locate_honors_word_and_exhausted_check_panics() {
             named: Vec::new(),
         }));
         }));
+    let panic_payload =
+        exhausted.expect_err("exhausted CheckFake::scripted check must panic loudly");
     assert!(
-        exhausted.is_err(),
-        "exhausted CheckFake::scripted check must panic loudly"
+        panic_payload.downcast_ref::<&str>().is_some()
+            || panic_payload.downcast_ref::<String>().is_some(),
+        "exhausted CheckFake::scripted check panic must carry a message"
     );
 
     let exhausted_summary = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         drop(fake.summary(&checked));
     }));
+    let summary_payload =
+        exhausted_summary.expect_err("exhausted CheckFake::scripted summary must panic loudly");
     assert!(
-        exhausted_summary.is_err(),
-        "exhausted CheckFake::scripted summary must panic loudly"
+        summary_payload.downcast_ref::<&str>().is_some()
+            || summary_payload.downcast_ref::<String>().is_some(),
+        "exhausted CheckFake::scripted summary panic must carry a message"
     );
 }

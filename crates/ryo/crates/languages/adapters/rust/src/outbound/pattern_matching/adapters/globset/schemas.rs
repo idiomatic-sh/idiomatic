@@ -1,7 +1,7 @@
 //! The shape of a pattern, which the language does not control, and its checked conversion into a matcher: a `*` stays within a
 //! segment, and a pattern that is not one is refused.
 
-use crate::domain::targets::types::Pattern;
+use crate::domain::rust_targets::types::Pattern;
 use crate::domain::workspaces::types::Reason;
 use globset::GlobBuilder;
 

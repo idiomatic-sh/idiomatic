@@ -8,8 +8,9 @@ use super::types::{
     ArgumentList, Cursor, Expansion, HeldMacro, MacroName, Open, RustText, Step, Walker,
 };
 use super::writer::service::emit;
+use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{OpaqueMacros, Output, SyntaxSource};
+use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use ryo_language::{

@@ -10,24 +10,19 @@ use ryo_table::NameText;
 #[test]
 fn fixed_names_each_stated_once_are_checked_as_given() {
     let raw = [NameText::from("alpha"), NameText::from("beta")];
-    let checked = CheckedNames::try_from(raw.as_slice());
-    assert!(checked.is_ok(), "unique non-empty fixed names are accepted");
-    if let Ok(valid) = checked {
-        assert_eq!(valid.as_slice(), raw.as_slice(), "checked preserves order");
-    }
+    let valid =
+        CheckedNames::try_from(raw.as_slice()).expect("unique non-empty fixed names are accepted");
+    assert_eq!(valid.as_slice(), raw.as_slice(), "checked preserves order");
 }
 
 #[test]
 fn no_fixed_name_is_checked() {
     let raw: [NameText<'_>; 0] = [];
-    let checked = CheckedNames::try_from(raw.as_slice());
-    assert!(checked.is_ok(), "empty fixed-name slice is accepted");
-    if let Ok(valid) = checked {
-        assert!(
-            valid.as_slice().is_empty(),
-            "checked empty slice stays empty"
-        );
-    }
+    let valid = CheckedNames::try_from(raw.as_slice()).expect("empty fixed-name slice is accepted");
+    assert!(
+        valid.as_slice().is_empty(),
+        "checked empty slice stays empty"
+    );
 }
 
 #[test]

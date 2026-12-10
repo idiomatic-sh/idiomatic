@@ -3,7 +3,7 @@
 use std::str::FromStr as _;
 
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::targets::types::Platform;
+use crate::domain::rust_targets::types::Platform;
 use crate::outbound::conditions::interface::ConditionsPort;
 
 /// The `cargo-platform` conditions adapter.

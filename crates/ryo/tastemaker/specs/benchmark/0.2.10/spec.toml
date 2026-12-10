@@ -1,0 +1,59 @@
+description = "A language's comparative lint benchmark: shared project inputs and local linter packs."
+why = "Project revisions and edit patches belong to the language. Each pinned linter pack owns its inventory and canonical rules/<id>/query.ryoql plus cases.toml. Active query and cases assets must be paired; archived profile snapshots remain evidence, not another active source."
+specs = [
+  { spec = "idiomatic.ryo/benchmark-linter@0.3.0", include = ["linters/{linter}"], count = { min = 0 }, params = { source-line-limit = 400 }, description = "The pinned inventory and canonical rule assets of each linter pack." },
+]
+rules = [
+  { rule = "comparative-shared-inputs", include = ["benchmark.toml", "patches/**", "linters/*/bench.rs"], description = "A comparative linter runner requires the shared project profile and at least two pinned edit patches; a provider-only workload does not invent them." },
+]
+templates = [
+  { template = "language-bench-provider", file = "provider/bench.rs", params = { lang = { param = "lang" } }, description = "Every language provider has one generated all-relations workload and growth check." },
+  { template = "provider-support", file = "provider/performance/{*support}", count = { min = 0 }, description = "Optional provider workload modules remain below the provider runner." },
+  { template = "manifest", file = "benchmark.toml", count = { min = 0 }, description = "The language's shared pinned workloads." },
+  { template = "manifest", file = "growth.toml", count = { min = 0 }, description = "The language's growth table: the rules, sizes, frames and operations its bench grows, read by the shared harness." },
+  { template = "patch", file = "patches/{project}.patch", count = { min = 0, max = 3 }, description = "Shared deterministic project edits." },
+]
+
+[params]
+lang = { type = "identifier", description = "The parent language directory name." }
+
+[given]
+params = { lang = "demo" }
+
+[[scenarios]]
+id = "complete-shape"
+scenario = "All benchmark data-pack artifacts are placed."
+given.files.'provider/bench.rs' = ''
+given.files.'benchmark.toml' = ''
+given.files.'patches/one.patch' = ''
+given.files.'patches/two.patch' = ''
+given.files.'linters/tool/benchmark.toml' = ''
+given.files.'linters/tool/rules/F001/query.ryoql' = ''
+given.files.'linters/tool/rules/F001/cases.toml' = ''
+then.only = ["idiomatic.ryo/benchmark#closed", "idiomatic.ryo/benchmark-linter#closed", "idiomatic.ryo/benchmark-linter/companions"]
+
+[[scenarios]]
+id = "stray-artifact"
+scenario = "Unowned benchmark artifacts are rejected."
+given.files.'provider/bench.rs' = ''
+given.files.'benchmark.toml' = ''
+given.files.'patches/one.patch' = ''
+given.files.'patches/two.patch' = ''
+given.files.'linters/tool/benchmark.toml' = ''
+given.files.'linters/tool/rules/F001/query.ryoql' = ''
+given.files.'linters/tool/rules/F001/cases.toml' = ''
+given.files.'reference/unowned.txt' = ''
+then.findings = [{ rule = 'benchmark#closed', path = 'reference/unowned.txt' }]
+then.only = ["idiomatic.ryo/benchmark#closed", "idiomatic.ryo/benchmark-linter#closed", "idiomatic.ryo/benchmark-linter/companions"]
+
+[[scenarios]]
+id = "unpaired-rule-rejected"
+scenario = "A linter rule without cases.toml is rejected."
+given.files.'provider/bench.rs' = ''
+given.files.'benchmark.toml' = ''
+given.files.'patches/one.patch' = ''
+given.files.'patches/two.patch' = ''
+given.files.'linters/tool/benchmark.toml' = ''
+given.files.'linters/tool/rules/F001/query.ryoql' = ''
+then.findings = [{ rule = 'idiomatic.ryo/benchmark-linter/companions', path = 'linters/tool/rules/F001/query.ryoql' }]
+then.only = ["idiomatic.ryo/benchmark#closed", "idiomatic.ryo/benchmark-linter#closed", "idiomatic.ryo/benchmark-linter/companions"]

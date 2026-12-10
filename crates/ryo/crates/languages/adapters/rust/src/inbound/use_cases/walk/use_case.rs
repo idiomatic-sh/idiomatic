@@ -16,8 +16,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SyntaxSource, Tape, TapeStep, TapeTexts, TextRange};
+use crate::outbound::syntax::types::{SyntaxSource, Tape, TapeStep, TapeTexts, TextRange};
 use crate::types::RustPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -79,6 +80,14 @@ impl Tee<'_, '_> {
 }
 
 impl Output for Tee<'_, '_> {
+    fn string_values(&self) -> ryo_language::Flag {
+        ryo_language::Flag::Raised
+    }
+
+    fn numeric_values(&self) -> ryo_language::Flag {
+        ryo_language::Flag::Raised
+    }
+
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.tape.steps.push(TapeStep::Enter(kind, start));
         BuildersService.enter_node(self.elements, kind, start);

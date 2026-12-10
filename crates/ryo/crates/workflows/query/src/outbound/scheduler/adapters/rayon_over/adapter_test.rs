@@ -135,13 +135,21 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
             thread::yield_now();
         }));
     }));
-    assert!(panicked.is_err(), "job panic must reach caller");
+    let panic_payload = panicked.expect_err("job panic must reach caller");
+    assert!(
+        panic_payload.downcast_ref::<&str>().is_some()
+            || panic_payload.downcast_ref::<String>().is_some(),
+        "propagated job panic must carry a message"
+    );
     assert!(
         executed.load(Ordering::Relaxed) < 200_usize,
         "abort flag should stop sibling workers from draining all 200 queued jobs after panic"
     );
+    let snapshot = recorder
+        .snapshot()
+        .expect("spans must remain balanced even after job panic");
     assert!(
-        recorder.snapshot().is_ok(),
-        "spans must remain balanced even after job panic"
+        !snapshot.threads.is_empty(),
+        "scheduler must record instrumentation points"
     );
 }

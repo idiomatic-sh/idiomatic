@@ -417,9 +417,12 @@ fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
         &workers,
         MockPrepare::default(),
     );
+    let read_inputs = reads(&bound, b_slice).expect(
+        "FileSlice binding reading a sliced project relation must be accepted, not refused",
+    );
     assert!(
-        reads(&bound, b_slice).is_ok(),
-        "FileSlice binding reading a sliced project relation must be accepted, not refused"
+        read_inputs.tree.is_empty(),
+        "FileSlice binding reading a sliced project relation needs no syntax tree"
     );
     assert_eq!(
         input(&bound, RelationInput::from(0_u32)),

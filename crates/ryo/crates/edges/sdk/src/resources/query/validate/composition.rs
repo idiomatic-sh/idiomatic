@@ -1,5 +1,7 @@
-//! Per-call composition of `query::validate` and catalog spelling lookup for `query::operator_word`.
+//! Once-at-construction composition of [`Validator`] and catalog spelling lookup for
+//! `query::operator_word`.
 
+use super::types::Validator;
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedSyntax};
 use instrumentation::{Instruments, Off as InstrumentsOff};
@@ -19,18 +21,17 @@ use ryo_relations::{
     KindWord, RowWriter, TermsService,
 };
 use ryo_ryoql::{CheckService, SyntaxService};
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
 
-/// Zero-copy borrowed [`LanguagePort`] adapter for `query::validate`, avoiding cloning the
-/// registered `Vec<LanguageConnection>` on every validation call.
-#[derive(Clone, Copy, Debug)]
-struct BorrowedLanguagePort<'a>(&'a [LanguageConnection]);
+/// Owned shared [`LanguagePort`] adapter for [`Validator`], capturing the registered language
+/// slice once at construction.
+#[derive(Clone, Debug)]
+struct OwnedLanguagePort(Arc<[LanguageConnection]>);
 
-impl LanguagePort for BorrowedLanguagePort<'_> {
+impl LanguagePort for OwnedLanguagePort {
     fn connections(&self) -> &[LanguageConnection] {
-        self.0
+        &self.0
     }
 
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -117,12 +118,18 @@ where
     make(parts.check, parts.judge, parts.language, parts.kit)
 }
 
-/// Builds a validator borrowing `languages` (any bundle kit `K`) and instrumented with `kit`.
-#[must_use = "invoke validate() on the returned ValidateUseCase"]
-pub(super) fn build_for_registrations<K, I>(
-    languages: &LanguageRegistrations<K>,
-    kit: I,
-) -> impl ValidateUseCase
+/// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
+#[must_use = "invoke validate() on the returned Validator"]
+pub(super) fn build_silent_validator<K>(languages: LanguageRegistrations<K>) -> Validator
+where
+    K: Instruments,
+{
+    build_validator(languages, InstrumentsOff)
+}
+
+/// Builds a [`Validator`] wired once from `languages` and instrumented with `kit`.
+#[must_use = "invoke validate() on the returned Validator"]
+pub(super) fn build_validator<K, I>(languages: LanguageRegistrations<K>, kit: I) -> Validator
 where
     K: Instruments,
     I: Instruments,
@@ -144,15 +151,18 @@ where
     let parts = QueryValidateParts {
         check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         judge: ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        language: BorrowedLanguagePort(languages.registered()),
+        language: OwnedLanguagePort(languages.into_shared()),
         kit,
     };
-    compose(
+    let inner = compose(
         parts,
         ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
             ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
         >::new,
-    )
+    );
+    Validator {
+        inner: Box::new(inner),
+    }
 }
 
 /// Returns the canonical RyoQL catalog spelling for `name`.

@@ -1,6 +1,6 @@
 //! The `keyed_rows` concept's interface.
 
-use crate::domain::model_view::types::SemanticsAccess;
+use crate::domain::model_view::interface::SemanticsAccess;
 
 use ryo_language::{
     BindingReadRow, BindingShadowRow, CellWord, Dictionary, LookupScopeRow, ReferenceRow,

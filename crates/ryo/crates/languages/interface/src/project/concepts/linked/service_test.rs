@@ -247,14 +247,10 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
     let request = sample_request();
     let mut symbols = Symbols::default();
     let mut sink = Sink::default();
-    let resolved = engine.project(&request, &mut symbols, &mut sink);
-    assert!(
-        resolved.is_ok(),
-        "resolve succeeds even with empty file list and refused manifest"
-    );
-    if let Ok(resolved) = resolved {
-        assert_eq!(resolved.refused.len(), 1_usize, "retains refused manifest");
-    }
+    let resolved = engine
+        .project(&request, &mut symbols, &mut sink)
+        .expect("resolve succeeds even with empty file list and refused manifest");
+    assert_eq!(resolved.refused.len(), 1_usize, "retains refused manifest");
     assert_eq!(
         sink.members.len(),
         1_usize,
@@ -360,7 +356,8 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
         &mut symbols,
         &mut buffer,
     );
-    assert!(result.is_ok(), "per-file project rows succeed");
+    let resolved = result.expect("per-file project rows succeed");
+    assert!(resolved.refused.is_empty(), "no manifests refused");
 
     let mut sink = Sink::default();
     buffer.drain_into(&mut sink);

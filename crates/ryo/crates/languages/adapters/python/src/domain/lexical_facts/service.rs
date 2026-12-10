@@ -32,7 +32,8 @@ use crate::domain::model_lexical::types::{
 };
 
 use crate::domain::model_names::types::{FactWords, NameCode, NameTable};
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel, SemanticsAccess};
+use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
 
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_MODULE, BUILTIN_NAMES, LOCAL, NOT_APPLICABLE, UNRESOLVED,

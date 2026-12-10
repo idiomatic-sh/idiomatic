@@ -5,7 +5,8 @@ use super::service::ModelScheduleService;
 use super::types::ScheduleSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BindingAction, BindingAnnotationTiming, BindingSchedule};
-use crate::domain::model_view::types::{ModelPart, SemanticsAccess as _};
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::FileId;
 

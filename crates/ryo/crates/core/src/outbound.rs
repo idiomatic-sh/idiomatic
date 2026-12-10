@@ -1,7 +1,0 @@
-//! The `core` domain's outbound ports: what it needs from outside, one module each.
-
-pub mod corpus;
-pub mod language;
-pub mod memory;
-pub mod row_sink;
-pub mod scheduler;

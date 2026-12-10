@@ -1,7 +1,31 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
 
-use super::types::{FileCell, FileParts, RustFile, VisitScope};
-use ryo_language::{ByteSlice, Dictionary, Elements, Position, Symbols};
+use super::types::{FileParts, RustFile, VisitScope};
+use ryo_language::{
+    ByteSlice, CatalogMembership, Dictionary, Elements, Position, RelationsItem, Rows, Symbols,
+};
+
+/// Value convertible into a cell stored in the per-file dictionary.
+pub(crate) trait FileCell {
+    /// Converts `self` using `symbols`, `source`, and the per-file `words` dictionary.
+    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self;
+}
+
+/// Per-relation filler implemented by every Rust relation item over `RustFile`.
+pub(crate) trait RustFill
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Catalog relation filled by this item.
+    type Relation: RelationsItem;
+
+    /// Fills `rows` from `file`, interning any derived text in `words`.
+    fn fill(
+        file: &mut RustFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    );
+}
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileView {
@@ -21,4 +45,14 @@ pub(crate) trait FileView {
     ) -> T
     where
         T: FileCell;
+
+    /// Runs a relation filler `F` over `file`, writing its rows into `rows`.
+    fn fill_relation<F>(
+        &self,
+        file: &mut RustFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
+    ) where
+        F: RustFill,
+        CatalogMembership: From<[F::Relation; 0]>;
 }

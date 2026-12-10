@@ -6,22 +6,20 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    MissingContribution, ProjectPopulation, Scan as _, ScanResult, ScanService, Screen, ScreenFile,
-    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict, WholeFileOpeners,
-    WholeFileWorker, WorkerFile,
+    MissingContribution, Scan, ScanResult, Screen, ScreenFile, ScreenRequirements, ScreenScratch,
+    ScreenTarget, Screens, Verdict, WholeFileOpeners, WholeFileWorker, WorkerFile,
 };
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FilePath,
     FileProject, FileRows, FillCompleteness, Intern, LanguageConnection, LanguageError,
     LanguageNumber, LanguagePort, LinkedNames, ManifestReading, NamedRequest, NumberedConsumer,
     NumberedFile, NumberedReader, ProjectAnswer, ProjectEntries, ProjectToRead, RenderOutcome,
-    RenderRequest, RootPath, SymbolTableService, Symbols, TableFill, ToolMessage, TypedReader,
-    UnknownReasons, VisitRequest, WalkError,
+    RenderRequest, RootPath, Symbols, TableFill, ToolMessage, TypedReader, UnknownReasons,
+    VisitRequest, WalkError,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
-    BindingNumber, JudgedQuery, Lower, LowerRequest, LowerService, Plan, PlanError, StepNodes,
-    WorkerRule,
+    BindingNumber, JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule,
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_query::outbound::corpus::types::OriginatingRoot;
@@ -29,8 +27,8 @@ use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
-    CorpusPort as _, MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort,
-    Refusal, RefusalPort, RequestHosts, SchedulerError, SchedulerPort, SkippedDirectories,
+    CorpusPort, MemoryBytes, MemoryPort, Message, QueryHeadingsError, QueryHeadingsPort, Refusal,
+    RefusalPort, SchedulerError, SchedulerPort, SkippedDirectories,
 };
 use ryo_relations::{HostedRelation, KindVocabularies, RowWriter};
 use ryo_ryoql::syntax::errors::SyntaxError;
@@ -40,24 +38,15 @@ use ryo_ryoql::syntax::types::{
     FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, WrittenProgram,
 };
 use ryo_ryoql::{
-    Attribution, ByteOffset, Check, CheckError, CheckService, CheckedQuery, NamedRelationSchema,
-    ParsedModules, QueryOrigin, QueryRequest as RyoQlCheckRequest, QuerySpan, QuerySummary,
-    RefusalMessage, RefusedQuery, RyoQlQuery,
+    Attribution, ByteOffset, Check, CheckError, CheckedQuery, NamedRelationSchema, ParsedModules,
+    QueryOrigin, QueryRequest as RyoQlCheckRequest, QuerySpan, QuerySummary, RefusalMessage,
+    RefusedQuery, RyoQlQuery,
 };
-use ryo_store::{ColumnPoolService, PackedTable, Store};
-use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::{ValidateError, ValidateRequest};
 
-use super::composition::{CliCheck, CliLower, CliScanEnv};
-
 /// Root document identifier assigned to standalone RyoQL queries.
 const ROOT_SOURCE_ID: &str = "<query>";
-
-/// Concrete worker store yielded by `Stores`.
-type WorkerStore<I> = Store<ColumnPoolService<I>, I>;
-/// Concrete project population shared between scan and cross-file services.
-type WorkerProjectPopulation<I> = ProjectPopulation<PackedTable, I, SymbolTableService>;
 
 /// Zero-erasure `Arc` wrapper sharing one [`Syntax`] service across parse and check collaborators.
 #[derive(Debug)]
@@ -93,7 +82,7 @@ impl<T: Syntax> Syntax for SharedSyntax<T> {
 
 /// Zero-erasure `Arc` wrapper sharing one [`Check`] service across validation and headings.
 #[derive(Debug)]
-pub(super) struct SharedCheck<T>(pub(super) Arc<T>);
+pub(crate) struct SharedCheck<T>(pub(super) Arc<T>);
 
 impl<T> Clone for SharedCheck<T> {
     fn clone(&self) -> Self {
@@ -234,6 +223,7 @@ impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
         &self,
         project: &ProjectToRead<'_>,
         symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - LanguagePort contract boundary
         rows: &mut dyn RowWriter,
     ) -> Result<ProjectAnswer, LanguageError> {
         self.0.project(project, symbols, rows)
@@ -291,7 +281,11 @@ impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
 
 /// Sized forwarding wrapper allowing a borrowed `&mut dyn FactSource` to satisfy
 /// `NumberedConsumer::consume<F: FactSource>`.
-struct BorrowedFactSource<'a>(&'a mut dyn FactSource);
+struct BorrowedFactSource<'a>(
+    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by NumberedReader::visit
+    // ignore: idiomatic.arch/static-domain-interfaces - FactSource is erased across heterogeneous registered languages by NumberedReader::visit
+    &'a mut dyn FactSource,
+);
 
 impl FactSource for BorrowedFactSource<'_> {
     fn completeness(&self) -> FileCompleteness {
@@ -303,6 +297,7 @@ impl FactSource for BorrowedFactSource<'_> {
         relation: ryo_language::Relation,
         demand: &Demand,
         words: &mut Dictionary,
+        // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
         out: &mut dyn TableFill,
     ) -> FactAnswer {
         self.0.fill(relation, demand, words, out)
@@ -315,6 +310,7 @@ impl FactSource for BorrowedFactSource<'_> {
     fn named(
         &mut self,
         request: NamedRequest<'_, '_>,
+        // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         self.0.named(request, out)
@@ -336,6 +332,8 @@ impl FactSource for BorrowedFactSource<'_> {
 /// Retained per-worker language reader bridging [`NumberedReader`] onto [`TypedReader`].
 struct CliWorkerReader<'s> {
     /// Opened per-language reader reused across every file scanned by this worker.
+    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary opened from LanguageConnection::walk
+    // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by LanguageConnection::walk
     inner: Option<Box<dyn NumberedReader + 's>>,
 }
 
@@ -368,28 +366,17 @@ impl TypedReader for CliWorkerReader<'_> {
 }
 
 /// Opened per-worker handle retaining one language reader across files.
-pub(crate) struct CliWorker<'s, I: Instruments> {
+pub(crate) struct CliWorker<'s, S> {
     /// Borrowed scan service receiving each file visit.
-    scan: &'s ScanService<CliScanEnv<I>>,
+    scan: &'s S,
     /// Retained per-worker language reader.
     reader: CliWorkerReader<'s>,
 }
 
-impl<I: Instruments>
-    WholeFileWorker<WorkerStore<I>, LocateService<I>, RequestHosts, WorkerProjectPopulation<I>>
-    for CliWorker<'_, I>
-{
+impl<S: Scan> WholeFileWorker<S::Store, S::Locate, S::Host, S::Project> for CliWorker<'_, S> {
     fn scan<O>(
         &mut self,
-        file: WorkerFile<
-            '_,
-            '_,
-            WorkerStore<I>,
-            LocateService<I>,
-            RequestHosts,
-            WorkerProjectPopulation<I>,
-            O,
-        >,
+        file: WorkerFile<'_, '_, S::Store, S::Locate, S::Host, S::Project, O>,
     ) -> ScanResult
     where
         O: FileProject,
@@ -405,26 +392,14 @@ pub(crate) struct CliOpeners {
     pub(super) registered: Arc<[LanguageConnection]>,
 }
 
-impl<I: Instruments>
-    WholeFileOpeners<
-        WorkerStore<I>,
-        LocateService<I>,
-        RequestHosts,
-        WorkerProjectPopulation<I>,
-        ScanService<CliScanEnv<I>>,
-    > for CliOpeners
-{
+impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S> for CliOpeners {
     type Worker<'s>
-        = CliWorker<'s, I>
+        = CliWorker<'s, S>
     where
         Self: 's,
-        ScanService<CliScanEnv<I>>: 's;
+        S: 's;
 
-    fn open<'s>(
-        &'s self,
-        number: LanguageNumber,
-        scan: &'s ScanService<CliScanEnv<I>>,
-    ) -> Self::Worker<'s> {
+    fn open<'s>(&'s self, number: LanguageNumber, scan: &'s S) -> Self::Worker<'s> {
         let index = usize::try_from(u32::from(number)).unwrap_or(usize::MAX);
         let reader = CliWorkerReader {
             inner: self
@@ -436,23 +411,20 @@ impl<I: Instruments>
     }
 }
 
-/// Root-accurate [`MissingContribution`] resolver opening a disk corpus for the requested root.
+/// Root-accurate [`MissingContribution`] resolver opening a disk corpus through a supplied factory.
 #[derive(Clone, Debug)]
-pub(crate) struct CliMissingContribution<I> {
+pub(crate) struct CliMissingContribution<I, Co> {
     /// Language directory exclusions.
     pub(super) skipped: SkippedDirectories,
     /// Measuring kit.
     pub(super) kit: I,
+    /// Corpus opener supplied by `composition::build_ports`.
+    pub(super) open_corpus: fn(RootPath, SkippedDirectories, I) -> Co,
 }
 
-impl<I: Instruments> MissingContribution for CliMissingContribution<I> {
+impl<I: Instruments, Co: CorpusPort> MissingContribution for CliMissingContribution<I, Co> {
     fn missing_contribution(&self, root: &RootPath, path: &FilePath) -> ToolMessage {
-        let corpus = ryo_query::outbound::corpus::factory::ignore(
-            root.clone(),
-            Vec::new(),
-            self.skipped.clone(),
-            self.kit.clone(),
-        );
+        let corpus = (self.open_corpus)(root.clone(), self.skipped.clone(), self.kit.clone());
         let originating = OriginatingRoot::from(root.clone());
         let failure = corpus.missing_contribution(&originating, path);
         ToolMessage::from(String::from(failure))
@@ -560,23 +532,27 @@ impl<V: ValidateUseCase> RefusalPort for CliRefusal<V> {
 }
 
 /// Independent headings preflight adapter implementing [`QueryHeadingsPort`].
-pub(crate) struct CliHeadings<I: Instruments> {
+pub(crate) struct CliHeadings<C, L> {
     /// Shared RyoQL checker.
-    pub(super) check: SharedCheck<CheckService<CliCheck<I>>>,
+    pub(super) check: C,
     /// Shared plan lowerer/judge.
-    pub(super) lower: SharedLower<LowerService<CliLower<I>>>,
+    pub(super) lower: L,
     /// Pre-computed named relation schemas across linked languages.
     pub(super) named: Vec<NamedRelationSchema>,
 }
 
-impl<I: Instruments> fmt::Debug for CliHeadings<I> {
+impl<C, L> fmt::Debug for CliHeadings<C, L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(CliHeadings))
             .finish_non_exhaustive()
     }
 }
 
-impl<I: Instruments> QueryHeadingsPort for CliHeadings<I> {
+impl<C, L> QueryHeadingsPort for CliHeadings<C, L>
+where
+    C: Check,
+    L: Lower,
+{
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let root_text: &str = query_root(query).into();
         if root_text.trim().is_empty() {

@@ -1,6 +1,6 @@
 //! The types of the `packages` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::targets::types::Replacement;
+use crate::domain::rust_targets::types::Replacement;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
@@ -8,11 +8,11 @@ use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::BindingName;
-use crate::domain::targets::types::Checkout;
-use crate::domain::targets::types::Inheritance;
-use crate::domain::targets::types::PackageName;
-use crate::domain::targets::types::Version;
+use crate::domain::rust_targets::types::BindingName;
+use crate::domain::rust_targets::types::Checkout;
+use crate::domain::rust_targets::types::Inheritance;
+use crate::domain::rust_targets::types::PackageName;
+use crate::domain::rust_targets::types::Version;
 use crate::domain::workspaces::types::Reason;
 
 /// A package that belongs to a workspace, each by its manifest, relative to the repository root.
@@ -60,7 +60,7 @@ pub(crate) struct Library {
     /// The library's root file, relative to the repository root.
     pub root: RepoPath,
     /// The name its dependents' code writes for it.
-    pub name: crate::domain::targets::types::TargetName,
+    pub name: crate::domain::rust_targets::types::TargetName,
 }
 
 /// A manifest that cannot be read as Cargo reads it.

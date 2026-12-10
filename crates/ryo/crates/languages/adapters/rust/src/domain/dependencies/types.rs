@@ -1,18 +1,18 @@
 //! The types of the `dependencies` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::domain::targets::types::Replacement;
+use crate::domain::rust_targets::types::Replacement;
 use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
 
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::BindingName;
-use crate::domain::targets::types::Checkout;
-use crate::domain::targets::types::Inheritance;
-use crate::domain::targets::types::PackageName;
-use crate::domain::targets::types::Patch;
-use crate::domain::targets::types::Version;
-use crate::domain::targets::types::WorkspaceDependency;
+use crate::domain::rust_targets::types::BindingName;
+use crate::domain::rust_targets::types::Checkout;
+use crate::domain::rust_targets::types::Inheritance;
+use crate::domain::rust_targets::types::PackageName;
+use crate::domain::rust_targets::types::Patch;
+use crate::domain::rust_targets::types::Version;
+use crate::domain::rust_targets::types::WorkspaceDependency;
 
 /// A dependency a package declares, on a package of the repository or outside it.
 #[derive(Clone, Debug, PartialEq, Eq)]

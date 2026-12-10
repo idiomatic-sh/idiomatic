@@ -1,5 +1,4 @@
-# Canonical multi-corpus replay catalog shared by idiomatic-sh-ryo-replay,
-# crates/ryo/scripts/verify-domain-suites.py, and crates/ryo/scripts/capture-corpus-fixtures.py.
+# Canonical multi-corpus replay catalog shared by idiomatic-sh-ryo-replay.
 # Adding a new [[corpora]] entry here automatically enforces it across every
 # multi-corpus replay subject and domain verification check.
 engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
@@ -12,7 +11,7 @@ corpus_subdir = "django/root"
 representative_file = "django/db/models/query.py"
 image = "vec"
 image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
-pack_rel = "crates/ryo/languages/python/benchmarks/linters/ruff"
+pack_rel = "crates/ryo/crates/languages/adapters/python/benchmarks/linters/ruff"
 selected_rules = 413
 
 [[corpora]]
@@ -23,7 +22,7 @@ corpus_subdir = "dagster/root/dagster-176cae912b6531813f718d44bb7f2a1e06aed52f"
 representative_file = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 image = "vec"
 image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
-pack_rel = "crates/ryo/languages/python/benchmarks/linters/ruff"
+pack_rel = "crates/ryo/crates/languages/adapters/python/benchmarks/linters/ruff"
 selected_rules = 413
 
 [[corpora]]
@@ -34,7 +33,7 @@ corpus_subdir = "vscode"
 representative_file = "src/vs/editor/common/model/textModel.ts"
 image = "vec_ts"
 image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
-pack_rel = "crates/ryo/languages/typescript/benchmarks/linters/oxlint"
+pack_rel = "crates/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint"
 selected_rules = 96
 
 [[corpora]]
@@ -45,5 +44,5 @@ corpus_subdir = "ruff"
 representative_file = "crates/ruff_python_parser/src/parser/expression.rs"
 image = "vec_rust"
 image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
-pack_rel = "crates/ryo/languages/rust/benchmarks/linters/clippy"
+pack_rel = "crates/ryo/crates/languages/adapters/rust/benchmarks/linters/clippy"
 selected_rules = 70

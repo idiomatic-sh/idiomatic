@@ -3,14 +3,16 @@
 pub mod cache;
 pub mod report;
 pub(crate) mod run;
+mod types;
 pub(crate) mod validate;
 
 pub use crate::domain::capacity::types::Workers;
-pub use crate::domain::language::types::{LanguageRegistrations, RegistrationError};
+pub use crate::domain::language::errors::RegistrationError;
+pub use crate::domain::language::types::LanguageRegistrations;
 pub use run::connections::{DefaultScheduler, SequentialScheduler};
-pub use run::entry::{run, run_instrumented};
-pub use run::types::{Linter, WorkerPool};
-pub use validate::entry::{operator_word, validate, validate_with};
+pub use run::types::{Linter, Runner, WorkerPool};
+pub use validate::entry::operator_word;
+pub use validate::types::Validator;
 
 pub use instrumentation::Off as InstrumentsOff;
 pub use ryo_engine::ProviderFault;

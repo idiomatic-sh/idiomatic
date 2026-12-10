@@ -1,7 +1,13 @@
 //! The `model_view` concept's interface.
 
-use super::types::{Built, ModelPart, SemanticModel};
+use super::types::{Built, ModelPart, ModelRead, SemanticModel};
 use crate::domain::model_lexical::types::TypedTree;
+
+/// The per-file view as the semantic fillers read it.
+pub(crate) trait SemanticsAccess {
+    /// The file's model with at least `part` built: built by the first fill that asks, inside the walk's visit frame.
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_>;
+}
 
 /// The `model_view` concept interface.
 pub(crate) trait ModelView {
@@ -16,4 +22,9 @@ pub(crate) trait ModelView {
         part: ModelPart,
         tree: TypedTree<'_, '_>,
     );
+
+    /// Reads the semantic model view for `part` through a per-file `SemanticsAccess` handle.
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
+    where
+        V: SemanticsAccess;
 }

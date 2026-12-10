@@ -2,11 +2,33 @@
 
 use super::constants::{COMMENT_OPEN, UNCLOSED};
 use super::interface::Modfile;
-use super::types::{Opened, Piece, PieceKind};
+use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
-use crate::domain::syntax::types::{Kind, Output};
-use ryo_language::{ByteSlice, NameText, Offset};
+use crate::domain::syntax::interface::Output;
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
+use ryo_language::{ByteSlice, FieldCode, NameText, Offset, TreeWrite as _};
+
+impl Output for GoTreeWriter<'_, '_> {
+    fn enter(&mut self, kind: Kind, start: Offset) {
+        self.builder
+            .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);
+    }
+
+    fn token(&mut self, kind: Kind, start: Offset, end: Offset, _decoded: Option<NameText<'_>>) {
+        self.builder
+            .token(kind_bits(kind), FieldCode::from(0_u16), start, end);
+    }
+
+    fn leave(&mut self, end: Offset) {
+        self.builder.leave_node(end);
+    }
+
+    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+        self.builder.diagnose(start, end, message);
+    }
+}
 
 /// Stateless service implementing `Modfile`.
 #[derive(Clone, Copy, Debug, Default)]

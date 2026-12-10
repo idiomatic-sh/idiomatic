@@ -47,7 +47,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)crates/ryo/crates/languages/adapters/*/tests/fixtures/suite/**' ':(exclude,glob)crates/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]

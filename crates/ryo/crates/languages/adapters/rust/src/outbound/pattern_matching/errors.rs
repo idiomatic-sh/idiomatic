@@ -1,5 +1,5 @@
 //! The `pattern_matching` port's failures.
-use crate::domain::targets::types::Pattern;
+use crate::domain::rust_targets::types::Pattern;
 use crate::domain::workspaces::types::Reason;
 
 /// Why an operation of `pattern_matching` failed.

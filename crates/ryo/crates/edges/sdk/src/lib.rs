@@ -7,4 +7,4 @@ mod resources;
 pub use resources::query;
 
 #[cfg(test)]
-pub(crate) mod cases;
+pub mod cases;

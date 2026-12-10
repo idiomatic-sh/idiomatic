@@ -9,8 +9,7 @@ use std::fmt::Write as _;
 fn decoded_buffer_appends_formatted_utf8_bytes() {
     let mut storage = Vec::new();
     let mut buffer = DecodedBuffer(&mut storage);
-    let written = write!(buffer, "value=42");
-    assert!(written.is_ok(), "writing into DecodedBuffer succeeds");
+    let () = write!(buffer, "value=42").expect("writing into DecodedBuffer succeeds");
     assert_eq!(storage, b"value=42", "bytes match formatted output");
 }
 

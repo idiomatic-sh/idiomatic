@@ -3,7 +3,7 @@
 
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
 use crate::output::render::types::Document;
-use crate::output::schemas::{RowsSchema, RowsSchemaError};
+use crate::output::schemas::RowsSchemaError;
 use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunReport, RunRequest};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
@@ -115,12 +115,10 @@ pub(super) fn write_report<W>(
 where
     W: std::io::Write,
 {
-    RowsSchema::new(out, document)
-        .write_report(report)
-        .map_err(|error| match error {
-            RowsSchemaError::Closed => RunSchemaError::OutputClosed,
-            RowsSchemaError::Failed { reason } => RunSchemaError::Output(reason),
-        })
+    crate::output::write_rows(out, document, report).map_err(|error| match error {
+        RowsSchemaError::Closed => RunSchemaError::OutputClosed,
+        RowsSchemaError::Failed { reason } => RunSchemaError::Output(reason),
+    })
 }
 
 /// What the user does next about a refusal of the arguments or run.

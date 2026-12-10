@@ -19,10 +19,10 @@ use ryo::query::{
     ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryBundleError, QueryError,
     QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan, QueryText, QueryView,
     RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError, RuleId, RunRequest,
-    RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot, SourceLanguage, SourceText,
-    ValidateError, ValidateRequest, WorkerCount, WorkerPool, Workers, WrittenText, cache,
-    operator_word, query_module_catalog_try_new, query_module_source_try_new, report, run,
-    validate, validate_with, with_modules,
+    Runner, RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot, SourceLanguage, SourceText,
+    ValidateError, ValidateRequest, Validator, WorkerCount, WorkerPool, Workers, WrittenText,
+    cache, operator_word, query_module_catalog_try_new, query_module_source_try_new, report,
+    with_modules,
 };
 use ryo_language::{LanguageBuild, LanguageRegistration as _, NumberedWalk};
 use std::collections::BTreeMap;
@@ -142,11 +142,12 @@ fn multi_worker_rayon_pool_is_deterministic_across_repeated_runs_and_matches_hos
     let host_cpus = std::thread::available_parallelism().map_or(1_usize, NonZeroUsize::get);
     let host_expected = WorkerCount::from(u32::try_from(host_cpus).unwrap_or(u32::MAX));
 
-    let default_worker_pool = WorkerPool::try_default(InstrumentsOff).expect("default rayon pool");
+    let default_worker_pool = WorkerPool::default_with(InstrumentsOff);
+    default_worker_pool.verify().expect("default rayon pool");
     assert_eq!(
         default_worker_pool.workers(),
         host_expected,
-        "try_default must report actual host parallelism"
+        "default_with must report actual host parallelism"
     );
 
     let clamped_pool = WorkerPool::from(Workers(NonZeroUsize::new(4096_usize).expect("non-zero")));
@@ -1167,62 +1168,61 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
     fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
 
     let pool = WorkerPool::current_thread(InstrumentsOff);
-    let table = run(
+    let demo_runner = Runner::new(
         demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo"),
-        &pool,
+        pool.clone(),
         MemoryBudget::Unbounded,
-        RunRequest {
+    );
+    let table = demo_runner
+        .run(RunRequest {
             root: dir.path().to_path_buf(),
             queries: vec![query_of(FUNCTION_QUERY).expect("query")],
             limit: RowLimit::from(1_usize),
-        },
-    )
-    .expect("query::run succeeds");
+        })
+        .expect("Runner::run succeeds");
 
     let cols: Vec<&str> = table.columns.iter().map(AsRef::as_ref).collect();
     assert_eq!(cols, vec!["name", "file", "span", "line", "column"]);
     assert_eq!(usize::from(table.total), 2_usize);
     assert_eq!(table.rows.len(), 1_usize);
 
-    // Cross-file project query through `query::run`!
-    let cf_table = run(
+    // Cross-file project query through `Runner::run`!
+    let cf_runner = Runner::new(
         observing_demo_registrations::<InstrumentsOff>().expect("observing"),
-        &pool,
+        pool.clone(),
         MemoryBudget::Unbounded,
-        RunRequest {
+    );
+    let cf_table = cf_runner
+        .run(RunRequest {
             root: dir.path().to_path_buf(),
             queries: vec![query_of(FILE_PACKAGE_QUERY).expect("query")],
             limit: RowLimit::default(),
-        },
-    )
-    .expect("cross-file query::run succeeds");
+        })
+        .expect("cross-file Runner::run succeeds");
     assert_eq!(usize::from(cf_table.total), 1_usize);
 
     // Empty queries rejected by RunRequestSchema!
-    let empty_err = run(
-        demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo"),
-        &pool,
-        MemoryBudget::Unbounded,
-        RunRequest {
+    let empty_err = demo_runner
+        .run(RunRequest {
             root: dir.path().to_path_buf(),
             queries: Vec::new(),
             limit: RowLimit::default(),
-        },
-    )
-    .expect_err("0 queries must be refused");
+        })
+        .expect_err("0 queries must be refused");
     assert!(matches!(empty_err, RowsError::Query { .. }));
 
-    let budget_err = run(
+    let budget_runner = Runner::new(
         demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo"),
-        &pool,
+        pool,
         MemoryBudget::Bytes(MemoryBytes::from(1_u64)),
-        RunRequest {
+    );
+    let budget_err = budget_runner
+        .run(RunRequest {
             root: dir.path().to_path_buf(),
             queries: vec![query_of(FILES_QUERY).expect("query")],
             limit: RowLimit::default(),
-        },
-    )
-    .expect_err("1-byte budget must be refused");
+        })
+        .expect_err("1-byte budget must be refused");
     assert!(matches!(budget_err, RowsError::MemoryBudgetExceeded { .. }));
 }
 
@@ -1251,39 +1251,35 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     ];
     assert_eq!(examples.len(), 17_usize);
 
+    let inst_validator = Validator::instrumented(languages.clone(), kit);
     for (idx, text) in examples.iter().enumerate() {
-        let report = validate_with(
-            &languages,
-            ValidateRequest {
+        let report = inst_validator
+            .validate(ValidateRequest {
                 text: query_of(text).expect("non-blank example"),
                 hosted: Vec::new(),
                 observations: Vec::new(),
                 named: Vec::new(),
-            },
-            kit.clone(),
-        )
-        .unwrap_or_else(|err| panic!("example {idx} failed validation: {err:?}"));
+            })
+            .unwrap_or_else(|err| panic!("example {idx} failed validation: {err:?}"));
         assert!(u64::from(report.steps) >= 1_u64);
     }
 
-    let syn_err = validate(
-        &languages,
-        ValidateRequest {
+    let validator = Validator::new(demo_registrations(DemoWalk::default()).expect("demo"));
+    let syn_err = validator
+        .validate(ValidateRequest {
             text: query_of("let = ;").expect("non-blank"),
             hosted: Vec::new(),
             observations: Vec::new(),
             named: Vec::new(),
-        },
-    )
-    .expect_err("syntax error");
+        })
+        .expect_err("syntax error");
     assert!(matches!(
         syn_err,
         ValidateError::Refused { error } if error.kind == RefusedKind::Syntax
     ));
 
-    let kind_err = validate(
-        &languages,
-        ValidateRequest {
+    let kind_err = validator
+        .validate(ValidateRequest {
             text: query_of(
                 "let bad = select id, file, span from \"syntax-tree\" where kind = \"nonexistent-kind\";\nemit bad subject \"file\" key(\"span\");",
             )
@@ -1291,9 +1287,8 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
             hosted: Vec::new(),
             observations: Vec::new(),
             named: Vec::new(),
-        },
-    )
-    .expect_err("unknown kind");
+        })
+        .expect_err("unknown kind");
     assert!(matches!(kind_err, ValidateError::UnknownKind { .. }));
 
     assert_eq!(<&str>::from(operator_word(OperatorName::Select)), "select");

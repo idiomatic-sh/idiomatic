@@ -190,11 +190,6 @@ pub(crate) struct FormatFieldOrdinal(pub usize);
 /// Number of positional operands consumed by one complete format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PositionalConsumption(pub usize);
-impl std::ops::AddAssign<usize> for PositionalConsumption {
-    fn add_assign(&mut self, rhs: usize) {
-        self.0 += rhs;
-    }
-}
 /// The exact spelling of a mapping key in the decoded grammar input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FormatMappingKey(pub String);

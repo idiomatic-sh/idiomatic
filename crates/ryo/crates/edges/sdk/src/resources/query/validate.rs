@@ -3,6 +3,7 @@
 pub(crate) mod composition;
 pub(crate) mod entry;
 pub(crate) mod schemas;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod entry_test;

@@ -2,11 +2,12 @@
 //! it, from the file's shapes. The root is the file, which no other node equals.
 
 use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, RustFill, VisitScope};
+use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::shapes::interface::Shapes as _;
-use crate::domain::shapes::service::ShapesService;
+use crate::domain::rust_shapes::interface::RustShapes as _;
+use crate::domain::rust_shapes::service::RustShapesService;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::service::{end, is_token, kind_bits, start};
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -37,7 +38,7 @@ impl RustFill for ExpressionShapeItem {
             if ElementReadsService.kind_at(tree.elements, at) != root_kind {
                 continue;
             }
-            match ShapesService.prepare(&tree, model, symbols) {
+            match RustShapesService.prepare(&tree, model, symbols) {
                 Some(index) => {
                     for expression in ElementReadsService.positions(tree.elements) {
                         if is_token(&tree, expression) != Leaf::Node || expression == at {

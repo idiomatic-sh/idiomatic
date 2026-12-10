@@ -3,7 +3,7 @@
 use crate::domain::qualification::types::Version;
 use ryo_language::{FixedWord, NameText, Offset, Symbol};
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hash};
 
 /// A name of the file: equal texts have equal codes, in the order the names are first met.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,27 +88,3 @@ pub(crate) struct FactWords {
 /// The hasher of the model's keyed tables: the keys are a few small numbers, mixed one multiply each.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct KeyHasher(pub u64);
-
-impl Hasher for KeyHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u64(u64::from(*byte));
-        }
-    }
-
-    fn write_u32(&mut self, i: u32) {
-        self.write_u64(u64::from(i));
-    }
-
-    fn write_usize(&mut self, i: usize) {
-        self.write_u64(u64::try_from(i).unwrap_or(u64::MAX));
-    }
-
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}

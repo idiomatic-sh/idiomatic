@@ -1,3 +1,0 @@
-//! The rust language's `parse` contract.
-
-pub(crate) mod contract;

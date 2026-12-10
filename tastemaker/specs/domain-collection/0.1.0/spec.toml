@@ -1,0 +1,33 @@
+description = "A declared collection inside a domain crate (`collections/<name>/`): holds its collection interface and named entry directories (`<entry>/item.rs`, optional `<entry>/types.rs`, `<entry>/item_test.rs`, and grouped `<entry>/item_test/`)."
+why = "Separates domain collections whose items own entry-local data (`<entry>/types.rs`) and grouped item tests (`<entry>/item_test/`) from regular domain concepts, keeping regular concepts strictly closed against arbitrary nested subdirectories."
+templates = [
+  { alias = "entry-module", template = "idiomatic.arch/part-module@0.1.0", file = "{entry:dir}.rs", count = { min = 0 }, description = "A collection entry declares its item, optional types, and proof." },
+  { alias = "interface", template = "role", file = "interface.rs", count = { min = 0 }, params = { purpose = "Trait contracts shared by every collection entry." }, description = "Trait contracts shared by every collection entry." },
+  { alias = "types", template = "role", file = "types.rs", count = { min = 0 }, params = { purpose = "Plain data types shared across collection entries." }, description = "Plain data types shared across collection entries." },
+  { alias = "errors", template = "role", file = "errors.rs", count = { min = 0 }, params = { purpose = "Errors shared across collection entries." }, description = "Errors shared across collection entries." },
+  { alias = "constants", template = "role", file = "constants.rs", count = { min = 0 }, params = { purpose = "Named constants shared across collection entries." }, description = "Named constants shared across collection entries." },
+  { alias = "item", template = "role", file = "{entry}/item.rs", count = { min = 0 }, params = { purpose = "One member of the declared collection." }, description = "One member of the declared collection." },
+  { alias = "item-types", template = "role", file = "{entry}/types.rs", count = { min = 0 }, params = { purpose = "Plain data types owned by one collection entry." }, description = "Plain data types owned by one collection entry." },
+  { alias = "item-test", template = "role", file = "{entry}/item_test.rs", count = { min = 0 }, params = { purpose = "Proof of one collection entry." }, description = "Proof of one collection entry." },
+  { alias = "item-test-group", template = "idiomatic.arch/local-test-support@0.1.0", file = "{entry}/item_test/{*group}", count = { min = 0 }, description = "Grouped unit test modules under a collection entry's item_test/." },
+]
+
+rules = [{ rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "entry-module" }], params = { case-table = "refused" }, description = "Entry module files contain module declarations only." }]
+
+[[scenarios]]
+id = "entry-with-types-and-grouped-tests"
+scenario = "A domain collection accepts entries with item.rs, types.rs, item_test.rs, and grouped item_test/ helpers."
+given.files.'interface.rs' = 'pub trait OpItem {}'
+given.files.'select.rs' = 'pub mod item; pub mod types; #[cfg(test)] mod item_test;'
+given.files.'select/item.rs' = 'pub struct Select;'
+given.files.'select/types.rs' = 'pub struct SelectConfig;'
+given.files.'select/item_test.rs' = 'mod native;'
+given.files.'select/item_test/native.rs' = '#[test] fn checks() {}'
+
+[[scenarios]]
+id = "rejects-unplanned-entry-file"
+scenario = "A domain collection rejects arbitrary helper filenames inside an entry."
+given.files.'select.rs' = 'pub mod item; mod helper;'
+given.files.'select/item.rs' = 'pub struct Select;'
+given.files.'select/helper.rs' = 'pub fn extra() {}'
+then.findings = [{ rule = "#closed", path = "select/helper.rs" }]

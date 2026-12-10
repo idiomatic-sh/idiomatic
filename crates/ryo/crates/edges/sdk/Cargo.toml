@@ -1,5 +1,4 @@
 [package]
-workspace = "../../../tmp"
 name = "idiomatic-sh-ryo-sdk"
 version.workspace = true
 edition.workspace = true
@@ -46,6 +45,7 @@ ryo_store = { package = "idiomatic-sh-ryo-store", path = "../../kernel/table/ada
 ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
 ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
 ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.2.0" }
+thiserror.workspace = true
 
 [dev-dependencies]
 dhat.workspace = true

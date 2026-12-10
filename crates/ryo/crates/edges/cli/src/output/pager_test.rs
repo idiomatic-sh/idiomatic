@@ -65,9 +65,11 @@ fn spawned_succeeds_with_none_when_the_program_is_missing() {
 fn spawned_propagates_non_not_found_error() {
     let dir = tempfile::tempdir().expect("temporary directory");
     let command = std::process::Command::new(dir.path());
-    let result = spawned(command);
-    assert!(
-        result.is_err(),
-        "attempting to spawn a directory propagates an I/O error"
+    let error =
+        spawned(command).expect_err("attempting to spawn a directory propagates an I/O error");
+    assert_ne!(
+        error.kind(),
+        std::io::ErrorKind::NotFound,
+        "spawning a directory must fail with a non-NotFound I/O error"
     );
 }

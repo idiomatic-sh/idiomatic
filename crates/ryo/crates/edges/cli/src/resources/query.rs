@@ -34,7 +34,7 @@ impl<I: instrumentation::Instruments> QueryDispatcher<'_, I> {
                 run::command::RunCommand::new(self.edge).run(&arguments)
             }
             QueryCommand::Validate(arguments) => {
-                validate::composition::compose(self.edge).run(arguments)
+                validate::composition::build(self.edge).run(arguments)
             }
         }
     }

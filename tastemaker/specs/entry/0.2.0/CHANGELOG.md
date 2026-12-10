@@ -1,0 +1,8 @@
+# entry 0.2.0
+
+- Support composed SDK handle entries (`Linter`, `Runner`, `Validator`) and nominal handle selectors (`cache::*`, `report::*`) alongside classic verb functions.
+- Place optional `entry-helper` modules (`constants.rs`, `pool.rs`, `corpus.rs`, `headings.rs`, `openers.rs`, excluding `interface.rs`), use `entry-types` for `types.rs`, allow optional `connections.rs` (`min = 0, max = 1`), and permit `instrumentation::*` / `crate::domain::*` imports in `entry.rs`.
+
+# entry 0.1.3
+
+Test support stays inside the crate under test.

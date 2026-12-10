@@ -31,7 +31,7 @@ use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{
     EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
 };
-use crate::domain::targets::types::Manifest as TargetManifest;
+use crate::domain::rust_targets::types::Manifest as TargetManifest;
 use crate::domain::workspaces::interface::Workspaces as _;
 use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
@@ -287,7 +287,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
     fn fulfil_matches(&self, looking: &mut Looking) {
         let wanted = std::mem::take(&mut looking.matches.wanted);
         let mut by_pattern: BTreeMap<
-            crate::domain::targets::types::Pattern,
+            crate::domain::rust_targets::types::Pattern,
             Vec<crate::domain::workspaces::types::SegmentMatch>,
         > = BTreeMap::new();
         for item in wanted {

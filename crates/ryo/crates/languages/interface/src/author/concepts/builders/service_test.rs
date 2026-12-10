@@ -40,16 +40,13 @@ fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
     let mut builder =
         BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
     BuildersService.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
-    assert!(
-        BuildersService
-            .node_property_fmt(
-                &mut builder,
-                PropertyId::from(2_u16),
-                format_args!("{}:{}", 17_u8, 23_u8),
-            )
-            .is_ok(),
-        "formatting into memory should succeed"
-    );
+    let () = BuildersService
+        .node_property_fmt(
+            &mut builder,
+            PropertyId::from(2_u16),
+            format_args!("{}:{}", 17_u8, 23_u8),
+        )
+        .expect("formatting into memory should succeed");
     assert_eq!(
         BuildersService.node_property_fmt(
             &mut builder,
@@ -59,16 +56,13 @@ fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
         Err(std::fmt::Error),
         "refusing formatter should return fmt::Error"
     );
-    assert!(
-        BuildersService
-            .node_property_fmt(
-                &mut builder,
-                PropertyId::from(3_u16),
-                format_args!("{}", 42_u8)
-            )
-            .is_ok(),
-        "subsequent formatting should reuse storage"
-    );
+    let () = BuildersService
+        .node_property_fmt(
+            &mut builder,
+            PropertyId::from(3_u16),
+            format_args!("{}", 42_u8),
+        )
+        .expect("subsequent formatting should reuse storage");
     BuildersService.leave_node(&mut builder, Offset::from(1_u32));
     assert_eq!(
         DecodedService.property_at(&elements, Position::from(0_u32), PropertyId::from(2_u16)),

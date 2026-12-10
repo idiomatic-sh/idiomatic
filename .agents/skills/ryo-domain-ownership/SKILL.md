@@ -15,4 +15,4 @@ In interfaces and contracts we own, all parameters, fields, dependencies and ret
 
 Run the placed Tastemaker checks for file roles, conversion bodies and inherent methods. During review, follow the call sites to judge whether the operation belongs here and whether its visibility matches those callers. A clean structure check cannot decide who owns a join.
 
-[Domain roles and operation ownership](../../../crates/ryo/design/contracts/PATTERN.md#62-domain-roles-and-operation-ownership) · [Domain checks](../../../tastemaker/specs/domain/0.2.5/spec.toml) · [Concept file roles](../../../tastemaker/specs/concept/0.3.1/spec.toml)
+[Domain checks](../../../tastemaker/specs/domain/0.2.5/spec.toml) · [Concept file roles](../../../tastemaker/specs/concept/0.3.1/spec.toml)

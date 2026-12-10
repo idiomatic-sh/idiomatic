@@ -1,8 +1,8 @@
-//! `query run`: `Linter`, `WorkerPool`, `DefaultScheduler`, `SequentialScheduler`, and
-//! `query::run`.
+//! `query run`: `Linter`, `Runner`, `WorkerPool`, `DefaultScheduler`, and `SequentialScheduler`.
 
 pub(crate) mod composition;
 pub(crate) mod connections;
+pub(crate) mod constants;
 pub(crate) mod corpus;
 pub(crate) mod entry;
 pub(crate) mod headings;

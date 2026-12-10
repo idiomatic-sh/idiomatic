@@ -5,7 +5,8 @@ use super::service::ModelFlowService;
 use super::types::FlowModel;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
-use crate::domain::model_view::types::{ModelPart, SemanticsAccess as _};
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::FileId;
 

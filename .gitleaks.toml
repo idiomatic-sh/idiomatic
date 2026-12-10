@@ -13,6 +13,8 @@ condition = "AND"
 paths = [
   '''^crates/ryo/languages/python/benchmarks/linters/ruff/(results|profiles)/''',
   '''^crates/ryo/languages/python/tests/fixtures/compiler-features/provenance\.json$''',
+  '''^crates/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/(results|profiles)/''',
+  '''^crates/ryo/crates/languages/adapters/python/tests/fixtures/compiler-features/provenance\.json$''',
 ]
 regexTarget = "line"
 regexes = [

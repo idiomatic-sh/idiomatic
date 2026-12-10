@@ -73,9 +73,12 @@ fn judge_refusal_rows_cover_argument_and_typing_faults() {
     let computed = check_query(
         "let n = select id, file, span, concat(kind, \"_x\") as tagged from \"syntax-tree\";\nlet m = select id, file, span, tagged from n where starts_with(tagged, \"alpha\");\nemit m subject \"file\" key(\"span\");",
     );
+    let judged = lower_service()
+        .judge(&computed, &sample_kinds())
+        .expect("computed columns must continue typing cleanly");
     assert!(
-        lower_service().judge(&computed, &sample_kinds()).is_ok(),
-        "computed columns must continue typing cleanly"
+        !judged.headings.is_empty(),
+        "computed column query must emit headings"
     );
 
     // Row 23: negated condition nested in `or` (Any) is refused.

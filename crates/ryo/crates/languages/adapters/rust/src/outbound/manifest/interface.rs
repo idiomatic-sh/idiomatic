@@ -2,8 +2,8 @@
 
 use super::errors::ManifestError;
 use crate::domain::paths::types::FileText;
-use crate::domain::targets::types::Config;
-use crate::domain::targets::types::Manifest;
+use crate::domain::rust_targets::types::Config;
+use crate::domain::rust_targets::types::Manifest;
 
 /// What every `manifest` adapter implements.
 pub(crate) trait ManifestPort: Send + Sync {

@@ -19,22 +19,38 @@ version_group = "ryo"
 git_tag_name = "idiomatic-sh-ryo-v{{ version }}"
 changelog_update = true
 changelog_path = "CHANGELOG.md"
-changelog_include = ["idiomatic-sh-ryo-core", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execution", "idiomatic-sh-ryo-execution-domain", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-matching", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-query_language", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-values"]
-
-[[package]]
-name = "idiomatic-sh-ryo-core"
-version_group = "ryo"
+changelog_include = [
+  "idiomatic-sh-ryo-css",
+  "idiomatic-sh-ryo-engine",
+  "idiomatic-sh-ryo-go",
+  "idiomatic-sh-ryo-html",
+  "idiomatic-sh-ryo-json",
+  "idiomatic-sh-ryo-language",
+  "idiomatic-sh-ryo-markdown",
+  "idiomatic-sh-ryo-operators",
+  "idiomatic-sh-ryo-plan",
+  "idiomatic-sh-ryo-programs",
+  "idiomatic-sh-ryo-python",
+  "idiomatic-sh-ryo-query",
+  "idiomatic-sh-ryo-relations",
+  "idiomatic-sh-ryo-rust",
+  "idiomatic-sh-ryo-ryoql",
+  "idiomatic-sh-ryo-sdk",
+  "idiomatic-sh-ryo-store",
+  "idiomatic-sh-ryo-symbols",
+  "idiomatic-sh-ryo-table",
+  "idiomatic-sh-ryo-toml",
+  "idiomatic-sh-ryo-tree",
+  "idiomatic-sh-ryo-typescript",
+  "idiomatic-sh-ryo-validate",
+]
 
 [[package]]
 name = "idiomatic-sh-ryo-css"
 version_group = "ryo"
 
 [[package]]
-name = "idiomatic-sh-ryo-execution"
-version_group = "ryo"
-
-[[package]]
-name = "idiomatic-sh-ryo-execution-domain"
+name = "idiomatic-sh-ryo-engine"
 version_group = "ryo"
 
 [[package]]
@@ -58,7 +74,15 @@ name = "idiomatic-sh-ryo-markdown"
 version_group = "ryo"
 
 [[package]]
-name = "idiomatic-sh-ryo-matching"
+name = "idiomatic-sh-ryo-operators"
+version_group = "ryo"
+
+[[package]]
+name = "idiomatic-sh-ryo-plan"
+version_group = "ryo"
+
+[[package]]
+name = "idiomatic-sh-ryo-programs"
 version_group = "ryo"
 
 [[package]]
@@ -66,7 +90,7 @@ name = "idiomatic-sh-ryo-python"
 version_group = "ryo"
 
 [[package]]
-name = "idiomatic-sh-ryo-query_language"
+name = "idiomatic-sh-ryo-query"
 version_group = "ryo"
 
 [[package]]
@@ -78,7 +102,23 @@ name = "idiomatic-sh-ryo-rust"
 version_group = "ryo"
 
 [[package]]
+name = "idiomatic-sh-ryo-ryoql"
+version_group = "ryo"
+
+[[package]]
 name = "idiomatic-sh-ryo-sdk"
+version_group = "ryo"
+
+[[package]]
+name = "idiomatic-sh-ryo-store"
+version_group = "ryo"
+
+[[package]]
+name = "idiomatic-sh-ryo-symbols"
+version_group = "ryo"
+
+[[package]]
+name = "idiomatic-sh-ryo-table"
 version_group = "ryo"
 
 [[package]]
@@ -86,11 +126,15 @@ name = "idiomatic-sh-ryo-toml"
 version_group = "ryo"
 
 [[package]]
+name = "idiomatic-sh-ryo-tree"
+version_group = "ryo"
+
+[[package]]
 name = "idiomatic-sh-ryo-typescript"
 version_group = "ryo"
 
 [[package]]
-name = "idiomatic-sh-ryo-values"
+name = "idiomatic-sh-ryo-validate"
 version_group = "ryo"
 
 # release-plz's own entry with a section per commit type, in this order: the number in each group's comment sorts it and is

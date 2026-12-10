@@ -1,0 +1,28 @@
+description = "Optional edge-internal helper module supporting a composed SDK entry."
+why = "Allows a composed SDK entry to organize its internal helpers (constants, pool adapters, corpus routers, headings resolvers, openers) in focused sibling modules without forcing them into a single oversized file."
+content = '''
+//! Helper module for `{{ resource }} {{ part }}`.
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The entry name." }
+helper = { type = "identifier", description = "The helper module name." }
+
+[[scenarios]]
+id = 'helper-file-passes'
+scenario = 'An entry helper module with a doc comment passes.'
+given.file = 'src/resources/query/run/pool.rs'
+given.params = { resource = 'query', part = 'run', helper = 'pool' }
+given.files.'src/resources/query/run/pool.rs' = '''
+//! Worker pool helpers.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The helper file is missing.'
+given.file = 'src/resources/query/run/pool.rs'
+given.params = { resource = 'query', part = 'run', helper = 'pool' }
+then.findings = [
+  { rule = 'entry-helper#count', path = '.' },
+]

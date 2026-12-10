@@ -20,11 +20,10 @@ fn property_replaces_only_on_success() {
         .expect("a property with no open node is ignored");
     writer_state.enter_node(1.into(), 0.into(), 0.into());
     writer_state.node_property(1.into(), "first".into());
-    assert!(
-        writer_state
-            .node_property_fmt(1.into(), format_args!("{Failing}"))
-            .is_err()
-    );
+    let fmt_err = writer_state
+        .node_property_fmt(1.into(), format_args!("{Failing}"))
+        .expect_err("failing Display must propagate fmt::Error");
+    assert_eq!(fmt_err, core::fmt::Error);
     writer_state.leave_node(1.into());
     assert_eq!(
         finished(&mut writer_state).property_of(0.into(), 1.into()),

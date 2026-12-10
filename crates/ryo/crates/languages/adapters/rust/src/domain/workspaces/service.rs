@@ -17,9 +17,9 @@ use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::paths::types::{Entry, EntryKind, EntryName, Matching, Settlement};
 use crate::domain::paths::types::{Lying, Relative};
-use crate::domain::targets::types::Manifest;
-use crate::domain::targets::types::Pattern;
-use crate::domain::targets::types::WorkspaceSection;
+use crate::domain::rust_targets::types::Manifest;
+use crate::domain::rust_targets::types::Pattern;
+use crate::domain::rust_targets::types::WorkspaceSection;
 
 /// The manifest at `path`, as it was told; why it cannot be read when it could not be, and a stand-in while it is wanted.
 fn load(looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason> {

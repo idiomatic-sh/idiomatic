@@ -10,7 +10,7 @@ use crate::domain::fields::interface::Fields as _;
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFill, RustWalk};
+use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::Mention as _;
 use crate::domain::mention::service::MentionService;
@@ -50,7 +50,7 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                <$item as RustFill>::fill(&mut file.view, words, rows);
+                FileViewService.fill_relation::<$item>(&mut file.view, words, rows);
                 Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
                     Demand::Key { .. } => FillExtent::Whole,

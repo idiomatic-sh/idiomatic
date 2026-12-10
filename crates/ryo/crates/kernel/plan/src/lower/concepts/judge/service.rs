@@ -93,6 +93,7 @@ impl From<PlanOutcome> for OutcomeName {
     }
 }
 
+// ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor pinned in SDK API
 impl TryFrom<WrittenText> for RuleId {
     type Error = RuleIdSchemaError;
 

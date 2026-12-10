@@ -116,9 +116,12 @@ fn every_supported_operation_lowers_with_expected_operator_and_arguments() {
             plan.rules[0].steps
         );
         let checked = check_query(source);
+        let judged = service
+            .judge(&checked, &kinds)
+            .unwrap_or_else(|err| panic!("query #{idx} failed to judge: {err:?}"));
         assert!(
-            service.judge(&checked, &kinds).is_ok(),
-            "query #{idx} failed to judge"
+            !judged.headings.is_empty(),
+            "query #{idx} must emit at least one heading"
         );
     }
 }

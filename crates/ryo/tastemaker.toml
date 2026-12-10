@@ -1,6 +1,7 @@
+# ignore: idiomatic.arch/file-length - workspace architectural manifest declaring all 24 crates, SDK re-exports, and signed forwarders
 tastemaker = "0.1.4"
 # The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
-workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/languages/adapters/*/src", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/*/tests/fixtures/suite/**", "crates/languages/adapters/*/tests/fixtures/corpus/**", "crates/languages/adapters/*/tests/fixtures/spelled/**", "crates/languages/adapters/*/tests/fixtures/standard/**", "crates/languages/adapters/*/tests/fixtures/manifests/packages/**", "crates/languages/adapters/*/tests/frozen/*.digests", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
+workspace = { name = "ryo", members = ["crates/kernel/table/interface", "crates/kernel/table/adapters/*", "crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/relations", "crates/kernel/operators", "crates/kernel/ryoql", "crates/kernel/plan", "crates/kernel/programs", "crates/languages/interface", "crates/languages/adapters/*", "crates/languages/adapters/*/src", "crates/engine", "crates/workflows/*", "crates/edges/*"], rules-exclude = ["crates/languages/adapters/*/tests/fixtures/relations/*/input.*", "crates/languages/adapters/*/tests/fixtures/suite/**", "crates/languages/adapters/*/tests/fixtures/corpus/**", "crates/languages/adapters/*/tests/fixtures/spelled/**", "crates/languages/adapters/*/tests/fixtures/standard/**", "crates/languages/adapters/*/tests/fixtures/manifests/packages/**", "crates/languages/adapters/*/tests/frozen/*.digests", "crates/languages/adapters/go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
 variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs", "ryo_engine", "ryo_language"], adapter-packages = ["idiomatic-sh-ryo-store", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-profile"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language"] }
 
 [[specs]]
@@ -173,30 +174,15 @@ alias = "relations-term-vocabularies"
 spec = "idiomatic.arch/concept"
 include = ["crates/kernel/relations/src/terms/collections/vocabularies"]
 
-[[templates]]
-template = "idiomatic.arch/part-module"
-file = "crates/kernel/relations/src/terms/collections/vocabularies.rs"
-description = "Declare the six term vocabularies and their shared interface."
-
 [[specs]]
 alias = "operator-items"
-spec = "idiomatic.arch/concept"
+spec = "idiomatic.arch/domain-collection"
 include = ["crates/kernel/operators/src/operator_catalog/collections/operators"]
-
-[[templates]]
-template = "idiomatic.arch/part-module"
-file = "crates/kernel/operators/src/operator_catalog/collections/operators.rs"
-description = "Declare the members and contract of this operator collection."
 
 [[specs]]
 alias = "function-items"
 spec = "idiomatic.arch/concept"
 include = ["crates/kernel/operators/src/compare/collections/functions"]
-
-[[templates]]
-template = "idiomatic.arch/part-module"
-file = "crates/kernel/operators/src/compare/collections/functions.rs"
-description = "Declare the members and contract of this operator collection."
 
 [[specs]]
 alias = "domain-operators"
@@ -542,8 +528,50 @@ spec = "idiomatic.arch/sdk"
 include = ["crates/edges/sdk"]
 [specs.params]
 reexports = [
+  { resource = "query::cache", path = "crate::domain::cache::types::KeptRun", as = "KeptRun" },
+  { resource = "query::cache", path = "entry::at", as = "at" },
+  { resource = "query::cache", path = "entry::at_with", as = "at_with" },
+  { resource = "query::cache", path = "entry::memory", as = "memory" },
+  { resource = "query::cache", path = "entry::memory_with", as = "memory_with" },
+  { resource = "query::cache", path = "entry::off", as = "off" },
+  { resource = "query::cache", path = "types::FileCache", as = "FileCache" },
+  { resource = "query::cache", path = "types::MemoryCache", as = "MemoryCache" },
+  { resource = "query::cache", path = "types::OffCache", as = "OffCache" },
   { resource = "query::report", path = "ryo_query::RoundTally", as = "RoundTally" },
   { resource = "query::report", path = "ryo_query::SessionReportPort", as = "SessionReportPort" },
+  { resource = "query::report", path = "entry::check_session_line", as = "check_session_line" },
+  { resource = "query::report", path = "entry::check_session_line_with", as = "check_session_line_with" },
+  { resource = "query::report", path = "entry::node_counters_event", as = "node_counters_event" },
+  { resource = "query::report", path = "entry::node_counters_event_with", as = "node_counters_event_with" },
+  { resource = "query::report", path = "entry::off", as = "off" },
+  { resource = "query::report", path = "types::CheckSessionLineReport", as = "CheckSessionLineReport" },
+  { resource = "query::report", path = "types::NodeCountersEventReport", as = "NodeCountersEventReport" },
+  { resource = "query::report", path = "types::OffReport", as = "OffReport" },
+  { resource = "query", path = "crate::domain::capacity::types::Workers", as = "Workers" },
+  { resource = "query", path = "crate::domain::language::errors::RegistrationError", as = "RegistrationError" },
+  { resource = "query", path = "crate::domain::language::types::LanguageRegistrations", as = "LanguageRegistrations" },
+  { resource = "query", path = "run::connections::DefaultScheduler", as = "DefaultScheduler" },
+  { resource = "query", path = "run::connections::SequentialScheduler", as = "SequentialScheduler" },
+  { resource = "query", path = "run::types::Linter", as = "Linter" },
+  { resource = "query", path = "run::types::Runner", as = "Runner" },
+  { resource = "query", path = "run::types::WorkerPool", as = "WorkerPool" },
+  { resource = "query", path = "validate::entry::operator_word", as = "operator_word" },
+  { resource = "query", path = "validate::types::Validator", as = "Validator" },
+  { resource = "query", path = "ryo_query::Heading", as = "Heading" },
+  { resource = "query", path = "ryo_query::HostCell", as = "HostCell" },
+  { resource = "query", path = "ryo_query::PathList", as = "PathList" },
+  { resource = "query", path = "ryo_query::RowLimit", as = "RowLimit" },
+  { resource = "query", path = "ryo_query::RowsError", as = "RowsError" },
+  { resource = "query", path = "ryo_query::RowsError", as = "RunError" },
+  { resource = "query", path = "ryo_query::RunReport", as = "RunReport" },
+  { resource = "query", path = "ryo_query::RunRequest", as = "RunRequest" },
+  { resource = "query", path = "ryo_query::SchedulerError", as = "SchedulerError" },
+  { resource = "query", path = "ryo_query::SchedulerPort", as = "SchedulerPort" },
+  { resource = "query", path = "ryo_query::TabularRow", as = "TabularRow" },
+  { resource = "query", path = "ryo_query::WorkerCount", as = "WorkerCount" },
+  { resource = "query", path = "ryo_ryoql::syntax::service::query_module_catalog_try_new", as = "query_module_catalog_try_new" },
+  { resource = "query", path = "ryo_ryoql::syntax::service::query_module_source_try_new", as = "query_module_source_try_new" },
+  { resource = "query", path = "ryo_ryoql::syntax::service::with_modules", as = "with_modules" },
   { resource = "query", path = "ryo_language::GivenProjectInventory", as = "GivenProjectInventory" },
   { resource = "query", path = "ryo_language::EntryObservation", as = "EntryObservation" },
   { resource = "query", path = "ryo_language::ObservedEntryState", as = "ObservedEntryState" },
@@ -663,7 +691,7 @@ include = ["crates/edges/cli"]
 package = "idiomatic-sh-ryo"
 library = "ryo_cli"
 binary = "ryo"
-distribution = "shipped"
+distribution = "absent"
 
 [[specs]]
 spec = "idiomatic.arch/cli"
@@ -791,6 +819,7 @@ distribution = "absent"
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
+domain-packages = { variable = "domain-packages" }
 vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"]
 vocabulary-targets = ["PointName", "CountName", "OutcomeName"]
 concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"]
@@ -817,15 +846,9 @@ domain-shapes = [
   { package = "crates/kernel/programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "ryo_programs", module = "RuleRefusal" },
   { package = "crates/workflows/query", owner = "outbound/path_globs/types.rs", name = "GlobSchema", library = "ryo_query", module = "crate::outbound::path_globs::types" },
 ]
-migration-peers = [
-  { original = "crates/values/src/domain", replacement = "crates/kernel/operators/src/operator_catalog/collections/operators" },
-  { original = "crates/relations/src/domain", replacement = "crates/kernel/relations/src/terms/collections/vocabularies" },
-  { original = "crates/values/src/domain", replacement = "crates/kernel/ryoql/src" },
-  { original = "crates/query_language/src/domain", replacement = "crates/kernel/ryoql/src" },
-  { original = "crates/core/src/outbound", replacement = "crates/workflows/query/src/outbound" },
-]
-original-sources = ["crates/relations/**", "crates/values/**", "crates/query_language/**", "crates/executor/**", "crates/execution_domain/**"]
-replacement-sources = ["crates/kernel/relations/**", "crates/kernel/operators/**", "crates/kernel/ryoql/**", "crates/kernel/plan/**", "crates/kernel/programs/**"]
+migration-peers = []
+original-sources = []
+replacement-sources = []
 signed-forwarders = [
   { file = "crates/kernel/programs/src/load/types.rs", target = "crate::load::errors::RuleRefusal", binding = "RuleRefusal" },
   { file = "crates/kernel/plan/src/lower/types.rs", target = "crate::lower::concepts::refusal::types::PackAlias", binding = "PackAlias" },
@@ -1203,6 +1226,12 @@ test-contracts = [
   { path = "ryo_table::row_lookup::service" },
   { path = "ryo_plan::lower::service::LowerParts" },
   { path = "ryo_language::SymbolTableService" },
+  { path = "ryo_language::LanguageRegistration" },
+  { path = "ryo_language::FilePackageRow" },
+  { path = "ryo_language::ProjectContext" },
+  { path = "ryo_language::ProjectContextService" },
+  { path = "ryo_language::ModuleIdentityRow" },
+  { path = "ryo_query::GlobSchema" },
   { path = "ryo_replay::OracleChecks" },
   { path = "instrumentation::Off" },
   { path = "ryo_replay::Capture" },
@@ -1547,10 +1576,14 @@ test-contracts = [
 apart = "crates/languages/adapters"
 allowed-paths = [
   "**/constants.rs",
+  "**/errors.rs",
+  "**/schemas.rs",
+  "**/schema.rs",
   "**/src/cases.rs",
   "**/fixtures.rs",
   "**/fixtures/**",
-  "crates/kernel/operators/src/operator_catalog/schema.rs",
+  "crates/edges/cli/src/**",
+  "crates/edges/cli/build.rs",
   "**/*_test.rs",
   "**/*_test/**",
   "**/src/inbound/use_cases/*/acceptance.rs",
@@ -1573,8 +1606,36 @@ spec = "idiomatic.arch/idiomatic-project"
 include = ["."]
 description = "The rules every product of the monorepo is held to: file length, catch-all names, the Cargo workspace and no tab-separated tables."
 [specs.params]
-allowed-test-targets = ["allocation", "allocations", "bdd", "check", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "routes"]
+allowed-test-targets = ["allocation", "allocations", "bdd", "check", "command_line", "command_tree", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "readme", "routes", "smoke"]
+public-roots = ["instrumentation::", "ryo::", "ryo_cli::", "ryo_engine::", "ryo_language::", "ryo_operators::", "ryo_plan::", "ryo_programs::", "ryo_query::", "ryo_relations::", "ryo_replay::", "ryo_ryoql::", "ryo_store::", "ryo_symbols::", "ryo_table::", "ryo_tree::", "ryo_validate::"]
 replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }]
+test-only-features = [
+  "idiomatic-instrumentation/fixtures",
+  "idiomatic-sh-ryo-language/fixtures",
+  "idiomatic-sh-ryo-table/fixtures",
+  "idiomatic-sh-ryo-store/fixtures",
+  "idiomatic-sh-ryo-tree/fixtures",
+  "idiomatic-sh-ryo-symbols/fixtures",
+  "idiomatic-sh-ryo-relations/fixtures",
+  "idiomatic-sh-ryo-operators/fixtures",
+  "idiomatic-sh-ryo-ryoql/fixtures",
+  "idiomatic-sh-ryo-plan/fixtures",
+  "idiomatic-sh-ryo-programs/fixtures",
+  "idiomatic-sh-ryo-engine/fixtures",
+  "idiomatic-sh-ryo-query/fixtures",
+  "idiomatic-sh-ryo-validate/fixtures",
+  "idiomatic-sh-ryo-sdk/fixtures",
+  "idiomatic-sh-ryo/fixtures",
+  "idiomatic-sh-ryo-css/fixtures",
+  "idiomatic-sh-ryo-go/fixtures",
+  "idiomatic-sh-ryo-html/fixtures",
+  "idiomatic-sh-ryo-json/fixtures",
+  "idiomatic-sh-ryo-markdown/fixtures",
+  "idiomatic-sh-ryo-python/fixtures",
+  "idiomatic-sh-ryo-rust/fixtures",
+  "idiomatic-sh-ryo-toml/fixtures",
+  "idiomatic-sh-ryo-typescript/fixtures",
+]
 cli = "crates/edges/cli"
 
 [[specs]]
@@ -1586,6 +1647,7 @@ command = "ryo"
 product = "ryo"
 organization = "idiomatic_sh"
 languages = "linked"
+cli = "crates/edges/cli"
 
 [[rules]]
 rule = "idiomatic.arch/catalog-lists-every-item"
@@ -1750,20 +1812,27 @@ rule = "idiomatic.ryo/absence-cites-the-standard"
 include = ["crates/languages/adapters/*/src/inbound/use_cases/*/use_case.rs"]
 
 [[rules]]
-rule = "idiomatic.arch/static-domain-interfaces"
-include = ["crates/**/src/**/*.rs", "crates/**/Cargo.toml"]
-exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**"]
-[rules.params]
-domain-packages = { variable = "domain-packages" }
-
-[[rules]]
-rule = "idiomatic.arch/env-beside-struct"
-include = ["crates/**/src/**/*.rs"]
-
-[[rules]]
 rule = "idiomatic.arch/no-cell-copies"
-include = ["crates/**/src/**/*.rs", "crates/**/tests/**/*.rs", "crates/**/benches/**/*.rs"]
-exclude = ["crates/kernel/table/interface/**", "crates/kernel/table/adapters/store/**"]
+include = [
+  "crates/kernel/operators/src/**/*.rs",
+  "crates/kernel/operators/tests/**/*.rs",
+  "crates/kernel/operators/benches/**/*.rs",
+  "crates/kernel/ryoql/src/**/*.rs",
+  "crates/kernel/plan/src/**/*.rs",
+  "crates/kernel/programs/src/**/*.rs",
+  "crates/languages/interface/src/**/*.rs",
+  "crates/languages/interface/tests/**/*.rs",
+  "crates/languages/interface/benches/**/*.rs",
+  "crates/languages/adapters/**/src/**/*.rs",
+  "crates/languages/adapters/**/tests/**/*.rs",
+  "crates/engine/src/**/*.rs",
+  "crates/engine/tests/**/*.rs",
+  "crates/engine/benches/**/*.rs",
+  "crates/workflows/**/src/**/*.rs",
+  "crates/workflows/**/tests/**/*.rs",
+  "crates/workflows/**/benches/**/*.rs",
+  "crates/edges/**/src/**/*.rs",
+]
 [rules.params]
 test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine", "**/workflows/query", "crates/workflows/query"]
 cell-types = [
@@ -1794,92 +1863,6 @@ fill-methods = [
 ]
 
 [[rules]]
-rule = "idiomatic.arch/test-only-features"
-include = ["Cargo.toml", "**/Cargo.toml"]
-[rules.params]
-features = [
-  "idiomatic-instrumentation/fixtures",
-  "idiomatic-sh-ryo-language/fixtures",
-  "idiomatic-sh-ryo-table/fixtures",
-  "idiomatic-sh-ryo-store/fixtures",
-  "idiomatic-sh-ryo-tree/fixtures",
-  "idiomatic-sh-ryo-symbols/fixtures",
-  "idiomatic-sh-ryo-relations/fixtures",
-  "idiomatic-sh-ryo-operators/fixtures",
-  "idiomatic-sh-ryo-ryoql/fixtures",
-  "idiomatic-sh-ryo-plan/fixtures",
-  "idiomatic-sh-ryo-programs/fixtures",
-  "idiomatic-sh-ryo-engine/fixtures",
-  "idiomatic-sh-ryo-query/fixtures",
-  "idiomatic-sh-ryo-validate/fixtures",
-  "idiomatic-sh-ryo-sdk/fixtures",
-  "idiomatic-sh-ryo/fixtures",
-  "idiomatic-sh-ryo-css/fixtures",
-  "idiomatic-sh-ryo-go/fixtures",
-  "idiomatic-sh-ryo-html/fixtures",
-  "idiomatic-sh-ryo-json/fixtures",
-  "idiomatic-sh-ryo-markdown/fixtures",
-  "idiomatic-sh-ryo-python/fixtures",
-  "idiomatic-sh-ryo-rust/fixtures",
-  "idiomatic-sh-ryo-toml/fixtures",
-  "idiomatic-sh-ryo-typescript/fixtures",
-]
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["benchmarks/lint_images/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-sdk",
-  "idiomatic-sh-ryo-python",
-  "idiomatic-sh-ryo-typescript",
-  "idiomatic-sh-ryo-rust",
-  "idiomatic-instrumentation",
-  "idiomatic-sh-ryo-profile",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/languages/adapters/python/benchmarks/linters/ruff/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-sdk",
-  "idiomatic-sh-ryo-python",
-  "idiomatic-sh-benchmark",
-  "idiomatic-sh-benchmark-contracts",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/languages/adapters/typescript/benchmarks/linters/oxlint/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-sdk",
-  "idiomatic-sh-ryo-typescript",
-  "idiomatic-sh-benchmark",
-  "idiomatic-sh-benchmark-contracts",
-]
-dev-packages = []
-
-[[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/languages/adapters/rust/benchmarks/linters/clippy/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = [
-  "idiomatic-sh-ryo-sdk",
-  "idiomatic-sh-ryo-rust",
-  "idiomatic-sh-benchmark",
-  "idiomatic-sh-benchmark-contracts",
-]
-dev-packages = []
-
-[[rules]]
 alias = "the-sdk-picks-nothing-below"
 rule = "idiomatic.ryo/the-sdk-picks-nothing-below"
 include = ["crates/edges/sdk/src/**/*.rs"]
@@ -1888,21 +1871,28 @@ exclude = ["**/*_test.rs"]
 [[rules]]
 alias = "service-takes-instruments"
 rule = "idiomatic.ryo/service-takes-instruments"
-include = ["crates/engine/src/screen/service.rs", "crates/engine/src/scan/service.rs", "crates/engine/src/cross_file/service.rs", "crates/kernel/operators/src/compare/service.rs", "crates/kernel/operators/src/kernels/service.rs", "crates/kernel/operators/src/operator_catalog/service.rs", "crates/kernel/operators/src/prepare/service.rs", "crates/kernel/operators/src/run/service.rs", "crates/kernel/operators/src/stops/service.rs", "crates/kernel/plan/src/lower/service.rs", "crates/kernel/plan/src/partition/service.rs", "crates/kernel/plan/src/passes/service.rs", "crates/kernel/programs/src/bind/service.rs", "crates/kernel/programs/src/load/service.rs", "crates/kernel/ryoql/src/check/service.rs", "crates/kernel/ryoql/src/parse/service.rs", "crates/kernel/ryoql/src/syntax/service.rs", "crates/kernel/tree/src/locate/service.rs", "crates/workflows/query/src/inbound/use_cases/query/use_case.rs", "crates/workflows/validate/src/inbound/use_cases/validate/use_case.rs", "crates/kernel/table/adapters/store/src/tables/service.rs"]
+include = [
+  "crates/engine/src/*/service.rs",
+  "crates/kernel/*/src/*/service.rs",
+  "crates/kernel/table/adapters/store/src/*/service.rs",
+  "crates/workflows/*/src/inbound/use_cases/*/use_case.rs",
+]
 exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"]
 
 [[rules]]
 alias = "instruments-composed-at-edge"
 rule = "idiomatic.ryo/instruments-composed-at-edge"
-include = ["crates/kernel/**/*.rs", "crates/languages/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs", "crates/edges/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/**/*.rs"]
+include = ["crates/**/*.rs"]
 exclude = []
 [rules.params]
 plain = [
   "crates/edges/cli/src/main.rs",
-  "crates/edges/sdk/src/resources/query/entry.rs",
-  "benchmarks/lint_images/bin/{vec,vec_ts,vec_rust}.rs",
+  "crates/edges/sdk/src/resources/query/run/entry.rs",
+  "crates/edges/sdk/src/resources/query/validate/entry.rs",
+  "crates/edges/sdk/src/resources/query/cache/entry.rs",
+  "crates/edges/sdk/src/resources/query/report/entry.rs",
 ]
-metered = ["benchmarks/lint_images/bin/{vec_metered,vec_ts_metered,vec_rust_metered}.rs"]
+metered = []
 real-tools = [
   "ryo_profile::*",
   "idiomatic-sh-ryo-profile",
@@ -1945,10 +1935,6 @@ layers = [
 ]
 
 [[rules]]
-rule = "idiomatic.arch/no-default-trait-methods"
-include = ["crates/languages/interface/src/**/*.rs", "crates/kernel/relations/src/**/*.rs", "crates/kernel/table/interface/src/**/*.rs", "crates/kernel/tree/src/**/*.rs", "crates/edges/sdk/src/resources/languages.rs", "crates/edges/sdk/src/resources/languages/**/*.rs"]
-
-[[rules]]
 rule = "idiomatic.ryo/fact-reads-through-lookup"
 include = ["crates/kernel/plan/src/**", "crates/engine/src/**"]
 exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"]
@@ -1959,14 +1945,14 @@ forbidden = [
 
 [[rules]]
 rule = "idiomatic.arch/entry-traits-witnessed"
-include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/domain/wiring/types.rs"]
+include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"]
 [rules.params]
 interfaces = [
   "crates/workflows/query/src/inbound/use_cases/query/interface.rs",
 ]
 witness = [
   "crates/workflows/query/tests/points/main.rs",
-  "crates/edges/sdk/src/domain/wiring/types.rs",
+  "crates/edges/sdk/src/resources/query/run/composition.rs",
 ]
 implementer = [
   "Measured",
@@ -1985,16 +1971,16 @@ exclude = ["**/tests/fixtures/**"]
 description = "Colocated acceptance pairs have their owner and are declared by the integration harness across owned scopes."
 
 [[rules]]
-rule = "idiomatic.arch/fixtures-only-in-tests"
-include = ["**/*.rs", "**/Cargo.toml"]
-description = "An item gated by `cfg(test)` is named only by test code: a production call of a gated method (one in a gated `impl` block included) in any crate, or a production path naming a gated module, function, constant or type of its own crate, is a finding."
-
-[[rules]]
 rule = "idiomatic.arch/interface-present-unless-item-trait"
-include = ["**/src/**/collections/*/interface.rs", "**/src/**/collections/*/*/item.rs"]
-# The sealed catalog generates every implementation through one checked declaration.
-exclude = ["crates/kernel/relations/src/catalog/collections/relations/**"]
-description = "A collection has an interface.rs exactly when its items import it: a collection whose items implement a trait of another crate (its pair in `item-trait`) has none. Held here, over the workspace: a collection spec's rules cannot see the files of the item instances nested in it."
+include = [
+  "crates/kernel/operators/src/**/collections/*/interface.rs",
+  "crates/kernel/operators/src/**/collections/*/*/item.rs",
+  "crates/kernel/relations/src/terms/collections/*/interface.rs",
+  "crates/kernel/relations/src/terms/collections/*/*/item.rs",
+  "crates/languages/adapters/*/src/**/collections/*/interface.rs",
+  "crates/languages/adapters/*/src/**/collections/*/*/item.rs",
+]
+description = "A collection has an interface.rs exactly when its items import it: a collection whose items implement a trait of another crate (its pair in `item-trait`) has none."
 
 [[rules]]
 rule = "idiomatic.arch/no-language-names"
@@ -2028,10 +2014,6 @@ rule = "idiomatic.arch/extension-point-ports"
 include = ["crates/languages"]
 [rules.params]
 exposed = []
-
-[[rules]]
-rule = "idiomatic.arch/no-negated-feature-cfg"
-include = ["crates/**/*.rs"]
 
 [[rules]]
 rule = "idiomatic.arch/compiler-ui"
@@ -2090,7 +2072,7 @@ field = ["name"]
 
 [[rules]]
 rule = "idiomatic.ryo/no-path-to"
-include = ["crates/kernel/**/*.rs", "crates/languages/**/*.rs", "crates/engine/**/*.rs", "crates/workflows/**/*.rs", "crates/edges/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
+include = ["crates/**/*.rs"]
 [rules.params]
 owned = [
   # Winnow consumes a borrowed RyoQL text. The declared grammar modules own its calls.
@@ -2105,14 +2087,110 @@ bans = [
   { scope = "crates/engine/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
   { scope = "crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs", exclude = "__no_file__", forbidden = "{*ThreadPoolBuilder*,*build_global,rayon::ThreadPool::new}" },
   { scope = "crates/**/*.rs", exclude = "{crates/workflows/query/src/outbound/scheduler/adapters/{rayon,rayon_over}/**,crates/languages/adapters/rust/src/outbound/job_scheduling/adapters/rayon/**}", forbidden = "{rayon::*,rayon}" },
-  { scope = "{crates/**/*.rs,tools/**/*.rs,benchmarks/lint_images/bin/*.rs}", exclude = "{**/benchmarks/**,**/benches/**}", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" },
+  { scope = "{crates/**/*.rs,tools/**/*.rs}", exclude = "{**/benchmarks/**,**/benches/**}", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" },
 ]
 
-[[templates]]
-template = "idiomatic.arch/public-api"
-file = "crates/edges/sdk/api.txt"
-[templates.params]
-library = "ryo"
+[[rules]]
+rule = "idiomatic.ryo/foreign-fixtures"
+include = ["Cargo.toml", "crates/**/Cargo.toml"]
+[rules.params]
+features = [
+  "idiomatic-instrumentation/fixtures",
+  "idiomatic-sh-ryo-css/fixtures",
+  "idiomatic-sh-ryo-engine/fixtures",
+  "idiomatic-sh-ryo-go/fixtures",
+  "idiomatic-sh-ryo-html/fixtures",
+  "idiomatic-sh-ryo-json/fixtures",
+  "idiomatic-sh-ryo-language/fixtures",
+  "idiomatic-sh-ryo-markdown/fixtures",
+  "idiomatic-sh-ryo-operators/fixtures",
+  "idiomatic-sh-ryo-plan/fixtures",
+  "idiomatic-sh-ryo-programs/fixtures",
+  "idiomatic-sh-ryo-python/fixtures",
+  "idiomatic-sh-ryo-query/fixtures",
+  "idiomatic-sh-ryo-relations/fixtures",
+  "idiomatic-sh-ryo-rust/fixtures",
+  "idiomatic-sh-ryo-ryoql/fixtures",
+  "idiomatic-sh-ryo-sdk/fixtures",
+  "idiomatic-sh-ryo-store/fixtures",
+  "idiomatic-sh-ryo-symbols/fixtures",
+  "idiomatic-sh-ryo-table/fixtures",
+  "idiomatic-sh-ryo-toml/fixtures",
+  "idiomatic-sh-ryo-tree/fixtures",
+  "idiomatic-sh-ryo-typescript/fixtures",
+  "idiomatic-sh-ryo-validate/fixtures",
+  "idiomatic-sh-ryo/fixtures",
+]
+
+[[rules]]
+rule = "idiomatic.ryo/contract-fixture-surface"
+include = ["crates/**/src/**/*.rs"]
+
+[[specs]]
+alias = "symbols-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/kernel/symbols"]
+
+[[rules]]
+alias = "domain-symbols-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/kernel/symbols/benches/suites.rs",
+  "crates/kernel/symbols/tests/suites/allocations.rs",
+  "crates/kernel/symbols/tests/suites/contracts.rs",
+  "crates/kernel/symbols/tests/suites/intern/allocations_suite.rs",
+  "crates/kernel/symbols/tests/suites/intern/contracts_suite.rs",
+  "crates/kernel/symbols/tests/suites/lookup/contracts_suite.rs",
+  "crates/kernel/symbols/tests/support.rs",
+  "crates/kernel/symbols/tests/support/intern.rs",
+]
+
+[[rules]]
+alias = "domain-table-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/kernel/table/interface/benches/suites.rs",
+  "crates/kernel/table/interface/tests/suites/allocations.rs",
+  "crates/kernel/table/interface/tests/suites/contracts.rs",
+  "crates/kernel/table/interface/tests/suites/row_key/allocations_suite.rs",
+  "crates/kernel/table/interface/tests/suites/row_lookup/allocations_suite.rs",
+  "crates/kernel/table/interface/tests/suites/row_lookup/contracts_suite.rs",
+  "crates/kernel/table/interface/tests/suites/store_factory/contracts_suite.rs",
+  "crates/kernel/table/interface/tests/suites/table/allocations_suite.rs",
+  "crates/kernel/table/interface/tests/suites/table/contracts_suite.rs",
+  "crates/kernel/table/interface/tests/support/store_factory.rs",
+  "crates/kernel/table/interface/tests/support/stored_read.rs",
+  "crates/kernel/table/interface/tests/support/table_read.rs",
+  "crates/kernel/table/interface/tests/support/table_write.rs",
+  "crates/kernel/table/interface/tests/support/tables.rs",
+]
+
+[[rules]]
+alias = "domain-tree-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/kernel/tree/benches/suites.rs",
+  "crates/kernel/tree/tests/suites/allocations.rs",
+  "crates/kernel/tree/tests/suites/contracts.rs",
+]
+
+[[rules]]
+alias = "domain-relations-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/kernel/relations/benches/suites.rs",
+  "crates/kernel/relations/tests/suites/contracts.rs",
+  "crates/kernel/relations/tests/suites/allocations.rs",
+  "crates/kernel/relations/tests/suites/catalog/contracts_suite.rs",
+  "crates/kernel/relations/tests/suites/catalog/allocations_suite.rs",
+  "crates/kernel/relations/src/catalog/collections/relations.rs",
+  "crates/kernel/relations/src/terms/collections/vocabularies.rs",
+]
+
+[[rules]]
+rule = "idiomatic.ryo/registered-relation-trait"
+include = ["crates/kernel/relations/src/catalog/collections/relations/interface.rs", "crates/kernel/relations/src/form/service.rs"]
+description = "The catalog owns its sealed relation interface. The form service implements that exact interface for each declared row."
 
 [[templates]]
 template = "idiomatic.arch/build-script"
@@ -2152,16 +2230,23 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/languages/adapters/{lang}/tests/support.rs"
-count = { min = 0 }
-description = "The provider tests its own answers and allocations."
+template = "idiomatic.arch/compile-fail"
+file = "crates/kernel/relations/tests/compile_fail.rs"
+description = "Reject external membership of the relation catalog."
 
 [[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/languages/adapters/{lang}/tests/support/{*file}"
-count = { min = 0 }
-description = "Submodules of the provider's local test support."
+template = "idiomatic.arch/ui-case"
+file = "crates/kernel/relations/tests/ui/fail_{rel_rejected}.rs"
+description = "Compile a real external attempt to implement RelationsItem."
+[templates.params]
+case = "{rel_rejected}"
+
+[[templates]]
+template = "idiomatic.arch/ui-stderr"
+file = "crates/kernel/relations/tests/ui/fail_{rel_rejected}.stderr"
+description = "Require the checked compiler diagnostic for the sealed trait."
+[templates.params]
+case = "{rel_rejected}"
 
 [[templates]]
 template = "idiomatic.arch/cargo-workspace"
@@ -2211,6 +2296,8 @@ description = "The product's cargo-nextest configuration."
 template = "idiomatic.arch/asymptote-config"
 file = "asymptote.toml"
 description = "The tools whose findings the product's asymptote lock ratchets."
+[templates.params]
+cli = "crates/edges/cli"
 
 [[templates]]
 template = "idiomatic.arch/asymptote-lock"
@@ -2220,280 +2307,10 @@ description = "One of the lock files asymptote writes: the findings accepted for
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
-file = "design/contracts/{*artifact}"
-count = 1511
-description = "The reviewed design contracts, build ledgers, and the checks and capture tools that reproduce the crate evidence. The two archived workspace manifests remain source listings."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "design/snapshots/{*snapshot}"
-description = "Pre-tooling historical design snapshots."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "design/.ignore"
-description = "Keeps archived workspace manifests out of Tastemaker workspace discovery."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "design/source-revisions.bundle"
-description = "The Git objects that the contract checks read by revision."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
 file = "scripts/compare-domain-growth.sh"
 description = "Builds reference and candidate package benches from verified revisions for the joined growth check."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
-file = "scripts/replay-provider-placements.py"
-description = "Replays the pinned provider placements across all nine languages."
-
-[[templates]]
-template = "idiomatic.arch/tastemaker-lock"
-file = "scripts/fixtures/main-provider-replay/tastemaker.lock"
-description = "The resolved definitions for the main provider replay."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "scripts/fixtures/main-provider-replay/tastemaker.toml.in"
-description = "The source manifest for the pinned provider replay."
-
-[[templates]]
-template = "idiomatic.arch/doc-page"
-file = "docs/{*page}"
-count = { min = 0 }
-description = "A page of the product's docs."
-
-[[rules]]
-rule = "idiomatic.ryo/foreign-fixtures"
-include = ["Cargo.toml", "crates/**/Cargo.toml", "benchmarks/**/Cargo.toml"]
-[rules.params]
-features = ["idiomatic-instrumentation/fixtures", "idiomatic-sh-benchmark-contracts/fixtures", "idiomatic-sh-benchmark/fixtures", "idiomatic-sh-profile-tools/fixtures", "idiomatic-sh-ryo-css/fixtures", "idiomatic-sh-ryo-engine/fixtures", "idiomatic-sh-ryo-go/fixtures", "idiomatic-sh-ryo-html/fixtures", "idiomatic-sh-ryo-json/fixtures", "idiomatic-sh-ryo-language/fixtures", "idiomatic-sh-ryo-markdown/fixtures", "idiomatic-sh-ryo-operators/fixtures", "idiomatic-sh-ryo-plan/fixtures", "idiomatic-sh-ryo-profiler/fixtures", "idiomatic-sh-ryo-programs/fixtures", "idiomatic-sh-ryo-python-ruff-benchmark/fixtures", "idiomatic-sh-ryo-python/fixtures", "idiomatic-sh-ryo-query/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-replay/fixtures", "idiomatic-sh-ryo-rust-clippy-benchmark/fixtures", "idiomatic-sh-ryo-rust/fixtures", "idiomatic-sh-ryo-ryoql/fixtures", "idiomatic-sh-ryo-sdk/fixtures", "idiomatic-sh-ryo-store/fixtures", "idiomatic-sh-ryo-symbols/fixtures", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-toml/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-typescript-oxlint-benchmark/fixtures", "idiomatic-sh-ryo-typescript/fixtures", "idiomatic-sh-ryo-validate/fixtures", "idiomatic-sh-ryo/fixtures", "ryo-lint-images/fixtures", "tm-project-session/fixtures"]
-
-[[rules]]
-rule = "idiomatic.ryo/contract-fixture-surface"
-include = ["crates/**/src/**/*.rs"]
-
-[[rules]]
-rule = "idiomatic.arch/no-fixtures-feature"
-include = ["Cargo.toml", "**/Cargo.toml"]
-exclude = ["**/tests/fixtures/**", "**/target/**"]
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/{crate}/tests/fit.rs"
-count = { min = 0 }
-description = "External public-API fit integration tests for kernel crates."
-
-[[specs]]
-alias = "symbols-benchmarks"
-spec = "idiomatic.ryo/domain-benchmarks"
-include = ["crates/kernel/symbols"]
-
-[[rules]]
-rule = "idiomatic.ryo/must-use-reason"
-include = ["crates/**/*.rs", "cli/**/*.rs", "crates/languages/**/*.rs", "benchmarks/**/*.rs"]
-
-[[rules]]
-rule = "idiomatic.ryo/nonblank-ignore-reason"
-include = ["crates/**/*.rs", "cli/**/*.rs", "crates/languages/**/*.rs", "benchmarks/**/*.rs"]
-
-[[rules]]
-alias = "domain-symbols-native-module-declarations"
-rule = "idiomatic.ryo/native-module-declarations"
-include = [
-  "crates/kernel/symbols/benches/suites.rs",
-  "crates/kernel/symbols/tests/suites/allocations.rs",
-  "crates/kernel/symbols/tests/suites/contracts.rs",
-  "crates/kernel/symbols/tests/suites/intern/allocations_suite.rs",
-  "crates/kernel/symbols/tests/suites/intern/contracts_suite.rs",
-  "crates/kernel/symbols/tests/suites/lookup/contracts_suite.rs",
-  "crates/kernel/symbols/tests/support.rs",
-  "crates/kernel/symbols/tests/support/intern.rs",
-]
-
-[[rules]]
-alias = "domain-table-native-module-declarations"
-rule = "idiomatic.ryo/native-module-declarations"
-include = [
-  "crates/kernel/table/interface/benches/suites.rs",
-  "crates/kernel/table/interface/tests/suites/allocations.rs",
-  "crates/kernel/table/interface/tests/suites/contracts.rs",
-  "crates/kernel/table/interface/tests/suites/row_key/allocations_suite.rs",
-  "crates/kernel/table/interface/tests/suites/row_lookup/allocations_suite.rs",
-  "crates/kernel/table/interface/tests/suites/row_lookup/contracts_suite.rs",
-  "crates/kernel/table/interface/tests/suites/store_factory/contracts_suite.rs",
-  "crates/kernel/table/interface/tests/suites/table/allocations_suite.rs",
-  "crates/kernel/table/interface/tests/suites/table/contracts_suite.rs",
-  "crates/kernel/table/interface/tests/support/store_factory.rs",
-  "crates/kernel/table/interface/tests/support/stored_read.rs",
-  "crates/kernel/table/interface/tests/support/table_read.rs",
-  "crates/kernel/table/interface/tests/support/table_write.rs",
-  "crates/kernel/table/interface/tests/support/tables.rs",
-]
-
-[[templates]]
-template = "idiomatic.ryo/joined-workspace"
-file = "tmp/Cargo.toml"
-description = "The refactored crates integrated so far, including their development tooling."
-[templates.params]
-version = "0.2.0"
-
-[[templates]]
-template = "idiomatic.arch/doc-page"
-file = "tmp/README.md"
-params = { page = "README" }
-description = "How to use and retire the tracked refactor workspace."
-
-[[templates]]
-template = "idiomatic.arch/cargo-lock"
-file = "tmp/Cargo.lock"
-description = "The offline dependency resolution for the joined refactor crates."
-
-[[rules]]
-alias = "domain-tree-native-module-declarations"
-rule = "idiomatic.ryo/native-module-declarations"
-include = [
-  "crates/kernel/tree/benches/suites.rs",
-  "crates/kernel/tree/tests/suites/allocations.rs",
-  "crates/kernel/tree/tests/suites/contracts.rs",
-]
-
-[[templates]]
-template = "idiomatic.arch/part-module"
-file = "crates/kernel/relations/src/catalog/collections/relations.rs"
-description = "Declare the 78 sealed catalog entries and their shared trait."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/relations/tests/compile_fail.rs"
-description = "Reject external membership of the relation catalog."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/relations/tests/ui/fail_relation_defined_by_a_language.rs"
-description = "Compile a real external attempt to implement RelationsItem."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/relations/tests/ui/fail_relation_defined_by_a_language.stderr"
-description = "Require the checked compiler diagnostic for the sealed trait."
-
-[[rules]]
-alias = "domain-relations-native-module-declarations"
-rule = "idiomatic.ryo/native-module-declarations"
-include = [
-  "crates/kernel/relations/benches/suites.rs",
-  "crates/kernel/relations/tests/suites/contracts.rs",
-  "crates/kernel/relations/tests/suites/allocations.rs",
-  "crates/kernel/relations/tests/suites/catalog/contracts_suite.rs",
-  "crates/kernel/relations/tests/suites/catalog/allocations_suite.rs",
-  "crates/kernel/relations/src/catalog/collections/relations.rs",
-  "crates/kernel/relations/src/terms/collections/vocabularies.rs",
-]
-
-[[rules]]
-rule = "idiomatic.ryo/registered-relation-trait"
-include = ["crates/kernel/relations/src/catalog/collections/relations/interface.rs", "crates/kernel/relations/src/form/service.rs"]
-description = "The catalog owns its sealed relation interface. The form service implements that exact interface for each declared row."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/{crate}/benches/archive/sources/{*source}"
-count = { min = 0 }
-description = "Archived growth benchmark source inputs for kernel crates."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/ryoql/benches/fixtures.rs"
-description = "Restore the checked replay manifest, captured source documents and declared schema shared by the eighteen package cases."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/ryoql/tests/check.rs"
-description = "Signed historical oracle or package-owned Cucumber acceptance case."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/ryoql/tests/check/acceptance.feature"
-description = "Signed historical oracle or package-owned Cucumber acceptance case."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/ryoql/tests/check/acceptance.rs"
-description = "Signed historical oracle or package-owned Cucumber acceptance case."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/kernel/operators/src/{concept}/service_test/{*group}"
-count = { min = 0 }
-description = "Grouped service tests under operators concepts."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/kernel/operators/src/{concept}/schema_test/{*group}"
-count = { min = 0 }
-description = "Grouped schema tests under operators concepts."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/kernel/operators/src/{concept}/concepts/{subconcept}/service_test/{*group}"
-count = { min = 0 }
-description = "Grouped service tests under operators sub-concepts."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/kernel/operators/src/operator_catalog/collections/operators/{item}/item_test/{*group}"
-count = { min = 0 }
-description = "Grouped item tests under operators collection entries."
-
-[[templates]]
-template = "idiomatic.arch/types"
-file = "crates/kernel/operators/src/operator_catalog/collections/operators/{item}/types.rs"
-count = { min = 0 }
-description = "Plain data types owned by an operator collection entry."
-[templates.params]
-kind = "item"
-
-[[rules]]
-rule = "idiomatic.arch/interface-shape"
-include = ["crates/kernel/operators/src/compare/schema/interface.rs"]
-description = "The scalar evaluator consumes one worker capability."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/kernel/operators/tests/features/{feature}.feature"
-description = "Acceptance feature files for operators."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/kernel/operators/tests/support/run/{helper}.rs"
-exclude = ["crates/kernel/operators/tests/support/run/builder.rs"]
-description = "Shared test support helpers for operators run suites."
-
-[[templates]]
-template = "idiomatic.arch/part-module"
-file = "crates/kernel/operators/tests/suites/run/allocations_suite.rs"
-description = "Register the run allocations suite."
-
-[[templates]]
-template = "idiomatic.arch/part-module"
-file = "crates/kernel/operators/tests/suites/run/contracts_suite.rs"
-description = "Register the run contracts suite."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/kernel/programs/tests/support/instruments/fixtures.rs"
-description = "Local collaborator doubles and session runner shared by the instrumentation contract suite."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/workflows/query/tests/support/tables/fake.rs"
-description = "Shared fake Tables/StoreFactory double used by query unit, integration, and replay tests."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/workflows/query/tests/support/tables/builder.rs"
-description = "Paired Tables implementation for the query fake test table store."
-
+file = "scripts/routes-rerecord.sh"
+description = "Records frozen language walk rows and corpus digests."

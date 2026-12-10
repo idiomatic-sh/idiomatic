@@ -1,3 +1,0 @@
-//! The toml language's `parse` contract.
-
-pub(crate) mod contract;

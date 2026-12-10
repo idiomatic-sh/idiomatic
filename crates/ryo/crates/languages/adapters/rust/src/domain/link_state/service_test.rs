@@ -3,15 +3,15 @@
 use crate::domain::link_state::interface::LinkState as _;
 use crate::domain::link_state::service::LinkStateService;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::{Checkout, Inheritance};
+use crate::domain::rust_targets::types::{Checkout, Inheritance};
 use std::collections::BTreeSet;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::packages::types::{Dependency, Packages, WorkspacePackageMembership};
 use crate::domain::paths::types::RepoPath;
-use crate::domain::targets::types::BindingName;
-use crate::domain::targets::types::PackageName;
+use crate::domain::rust_targets::types::BindingName;
+use crate::domain::rust_targets::types::PackageName;
 use ryo_language::{FilePath, Optionality};
 
 /// A scenario: what is asked of what the manifests declared, shown.

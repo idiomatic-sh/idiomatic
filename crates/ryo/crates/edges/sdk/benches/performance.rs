@@ -11,8 +11,8 @@ use ryo::query::{
     CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath, GivenProjectInventory,
     InstrumentsOff, LanguageRegistrations, Linter, NamedQuery, ProjectAuthorityInputs,
     ProjectSearchScope, QueryApplicability, QueryRequest, QueryText, RepositorySource, RuleId,
-    RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, WorkerPool, WrittenText, cache,
-    validate,
+    RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator, WorkerPool, WrittenText,
+    cache,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -99,21 +99,18 @@ fn linter_lint_warm_memory_16_files(bencher: Bencher<'_, '_>) {
     bencher.bench_local(|| black_box(linter.lint(vec![request.clone()])));
 }
 
-/// Benchmarks single-query validation via `query::validate`.
+/// Benchmarks single-query validation via `Validator::validate`.
 #[divan::bench]
 fn query_validate_files(bencher: Bencher<'_, '_>) {
-    let languages = LanguageRegistrations::<InstrumentsOff>::default();
+    let validator = Validator::new(LanguageRegistrations::<InstrumentsOff>::default());
     let query = RyoQlQuery::try_from(QueryText::from(String::from(FILES_QUERY))).expect("query");
     bencher.bench_local(|| {
-        black_box(validate(
-            &languages,
-            ValidateRequest {
-                text: query.clone(),
-                hosted: Vec::new(),
-                observations: Vec::new(),
-                named: Vec::new(),
-            },
-        ))
+        black_box(validator.validate(ValidateRequest {
+            text: query.clone(),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            named: Vec::new(),
+        }))
     });
 }
 

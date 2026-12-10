@@ -1021,9 +1021,11 @@ fn duplicate_named_declarations_resolve_first_match() {
         hosted: Vec::new(),
         named: vec![explicit_shared.clone()],
     });
+    let explicit_report =
+        explicit_wins.unwrap_or_else(|err| panic!("explicit wins over linked: {err:?}"));
     assert!(
-        explicit_wins.is_ok(),
-        "explicit wins over linked: {explicit_wins:?}"
+        !explicit_report.operators.is_empty(),
+        "explicit-wins validated query must report operators"
     );
 
     let linked_shadowed = validator.validate(ValidateRequest {
@@ -1040,9 +1042,11 @@ fn duplicate_named_declarations_resolve_first_match() {
     let earlier_linked_wins = validator.validate(plain_request(
         "let rows = select file, alpha_only from \"linked_dup\";\nemit rows subject file key(file);",
     ));
+    let earlier_report =
+        earlier_linked_wins.unwrap_or_else(|err| panic!("earlier linked wins: {err:?}"));
     assert!(
-        earlier_linked_wins.is_ok(),
-        "earlier linked wins: {earlier_linked_wins:?}"
+        !earlier_report.operators.is_empty(),
+        "earlier-linked-wins validated query must report operators"
     );
 
     let later_linked_shadowed = validator.validate(plain_request(

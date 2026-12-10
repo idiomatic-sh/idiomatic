@@ -405,7 +405,7 @@ ARCHIVES = {
             "aarch64-pc-windows-msvc": ("windows_arm64.zip", "b95f5e4f5c425cedca7ee203d9afd29597e692c4924a12ed42f970537c72cc0f"),
         },
     },
-    # The TypeScript benchmark's reference linter (crates/ryo/languages/typescript/benchmarks/linters/oxlint). Its release ships the
+    # The TypeScript benchmark's reference linter (crates/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint). Its release ships the
     # standalone executable in a tar.gz (a zip on Windows) as `oxlint-<target>`, the `member`; each SHA-256 is the one GitHub records for
     # the asset. The npm package of the same version is a Node script, so it is not the one installed.
     "oxlint": {

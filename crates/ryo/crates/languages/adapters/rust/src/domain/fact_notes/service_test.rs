@@ -5,11 +5,11 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, Spelling,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use ryo_language::Offset;
 
 /// A scenario: what is asked of the notes of the facts, shown.
@@ -62,7 +62,7 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
             .collect(),
         start: Offset::from(place.0),
         end: Offset::from(place.1),
-        text: Spelling(segments.join("::").into()),
+        text: ModuleSpelling(segments.join("::").into()),
         bound: None,
         scope: None,
     }

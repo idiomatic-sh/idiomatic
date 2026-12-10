@@ -1,3 +1,0 @@
-pub mod ryo_markdown
-pub fn ryo_markdown::linked<I>(instruments: I) -> core::result::Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> where I: ryo_language::Instruments
-pub fn ryo_markdown::register<I, R>(instruments: I, registrar: &mut R) -> core::result::Result<<R as ryo_language::LanguageRegistration>::Registered, ryo_language::FixedNamesError> where I: ryo_language::Instruments, R: ryo_language::LanguageRegistration

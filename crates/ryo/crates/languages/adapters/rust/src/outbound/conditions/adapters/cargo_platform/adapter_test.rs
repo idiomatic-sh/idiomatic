@@ -2,7 +2,7 @@
 
 use super::adapter::ConditionsCargoPlatformAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::targets::types::Platform;
+use crate::domain::rust_targets::types::Platform;
 use crate::outbound::conditions::fixtures::contract::check;
 use crate::outbound::conditions::interface::ConditionsPort as _;
 

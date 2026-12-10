@@ -1,67 +1,43 @@
-//! Public `query::validate`, `query::validate_with`, and `query::operator_word` entry functions.
+//! Public [`Validator`] entry methods and `query::operator_word` lookup.
 
-use super::composition::{build_for_registrations, build_operator_word};
-use super::schemas::{ValidateRequestSchema, ValidateRequestSchemaError};
+use super::composition::{build_operator_word, build_silent_validator, build_validator};
+use super::schemas::read as read_validate_request;
+use super::types::Validator;
 use crate::domain::language::types::LanguageRegistrations;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_operators::operator_catalog::types::{OperatorName, OperatorWord};
-use ryo_ryoql::syntax::service::root as query_root;
-use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 
-/// Refusal message emitted when a validation request supplies a blank root query document.
-const BLANK_QUERY_MESSAGE: &str = "query text is blank";
+impl Validator {
+    /// Builds and wires a validator once over `languages` with silent instrumentation.
+    #[must_use = "invoke validate() on the constructed Validator"]
+    pub fn new(languages: LanguageRegistrations<InstrumentsOff>) -> Self {
+        build_silent_validator(languages)
+    }
 
-/// Validates a RyoQL query against `languages` without running it over a repository.
-///
-/// # Errors
-///
-/// Returns [`ValidateError`] when syntax, typing, lowering, or kind checking refuses the query.
-pub fn validate<K>(
-    languages: &LanguageRegistrations<K>,
-    request: ValidateRequest,
-) -> Result<ValidateReport, ValidateError>
-where
-    K: Instruments,
-{
-    validate_with(languages, request, InstrumentsOff)
-}
+    /// Builds and wires a validator once over `languages` while recording instrumentation points
+    /// on `kit`.
+    #[must_use = "invoke validate() on the constructed Validator"]
+    pub fn instrumented<K, I>(languages: LanguageRegistrations<K>, kit: I) -> Self
+    where
+        K: Instruments,
+        I: Instruments,
+    {
+        build_validator(languages, kit)
+    }
 
-/// Validates a RyoQL query against `languages` while recording instrumentation points on `kit`.
-///
-/// # Errors
-///
-/// Returns [`ValidateError`] when syntax, typing, lowering, or kind checking refuses the query.
-pub fn validate_with<K, I>(
-    languages: &LanguageRegistrations<K>,
-    request: ValidateRequest,
-    kit: I,
-) -> Result<ValidateReport, ValidateError>
-where
-    K: Instruments,
-    I: Instruments,
-{
-    let root_len = <&str>::from(query_root(&request.text)).len();
-    let checked = match ValidateRequest::try_from(ValidateRequestSchema { request }) {
-        Ok(valid) => valid,
-        Err(ValidateRequestSchemaError::BlankRoot) => {
-            return Err(ValidateError::Refused {
-                error: RefusedQuery {
-                    kind: RefusedKind::Syntax,
-                    message: RefusalMessage::from(String::from(BLANK_QUERY_MESSAGE)),
-                    span: QuerySpan {
-                        start: ByteOffset::from(0_usize),
-                        end: ByteOffset::from(root_len),
-                    },
-                    origin: Attribution::Unlocated,
-                },
-            });
-        }
-    };
-    let validator = build_for_registrations(languages, kit);
-    validator.validate(checked)
+    /// Validates a RyoQL query against the registered languages without running it over a
+    /// repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidateError`] when syntax, typing, lowering, or kind checking refuses the
+    /// query.
+    pub fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
+        let checked = read_validate_request(request)?;
+        self.inner.validate(checked)
+    }
 }
 
 /// Returns the canonical RyoQL catalog spelling for `name`.

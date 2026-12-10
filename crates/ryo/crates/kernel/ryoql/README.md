@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-ryoql
 
-Read, link and validate RyoQL rule and fragment documents. Callers construct the reader, batch parser and checker with their instruments and catalogs. The [package specification](../../../design/contracts/domain/ryoql/spec.md#package-suites-and-migration) lists every replay and public-method measurement, with links to the independent build-139 capture.
+Read, link and validate RyoQL rule and fragment documents. Callers construct the reader, batch parser and checker with their instruments and catalogs.
 
 ## Domains
 

@@ -5,8 +5,8 @@ use crate::domain::dependencies::interface::Dependencies as _;
 use crate::domain::dependencies::service::DependenciesService;
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
-use crate::domain::targets::interface::Targets as _;
-use crate::domain::targets::service::TargetsService;
+use crate::domain::rust_targets::interface::RustTargets as _;
+use crate::domain::rust_targets::service::RustTargetsService;
 use crate::domain::workspaces::interface::Workspaces as _;
 use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::workspaces::types::Exclusion;
@@ -26,8 +26,8 @@ use crate::domain::paths::constants::{MANIFEST, SEPARATOR};
 use crate::domain::paths::types::Section;
 use crate::domain::paths::types::{Placement, Relative, RepoPath};
 
-use crate::domain::targets::types::Inheritance;
-use crate::domain::targets::types::Manifest;
+use crate::domain::rust_targets::types::Inheritance;
+use crate::domain::rust_targets::types::Manifest;
 
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
 
@@ -198,15 +198,20 @@ fn record_member(
         .roots
         .entry(directory.clone())
         .or_default()
-        .extend(TargetsService.targets_of(&directory, &each, package, &mut looking.directories));
+        .extend(RustTargetsService.targets_of(
+            &directory,
+            &each,
+            package,
+            &mut looking.directories,
+        ));
     if let Some(lib_root) =
-        TargetsService.library_of(&directory, &each, package, &mut looking.directories)
+        RustTargetsService.library_of(&directory, &each, package, &mut looking.directories)
     {
         drop(packages.libraries.insert(
             member.clone(),
             Library {
                 root: lib_root,
-                name: TargetsService.library_name(&each, package),
+                name: RustTargetsService.library_name(&each, package),
             },
         ));
     }

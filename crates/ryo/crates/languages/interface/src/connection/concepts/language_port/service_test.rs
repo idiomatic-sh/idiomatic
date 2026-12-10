@@ -244,12 +244,11 @@ compact_methods! {
         with_req(&[], &[], |req| {
             assert_eq!(port.project_entries(req).0, vec![file_path("a.cfg"), file_path("b.cfg")], "entries");
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-            let answer = port.project(req, &mut symbols, &mut writer);
-            assert!(answer.is_ok(), "mixed refusal succeeds");
-            if let Ok(answer) = answer {
-                let want = vec![RefusedManifest { language: LanguageName::from("alpha".to_owned()), path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
-                assert_eq!(answer.refused, want, "refused manifest tagged");
-            }
+            let answer = port
+                .project(req, &mut symbols, &mut writer)
+                .expect("mixed refusal succeeds");
+            let want = vec![RefusedManifest { language: LanguageName::from("alpha".to_owned()), path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
+            assert_eq!(answer.refused, want, "refused manifest tagged");
             assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
         });
     }
@@ -261,7 +260,8 @@ compact_methods! {
         let files = [file_path("one.src"), file_path("two.src"), file_path("three.src")];
         let note = |lang, data: &[u8]| FileNote::Written { language: LanguageNumber::from(lang), notes: Bytes::from(data.to_vec()) };
         let notes = [note(0_u32, b"alpha-note"), note(1_u32, b"beta-note"), FileNote::Unwritten];
-        assert!(run_project(vec![first, second], &files, &notes).is_ok(), "ok");
+        let answer = run_project(vec![first, second], &files, &notes).expect("ok");
+        assert!(answer.refused.is_empty(), "no manifests refused");
         let want_a = vec![vec![b"alpha-note".to_vec(), Vec::new(), Vec::new()]];
         let want_b = vec![vec![Vec::new(), b"beta-note".to_vec(), Vec::new()]];
         assert_eq!(seen_a.lock().ok().as_deref(), Some(&want_a), "first notes");
@@ -275,7 +275,8 @@ compact_methods! {
         ];
         for (first, second, label) in cases {
             let (result, rows, partials) = run_project_with_counts(vec![first, second], &[], &[]);
-            assert!(result.is_err(), "{label}: project must fail");
+            let err = result.expect_err(&format!("{label}: project must fail"));
+            assert!(!err.to_string().is_empty(), "{label}: error must carry a message");
             assert_eq!((rows, partials), (0_usize, 0_usize), "{label}: zero rows and partials leak");
         }
     }

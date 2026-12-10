@@ -6,8 +6,9 @@ use crate::fixtures::contract::{ColumnSink, EmptyProject, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SyntaxSource};
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,

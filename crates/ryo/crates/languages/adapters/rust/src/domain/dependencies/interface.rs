@@ -3,7 +3,7 @@
 use super::types::{DeclaredDependency, Shared};
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::{Asked, RepoPath, Section};
-use crate::domain::targets::types::{
+use crate::domain::rust_targets::types::{
     Inheritance, Manifest, Platform, Replacement, Revision, Version,
 };
 use ryo_language::{Flag, NameText};

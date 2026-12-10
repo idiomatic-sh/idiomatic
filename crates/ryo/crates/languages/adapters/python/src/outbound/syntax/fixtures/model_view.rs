@@ -7,9 +7,8 @@ use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::ModelView as _;
 use crate::domain::model_view::service::ModelViewService;
 
-use crate::domain::model_view::types::{
-    Built, ModelPart, ModelRead, SemanticModel, SemanticsAccess,
-};
+use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticModel};
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };

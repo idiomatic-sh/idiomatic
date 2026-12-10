@@ -4,7 +4,7 @@
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::Output;
+use crate::outbound::syntax::interface::Output;
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Elements, NameText, Offset, ReportText, Symbols,
     TableBuilder,

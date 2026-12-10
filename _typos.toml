@@ -45,7 +45,7 @@ extend-ignore-re = ['"[0-9a-f]{16}:[0-9]+"', '"colums=?"', '\bprojct\b', '\bsele
 [type.md]
 extend-ignore-re = ['"[^"\n]*(\n[^"\n]*){0,6}"', '\bp[0-9in]\b']
 
-# The standards a language is pinned to are copied unchanged (crates/ryo/languages/*/tests/fixtures/standard): a typo in them is the
+# The standards a language is pinned to are copied unchanged (crates/ryo/crates/languages/adapters/*/tests/fixtures/standard): a typo in them is the
 # standard's own, and correcting it would make the copy something else than the pinned file.
 [files]
 extend-exclude = [
@@ -56,20 +56,20 @@ extend-exclude = [
   "tastemaker/specs/adapter/0.4.0/**",
   "crates/ryo/tastemaker/rules/program-implementation-boundary/0.4.0/**",
   # oxlint's valid-typeof case compares `typeof` with the misspelled type string "nunber" on purpose: the rule reports an invalid one.
-  "crates/ryo/languages/typescript/benchmarks/linters/oxlint/rules/eslint.valid-typeof/cases.toml",
-  "crates/ryo/languages/*/tests/fixtures/standard/**",
+  "crates/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint/rules/eslint.valid-typeof/cases.toml",
+  "crates/ryo/crates/languages/adapters/*/tests/fixtures/standard/**",
   # A language's pinned suite is its test files byte for byte.
-  "crates/ryo/languages/*/tests/fixtures/suite/**",
+  "crates/ryo/crates/languages/adapters/*/tests/fixtures/suite/**",
   # A refusal fixture's manifest is unreadable on purpose.
-  "crates/ryo/languages/*/tests/fixtures/refusals/unreadable/Cargo.toml",
+  "crates/ryo/crates/languages/adapters/*/tests/fixtures/refusals/unreadable/Cargo.toml",
   # Other people's files, held byte for byte.
   "**/snapshots/**",
   "**/resources/**",
-  "crates/ryo/languages/*/tests/fixtures/corpus/**",
+  "crates/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**",
   # The Ruff benchmark's rule inputs, profiles and the UP031 process captures its cases declare quote Ruff's own test sources and
   # output (`spawnve`, `CPY`, `withs`) and are sealed by their sha256: each rule's cases record the digest of every evidence file
   # they declare.
-  "crates/ryo/languages/python/benchmarks/linters/ruff/rules/**",
-  "crates/ryo/languages/python/benchmarks/linters/ruff/profiles/**",
-  "crates/ryo/languages/python/benchmarks/linters/ruff/results/**",
+  "crates/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/rules/**",
+  "crates/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/profiles/**",
+  "crates/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/results/**",
 ]

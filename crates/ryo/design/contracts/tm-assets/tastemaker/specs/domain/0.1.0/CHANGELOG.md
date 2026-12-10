@@ -1,8 +1,0 @@
-# domain 0.1.0
-
-New (owner, 28 Nov: "domain we can call "domain" spec?" / "ok domain works"; bead ryo-fmx3.1.13.23.4.107, made real by .127). One domain crate: concepts only (`idiomatic.arch/concept@0.2.0` at `src/{concept}`, passing `contracts` and `item-trait`, `implements = []`), each concept's module file `src/{concept}.rs` held to `mod` lines (`part-module@0.1.0`, `test-group-namespace` refused), the root holding only `mod`, `use` and attributes (`root-declares`), no hex folder or file (`no-hex-folders`), internal dependencies on domain crates only (`internal-package-allowlist@0.2.0` with `allowed-packages` the `domain-packages`), no I/O (`io-at-boundary@0.3.0`), no orphan file, no default trait method, no runtime fixtures, no hollow file, and environments beside their struct (`env-beside-struct@0.1.0`). Scenarios: `complete-domain-crate`, `contract-concept` (pass); `contract-not-listed`, `hex-folder`, `dependency-outside-the-domain`, `concept-without-interface`, `module-file-holds-a-function`, `service-pub-fn`, `root-holds-an-item` (refused).
-
-Draft changes (against tm-entries.md 5a):
-- `domain-dependencies` is not a rule of its own: it is `internal-package-allowlist@0.2.0` with `allowed-packages = domain-packages`, which needs the product's `internal-packages` to tell an internal package from an external one, so the spec takes a fourth param `internal-packages` (Ryo: the variable of the same name).
-- The `domain-root` template is dropped: the crate spec, placed beside this one on every crate, already places `src/lib.rs` (`crate-root`), and one file takes one template; `root-declares` holds the root.
-- `env-beside-struct` is placed here (5d), over `src/**/*.rs`.

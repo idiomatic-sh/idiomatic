@@ -177,8 +177,9 @@ fn request_hosts_fills_file_number_and_text_columns() {
 
     let mut dict = layer(&FrozenDictionary::default());
     let mut sink = CaptureSink::default();
-    let res = hosts.fill(HostedNumber::from(0_u32), &mut dict, &mut sink);
-    assert!(res.is_ok(), "host table fill must succeed");
+    let () = hosts
+        .fill(HostedNumber::from(0_u32), &mut dict, &mut sink)
+        .expect("host table fill must succeed");
     assert_eq!(sink.columns.len(), 3_usize, "three columns filled");
     assert_eq!(
         sink.columns.first().and_then(|col| col.first()).copied(),

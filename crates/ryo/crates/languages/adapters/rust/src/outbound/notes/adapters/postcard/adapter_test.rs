@@ -8,11 +8,11 @@ use crate::domain::fact_notes::service::FactNotesService;
 
 use crate::domain::fact_notes::types::Naming;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, Spelling,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::fixtures::contract::check;
 use crate::outbound::notes::interface::NotesPort as _;
@@ -68,7 +68,7 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
             .collect(),
         start: Offset::from(place.0),
         end: Offset::from(place.1),
-        text: Spelling(segments.join("::").into()),
+        text: ModuleSpelling(segments.join("::").into()),
         bound: None,
         scope: None,
     }

@@ -3,7 +3,7 @@
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::module_tree::types::{
-    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, Spelling, WrittenPathRef,
+    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
@@ -152,7 +152,7 @@ pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>
                 enclosing: Vec::new(),
                 start: ryo_language::Offset::from(4),
                 end: ryo_language::Offset::from(20),
-                text: Spelling("crate::c::thing".into()),
+                text: ModuleSpelling("crate::c::thing".into()),
                 bound: None,
                 scope: None,
             }],

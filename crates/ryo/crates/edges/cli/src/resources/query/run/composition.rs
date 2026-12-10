@@ -26,10 +26,9 @@ use ryo_programs::bind::service::BindEnv;
 use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, LoadService};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase;
-use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
 use ryo_query::{
     CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryBytes, MemoryPort, Message, PathGlobsPort,
-    Port, ReadFailure, RefusalPort, RequestHosts, ResidentBudget, RowsError,
+    Port, ReadFailure, RefusalPort, RequestHosts, ResidentBudget, RowsEnv, RowsError, RowsPorts,
     SchedulerCrossFileSpread, SchedulerPort, SessionReportPort, SkippedDirectories, WorkerCount,
     WorkersAsked,
 };
@@ -41,14 +40,11 @@ use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::{ColumnName, ShapeColumn};
 use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 
-use super::command::RunExecutor;
 use super::connections::{
     CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, SharedCheck,
     SharedLanguage, SharedLower, SharedMemory, SharedScheduler, SharedScreen, SharedSyntax,
 };
-use crate::output::render::interface::Render;
 
 /// Concrete store factory backed by `ryo_store`.
 type CliStores<I> = Stores<ColumnPoolService<I>, I>;
@@ -95,7 +91,7 @@ pub(crate) struct Pool<S> {
 
 /// Builds the run's single Rayon worker pool from `machine`.
 #[must_use = "pass Pool into composition::build"]
-pub(crate) fn pool<I>(machine: WorkerCount, kit: I) -> Pool<impl SchedulerPort + 'static>
+pub(crate) fn build_pool<I>(machine: WorkerCount, kit: I) -> Pool<impl SchedulerPort + 'static>
 where
     I: Instruments,
 {
@@ -117,7 +113,7 @@ struct ProbedMemory<M> {
 }
 
 /// Probes the host memory budget once and returns the shared memory handle and captured budget.
-fn probe_memory<I>(
+fn build_memory<I>(
     memory: MemoryBudget,
     kit: I,
 ) -> Result<ProbedMemory<impl MemoryPort + 'static>, RowsError>
@@ -238,21 +234,25 @@ impl<I: Instruments> ScanEnv for CliScanEnv<I> {
     type Instruments = I;
 }
 
-/// Static [`CrossFileEnv`] parameterized over kit `I`, budget `B`, and shared scheduler `S`.
-pub(crate) struct CliCrossFileEnv<I, B, S> {
+/// Static [`CrossFileEnv`] parameterized over kit `I`, budget `B`, shared scheduler `S`, and
+/// missing-contribution corpus `Co`.
+pub(crate) struct CliCrossFileEnv<I, B, S, Co> {
     /// Measuring kit marker.
     kit: PhantomData<fn() -> I>,
     /// Per-rule resident budget marker.
     budget: PhantomData<fn() -> B>,
     /// Shared scheduler marker.
     scheduler: PhantomData<fn() -> S>,
+    /// Missing-contribution disk corpus marker.
+    corpus: PhantomData<fn() -> Co>,
 }
 
-impl<I, B, S> CrossFileEnv for CliCrossFileEnv<I, B, S>
+impl<I, B, S, Co> CrossFileEnv for CliCrossFileEnv<I, B, S, Co>
 where
     I: Instruments,
     B: RuleBudget,
     S: SchedulerPort,
+    Co: CorpusPort,
 {
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<I>>;
@@ -265,7 +265,7 @@ where
     type Locate = LocateService<I>;
     type Spread = SchedulerCrossFileSpread<SharedScheduler<S>, I>;
     type Budget = B;
-    type Missing = CliMissingContribution<I>;
+    type Missing = CliMissingContribution<I, Co>;
     type Instruments = I;
 }
 
@@ -306,7 +306,7 @@ where
     Rf: RefusalPort,
     Mem: MemoryPort,
 {
-    type CrossFile = CrossFileService<CliCrossFileEnv<I, B, S>>;
+    type CrossFile = CrossFileService<CliCrossFileEnv<I, B, S, Co>>;
     type Scan = ScanService<CliScanEnv<I>>;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Load = Ld;
@@ -317,7 +317,8 @@ where
     type Refusal = Rf;
     type Scheduler = SharedScheduler<S>;
     type Memory = Mem;
-    type Headings = CliHeadings<I>;
+    type Headings =
+        CliHeadings<SharedCheck<CheckService<CliCheck<I>>>, SharedLower<LowerService<CliLower<I>>>>;
     type Instruments = I;
 }
 
@@ -514,7 +515,7 @@ where
     let ProbedMemory {
         shared: shared_memory,
         budget: captured_budget,
-    } = probe_memory(settings.memory, kit.clone())?;
+    } = build_memory(settings.memory, kit.clone())?;
     let resident_budget = ResidentBudget::new(shared_memory.clone(), captured_budget, kit.clone());
     let fixed_memory = FixedBudgetMemory {
         inner: shared_memory,
@@ -535,7 +536,9 @@ where
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, I>>::new(
+    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
+        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
+    >::new(
         ryo_validate::outbound::check::factory::ryoql(tools.check.clone(), kit.clone()),
         ryo_validate::outbound::judge::factory::plan(tools.lower.clone(), kit.clone()),
         language.clone(),
@@ -564,7 +567,7 @@ where
     );
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
-    let cross_file = CrossFileService::<CliCrossFileEnv<I, _, S>>::new(CrossFileParts {
+    let cross_file = CrossFileService::<CliCrossFileEnv<I, _, S, _>>::new(CrossFileParts {
         language: language.clone(),
         stores,
         catalog: CatalogService,
@@ -578,6 +581,9 @@ where
         missing: CliMissingContribution {
             skipped: settings.skipped.clone(),
             kit: kit.clone(),
+            open_corpus: |root: RootPath, skipped: SkippedDirectories, instruments: I| {
+                ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, instruments)
+            },
         },
         instruments: kit.clone(),
     });
@@ -603,7 +609,7 @@ where
     })
 }
 
-/// Composes one [`RowsUseCase`] for a single `query run` invocation.
+/// Composes one [`RowsUseCase`] for a single `query run` invocation over `pool`.
 ///
 /// # Errors
 ///
@@ -620,25 +626,23 @@ where
     S: SchedulerPort + 'static,
 {
     let ports = build_ports(settings, registered, pool, kit.clone())?;
-    Ok(RowsUseCaseImpl::new(ports, kit))
+    Ok(ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ports, kit))
 }
 
-/// Composes one [`RunExecutor`] holding its pre-wired worker pool, [`RowsUseCase`], and `render`.
+/// Builds a fresh Rayon worker pool and wires one [`RowsUseCase`] for `query run`.
 ///
 /// # Errors
 ///
 /// Returns [`RowsError`] if named relation schemas conflict or the host memory budget cannot be
 /// probed.
-pub(crate) fn compose<'a, I>(
+pub(crate) fn build_rows<I>(
     settings: &RunSettings,
     registered: &crate::languages::Registered,
-    render: &'a dyn Render,
     kit: I,
-) -> Result<RunExecutor<'a, impl RowsUseCase>, RowsError>
+) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
 {
-    let worker_pool = pool(settings.machine, kit.clone());
-    let rows_use_case = build(settings, registered, worker_pool, kit)?;
-    Ok(RunExecutor::new(rows_use_case, render))
+    let worker_pool = build_pool(settings.machine, kit.clone());
+    build(settings, registered, worker_pool, kit)
 }

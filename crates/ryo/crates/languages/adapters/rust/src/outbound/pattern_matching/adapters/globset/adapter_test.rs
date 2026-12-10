@@ -4,7 +4,7 @@ use super::adapter::PatternMatchingGlobsetAdapter;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
-use crate::domain::targets::types::Pattern;
+use crate::domain::rust_targets::types::Pattern;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
 use crate::outbound::pattern_matching::fixtures::contract::check;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort as _;

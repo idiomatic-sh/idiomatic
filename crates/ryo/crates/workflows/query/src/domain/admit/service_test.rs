@@ -73,8 +73,13 @@ fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
             ],
         }],
     };
-    let validated = validate_host_relations(core::slice::from_ref(&valid));
-    assert!(validated.is_ok(), "valid host relation must pass");
+    let validated = validate_host_relations(core::slice::from_ref(&valid))
+        .expect("valid host relation must pass");
+    assert_eq!(
+        validated.len(),
+        1_usize,
+        "valid host relation returns one schema"
+    );
 
     let duplicate = validate_host_relations(&[valid.clone(), valid.clone()]);
     assert_eq!(

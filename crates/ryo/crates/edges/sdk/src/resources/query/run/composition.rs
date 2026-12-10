@@ -1,41 +1,46 @@
-//! Single production composition root wiring `Linter::new`, `Linter::instrumented`, `query::run`,
-//! and `query::run_instrumented` with once-built shared services and zero-erasure static wiring.
+// ignore: idiomatic.arch/file-length - single SDK composition root uniting Linter and Runner zero-erasure static wiring
 
-use super::connections::{QueryRunConnections, SequentialScheduler};
+//! Single production composition root wiring `Linter::new`, `Linter::instrumented`,
+//! `Runner::new`, and `Runner::instrumented` with once-built shared services and zero-erasure
+//! static wiring.
+
+use super::connections::{
+    DefaultScheduler, QueryRunConnections, SequentialScheduler, canonical_root_key,
+};
+use super::constants::{COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_LINTER_LINT, POINT_LINTER_NEW};
 use super::corpus::{
-    RootEntry, RootedQuery, RoundDiskCorpus, SdkDiskCorpusFactory, SdkMissingContribution,
-    build_ignore_corpus, canonical_root_key,
+    DiskCorpusFactory, RootEntry, RootedQuery, RoundDiskCorpus, SdkDiskCorpusFactory,
+    SdkMissingContribution,
 };
 use super::headings::{
     FixedBudgetMemory, SdkHeadings, SdkRefusal, SharedMemory, collect_named_declarations,
 };
-use super::openers::RegisteredOpeners;
+use super::openers::{RegisteredOpeners, SharedScan};
 use super::pool::PoolScheduler;
-use super::types::{Linter, WorkerPool};
-use crate::domain::cache::types::{KeptRun, SharedKeptRun};
+use super::types::{Linter, RunExecutor, Runner, WorkerPool};
+use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{
-    Measured, SdkCheckEnv, SdkLowerEnv, SdkPoint, SdkSyntaxEnv, SharedCheck, SharedLower,
-    SharedSyntax,
+    SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
 };
-use crate::resources::query::cache::composition::build_off_with;
 use core::marker::PhantomData;
-use instrumentation::{Instruments, Off as InstrumentsOff, PointName};
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, Off as InstrumentsOff, PointName,
+    count_literal, point_literal,
+};
 use ryo_engine::{
     ClausesService, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
-    CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, Handover,
-    Handovers, JobRules, MissingContribution, PriceService, ProjectInputs, ProjectPopulation,
-    RuleBudget, Scan, ScanEnv, ScanFile, ScanInputs, ScanParts, ScanResult, ScanService,
-    ScanWorkers, Screen, ScreenEnv, ScreenFile, ScreenParts, ScreenRequirements, ScreenScratch,
-    ScreenService, ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens, UnboundedBudget,
-    Verdict, WitnessRunService, WorkerFile,
+    CrossFileParts, CrossFileRun, CrossFileService, Handover, Handovers, MissingContribution,
+    PriceService, ProjectInputs, ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService,
+    Screen, ScreenEnv, ScreenFile, ScreenParts, ScreenRequirements, ScreenScratch, ScreenService,
+    ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens, UnboundedBudget, Verdict,
+    WitnessRunService,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, Intern, LanguageConnection, LanguageError,
     LanguagePort, LanguagePortService, Languages, LinkedNames, ManifestReading, ProjectAnswer,
-    ProjectEntries, ProjectToRead, RootPath, SymbolTableService, Symbols, TypedReader,
-    UnknownReasons,
+    ProjectEntries, ProjectToRead, RootPath, SymbolTableService, Symbols, UnknownReasons,
 };
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
@@ -48,32 +53,197 @@ use ryo_plan::{BindingNumber, LowerService};
 use ryo_programs::bind::service::BindEnv;
 use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{BindService, BoundPrograms, LoadService, LoadedRules, Programs};
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::outbound::load::types::LoadGroups;
 use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths};
+use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
-    CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryPort, PathGlobsError, PathGlobsPort, Port,
-    ReadFailure, Refusal, RefusalPort, RequestHosts, ResidentBudget, RoundTally, RowsError,
-    RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerPort, SessionReportPort, WorkerCount,
+    CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryPort, Message, PathGlobsError,
+    PathGlobsPort, Port, QueryEnv, QueryError, QueryPorts, QueryReport, QueryRequest, ReadFailure,
+    Refusal, RefusalPort, RequestHosts, ResidentBudget, RoundTally, RowsEnv, RowsError, RowsPorts,
+    RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError, SchedulerPort,
+    SessionReportPort, SkippedDirectories, WorkerCount,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
 };
 use ryo_ryoql::{CheckService, ParseService, RyoQlQuery, SyntaxService};
-use ryo_store::{ColumnPoolService, PackedTable, Store, Stores};
-use ryo_table::{PackTables, WorkerShare};
+use ryo_store::{ColumnPoolService, PackedTable, Stores};
+use ryo_table::PackTables;
 use ryo_tree::LocateService;
-use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use std::sync::Arc;
 
-/// Concrete SDK store factory backed by `ryo_store`.
-pub(super) type SdkStores<K> = Stores<ColumnPoolService<K>, K>;
+impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
+    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        J: Send,
+        T: Send,
+        F: Fn(JobNumber, J) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.inner(),
+            self.kit.clone(),
+        )
+        .spread(jobs, work)
+    }
 
-/// Concrete worker store type yielded by [`SdkStores`].
-pub(super) type SdkWorkerStore<K> = Store<ColumnPoolService<K>, K>;
+    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
+    where
+        T: Send,
+        F: FnOnce() -> T + Send,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.inner(),
+            self.kit.clone(),
+        )
+        .on_owner(work)
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::rayon_over(
+            self.connection.inner(),
+            self.kit.clone(),
+        )
+        .spread_workers(limit, work)
+    }
+}
+
+impl<I: Instruments> SchedulerPort for SequentialScheduler<I> {
+    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        J: Send,
+        T: Send,
+        F: Fn(JobNumber, J) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).spread(jobs, work)
+    }
+
+    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
+    where
+        T: Send,
+        F: FnOnce() -> T + Send,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).on_owner(work)
+    }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone())
+            .spread_workers(limit, work)
+    }
+}
+
+/// Drop guard guaranteeing `Instruments::leave` runs even if the wrapped query panics.
+struct LintLeaveGuard<'a, K: Instruments> {
+    /// Measuring kit owning the entered span.
+    kit: &'a K,
+    /// Active start token, taken once when leaving.
+    start: Option<K::Start>,
+    /// Input request count.
+    rows_in: CountAmount,
+    /// Output answer count (0 if unwinding due to a panic).
+    rows_out: CountAmount,
+}
+
+/// Closed instrumentation point vocabulary emitted by SDK `Linter` composition and rounds.
+#[derive(Clone, Copy, Debug)]
+enum SdkRunPoint {
+    /// Emitted around `Linter` construction.
+    LinterNew,
+    /// Emitted around non-empty `Linter::lint` rounds.
+    LinterLint,
+}
+
+impl From<SdkRunPoint> for PointName {
+    fn from(point: SdkRunPoint) -> Self {
+        match point {
+            SdkRunPoint::LinterNew => const { point_literal(POINT_LINTER_NEW) },
+            SdkRunPoint::LinterLint => const { point_literal(POINT_LINTER_LINT) },
+        }
+    }
+}
+
+/// Closed instrumentation counter vocabulary emitted by SDK `Linter::lint`.
+#[derive(Clone, Copy, Debug)]
+enum SdkRunCount {
+    /// Number of input query requests entering `Linter::lint`.
+    RowsIn,
+    /// Number of output query reports leaving `Linter::lint`.
+    RowsOut,
+}
+
+impl From<SdkRunCount> for CountName {
+    fn from(count: SdkRunCount) -> Self {
+        match count {
+            SdkRunCount::RowsIn => const { count_literal(COUNT_ROWS_IN) },
+            SdkRunCount::RowsOut => const { count_literal(COUNT_ROWS_OUT) },
+        }
+    }
+}
+
+impl<K: Instruments> Drop for LintLeaveGuard<'_, K> {
+    fn drop(&mut self) {
+        if let Some(start) = self.start.take() {
+            self.kit.leave(
+                start,
+                &[
+                    MeasurementCount {
+                        name: CountName::from(SdkRunCount::RowsIn),
+                        value: self.rows_in,
+                    },
+                    MeasurementCount {
+                        name: CountName::from(SdkRunCount::RowsOut),
+                        value: self.rows_out,
+                    },
+                ],
+            );
+        }
+    }
+}
+
+/// Measuring wrapper implementing [`QueryUseCase`] for `Linter`: skips empty batches immediately
+/// and records `sdk.linter.lint` with `rows_in` and `rows_out` counts for every non-empty round.
+#[derive(Debug)]
+pub(super) struct Measured<U, K> {
+    /// Inner query use case receiving each non-empty round once.
+    pub(super) inner: U,
+    /// Measuring kit injected at `Linter::new` or `Linter::instrumented`.
+    pub(super) kit: K,
+}
+
+impl<U: QueryUseCase, K: Instruments> QueryUseCase for Measured<U, K> {
+    fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
+        if requests.is_empty() {
+            return Vec::new();
+        }
+        let rows_in = CountAmount::from(u64::try_from(requests.len()).unwrap_or(u64::MAX));
+        let start = self.kit.enter(PointName::from(SdkRunPoint::LinterLint));
+        let mut guard = LintLeaveGuard {
+            kit: &self.kit,
+            start: Some(start),
+            rows_in,
+            rows_out: CountAmount::from(0_u64),
+        };
+        let answers = self.inner.query(requests);
+        guard.rows_out = CountAmount::from(u64::try_from(answers.len()).unwrap_or(u64::MAX));
+        drop(guard);
+        answers
+    }
+}
+
+/// Concrete SDK store factory backed by `ryo_store`.
+type SdkStores<K> = Stores<ColumnPoolService<K>, K>;
 
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
-pub(super) type SdkProjectPopulation<K> = ProjectPopulation<PackedTable, K, SymbolTableService>;
+type SdkProjectPopulation<K> = ProjectPopulation<PackedTable, K, SymbolTableService>;
 
 /// Concrete operator runner type wired into scan and cross-file services.
 type SdkRun<K> = RunService<KernelsService<CompareService<K>, K>, StopsService<K>, K>;
@@ -239,78 +409,6 @@ where
     type Budget = B;
     type Missing = M;
     type Instruments = K;
-}
-
-/// Static zero-erasure `Arc` forwarding wrapper for [`Scan`].
-#[derive(Debug)]
-struct SharedScan<T>(Arc<T>);
-
-impl<T> Clone for SharedScan<T> {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-
-impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
-    type Locate = T::Locate;
-    type Store = T::Store;
-    type Host = T::Host;
-    type Project = T::Project;
-    type Shared<'p>
-        = T::Shared<'p>
-    where
-        Self::Host: 'p;
-    type Scratch<'s>
-        = T::Scratch<'s>
-    where
-        Self: 's;
-
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
-    where
-        Self::Host: 'p,
-    {
-        self.0.share(inputs)
-    }
-
-    fn open<'s, 'p>(
-        &'s self,
-        shared: &'s Self::Shared<'p>,
-        share: WorkerShare,
-        rules: JobRules<'s>,
-    ) -> Self::Scratch<'s>
-    where
-        Self::Host: 'p,
-    {
-        self.0.open(shared, share, rules)
-    }
-}
-
-impl<T: Scan> Scan for SharedScan<T> {
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        cross_file: &mut X,
-    ) -> ScanResult
-    where
-        X: CrossFileSink<Self::Store>,
-        O: FileProject,
-    {
-        self.0.scan(file, scratch, findings, cross_file)
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
-        reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: TypedReader,
-    {
-        self.0.visit_file(file, reader)
-    }
 }
 
 /// Static zero-erasure `Arc` forwarding wrapper for [`CrossFile`].
@@ -510,7 +608,7 @@ struct SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> {
     refusal: PhantomData<Rf>,
 }
 
-impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> ryo_query::inbound::use_cases::query::use_case::QueryEnv
+impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> QueryEnv
     for SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
@@ -567,8 +665,7 @@ struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
     memory: PhantomData<Mem>,
 }
 
-impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
-    ryo_query::inbound::use_cases::rows::use_case::RowsEnv
+impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> RowsEnv
     for SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
 where
     K: Instruments,
@@ -616,45 +713,6 @@ struct KernelServices<K: Instruments> {
     lower: SharedLower<LowerService<SdkLowerEnv<K>>>,
     /// Shared front RyoQL check service.
     check: SharedCheck<CheckService<SdkCheckEnv<K>>>,
-}
-
-/// Builds every kernel service once for `kit`.
-fn build_kernel_services<K>(kit: &K) -> KernelServices<K>
-where
-    K: Instruments,
-{
-    let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<K>>::new(kit.clone())));
-    let compare = CompareService::new(kit.clone());
-    let operators = OperatorCatalogService::new(kit.clone());
-    let kernels = KernelsService::new(compare.clone(), kit.clone());
-    let stops = StopsService::new(kit.clone());
-    let run = RunService::new(kernels.clone(), stops, kit.clone());
-    let prepare = PrepareService::new(kernels, kit.clone());
-    let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<K>>::new(LowerParts {
-        compare: compare.clone(),
-        catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
-        operators: operators.clone(),
-        passes: PassesService::new(kit.clone()),
-        partition: PartitionService::new(kit.clone()),
-        instruments: kit.clone(),
-    })));
-    let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<K>>::new(
-        syntax.clone(),
-        CatalogService,
-        operators.clone(),
-        kit.clone(),
-    )));
-    KernelServices {
-        syntax,
-        compare,
-        operators,
-        prepare,
-        run,
-        lower,
-        check,
-    }
 }
 
 /// All constructed collaborators wired together once by [`compose`].
@@ -713,28 +771,8 @@ where
     }
 }
 
-/// Selects the closed cross-file scheduler from `connections.host_workers()` and `closed_workers`.
-fn select_closed_scheduler<S, K>(
-    connections: QueryRunConnections,
-    closed_workers: WorkerCount,
-    scheduler: &S,
-    kit: &K,
-) -> ClosedSpreadScheduler<S, SequentialScheduler<K>>
-where
-    S: SchedulerPort + Clone,
-    K: Instruments,
-{
-    let host_cap = u32::from(connections.host_workers()).max(1_u32);
-    let effective_closed = u32::from(closed_workers).min(host_cap);
-    if effective_closed <= 1_u32 {
-        ClosedSpreadScheduler::Single(SequentialScheduler::new(kit.clone()))
-    } else {
-        ClosedSpreadScheduler::Pooled(scheduler.clone())
-    }
-}
-
-/// Supplied collaborators handed into the single private [`compose`] function.
-pub(crate) struct QueryRunParts<K, B, S, M, C, R>
+/// Supplied collaborators handed into the single [`compose`] function.
+pub(crate) struct QueryRunParts<K, B, S, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
 {
@@ -746,12 +784,20 @@ where
     stores: SdkStores<K>,
     /// Root-accurate missing-contribution resolver for cross-file collection.
     missing: M,
-    /// Cross-file rule budget guard (`UnboundedBudget` for `Linter`, `ResidentBudget` for `run`).
+    /// Cross-file rule budget guard (`UnboundedBudget` for `Linter`, `ResidentBudget` for `Runner`).
     budget: B,
     /// File-scan worker scheduler.
     scheduler: S,
     /// Requested closed cross-file worker count (clamped against `connections.host_workers()`).
     closed_workers: WorkerCount,
+    /// Constructed rule-group loader port.
+    load: SharedLoad<Ld>,
+    /// Constructed path glob matcher port.
+    path_globs: SharedPathGlobs<Pg>,
+    /// Constructed refused-query attribution port.
+    refusal: SharedRefusal<Rf>,
+    /// Shared linked-languages port.
+    language: SharedLanguage<LanguagePortService<K>>,
     /// Findings cache port.
     cache: C,
     /// Session report sink port.
@@ -764,22 +810,15 @@ where
 type SdkClosedScheduler<S, K> = ClosedSpreadScheduler<S, SequentialScheduler<K>>;
 
 /// Concrete composed parts alias returned by [`compose`].
-type SdkComposed<K, B, S, M, Ld, Pg, C, R, V> =
-    ComposedParts<K, B, S, SdkClosedScheduler<S, K>, M, Ld, Pg, C, R, SdkRefusal<V>>;
+type SdkComposed<K, B, S, M, Ld, Pg, C, R, Rf> =
+    ComposedParts<K, B, S, SdkClosedScheduler<S, K>, M, Ld, Pg, C, R, Rf>;
 
-/// Concrete `QueryUseCaseImpl` alias instantiated from [`ComposedParts`].
-type SdkQueryUseCase<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf> =
-    ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl<
-        SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
-    >;
-
-/// Single composition function wiring the full scan, cross-file, load, globs, and refusal stack
-/// once from its supplied connections and parts (shared by `Linter::new`, `Linter::instrumented`,
-/// `query::run`, and `query::run_instrumented`).
-fn compose<K, B, S, M, C, R>(
+/// Single composition function wiring the scan and cross-file services once from its supplied
+/// connections and ports (shared by `Linter` and `Runner`).
+pub(crate) fn compose<K, B, S, M, Ld, Pg, C, R, Rf>(
     connections: QueryRunConnections,
-    parts: QueryRunParts<K, B, S, M, C, R>,
-) -> SdkComposed<K, B, S, M, impl LoadPort, impl PathGlobsPort, C, R, impl ValidateUseCase>
+    parts: QueryRunParts<K, B, S, M, Ld, Pg, C, R, Rf>,
+) -> SdkComposed<K, B, S, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
     B: RuleBudget,
@@ -788,34 +827,7 @@ where
 {
     let kit = parts.kit;
     let kernels = parts.kernels;
-
-    let language = SharedLanguage(Arc::new(LanguagePortService::new(
-        Languages(parts.linked.to_vec()),
-        kit.clone(),
-    )));
-
-    let parse = ParseService::new(kernels.syntax, kit.clone());
-    let loader = LoadService::<SdkLoadEnv<K>>::new(
-        parse,
-        kernels.lower.clone(),
-        kernels.prepare.clone(),
-        TermsService,
-        kit.clone(),
-    );
-    let load = SharedLoad(Arc::new(ryo_query::outbound::load::factory::programs(
-        loader,
-        kit.clone(),
-    )));
-
-    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
-        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, K>,
-    >::new(
-        ryo_validate::outbound::check::factory::ryoql(kernels.check, kit.clone()),
-        ryo_validate::outbound::judge::factory::plan(kernels.lower.clone(), kit.clone()),
-        language.clone(),
-        kit.clone(),
-    );
-    let refusal = SharedRefusal(Arc::new(SdkRefusal::new(validator)));
+    let composer = RunComposer::new(connections, kit.clone());
 
     let bind = BindService::<SdkBindEnv<K>>::new(
         kernels.lower,
@@ -853,11 +865,10 @@ where
         openers,
         instruments: kit.clone(),
     })));
-    let closed_scheduler =
-        select_closed_scheduler(connections, parts.closed_workers, &parts.scheduler, &kit);
+    let closed_scheduler = composer.select_closed_scheduler(parts.closed_workers, &parts.scheduler);
     let cross_file = SharedCrossFile(Arc::new(
         CrossFileService::<SdkCrossFileEnv<K, B, _, M>>::new(CrossFileParts {
-            language: language.clone(),
+            language: parts.language.clone(),
             stores: parts.stores,
             catalog: CatalogService,
             description: DescriptionService,
@@ -871,18 +882,15 @@ where
             instruments: kit.clone(),
         }),
     ));
-    let path_globs = SharedPathGlobs(Arc::new(ryo_query::outbound::path_globs::factory::globset(
-        kit.clone(),
-    )));
     ComposedParts {
         scan,
         cross_file,
-        language,
-        load,
-        path_globs,
+        language: parts.language,
+        load: parts.load,
+        path_globs: parts.path_globs,
         cache: parts.cache,
         session_report: SharedSessionReport(Arc::new(parts.session_report)),
-        refusal,
+        refusal: parts.refusal,
         scheduler: parts.scheduler,
         kit,
     }
@@ -897,39 +905,486 @@ fn language_skips_of(linked: &[LanguageConnection]) -> Arc<[FilePath]> {
         .collect()
 }
 
-/// Builds a `QueryUseCaseImpl` from already-composed shared parts and a concrete `corpus`.
-fn instantiate_query_use_case<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>(
-    parts: &ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>,
-    corpus: Co,
-) -> SdkQueryUseCase<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+/// Shared load, refusal, and path-glob ports built once per `Linter` or `Runner`.
+struct SharedRunPorts<L, R, P> {
+    /// Shared query program loader port.
+    load: SharedLoad<L>,
+    /// Shared query refusal port.
+    refusal: SharedRefusal<R>,
+    /// Shared path glob matching port.
+    path_globs: SharedPathGlobs<P>,
+}
+
+/// Composed edge builder holding opened connections and the active instrumentation kit once for
+/// both `Linter` and `Runner` construction.
+struct RunComposer<K: Instruments> {
+    /// Opened host-parallelism connections for `query run`.
+    connections: QueryRunConnections,
+    /// Measuring kit injected into every wired service and adapter.
+    kit: K,
+}
+
+impl<K: Instruments> RunComposer<K> {
+    /// Creates a composer bound to `connections` and `kit`.
+    const fn new(connections: QueryRunConnections, kit: K) -> Self {
+        Self { connections, kit }
+    }
+
+    /// Selects the closed cross-file scheduler from `self.connections.host_workers()` and
+    /// `closed_workers`.
+    fn select_closed_scheduler<S>(
+        &self,
+        closed_workers: WorkerCount,
+        scheduler: &S,
+    ) -> SdkClosedScheduler<S, K>
+    where
+        S: SchedulerPort + Clone,
+    {
+        let host_cap = u32::from(self.connections.host_workers()).max(1_u32);
+        let effective_closed = u32::from(closed_workers).min(host_cap);
+        if effective_closed <= 1_u32 {
+            ClosedSpreadScheduler::Single(SequentialScheduler::new(self.kit.clone()))
+        } else {
+            ClosedSpreadScheduler::Pooled(scheduler.clone())
+        }
+    }
+
+    /// Builds every kernel service once for `self.kit`.
+    fn build_kernel_services(&self) -> KernelServices<K> {
+        let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<K>>::new(
+            self.kit.clone(),
+        )));
+        let compare = CompareService::new(self.kit.clone());
+        let operators = OperatorCatalogService::new(self.kit.clone());
+        let kernels = KernelsService::new(compare.clone(), self.kit.clone());
+        let stops = StopsService::new(self.kit.clone());
+        let run = RunService::new(kernels.clone(), stops, self.kit.clone());
+        let prepare = PrepareService::new(kernels, self.kit.clone());
+        let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<K>>::new(LowerParts {
+            compare: compare.clone(),
+            catalog: CatalogService,
+            description: DescriptionService,
+            terms: TermsService,
+            operators: operators.clone(),
+            passes: PassesService::new(self.kit.clone()),
+            partition: PartitionService::new(self.kit.clone()),
+            instruments: self.kit.clone(),
+        })));
+        let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<K>>::new(
+            syntax.clone(),
+            CatalogService,
+            operators.clone(),
+            self.kit.clone(),
+        )));
+        KernelServices {
+            syntax,
+            compare,
+            operators,
+            prepare,
+            run,
+            lower,
+            check,
+        }
+    }
+
+    /// Constructs the shared load, refusal, and path-glob ports once from `kernels` and `language`.
+    fn build_shared_ports(
+        &self,
+        kernels: &KernelServices<K>,
+        language: &SharedLanguage<LanguagePortService<K>>,
+    ) -> SharedRunPorts<
+        impl LoadPort + use<K>,
+        impl RefusalPort + use<K>,
+        impl PathGlobsPort + use<K>,
+    > {
+        let parse = ParseService::new(kernels.syntax.clone(), self.kit.clone());
+        let loader = LoadService::<SdkLoadEnv<K>>::new(
+            parse,
+            kernels.lower.clone(),
+            kernels.prepare.clone(),
+            TermsService,
+            self.kit.clone(),
+        );
+        let load = SharedLoad(Arc::new(ryo_query::outbound::load::factory::programs(
+            loader,
+            self.kit.clone(),
+        )));
+        let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
+            ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, K>,
+        >::new(
+            ryo_validate::outbound::check::factory::ryoql(kernels.check.clone(), self.kit.clone()),
+            ryo_validate::outbound::judge::factory::plan(kernels.lower.clone(), self.kit.clone()),
+            language.clone(),
+            self.kit.clone(),
+        );
+        let refusal = SharedRefusal(Arc::new(SdkRefusal::new(validator)));
+        let path_globs = SharedPathGlobs(Arc::new(
+            ryo_query::outbound::path_globs::factory::globset(self.kit.clone()),
+        ));
+        SharedRunPorts {
+            load,
+            refusal,
+            path_globs,
+        }
+    }
+
+    /// Builds a `QueryUseCaseImpl` from already-composed shared parts and a concrete `corpus`.
+    fn instantiate_query_use_case<B, S, CS, Co, M, Ld, Pg, C, R, Rf>(
+        &self,
+        parts: &ComposedParts<K, B, S, CS, M, Ld, Pg, C, R, Rf>,
+        corpus: Co,
+    ) -> impl QueryUseCase + use<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>
+    where
+        B: RuleBudget,
+        S: SchedulerPort + Clone,
+        CS: SchedulerPort,
+        Co: CorpusPort,
+        M: MissingContribution,
+        Ld: LoadPort,
+        Pg: PathGlobsPort,
+        C: CachePort + Clone,
+        R: SessionReportPort,
+        Rf: RefusalPort,
+    {
+        ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl::<
+            SdkQueryEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf>,
+        >::new(
+            QueryPorts {
+                scan: parts.scan.clone(),
+                cross_file: parts.cross_file.clone(),
+                language: parts.language.clone(),
+                load: parts.load.clone(),
+                corpus,
+                path_globs: parts.path_globs.clone(),
+                cache: parts.cache.clone(),
+                session_report: parts.session_report.clone(),
+                refusal: parts.refusal.clone(),
+                scheduler: parts.scheduler.clone(),
+            },
+            self.kit.clone(),
+        )
+    }
+
+    /// Builds a full production [`Linter`] once, emitting `sdk.linter.new` around composition.
+    fn build_linter<C, R, S>(
+        self,
+        languages: LanguageRegistrations<K>,
+        pool: WorkerPool<S>,
+        cache: C,
+        report: R,
+    ) -> Linter
+    where
+        C: KeptRun + 'static,
+        R: SessionReportPort + 'static,
+        S: SchedulerPort + 'static,
+    {
+        let start = self.kit.enter(PointName::from(SdkRunPoint::LinterNew));
+        let linked = languages.into_shared();
+        let language_skips = language_skips_of(&linked);
+        let shared_cache = SharedKeptRun::new(cache);
+        let disk_factory = SdkDiskCorpusFactory {
+            language_skips,
+            cache: shared_cache.clone(),
+            kit: self.kit.clone(),
+            open_corpus: |root: RootPath, skipped: SkippedDirectories, kit: K| {
+                ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, kit)
+            },
+            corpus: PhantomData,
+        };
+        let missing = SdkMissingContribution::new(disk_factory.clone());
+        let closed_workers = shared_cache.closed_workers(pool.workers);
+        let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
+        let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
+        let kernels = self.build_kernel_services();
+        let language = SharedLanguage(Arc::new(LanguagePortService::new(
+            Languages(linked.to_vec()),
+            self.kit.clone(),
+        )));
+        let SharedRunPorts {
+            load,
+            refusal,
+            path_globs,
+        } = self.build_shared_ports(&kernels, &language);
+
+        let parts = compose(
+            self.connections,
+            QueryRunParts {
+                linked,
+                kernels,
+                stores,
+                missing,
+                budget: UnboundedBudget::new(self.kit.clone()),
+                scheduler,
+                closed_workers,
+                load,
+                path_globs,
+                refusal,
+                language,
+                cache: shared_cache.clone(),
+                session_report: report,
+                kit: self.kit.clone(),
+            },
+        );
+
+        let given_corpus = ryo_query::outbound::corpus::factory::memory(
+            Vec::new(),
+            GivenProjectInventory::default(),
+            self.kit.clone(),
+        );
+        let given_use_case = self.instantiate_query_use_case(&parts, given_corpus);
+        let kit = self.kit;
+        let root_kit = kit.clone();
+        let connections = self.connections;
+        let rooted = RootedQuery::new(
+            given_use_case,
+            move |root: RootPath| {
+                let corpus = RoundDiskCorpus::new(root, disk_factory.clone());
+                let root_composer = RunComposer::new(connections, root_kit.clone());
+                let use_case = root_composer.instantiate_query_use_case(&parts, corpus.clone());
+                RootEntry { use_case, corpus }
+            },
+            shared_cache,
+        );
+        kit.leave(start, &[]);
+        let measured = Measured { inner: rooted, kit };
+        Linter {
+            inner: Box::new(measured),
+        }
+    }
+
+    /// Builds a composed [`Runner`] over an injected [`MemoryPort`] so services are wired once and
+    /// `memory.budget()` is probed exactly once per [`Runner::run`] invocation.
+    fn build_runner_with_memory<L, S, M>(
+        self,
+        languages: LanguageRegistrations<L>,
+        pool: WorkerPool<S>,
+        memory_port: M,
+    ) -> Runner
+    where
+        L: Instruments,
+        S: SchedulerPort + 'static,
+        M: MemoryPort + 'static,
+    {
+        let linked = languages.into_shared();
+        let language_skips = language_skips_of(&linked);
+        let cache = SharedKeptRun::new(InProcessStore::new(
+            ryo_query::outbound::cache::factory::discard(self.kit.clone()),
+        ));
+        let disk_factory = SdkDiskCorpusFactory {
+            language_skips,
+            cache: cache.clone(),
+            kit: self.kit.clone(),
+            open_corpus: |root: RootPath, skipped: SkippedDirectories, kit: K| {
+                ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, kit)
+            },
+            corpus: PhantomData,
+        };
+        let missing = SdkMissingContribution::new(disk_factory.clone());
+        let kernels = self.build_kernel_services();
+        let headings = collect_named_declarations(&linked)
+            .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
+        let language = SharedLanguage(Arc::new(LanguagePortService::new(
+            Languages(linked.to_vec()),
+            self.kit.clone(),
+        )));
+        let SharedRunPorts {
+            load,
+            refusal,
+            path_globs,
+        } = self.build_shared_ports(&kernels, &language);
+        let closed_workers = pool.workers;
+        let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
+        let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
+        let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
+
+        let bind = BindService::<SdkBindEnv<K>>::new(
+            kernels.lower,
+            kernels.prepare,
+            CatalogService,
+            self.kit.clone(),
+        );
+        let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
+            ScreenParts {
+                price: PriceService::new(self.kit.clone()),
+                clauses: ClausesService::new(self.kit.clone()),
+                witness_run: WitnessRunService::new(self.kit.clone()),
+                compare: kernels.compare,
+                catalog: CatalogService,
+                description: DescriptionService,
+                operators: kernels.operators.clone(),
+                instruments: self.kit.clone(),
+            },
+        )));
+        let pass = ScreeningPassService::<SdkPassEnv<K>>::new(
+            screen.clone(),
+            SymbolTableService,
+            self.kit.clone(),
+        );
+        let locate = LocateService::new(self.kit.clone());
+        let openers = RegisteredOpeners::from_shared(linked);
+        let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K>>::new(ScanParts {
+            pass,
+            run: kernels.run.clone(),
+            stores: stores.clone(),
+            bind,
+            prepare_screens: screen,
+            locate: locate.clone(),
+            catalog: CatalogService,
+            terms: TermsService,
+            operators: kernels.operators.clone(),
+            symbols: SymbolTableService,
+            openers,
+            instruments: self.kit.clone(),
+        })));
+        let session_report = SharedSessionReport(Arc::new(
+            ryo_query::outbound::session_report::factory::off(self.kit.clone()),
+        ));
+
+        Runner {
+            inner: Box::new(ComposedRunner {
+                scan,
+                language,
+                load,
+                path_globs,
+                cache,
+                session_report,
+                refusal,
+                scheduler,
+                closed_scheduler,
+                stores,
+                operators: kernels.operators,
+                run: kernels.run,
+                locate,
+                disk_factory,
+                missing,
+                headings,
+                memory_port: SharedMemory::new(memory_port),
+                kit: self.kit,
+            }),
+        }
+    }
+}
+
+/// Composed tabular query executor held inside [`Runner`], reusing all once-built services across
+/// repeated `run` invocations while probing the injected memory port once per call.
+struct ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
-    B: RuleBudget,
     S: SchedulerPort + Clone,
-    CS: SchedulerPort,
-    Co: CorpusPort,
-    M: MissingContribution,
-    Ld: LoadPort,
-    Pg: PathGlobsPort,
-    C: CachePort + Clone,
-    R: SessionReportPort,
-    Rf: RefusalPort,
+    M: MemoryPort,
+    D: DiskCorpusFactory,
+    F: MissingContribution,
 {
-    ryo_query::inbound::use_cases::query::use_case::QueryUseCaseImpl::new(
-        ryo_query::inbound::use_cases::query::use_case::QueryPorts {
-            scan: parts.scan.clone(),
-            cross_file: parts.cross_file.clone(),
-            language: parts.language.clone(),
-            load: parts.load.clone(),
-            corpus,
-            path_globs: parts.path_globs.clone(),
-            cache: parts.cache.clone(),
-            session_report: parts.session_report.clone(),
-            refusal: parts.refusal.clone(),
-            scheduler: parts.scheduler.clone(),
-        },
-        parts.kit.clone(),
-    )
+    /// Shared per-file scan engine.
+    scan: SharedScan<ScanService<SdkScanEnv<K>>>,
+    /// Shared linked languages port.
+    language: SharedLanguage<LanguagePortService<K>>,
+    /// Shared rule-group loader port.
+    load: SharedLoad<Ld>,
+    /// Shared path glob matcher port.
+    path_globs: SharedPathGlobs<Pg>,
+    /// Shared discard findings cache.
+    cache: C,
+    /// Shared silent session report sink.
+    session_report: SharedSessionReport<R>,
+    /// Shared refused-query attribution port.
+    refusal: SharedRefusal<Rf>,
+    /// File-scan worker scheduler.
+    scheduler: S,
+    /// Closed cross-file worker scheduler.
+    closed_scheduler: SdkClosedScheduler<S, K>,
+    /// Shared store factory.
+    stores: SdkStores<K>,
+    /// Shared operator catalog.
+    operators: OperatorCatalogService<K>,
+    /// Shared operator runner.
+    run: SdkRun<K>,
+    /// Shared tree locator.
+    locate: LocateService<K>,
+    /// Disk corpus factory for per-call roots.
+    disk_factory: D,
+    /// Missing-contribution resolver for cross-file collection.
+    missing: F,
+    /// Pre-built headings resolver or named-declaration conflict message.
+    headings: Result<SdkHeadings<K>, Message>,
+    /// Shared memory port probed once per `run` call.
+    memory_port: SharedMemory<M>,
+    /// Active measuring kit.
+    kit: K,
+}
+
+impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunExecutor
+    for ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
+where
+    K: Instruments,
+    S: SchedulerPort + Clone + 'static,
+    M: MemoryPort + 'static,
+    D: DiskCorpusFactory + Clone + 'static,
+    F: MissingContribution + Clone + 'static,
+    Ld: LoadPort + 'static,
+    Pg: PathGlobsPort + 'static,
+    C: CachePort + Clone + 'static,
+    R: SessionReportPort + 'static,
+    Rf: RefusalPort + 'static,
+{
+    fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
+        if request.root.to_str().is_none() {
+            return Err(RowsError::PathNotText { path: request.root });
+        }
+        let headings = self
+            .headings
+            .clone()
+            .map_err(|reason| RowsError::Query { reason })?;
+        let captured_budget = self.memory_port.budget().map_err(|err| RowsError::Io {
+            what: Port::Memory,
+            reason: ReadFailure::from(err.to_string()),
+        })?;
+        let resident_budget =
+            ResidentBudget::new(self.memory_port.clone(), captured_budget, self.kit.clone());
+        let fixed_memory = FixedBudgetMemory::new(self.memory_port.clone(), captured_budget);
+
+        let root_key = canonical_root_key(&request.root)
+            .unwrap_or_else(|| RootPath::from(request.root.to_string_lossy().into_owned()));
+        let corpus = RoundDiskCorpus::new(root_key, self.disk_factory.clone());
+
+        let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
+            SdkCrossFileEnv<K, ResidentBudget<SharedMemory<M>, K>, SdkClosedScheduler<S, K>, F>,
+        >::new(CrossFileParts {
+            language: self.language.clone(),
+            stores: self.stores.clone(),
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: self.operators.clone(),
+            symbols: SymbolTableService,
+            run: self.run.clone(),
+            locate: self.locate.clone(),
+            spread: SchedulerCrossFileSpread::new(self.closed_scheduler.clone(), self.kit.clone()),
+            budget: resident_budget,
+            missing: self.missing.clone(),
+            instruments: self.kit.clone(),
+        })));
+
+        let rows = ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::<
+            SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>,
+        >::new(
+            RowsPorts {
+                scan: self.scan.clone(),
+                cross_file,
+                language: self.language.clone(),
+                load: self.load.clone(),
+                corpus,
+                path_globs: self.path_globs.clone(),
+                cache: self.cache.clone(),
+                session_report: self.session_report.clone(),
+                refusal: self.refusal.clone(),
+                scheduler: self.scheduler.clone(),
+                memory: fixed_memory,
+                headings,
+            },
+            self.kit.clone(),
+        );
+        rows.rows(request)
+    }
 }
 
 /// Builds a full production [`Linter`] using silent instrumentation (`InstrumentsOff`) and the
@@ -969,162 +1424,41 @@ where
     R: SessionReportPort + 'static,
     S: SchedulerPort + 'static,
 {
-    let start = kit.enter(PointName::from(SdkPoint::LinterNew));
-    let linked = languages.into_shared();
-    let language_skips = language_skips_of(&linked);
-    let shared_cache = SharedKeptRun::new(cache);
-    let disk_factory = SdkDiskCorpusFactory {
-        language_skips,
-        cache: shared_cache.clone(),
-        kit: kit.clone(),
-        open_corpus: build_ignore_corpus::<K>,
-        corpus: PhantomData,
-    };
-    let missing = SdkMissingContribution::new(disk_factory.clone());
-    let closed_workers = shared_cache.closed_workers(pool.workers);
-    let scheduler = PoolScheduler::from_owned_pool(pool, kit.clone());
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
-    let kernels = build_kernel_services(&kit);
-
-    let parts = compose(
-        connections,
-        QueryRunParts {
-            linked,
-            kernels,
-            stores,
-            missing,
-            budget: UnboundedBudget::new(kit.clone()),
-            scheduler,
-            closed_workers,
-            cache: shared_cache.clone(),
-            session_report: report,
-            kit: kit.clone(),
-        },
-    );
-
-    let given_corpus = ryo_query::outbound::corpus::factory::memory(
-        Vec::new(),
-        GivenProjectInventory::default(),
-        kit.clone(),
-    );
-    let given_use_case = instantiate_query_use_case(&parts, given_corpus);
-    let rooted = RootedQuery::new(
-        given_use_case,
-        move |root: RootPath| {
-            let corpus = RoundDiskCorpus::new(root, disk_factory.clone());
-            let use_case = instantiate_query_use_case(&parts, corpus.clone());
-            RootEntry { use_case, corpus }
-        },
-        shared_cache,
-    );
-    kit.leave(start, &[]);
-    let measured = Measured { inner: rooted, kit };
-    Linter {
-        inner: Box::new(measured),
-    }
+    RunComposer::new(connections, kit).build_linter(languages, pool, cache, report)
 }
 
-/// Composes `RowsUseCaseImpl` once for a single `query::run` or `query::run_instrumented` call
-/// over the host `sysinfo` memory probe, probing `memory.budget()` exactly once.
-pub(super) fn build_and_run_rows<L, K, S>(
+/// Builds a full production [`Runner`] over the host `sysinfo` memory probe instrumented with
+/// `kit`.
+pub(super) fn build_runner<L, K, S>(
     connections: QueryRunConnections,
     languages: LanguageRegistrations<L>,
-    pool: &WorkerPool<S>,
+    pool: WorkerPool<S>,
     memory: MemoryBudget,
-    request: RunRequest,
     kit: K,
-) -> Result<RunReport, RowsError>
+) -> Runner
 where
     L: Instruments,
     K: Instruments,
     S: SchedulerPort + 'static,
 {
     let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, kit.clone());
-    build_and_run_rows_with_memory(connections, languages, pool, memory_port, request, kit)
+    build_runner_with_memory(connections, languages, pool, memory_port, kit)
 }
 
-/// Composes `RowsUseCaseImpl` over an injected [`MemoryPort`] so `memory.budget()` is probed
-/// exactly once and any probe failure propagates cleanly as [`RowsError::Io`].
-pub(super) fn build_and_run_rows_with_memory<L, K, S, M>(
+/// Builds a [`Runner`] over an injected [`MemoryPort`] so tests can verify single-probe and
+/// failure-propagation behavior without touching the host OS probe.
+pub(super) fn build_runner_with_memory<L, K, S, M>(
     connections: QueryRunConnections,
     languages: LanguageRegistrations<L>,
-    pool: &WorkerPool<S>,
+    pool: WorkerPool<S>,
     memory_port: M,
-    request: RunRequest,
     kit: K,
-) -> Result<RunReport, RowsError>
+) -> Runner
 where
     L: Instruments,
     K: Instruments,
     S: SchedulerPort + 'static,
     M: MemoryPort + 'static,
 {
-    if request.root.to_str().is_none() {
-        return Err(RowsError::PathNotText { path: request.root });
-    }
-    let linked = languages.into_shared();
-    let named =
-        collect_named_declarations(&linked).map_err(|reason| RowsError::Query { reason })?;
-    let captured_budget = memory_port.budget().map_err(|err| RowsError::Io {
-        what: Port::Memory,
-        reason: ReadFailure::from(err.to_string()),
-    })?;
-    let shared_memory = SharedMemory::new(memory_port);
-    let resident_budget = ResidentBudget::new(shared_memory.clone(), captured_budget, kit.clone());
-    let fixed_memory = FixedBudgetMemory::new(shared_memory, captured_budget);
-
-    let language_skips = language_skips_of(&linked);
-    let cache = SharedKeptRun::new(build_off_with(kit.clone()));
-    let disk_factory = SdkDiskCorpusFactory {
-        language_skips,
-        cache: cache.clone(),
-        kit: kit.clone(),
-        open_corpus: build_ignore_corpus::<K>,
-        corpus: PhantomData,
-    };
-    let root_key = canonical_root_key(&request.root)
-        .unwrap_or_else(|| RootPath::from(request.root.to_string_lossy().into_owned()));
-    let corpus = RoundDiskCorpus::new(root_key, disk_factory.clone());
-    let missing = SdkMissingContribution::new(disk_factory);
-
-    let kernels = build_kernel_services(&kit);
-    let headings = SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named);
-    let scheduler = PoolScheduler::from_pool(pool, kit.clone());
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
-
-    let parts = compose(
-        connections,
-        QueryRunParts {
-            linked,
-            kernels,
-            stores,
-            missing,
-            budget: resident_budget,
-            scheduler,
-            closed_workers: pool.workers,
-            cache,
-            session_report: ryo_query::outbound::session_report::factory::off(kit.clone()),
-            kit: kit.clone(),
-        },
-    );
-    let rows = ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::<
-        SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>,
-    >::new(
-        ryo_query::inbound::use_cases::rows::use_case::RowsPorts {
-            scan: parts.scan,
-            cross_file: parts.cross_file,
-            language: parts.language,
-            load: parts.load,
-            corpus,
-            path_globs: parts.path_globs,
-            cache: parts.cache,
-            session_report: parts.session_report,
-            refusal: parts.refusal,
-            scheduler: parts.scheduler,
-            memory: fixed_memory,
-            headings,
-        },
-        kit,
-    );
-    rows.rows(request)
+    RunComposer::new(connections, kit).build_runner_with_memory(languages, pool, memory_port)
 }

@@ -234,51 +234,49 @@ where
     }
 }
 
-impl<'a, S> SourceNumbers<'a, S>
+/// Binds one source mapper for a single `CrossFileSink::carry` call, pre-seeding reserved
+/// reason translations for the source language by declaration position and refusing length
+/// mismatches instead of silently truncating.
+///
+/// # Errors
+///
+/// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
+/// reserved vocabulary for `source.language` differ in length.
+pub(crate) fn source_numbers<'a, S>(
+    source: CarrySource<'a>,
+    handover: &'a mut Handover<S>,
+) -> Result<SourceNumbers<'a, S>, TableError>
 where
     S: Tables,
 {
-    /// Binds one source mapper for a single `CrossFileSink::carry` call, pre-seeding reserved
-    /// reason translations for the source language by declaration position and refusing length
-    /// mismatches instead of silently truncating.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
-    /// reserved vocabulary for `source.language` differ in length.
-    pub(crate) fn new(
-        source: CarrySource<'a>,
-        handover: &'a mut Handover<S>,
-    ) -> Result<Self, TableError> {
-        let mut words = FxHashMap::default();
-        let dst_reasons: &[TextId] = match source.language {
-            FileLanguage::Claimed(lang) => handover
-                .reserved_reasons
-                .get(&lang)
-                .map_or(&[][..], Vec::as_slice),
-            FileLanguage::Unclaimed => &[],
-        };
-        if source.reserved.len() != dst_reasons.len() {
-            let offending = source
-                .reserved
-                .get(dst_reasons.len())
-                .map_or(CellWord::from(u64::MAX), |&id| {
-                    CellWord::from(u64::from(u32::from(id)))
-                });
-            return Err(TableError::UnboundWord { word: offending });
-        }
-        for (idx, &src_id) in source.reserved.iter().enumerate() {
-            if let Some(&dst_id) = dst_reasons.get(idx) {
-                let _prev = words.insert(src_id, CellWord::from(u64::from(u32::from(dst_id))));
-            }
-        }
-        Ok(Self {
-            source,
-            handover,
-            files: FxHashMap::default(),
-            words,
-        })
+    let mut words = FxHashMap::default();
+    let dst_reasons: &[TextId] = match source.language {
+        FileLanguage::Claimed(lang) => handover
+            .reserved_reasons
+            .get(&lang)
+            .map_or(&[][..], Vec::as_slice),
+        FileLanguage::Unclaimed => &[],
+    };
+    if source.reserved.len() != dst_reasons.len() {
+        let offending = source
+            .reserved
+            .get(dst_reasons.len())
+            .map_or(CellWord::from(u64::MAX), |&id| {
+                CellWord::from(u64::from(u32::from(id)))
+            });
+        return Err(TableError::UnboundWord { word: offending });
     }
+    for (idx, &src_id) in source.reserved.iter().enumerate() {
+        if let Some(&dst_id) = dst_reasons.get(idx) {
+            let _prev = words.insert(src_id, CellWord::from(u64::from(u32::from(dst_id))));
+        }
+    }
+    Ok(SourceNumbers {
+        source,
+        handover,
+        files: FxHashMap::default(),
+        words,
+    })
 }
 
 impl<S> CarryNumbers for SourceNumbers<'_, S>
@@ -349,7 +347,7 @@ where
         }
         self.file = Some(file);
         let home = CellWord::from(u64::from(u32::from(file)));
-        let mut mapper = SourceNumbers::new(source, self.handover)?;
+        let mut mapper = source_numbers(source, self.handover)?;
         let mut transfer = WorkerTransfer::new(buffers, &mut mapper);
         let iter = tables.into_iter().map(|entry| CarryBlock {
             block: entry.block,

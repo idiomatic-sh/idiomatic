@@ -66,8 +66,6 @@ pub struct RoundTally {
     pub refused_files: Count,
     /// Failed result slots count.
     pub refused: Count,
-    /// Current bound proofs count.
-    pub bound_proofs: Count,
     /// Current literal screen positions count.
     pub literal_positions: Count,
     /// Current distinct pairs count.

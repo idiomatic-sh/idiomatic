@@ -1,19 +1,20 @@
 //! Checked wire shapes for the `query run` entry.
 
-use ryo_query::RunRequest;
+use super::constants::EMPTY_QUERIES_MESSAGE;
+use ryo_query::{Message, RowsError, RunRequest};
 
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;
 
-/// Caller-supplied `query::run` request checked to hold at least one query.
+/// Caller-supplied `Runner::run` request checked to hold at least one query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RunRequestSchema {
     /// Candidate run request.
     pub(super) request: RunRequest,
 }
 
-/// Refusal returned when a `query::run` request contains no queries.
+/// Refusal returned when a `Runner::run` request contains no queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RunRequestSchemaError {
     /// No queries were supplied.
@@ -28,5 +29,19 @@ impl TryFrom<RunRequestSchema> for RunRequest {
             return Err(RunRequestSchemaError::EmptyQueries);
         }
         Ok(schema.request)
+    }
+}
+
+/// Decodes `request` through [`RunRequestSchema`], mapping empty query lists into [`RowsError`].
+///
+/// # Errors
+///
+/// Returns [`RowsError::Query`] when no queries were supplied.
+pub(super) fn read(request: RunRequest) -> Result<RunRequest, RowsError> {
+    match RunRequest::try_from(RunRequestSchema { request }) {
+        Ok(valid) => Ok(valid),
+        Err(RunRequestSchemaError::EmptyQueries) => Err(RowsError::Query {
+            reason: Message::from(EMPTY_QUERIES_MESSAGE),
+        }),
     }
 }

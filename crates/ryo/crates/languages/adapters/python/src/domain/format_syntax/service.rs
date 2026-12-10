@@ -33,3 +33,9 @@ impl FormatSyntax for FormatSyntaxService {
         )
     }
 }
+
+impl std::ops::AddAssign<usize> for super::types::PositionalConsumption {
+    fn add_assign(&mut self, rhs: usize) {
+        self.0 += rhs;
+    }
+}

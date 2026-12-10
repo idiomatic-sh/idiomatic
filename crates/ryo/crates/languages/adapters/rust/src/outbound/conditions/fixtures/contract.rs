@@ -2,7 +2,7 @@
 
 use super::super::interface::ConditionsPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::targets::types::Platform;
+use crate::domain::rust_targets::types::Platform;
 
 /// The platform as a manifest writes it.
 type Input = &'static str;

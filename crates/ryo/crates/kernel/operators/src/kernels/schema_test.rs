@@ -103,15 +103,14 @@ fn seeded_walk_uses_only_the_selected_partition_and_preserves_direction() {
             .unwrap();
             assert_eq!(words, expected);
         }
+        let wrong_partition_err =
+            reachable_from(&mut worker, &column, &[], CellWord::from(asked), |_| {
+                panic!("wrong partition produced a row")
+            })
+            .expect_err("wrong partition must fail");
         assert!(
-            reachable_from(
-                &mut worker,
-                &column,
-                &[],
-                CellWord::from(asked),
-                |_| panic!("wrong partition produced a row")
-            )
-            .is_err()
+            !format!("{wrong_partition_err:?}").is_empty(),
+            "partition failure must report a diagnostic"
         );
         let calls = PORTS.take().expect("seeded graph input trace");
         assert_eq!(calls.len(), 3, "{calls:?}");

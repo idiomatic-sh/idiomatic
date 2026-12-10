@@ -1,0 +1,3 @@
+# 0.1.0
+
+- Introduce `idiomatic.arch/domain-collection@0.1.0` for declared domain collections (`collections/<name>/`) whose entries may hold `item.rs`, `types.rs`, `item_test.rs`, and grouped `item_test/` helpers while keeping regular domain concepts strictly closed.

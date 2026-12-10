@@ -1,0 +1,7 @@
+# concept 0.3.3
+
+- Place optional collection module files (`collections/{collection:dir}.rs`), collection item `types.rs`, and grouped `*_test/{*group}` unit test modules directly in the concept spec.
+
+# 0.3.2
+
+- Support optional private sub-concepts one level down under `concepts/{subconcept}` via `idiomatic.arch/subconcept@0.1.0`, keeping domain names strictly separated from design primitives at every directory tier.

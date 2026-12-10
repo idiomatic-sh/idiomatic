@@ -7,7 +7,7 @@ use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 
 use crate::domain::paths::types::{Height, Placement, RepoPath};
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::factory::native;
 use crate::outbound::repository::fixtures::contract::{FILES, check};

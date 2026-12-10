@@ -1,2 +1,0 @@
-//! The go domain's `assignments` concept: the two sides of an assignment, a short variable declaration and a `range` clause.
-pub(crate) mod types;

@@ -83,7 +83,7 @@ git -C "$root" worktree add --quiet --detach "$scratch/candidate" "$candidate_co
 # Use the same Cargo config and rustup toolchain for both arms and separate build directories.
 cd "$scratch/candidate"
 artifact() {
-  local manifest="$1/crates/ryo/tmp/Cargo.toml"
+  local manifest="$1/crates/ryo/Cargo.toml"
   local id
   id=$(cargo metadata --manifest-path "$manifest" --locked --offline --no-deps --format-version 1 |
     jq -er --arg pkg "$pkg" '.packages[] | select(.name == $pkg) | .id')
@@ -116,7 +116,7 @@ collector_path() {
     echo "crates/ryo/tools/benchmark/src/collector.rs"
   fi
 }
-divan=$(native_version "$scratch/candidate/crates/ryo/tmp/Cargo.toml")
+divan=$(native_version "$scratch/candidate/crates/ryo/Cargo.toml")
 cand_collector=$(collector_path "$scratch/candidate")
 cand_pkg_dir=$(pkg_dir "$scratch/candidate")
 if [[ -n $operations ]]; then
@@ -140,7 +140,7 @@ if [[ -n $operations ]]; then
     git -C "$scratch/reference" diff -- "$legacy/performance.rs" > "$receipt/reference-entry.patch"
     cp "$worker" "$receipt/stock_worker.rs"
   fi
-  if [[ $(native_version "$scratch/reference/crates/ryo/tmp/Cargo.toml") != "$divan" ]]; then
+  if [[ $(native_version "$scratch/reference/crates/ryo/Cargo.toml") != "$divan" ]]; then
     echo "Native Divan source differs across arms" >&2; exit 1
   fi
   ref_collector=$(collector_path "$scratch/reference")
@@ -153,7 +153,7 @@ else
     idiomatic-sh-ryo-relations) archive_command=build-relations ;;
     idiomatic-sh-ryo-ryoql) archive_command=build-ryoql ;;
   esac
-  cargo +1.100.0 bench --manifest-path crates/ryo/tmp/Cargo.toml --offline --locked -p idiomatic-sh-ryo-replay --bench archive -- "$archive_command" "$scratch/historical"
+  cargo +1.100.0 bench --manifest-path crates/ryo/Cargo.toml --offline --locked -p idiomatic-sh-ryo-replay --bench archive -- "$archive_command" "$scratch/historical"
   reference=$scratch/historical/performance
   [[ -x $reference ]]
   if [[ $(native_version "$scratch/historical/client/Cargo.toml") != "$divan" ]]; then

@@ -1,0 +1,46 @@
+description = "An SDK entry module: defines either a public verb function `pub fn <part>(...)` or composed handle methods (`impl <Handle>`) / nominal handle selectors."
+why = "Keeps the SDK's surface thin and in the user's terms: each entry checks its request through its own schemas.rs, opens connections via connections.rs, composes its service once via composition.rs, and exposes either a verb function or a composed handle (`Linter`, `Runner`, `Validator`) without leaking internal wiring."
+content = '''
+//! `{{ resource }} {{ part }}`.
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the entry's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The entry's directory name." }
+
+[[scenarios]]
+id = 'example-entry'
+scenario = 'A classic verb function entry passes.'
+given.file = 'src/resources/greeting/show/entry.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/entry.rs' = '''
+//! `greeting show`: connects, composes, calls the service once.
+
+pub fn show(request: ShowRequest) -> Result<ShowReport, ShowError> {
+    super::composition::compose(super::connections::connect(), super::composition::GreetingShowParts);
+}
+'''
+
+[[scenarios]]
+id = 'composed-handle-entry'
+scenario = 'A composed handle entry with inherent impl methods passes.'
+given.file = 'src/resources/query/run/entry.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/entry.rs' = '''
+//! `query run` composed handle entry.
+
+impl Runner {
+    pub fn run(&self, request: RunRequest) -> Result<RunReport, RunError> {
+        todo!()
+    }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/resources/greeting/show/entry.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'entry#count', path = '.' },
+]

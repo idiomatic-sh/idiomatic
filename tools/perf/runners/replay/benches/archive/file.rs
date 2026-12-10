@@ -104,7 +104,7 @@ pub(super) fn compare(current: &Path, fork: &Path, cpu: &OsStr, cache: &Path) ->
             "--porcelain",
             "--",
             PACKAGE,
-            "crates/ryo/tmp/Cargo.lock",
+            "crates/ryo/Cargo.lock",
         ],
     )?;
     writeln!(

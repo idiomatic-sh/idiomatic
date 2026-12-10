@@ -55,7 +55,7 @@ where
     pub(super) fn execute(
         &self,
         request: ValidateRequest,
-    ) -> Result<super::schemas::AnswerSchema, ValidateError> {
+    ) -> Result<impl crate::output::render::interface::Encoded, ValidateError> {
         let report = self.validator.validate(request)?;
         let operators = report
             .operators

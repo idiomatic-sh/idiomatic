@@ -30,8 +30,10 @@ fn in_memory_reports_missing_emit_and_exhausted_script_panics() {
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         drop(exhausted_fake.judge(&checked, &KindVocabularies(Vec::new())));
     }));
+    let panic_payload = panicked.expect_err("exhausted JudgeFake::scripted must panic loudly");
     assert!(
-        panicked.is_err(),
-        "exhausted JudgeFake::scripted must panic loudly"
+        panic_payload.downcast_ref::<&str>().is_some()
+            || panic_payload.downcast_ref::<String>().is_some(),
+        "exhausted JudgeFake::scripted panic must carry a message"
     );
 }

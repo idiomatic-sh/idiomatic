@@ -7,7 +7,7 @@ use super::errors::PackagesError;
 use super::types::{Analysis, Cause, Dependency, Diagnosed, PackageRefusal};
 use crate::domain::paths::types::RepoPath;
 #[cfg(test)]
-use crate::domain::targets::types::Manifest;
+use crate::domain::rust_targets::types::Manifest;
 use crate::domain::workspaces::types::Looking;
 
 /// Operations provided by the `packages` domain concept.

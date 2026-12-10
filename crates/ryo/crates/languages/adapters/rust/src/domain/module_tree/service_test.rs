@@ -5,13 +5,13 @@ use crate::domain::module_tree::service::ModuleTreeService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
-    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, Spelling,
+    Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use ryo_language::Offset;
 
 /// A scenario: a repository of files with their facts, and the crate to draw the tree of.
@@ -49,7 +49,7 @@ fn writes(segments: &[&str]) -> WrittenPathRef {
         enclosing: Vec::new(),
         start: Offset::from(1),
         end: Offset::from(2),
-        text: Spelling(segments.join("::").into()),
+        text: ModuleSpelling(segments.join("::").into()),
         bound: None,
         scope: None,
     }

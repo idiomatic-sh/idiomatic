@@ -3,12 +3,14 @@
 use super::constants::{EMPTY_WORD, HASH_START, HASH_STEP, UNKNOWN_NAME};
 use super::interface::ModelNames;
 use super::types::{
-    FactWords, FixedWords, NameCode, NameEntry, NameHash, NameSlot, NameTable, NameWords, TextPlace,
+    FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
+    NameWords, TextPlace,
 };
 use crate::domain::qualification::interface::Qualification as _;
 use crate::domain::qualification::service::QualificationService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use std::hash::Hasher;
 
 use crate::domain::unresolved_names::types::Unresolved;
 
@@ -211,5 +213,29 @@ impl ModelNames for ModelNamesService {
 
     fn clear_words(&self, known: &mut FactWords) {
         known.names.0.clear();
+    }
+}
+
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u64(u64::from(*byte));
+        }
+    }
+
+    fn write_u32(&mut self, i: u32) {
+        self.write_u64(u64::from(i));
+    }
+
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(u64::try_from(i).unwrap_or(u64::MAX));
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }

@@ -12,13 +12,6 @@ pub(crate) struct FloatPayload(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Binary64(pub f64);
 
-impl std::ops::Neg for Binary64 {
-    type Output = Self;
-    fn neg(self) -> Self {
-        Self(-self.0)
-    }
-}
-
 /// A real or imaginary component after Python's bounded constant normalization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RealKey {

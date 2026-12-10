@@ -43,7 +43,7 @@ const MORE: &[u8] = b". Use --limit <n> for more.";
 /// A key of the JSON document, written as `serde_json` writes its name.
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Key {
+enum JsonKeySchema {
     /// The headings.
     Columns,
     /// The rows.
@@ -79,7 +79,13 @@ pub(crate) enum RowsSchemaError {
 /// As JSON: a file, symbol, flag, or node as a string, a number as an integer, a located span as
 /// `{"start":…,"end":…}`, and `Slot::Nothing` or an absent span as `null`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CellSchema<'a>(pub(crate) &'a Slot);
+pub(super) struct CellSchema<'a>(pub(super) &'a Slot);
+
+impl<'a> From<&'a Slot> for CellSchema<'a> {
+    fn from(slot: &'a Slot) -> Self {
+        Self(slot)
+    }
+}
 
 impl std::fmt::Display for CellSchema<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -136,7 +142,7 @@ impl serde::Serialize for CellSchema<'_> {
 
 /// Writes a finished [`RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
 /// (`Document::Lines`) form.
-pub(crate) struct RowsSchema<W> {
+pub(super) struct RowsSchema<W> {
     /// Output stream receiving formatted bytes.
     out: W,
     /// Whether to write one JSON document or tab-separated text lines.
@@ -157,7 +163,7 @@ where
 {
     /// Builds a writer targeting `out` with `document` framing.
     #[must_use = "call write_report on the constructed RowsSchema"]
-    pub(crate) const fn new(out: W, document: Document) -> Self {
+    pub(super) const fn new(out: W, document: Document) -> Self {
         Self { out, document }
     }
 
@@ -167,7 +173,7 @@ where
     ///
     /// Returns [`RowsSchemaError::Closed`] on `BrokenPipe` or [`RowsSchemaError::Failed`] on any
     /// other write or flush failure.
-    pub(crate) fn write_report(&mut self, report: &RunReport) -> Result<(), RowsSchemaError> {
+    pub(super) fn write_report(&mut self, report: &RunReport) -> Result<(), RowsSchemaError> {
         let written = match self.document {
             Document::Whole => self.write_json(report),
             Document::Lines => self.write_text(report),
@@ -182,10 +188,10 @@ where
         let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
         let unread_lines: Vec<String> = report.unread.iter().map(unread_line).collect();
         self.out.write_all(OBJECT_OPEN)?;
-        write_key(&mut self.out, Key::Columns)?;
+        write_key(&mut self.out, JsonKeySchema::Columns)?;
         serde_json::to_writer(&mut self.out, &names)?;
         self.out.write_all(COMMA)?;
-        write_key(&mut self.out, Key::Rows)?;
+        write_key(&mut self.out, JsonKeySchema::Rows)?;
         self.out.write_all(ROW_OPEN)?;
         for (row_index, row) in report.rows.iter().enumerate() {
             if row_index > 0_usize {
@@ -196,21 +202,21 @@ where
                 if cell_index > 0_usize {
                     self.out.write_all(COMMA)?;
                 }
-                serde_json::to_writer(&mut self.out, &CellSchema(slot))?;
+                serde_json::to_writer(&mut self.out, &CellSchema::from(slot))?;
             }
             self.out.write_all(CLOSE)?;
         }
         self.out.write_all(CLOSE)?;
         self.out.write_all(COMMA)?;
-        write_key(&mut self.out, Key::Count)?;
+        write_key(&mut self.out, JsonKeySchema::Count)?;
         self.out
             .write_all(usize::from(report.total).to_string().as_bytes())?;
         self.out.write_all(COMMA)?;
-        write_key(&mut self.out, Key::Shown)?;
+        write_key(&mut self.out, JsonKeySchema::Shown)?;
         self.out
             .write_all(usize::from(report.shown).to_string().as_bytes())?;
         self.out.write_all(COMMA)?;
-        write_key(&mut self.out, Key::Unread)?;
+        write_key(&mut self.out, JsonKeySchema::Unread)?;
         serde_json::to_writer(&mut self.out, &unread_lines)?;
         self.out.write_all(DOCUMENT_CLOSE)
     }
@@ -245,6 +251,23 @@ where
     }
 }
 
+/// Writes `report` to `out` in `document` framing and flushes it.
+///
+/// # Errors
+///
+/// Returns [`RowsSchemaError::Closed`] on `BrokenPipe` or [`RowsSchemaError::Failed`] on any
+/// other write or flush failure.
+pub(super) fn write_rows<W>(
+    out: W,
+    document: Document,
+    report: &RunReport,
+) -> Result<(), RowsSchemaError>
+where
+    W: std::io::Write,
+{
+    RowsSchema::new(out, document).write_report(report)
+}
+
 /// Maps an I/O write/flush error to [`RowsSchemaError`].
 fn map_io_error(error: &std::io::Error) -> RowsSchemaError {
     if error.kind() == std::io::ErrorKind::BrokenPipe {
@@ -257,7 +280,7 @@ fn map_io_error(error: &std::io::Error) -> RowsSchemaError {
 }
 
 /// Writes the key of a JSON member and its trailing `:`.
-fn write_key<W>(out: &mut W, name: Key) -> std::io::Result<()>
+fn write_key<W>(out: &mut W, name: JsonKeySchema) -> std::io::Result<()>
 where
     W: std::io::Write,
 {

@@ -15,7 +15,13 @@ fn malformed_and_unsupported_declarations_fail_without_a_default() {
         "# parse_options {\"target-version\": \"3.13\"}\n",
         "# parse_options: {}\n# parse_options: {}\n",
     ] {
-        assert!(select(text, QuietKit).is_err(), "{text}");
+        let Err(err) = select(text, QuietKit) else {
+            panic!("malformed parse_options must be rejected: {text}");
+        };
+        assert!(
+            !err.is_empty(),
+            "rejection must carry a diagnostic for {text}"
+        );
     }
     for text in ["x = 1\n", "# parse_options: {}\nx = 1\n"] {
         assert!(

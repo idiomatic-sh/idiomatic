@@ -12,7 +12,7 @@ use crate::languages::LanguageRegistry;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
 use crate::output::render::types::Format;
-use crate::resources::query::run::composition::{RunSettings, build, pool};
+use crate::resources::query::run::composition::{RunSettings, build, build_pool};
 
 /// Dependency, environment, and build directories at the root and nested, plus two source files.
 const FILES: [&str; 7] = [
@@ -46,7 +46,7 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         Off,
     );
     let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
-    let worker_pool = pool(settings.machine, Off);
+    let worker_pool = build_pool(settings.machine, Off);
     let rows_use_case =
         build(&settings, &edge.registered, worker_pool, Off).expect("query run composition builds");
     let query = RyoQlQuery::try_from(QueryView::from(

@@ -4,10 +4,10 @@
 use crate::domain::module_tree::constants::{CRATE, SELF, SUPER};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, Exposure, ModDeclaration, ModuleFacts, ModuleSegment,
-    Spelling, TestGate, WrittenPathRef,
+    ModuleSpelling, TestGate, WrittenPathRef,
 };
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use ryo_language::Offset;
 #[cfg(test)]
 use std::borrow::Cow;
@@ -135,7 +135,7 @@ fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> Modul
             enclosing: each.enclosing.iter().map(segment).collect(),
             start: Offset::from(each.start.0),
             end: Offset::from(each.end.0),
-            text: Spelling(each.text.0.as_ref().into()),
+            text: ModuleSpelling(each.text.0.as_ref().into()),
             bound: each.bound.as_ref().map(segment),
             scope: each.scope,
         })

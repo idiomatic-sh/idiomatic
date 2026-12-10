@@ -29,8 +29,10 @@ pub use domain::decode::types::{
 };
 pub use domain::route::types::{RequestHosts, SourceText};
 pub use inbound::use_cases::query::errors::QueryError;
+pub use inbound::use_cases::query::use_case::{QueryEnv, QueryPorts};
 pub use inbound::use_cases::rows::errors::RowsError;
 pub use inbound::use_cases::rows::types::{RunReport, RunRequest};
+pub use inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts};
 pub use outbound::cache::errors::CacheError;
 pub use outbound::cache::interface::CachePort;
 pub use outbound::cache::types::ScopeIndex;

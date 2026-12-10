@@ -4,7 +4,7 @@ use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::{
     Asked, Entry, EntryName, Matching, Placement, RepoPath, Section,
 };
-use crate::domain::targets::types::{Manifest, Pattern, Platform};
+use crate::domain::rust_targets::types::{Manifest, Pattern, Platform};
 
 /// A configuration found above a directory: what it says that the answer depends on, placed in the repository.
 #[derive(Clone, Debug, PartialEq, Eq)]

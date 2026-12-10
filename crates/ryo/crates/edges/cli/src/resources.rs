@@ -116,7 +116,7 @@ impl<I: instrumentation::Instruments> CliRunner<I> {
 }
 
 /// The command tree, which the generated command-line contract test walks.
-#[must_use = "inspect or parse arguments against the returned clap::Command"]
+#[must_use = "inspect or run the constructed CLI command tree"]
 pub fn command() -> clap::Command {
     // The format is the command line's, taken anywhere on it.
     ["format", "json", "quiet"]
@@ -134,7 +134,7 @@ const SUPPORT: &str = concat!(
 );
 
 /// `--no-color`, which every command takes: no styles, wherever the output goes.
-#[must_use = "register the global --no-color arg on the clap command"]
+#[must_use = "attach the --no-color argument to the CLI command"]
 fn no_color() -> clap::Arg {
     clap::Arg::new("no-color")
         .long("no-color")

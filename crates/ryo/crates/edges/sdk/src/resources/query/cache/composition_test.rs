@@ -2,6 +2,7 @@
 //! empty-path, and real symlink canonicalization cases) and REQ-SDK-9 unidentified-build semantics.
 
 use super::composition::{build_at, build_at_with_build, store_skip};
+use super::connections::connect;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::resources::query::run::types::{Linter, WorkerPool};
@@ -270,10 +271,11 @@ fn eval_symlinked_root_skip() -> Result<Value, Failure> {
     #[cfg(not(unix))]
     let link_root = real_root.clone();
 
+    let connections = connect();
     let existing_via_link =
-        store_skip(&existing_store, &link_root).map(|path| path.as_ref().to_owned());
-    let missing_via_real =
-        store_skip(&link_root.join(".ryo-future"), &real_root).map(|path| path.as_ref().to_owned());
+        store_skip(&connections, &existing_store, &link_root).map(|path| path.as_ref().to_owned());
+    let missing_via_real = store_skip(&connections, &link_root.join(".ryo-future"), &real_root)
+        .map(|path| path.as_ref().to_owned());
     Ok(CompositionOutcome::SymlinkSkip {
         existing_store_via_symlink_root: classify_skip(existing_via_link.as_deref())?,
         missing_store_via_real_root: classify_skip(missing_via_real.as_deref())?,
@@ -290,6 +292,7 @@ fn eval_unidentified_build() -> Result<Value, Failure> {
     }
     .to_string();
     let store = build_at_with_build(
+        connect(),
         dir.path().join(".ryo-cache"),
         CacheBuild::Unavailable(failure),
         InstrumentsOff,
@@ -333,7 +336,7 @@ fn eval_unidentified_build() -> Result<Value, Failure> {
 fn eval_empty_cache_directory() -> Result<Value, Failure> {
     let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
     fs::write(dir.path().join("hello.txt"), "hello").map_err(|_err| "write failed")?;
-    let store = build_at(PathBuf::new(), InstrumentsOff);
+    let store = build_at(connect(), PathBuf::new(), InstrumentsOff);
     let read_unidentified = matches!(
         store.read(),
         Err(CacheError::Unidentified { reason }) if reason.as_ref().contains("must not be empty")
@@ -370,7 +373,7 @@ fn eval_empty_cache_directory() -> Result<Value, Failure> {
 fn subject(input: Input) -> Result<Value, Failure> {
     match input {
         CompositionInput::StoreSkip { store, root } => {
-            let actual = store_skip(&store, &root).map(|path| path.as_ref().to_owned());
+            let actual = store_skip(&connect(), &store, &root).map(|path| path.as_ref().to_owned());
             Ok(CompositionOutcome::Skip(classify_skip(actual.as_deref())?))
         }
         CompositionInput::SymlinkedRootSkip => eval_symlinked_root_skip(),

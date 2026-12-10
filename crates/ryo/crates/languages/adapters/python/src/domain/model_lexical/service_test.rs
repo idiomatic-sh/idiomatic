@@ -5,7 +5,8 @@ use super::interface::ModelLexical as _;
 use super::service::ModelLexicalService;
 use super::types::{NodeClass, ScopeForm, SyntaxForm};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_view::types::{ModelPart, SemanticsAccess as _};
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, Position};
 

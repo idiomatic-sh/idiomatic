@@ -1,7 +1,8 @@
 //! Unit tests for `query::validate`, `query::validate_with`, `ValidateRequestSchema`, and
 //! `query::operator_word`.
 
-use super::entry::{operator_word, validate, validate_with};
+use super::entry::operator_word;
+use super::types::Validator;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::language::types::LanguageRegistrations;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -136,7 +137,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
             Ok(ValidateVerdict::WordMatches(<&str>::from(word)))
         }
         ValidateInput::Query(text) => {
-            let languages = LanguageRegistrations::<ValidateKit>::default();
+            let languages = LanguageRegistrations::default();
             let query =
                 RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
             let request = ValidateRequest {
@@ -145,7 +146,8 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 observations: Vec::new(),
                 named: Vec::new(),
             };
-            match validate(&languages, request) {
+            let validator = Validator::new(languages);
+            match validator.validate(request) {
                 Ok(report) => Ok(ValidateVerdict::Valid {
                     steps: u64::from(report.steps),
                 }),
@@ -168,7 +170,8 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 observations: Vec::new(),
                 named: Vec::new(),
             };
-            match validate_with(&languages, request, kit.clone()) {
+            let validator = Validator::instrumented(languages, kit.clone());
+            match validator.validate(request) {
                 Ok(report) => {
                     let recorded = kit
                         .points

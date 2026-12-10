@@ -5,7 +5,7 @@
 # it (the reason says why; the diff of the digest files is its review). The rows recorded while the old readers existed are at the tag
 # `pre-old-readers-deletion`.
 #
-# Records the frozen rows of one language (languages/<language>/tests/frozen/) from its walk (before the deletion, from its OLD READER): the digests of every fixture
+# Records the frozen rows of one language (crates/languages/adapters/<language>/tests/frozen/) from its walk (before the deletion, from its OLD READER): the digests of every fixture
 # sample and relation, the completeness of every sample, the node-table relations and the words of the positions, and what the
 # language states of itself; with a corpus name and roots, the corpus digests too (rows.<name>.digests). It REFUSES to write when the
 # old reader and the walk differ anywhere: a difference is never frozen. Run it where cargo may run (under build/codex/lane.sh).
@@ -29,4 +29,4 @@ if [ "$#" -ge 2 ]; then
 fi
 export RYO_ROUTES_RECORD="$reason"
 cargo test --offline -p "idiomatic-sh-ryo-$language" --features fixtures --test routes
-echo "recorded languages/$language/tests/frozen/ (reason: $reason): put the reason in the commit message"
+echo "recorded crates/languages/adapters/$language/tests/frozen/ (reason: $reason): put the reason in the commit message"

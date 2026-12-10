@@ -51,13 +51,16 @@ impl ProgressSlot {
             .set_message(message);
     }
 
-    /// Returns whether no progress bar is currently drawn (used in unit tests).
+    /// Asserts that no progress bar is currently drawn (used in unit tests).
     #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.line
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_none()
+    pub(super) fn assert_no_bar(&self) {
+        assert!(
+            self.line
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "settled slot holds no progress bar"
+        );
     }
 }
 

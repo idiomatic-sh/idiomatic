@@ -307,6 +307,7 @@ pub const fn assert_within_kind_limit(total: KindOffsetWord) {
     );
 }
 
+// ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor for language fixed vocabularies
 impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
     type Error = FixedNamesError;
 

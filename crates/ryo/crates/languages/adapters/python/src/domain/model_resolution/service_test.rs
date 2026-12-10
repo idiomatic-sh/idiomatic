@@ -7,7 +7,8 @@ use crate::domain::model_definitions::interface::ModelDefinitions as _;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
 
 use crate::domain::model_lexical::types::{NameUse, NodeClass};
-use crate::domain::model_view::types::{ModelPart, SemanticsAccess as _};
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::Position;
 

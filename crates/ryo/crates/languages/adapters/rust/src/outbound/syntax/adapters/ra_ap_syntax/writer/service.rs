@@ -12,7 +12,8 @@ use crate::domain::numeric_literals::service::NumericLiteralsService;
 use crate::domain::numeric_literals::types::NumberValue;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::LexemeText;
-use crate::outbound::syntax::types::{Output, TapeTexts};
+use crate::outbound::syntax::interface::Output;
+use crate::outbound::syntax::types::TapeTexts;
 use ra_ap_syntax::SyntaxKind;
 use rustc_literal_escaper::unescape_str;
 use ryo_language::{
@@ -22,6 +23,14 @@ use ryo_language::{
 };
 
 impl Output for TableBuilder<'_> {
+    fn string_values(&self) -> Flag {
+        Flag::Raised
+    }
+
+    fn numeric_values(&self) -> Flag {
+        Flag::Raised
+    }
+
     fn enter(&mut self, kind: KindBits, start: Offset) {
         BuildersService.enter_node(self, kind, start);
     }
@@ -35,6 +44,19 @@ impl Output for TableBuilder<'_> {
             Some(value) => BuildersService.decoded_token(self, kind, start, end, value),
             None => BuildersService.token(self, kind, start, end),
         }
+    }
+
+    fn token_decoded_with(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        write: impl FnOnce(&mut TapeTexts) -> Flag,
+    ) {
+        let mut scratch = TapeTexts::default();
+        let ok = write(&mut scratch);
+        let decoded = (ok == Flag::Raised).then_some(NameText::from(scratch.0.as_str()));
+        self.token(kind, start, end, decoded);
     }
 
     fn property(&mut self, key: PropertyId, value: NameText<'_>) {

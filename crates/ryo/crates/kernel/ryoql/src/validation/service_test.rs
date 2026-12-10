@@ -271,5 +271,10 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
         check_declared_relation("function".into(), &absent),
         Ok(DeclaredRelationStatus::NeedsCatalog)
     ));
-    assert!(check_step("missing".into(), fixture_span(), &absent).is_err());
+    let missing_err = check_step("missing".into(), fixture_span(), &absent)
+        .expect_err("unknown step must be refused");
+    assert!(
+        matches!(missing_err, ValidationError::UnknownStep { .. }),
+        "expected UnknownStep refusal, got {missing_err:?}"
+    );
 }

@@ -10,11 +10,11 @@ use ryo_table::{
 };
 /// Create the store on its owner's thread with empty frame and request memo.
 // ignore: idiomatic.arch/no-collaborator-params - free-function constructor for FileBuffers<S> at worker startup (returns FileBuffers<S>, not Self, and borrows StoreFactory rather than moving it; FileBuffers lives in types.rs where inherent impls are disallowed)
-pub fn open<S>(factory: &impl StoreFactory<Store = S>, share: WorkerShare) -> FileBuffers<S>
+pub fn open<S>(store_factory: &impl StoreFactory<Store = S>, share: WorkerShare) -> FileBuffers<S>
 where
     S: Tables,
 {
-    worker(factory.worker(share))
+    worker(store_factory.worker(share))
 }
 /// The observed worker counters, independent of the installed instruments.
 pub fn counts<S>(buffers: &FileBuffers<S>) -> RunCounts

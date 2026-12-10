@@ -6,8 +6,8 @@
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo::query::report::{RoundTally, SessionReportPort};
 use ryo::query::{
-    EntryObservation, FilePath, Glob, GlobSchema, LanguageName, LanguageRegistrations,
-    ObservedEntryState, SchedulerError, SchedulerPort,
+    EntryObservation, FilePath, Glob, LanguageName, LanguageRegistrations, ObservedEntryState,
+    SchedulerError, SchedulerPort,
 };
 use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::WalkUseCase;
@@ -25,7 +25,8 @@ use ryo_language::{
     TableFill, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError,
     WalkKinds, WalkRequest, WalkVocabulary, WordForm,
 };
-use ryo_query::outbound::scheduler::types::{JobNumber, Spread};
+use ryo_query::GlobSchema;
+use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_relations::{Description as _, DescriptionService, FileId, Provenance, RowWriter};
 use ryo_table::Count;
 use ryo_tree::FieldCode;
@@ -934,17 +935,13 @@ impl SchedulerPort for CountingScheduler {
         Ok(work())
     }
 
-    fn spread_workers<T, F>(
-        &self,
-        limit: ryo_query::JobCount,
-        work: F,
-    ) -> Result<Spread<T>, SchedulerError>
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
     where
         T: Send,
-        F: Fn(JobNumber, ryo_query::JobCount) -> T + Sync,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
     {
         let active = u32::from(limit).min(1_u32);
-        let share = ryo_query::JobCount::from(active);
+        let share = JobCount::from(active);
         let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
         self.spread(slots, work)
     }

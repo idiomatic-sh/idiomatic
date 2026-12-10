@@ -1,11 +1,12 @@
 //! Implementation of `FileView`: splitting a walked Rust file view, iterating positions, and converting cells.
 
-use super::interface::FileView;
-use super::types::{FileCell, FileParts, RustFile, VisitScope};
+use super::interface::{FileCell, FileView, RustFill};
+use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, ByteSpan, DeclarationKind, Dictionary, ElementReads as _, ElementReadsService,
-    Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId, ParameterKind, Position,
-    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Dictionary, ElementReads as _,
+    ElementReadsService, Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId,
+    ParameterKind, Position, RelationsItem, Rows, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, TextBytes, Tree,
 };
 
 /// Stateless service implementing `FileView`.
@@ -46,6 +47,18 @@ impl FileView for FileViewService {
         T: FileCell,
     {
         value.cell(symbols, source, words)
+    }
+
+    fn fill_relation<F>(
+        &self,
+        file: &mut RustFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
+    ) where
+        F: RustFill,
+        CatalogMembership: From<[F::Relation; 0]>,
+    {
+        F::fill(file, words, rows);
     }
 }
 

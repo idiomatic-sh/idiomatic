@@ -56,7 +56,7 @@ impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
 
 /// Cross-file spread scheduler selecting either the caller's pool or a single-worker runner when
 /// the chosen cache limits closed spreads to one worker.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum ClosedSpreadScheduler<P, S> {
     /// Spread across the caller's worker pool.
     Pooled(P),

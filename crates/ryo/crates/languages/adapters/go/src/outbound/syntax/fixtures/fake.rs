@@ -5,7 +5,8 @@ use super::super::types::SyntaxSource;
 use crate::domain::extras::types::Extra;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::types::{Kind, Output as _};
+use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::types::Kind;
 use ryo_language::{FileTreeWriter, Offset};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token of text it could not read, the whole text.

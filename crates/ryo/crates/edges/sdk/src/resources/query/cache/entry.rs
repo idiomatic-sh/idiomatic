@@ -1,25 +1,27 @@
 //! Public cache store selectors for [`crate::resources::query::run::types::Linter`].
 
 use super::composition::{build_at, build_at_silent, build_memory, build_memory_silent, build_off};
-use crate::domain::cache::types::KeptRun;
-use instrumentation::Instruments;
+use super::connections::connect;
+use super::types::{FileCache, MemoryCache, OffCache};
+use instrumentation::{Instruments, Off as InstrumentsOff};
+use ryo_query::outbound::cache::interface::CachePort;
 use std::path::PathBuf;
 
 /// Returns a store that keeps nothing between rounds; suitable for single-call processes.
 #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn off() -> impl KeptRun {
+pub fn off() -> OffCache<InstrumentsOff, impl CachePort> {
     build_off()
 }
 
 /// Returns an in-process store that reuses findings across repeated rounds on one `Linter`.
 #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn memory() -> impl KeptRun {
+pub fn memory() -> MemoryCache<InstrumentsOff, impl CachePort> {
     build_memory_silent()
 }
 
 /// Returns an in-process findings store instrumented with `kit`.
 #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn memory_with<I>(kit: I) -> impl KeptRun
+pub fn memory_with<I>(kit: I) -> MemoryCache<I, impl CachePort>
 where
     I: Instruments,
 {
@@ -28,15 +30,15 @@ where
 
 /// Returns a persistent store at `directory` scoped to the running binary's build identity.
 #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn at(directory: PathBuf) -> impl KeptRun {
-    build_at_silent(directory)
+pub fn at(directory: PathBuf) -> FileCache<InstrumentsOff, impl CachePort> {
+    build_at_silent(connect(), directory)
 }
 
 /// Returns a persistent store at `directory` instrumented with `kit`.
 #[must_use = "pass the store into Linter::new or Linter::instrumented"]
-pub fn at_with<I>(directory: PathBuf, kit: I) -> impl KeptRun
+pub fn at_with<I>(directory: PathBuf, kit: I) -> FileCache<I, impl CachePort>
 where
     I: Instruments,
 {
-    build_at(directory, kit)
+    build_at(connect(), directory, kit)
 }

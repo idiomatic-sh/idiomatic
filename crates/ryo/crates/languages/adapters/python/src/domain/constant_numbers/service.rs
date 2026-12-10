@@ -54,3 +54,10 @@ impl ConstantNumbers for ConstantNumbersService {
         }
     }
 }
+
+impl std::ops::Neg for Binary64 {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self(-self.0)
+    }
+}

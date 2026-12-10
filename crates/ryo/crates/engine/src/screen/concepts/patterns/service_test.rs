@@ -130,10 +130,15 @@ fn distinct_keys_initialize_concurrently_outside_memo_lock() {
     let thread_b = std::thread::spawn(move || {
         cmp_b.compile(&PatternKey::Regex(PatternText(Box::from("beta_[0-9]+"))))
     });
-    let first_done = thread_a.join().is_ok();
-    let second_done = thread_b.join().is_ok();
+    let first_done = thread_a
+        .join()
+        .expect("thread_a must complete without deadlocking on the memo lock");
+    let second_done = thread_b
+        .join()
+        .expect("thread_b must complete without deadlocking on the memo lock");
     assert!(
-        first_done && second_done,
+        matches!(first_done.outcome, super::types::CompiledOutcome::Ready(_))
+            && matches!(second_done.outcome, super::types::CompiledOutcome::Ready(_)),
         "distinct keys must compile concurrently without deadlocking on the memo lock"
     );
 }

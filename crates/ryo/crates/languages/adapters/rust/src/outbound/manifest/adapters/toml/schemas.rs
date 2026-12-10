@@ -5,33 +5,39 @@
 use crate::domain::workspaces::types::Reason;
 use std::collections::BTreeMap;
 
-use ryo_language::DependencyKind;
+use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
 use serde::Deserialize;
 
+use super::constants::{CRATES_IO, REPLACED_VERSION};
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::Build;
-use crate::domain::targets::types::Config;
-use crate::domain::targets::types::Discovery;
-use crate::domain::targets::types::Inheritance;
-use crate::domain::targets::types::LibrarySection;
-use crate::domain::targets::types::Manifest;
-use crate::domain::targets::types::PackageName;
-use crate::domain::targets::types::PackageSection;
-use crate::domain::targets::types::Pattern;
-use crate::domain::targets::types::Platform;
-use crate::domain::targets::types::TargetName;
-use crate::domain::targets::types::TargetSection;
-use crate::domain::targets::types::WorkspaceSection;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::BindingName;
+use crate::domain::rust_targets::types::Build;
+use crate::domain::rust_targets::types::Checkout;
+use crate::domain::rust_targets::types::Config;
+use crate::domain::rust_targets::types::DependencySection;
+use crate::domain::rust_targets::types::Discovery;
+use crate::domain::rust_targets::types::Inheritance;
+use crate::domain::rust_targets::types::LibrarySection;
+use crate::domain::rust_targets::types::Manifest;
+use crate::domain::rust_targets::types::PackageName;
+use crate::domain::rust_targets::types::PackageSection;
+use crate::domain::rust_targets::types::Patch;
+use crate::domain::rust_targets::types::Pattern;
+use crate::domain::rust_targets::types::Platform;
+use crate::domain::rust_targets::types::Replacement;
+use crate::domain::rust_targets::types::Revision;
+use crate::domain::rust_targets::types::Source;
+use crate::domain::rust_targets::types::TargetName;
+use crate::domain::rust_targets::types::TargetSection;
+use crate::domain::rust_targets::types::Version;
+use crate::domain::rust_targets::types::WorkspaceDependency;
+use crate::domain::rust_targets::types::WorkspaceSection;
+use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::manifest::errors::ManifestError;
-
-use super::dependencies::schemas::{
-    DependencySchema, TomlFlag, TomlText, dependencies, patches, workspace_dependencies,
-};
 
 /// A `Cargo.toml`.
 #[derive(Debug, Default, Deserialize)]
-// the shape is the tables of Cargo.toml, read table for table: a flatter shape reads a different file
+// ignore: idiomatic.arch/no-deep-stored-types - Cargo.toml wire format has four nested tables ([target.<cfg>.dependencies.<name>])
 pub(super) struct ManifestSchema {
     /// The `[package]` table, absent from a virtual workspace manifest.
     package: Option<PackageSchema>,
@@ -53,24 +59,24 @@ pub(super) struct ManifestSchema {
     bench: Vec<TargetSchema>,
     /// The `[dependencies]`, by the name the package uses them under.
     #[serde(default)]
-    dependencies: BTreeMap<TomlText, DependencySchema>,
+    dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
     /// The `[dev-dependencies]`, by the name the package uses them under.
     #[serde(default, rename = "dev-dependencies", alias = "dev_dependencies")]
-    dev_dependencies: BTreeMap<TomlText, DependencySchema>,
+    dev_dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
     /// The `[build-dependencies]`, by the name the package uses them under.
     #[serde(default, rename = "build-dependencies", alias = "build_dependencies")]
-    build_dependencies: BTreeMap<TomlText, DependencySchema>,
+    build_dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
     /// The `[target.<cfg>]` tables of platform-specific dependencies, by their condition.
     #[serde(default)]
-    target: BTreeMap<TomlText, PlatformSchema>,
+    target: BTreeMap<TomlTextSchema, PlatformSchema>,
     /// The `[lints]` table, read only for whether it inherits the workspace's.
     lints: Option<LintsSchema>,
     /// The `[patch.<source>]` tables, which put a dependency of a source somewhere else.
     #[serde(default)]
-    patch: BTreeMap<TomlText, BTreeMap<TomlText, DependencySchema>>,
+    patch: BTreeMap<TomlTextSchema, BTreeMap<TomlTextSchema, DependencySchema>>,
     /// The `[replace]` table, the older way to put a dependency somewhere else.
     #[serde(default)]
-    replace: BTreeMap<TomlText, DependencySchema>,
+    replace: BTreeMap<TomlTextSchema, DependencySchema>,
 }
 
 /// A `[package]`.
@@ -78,24 +84,24 @@ pub(super) struct ManifestSchema {
 struct PackageSchema {
     /// The package's name, empty when the manifest left it out.
     #[serde(default)]
-    name: TomlText,
+    name: TomlTextSchema,
     /// The path of the workspace root the package names explicitly.
-    workspace: Option<TomlText>,
+    workspace: Option<TomlTextSchema>,
     /// Where the build script is, or whether there is one.
     build: Option<BuildSchema>,
     /// Whether Cargo discovers the library at its default path.
-    autolib: Option<TomlFlag>,
+    autolib: Option<TomlFlagSchema>,
     /// Whether Cargo discovers binaries under `src/bin/`.
-    autobins: Option<TomlFlag>,
+    autobins: Option<TomlFlagSchema>,
     /// Whether Cargo discovers examples under `examples/`.
-    autoexamples: Option<TomlFlag>,
+    autoexamples: Option<TomlFlagSchema>,
     /// Whether Cargo discovers integration tests under `tests/`.
-    autotests: Option<TomlFlag>,
+    autotests: Option<TomlFlagSchema>,
     /// Whether Cargo discovers benches under `benches/`.
-    autobenches: Option<TomlFlag>,
+    autobenches: Option<TomlFlagSchema>,
     /// Every other key of the package, kept to tell which values are inherited from the workspace.
     #[serde(flatten)]
-    rest: BTreeMap<TomlText, toml::Value>,
+    rest: BTreeMap<TomlTextSchema, toml::Value>,
 }
 
 /// How a package says its build script is.
@@ -103,27 +109,27 @@ struct PackageSchema {
 #[serde(untagged)]
 enum BuildSchema {
     /// `build = true` or `false`: the default script, or none.
-    Enabled(TomlFlag),
+    Enabled(TomlFlagSchema),
     /// `build = "path"`: the script at that path.
-    At(TomlText),
+    At(TomlTextSchema),
 }
 
 /// A `[lib]`.
 #[derive(Debug, Default, Deserialize)]
 struct LibrarySchema {
     /// The library's root file, when not `src/lib.rs`.
-    path: Option<TomlText>,
+    path: Option<TomlTextSchema>,
     /// The library's crate name, when not the package's.
-    name: Option<TomlText>,
+    name: Option<TomlTextSchema>,
 }
 
 /// A `[[bin]]`, `[[example]]`, `[[test]]` or `[[bench]]`.
 #[derive(Debug, Default, Deserialize)]
 struct TargetSchema {
     /// The target's name, defaulted from its file when absent.
-    name: Option<TomlText>,
+    name: Option<TomlTextSchema>,
     /// The target's root file, defaulted from its name when absent.
-    path: Option<TomlText>,
+    path: Option<TomlTextSchema>,
 }
 
 /// The dependencies of one platform.
@@ -131,13 +137,13 @@ struct TargetSchema {
 struct PlatformSchema {
     /// The platform's `[dependencies]`.
     #[serde(default)]
-    dependencies: BTreeMap<TomlText, DependencySchema>,
+    dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
     /// The platform's `[dev-dependencies]`.
     #[serde(default, rename = "dev-dependencies", alias = "dev_dependencies")]
-    dev_dependencies: BTreeMap<TomlText, DependencySchema>,
+    dev_dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
     /// The platform's `[build-dependencies]`.
     #[serde(default, rename = "build-dependencies", alias = "build_dependencies")]
-    build_dependencies: BTreeMap<TomlText, DependencySchema>,
+    build_dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
 }
 
 /// A `[workspace]`.
@@ -145,20 +151,20 @@ struct PlatformSchema {
 struct WorkspaceSchema {
     /// The globs of the member packages' directories.
     #[serde(default)]
-    members: Vec<TomlText>,
+    members: Vec<TomlTextSchema>,
     /// The globs of directories that are not members.
     #[serde(default)]
-    exclude: Vec<TomlText>,
+    exclude: Vec<TomlTextSchema>,
     /// The `[workspace.dependencies]` members inherit with `workspace = true`.
     #[serde(default)]
-    dependencies: BTreeMap<TomlText, DependencySchema>,
+    dependencies: BTreeMap<TomlTextSchema, DependencySchema>,
 }
 
 /// A `[lints]`.
 #[derive(Debug, Default, Deserialize)]
 struct LintsSchema {
     /// Whether the package takes its lints from the workspace.
-    workspace: Option<TomlFlag>,
+    workspace: Option<TomlFlagSchema>,
 }
 
 /// A `.cargo/config.toml`.
@@ -173,7 +179,7 @@ pub(super) struct ConfigSchema {
 struct BuildConfigSchema {
     /// The `target-dir` the configuration moves the build output to.
     #[serde(default, rename = "target-dir")]
-    target_dir: Option<TomlText>,
+    target_dir: Option<TomlTextSchema>,
 }
 
 /// A part that may be absent.
@@ -182,7 +188,7 @@ fn section<T>(value: Option<T>) -> Section<T> {
 }
 
 /// A part that may be absent and is text, as the type that names the text.
-fn text<T>(value: Option<TomlText>, make: impl FnOnce(TomlText) -> T) -> Section<T> {
+fn text<T>(value: Option<TomlTextSchema>, make: impl FnOnce(TomlTextSchema) -> T) -> Section<T> {
     section(value.map(make))
 }
 
@@ -198,11 +204,11 @@ fn target(schema: TargetSchema) -> TargetSection {
 #[derive(Debug, Default, Deserialize)]
 struct InheritedSchema {
     /// `true` when the value is taken from the workspace.
-    workspace: Option<TomlFlag>,
+    workspace: Option<TomlFlagSchema>,
 }
 
 /// `yes` when the manifest gives `flag` the value `wanted`, else `no`.
-fn chosen<T>(flag: Option<TomlFlag>, wanted: TomlFlag, yes: T, no: T) -> T {
+fn chosen<T>(flag: Option<TomlFlagSchema>, wanted: TomlFlagSchema, yes: T, no: T) -> T {
     if flag == Some(wanted) { yes } else { no }
 }
 
@@ -211,7 +217,7 @@ fn inherited(value: &toml::Value) -> Inheritance {
     if value
         .clone()
         .try_into::<InheritedSchema>()
-        .is_ok_and(|each| each.workspace == Some(TomlFlag(true)))
+        .is_ok_and(|each| each.workspace == Some(TomlFlagSchema(true)))
     {
         Inheritance::Workspace
     } else {
@@ -299,7 +305,7 @@ impl TryFrom<ManifestSchema> for Manifest {
             .any(|each| each.workspace == Inheritance::Workspace)
             || schema
                 .lints
-                .is_some_and(|lints| lints.workspace == Some(TomlFlag(true)))
+                .is_some_and(|lints| lints.workspace == Some(TomlFlagSchema(true)))
             || schema.package.as_ref().is_some_and(|package| {
                 package
                     .rest
@@ -307,15 +313,15 @@ impl TryFrom<ManifestSchema> for Manifest {
                     .any(|value| inherited(value) == Inheritance::Workspace)
             });
         let inherits = chosen(
-            Some(TomlFlag(inherits)),
-            TomlFlag(true),
+            Some(TomlFlagSchema(inherits)),
+            TomlFlagSchema(true),
             Inheritance::Workspace,
             Inheritance::Own,
         );
-        let automatic = |flag: Option<TomlFlag>| {
+        let automatic = |flag: Option<TomlFlagSchema>| {
             chosen(
                 flag,
-                TomlFlag(false),
+                TomlFlagSchema(false),
                 Discovery::Declared,
                 Discovery::Automatic,
             )
@@ -325,8 +331,8 @@ impl TryFrom<ManifestSchema> for Manifest {
                 name: PackageName(package.name.0.into()),
                 workspace: text(package.workspace, |raw| WrittenPath(raw.0.into())),
                 build: match package.build {
-                    None | Some(BuildSchema::Enabled(TomlFlag(true))) => Build::Found,
-                    Some(BuildSchema::Enabled(TomlFlag(false))) => Build::Disabled,
+                    None | Some(BuildSchema::Enabled(TomlFlagSchema(true))) => Build::Found,
+                    Some(BuildSchema::Enabled(TomlFlagSchema(false))) => Build::Disabled,
                     Some(BuildSchema::At(path)) => Build::At(WrittenPath(path.0.into())),
                 },
                 autolib: automatic(package.autolib),
@@ -391,6 +397,209 @@ impl TryFrom<&str> for Config {
             reason: Reason(error.to_string().into()),
         })
     }
+}
+
+/// String value or table key deserialized transparently from TOML.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(transparent)]
+struct TomlTextSchema(String);
+
+/// Boolean value deserialized transparently from TOML.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+struct TomlFlagSchema(bool);
+
+/// A dependency: a version alone, or a table.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum DependencySchema {
+    /// `name = "1.2"`: a registry dependency by version alone.
+    Version(TomlTextSchema),
+    /// `name = { .. }`: a dependency with its source, rename and flags.
+    Detailed(DetailedSchema),
+}
+
+/// A dependency written as a table.
+#[derive(Debug, Default, Deserialize)]
+struct DetailedSchema {
+    /// The version requirement.
+    version: Option<TomlTextSchema>,
+    /// The directory of a dependency taken from the file system.
+    path: Option<TomlTextSchema>,
+    /// The repository URL of a dependency taken from git.
+    git: Option<TomlTextSchema>,
+    /// The branch of the git repository the dependency follows.
+    branch: Option<TomlTextSchema>,
+    /// The tag of the git repository the dependency is taken at.
+    tag: Option<TomlTextSchema>,
+    /// The revision of the git repository the dependency is taken at.
+    rev: Option<TomlTextSchema>,
+    /// The registry a dependency comes from, when not crates.io.
+    registry: Option<TomlTextSchema>,
+    /// The package's real name, when the dependency is renamed.
+    package: Option<TomlTextSchema>,
+    /// Whether the dependency is only built behind a feature.
+    optional: Option<TomlFlagSchema>,
+    /// Whether the dependency is taken from the workspace's `[workspace.dependencies]`.
+    workspace: Option<TomlFlagSchema>,
+}
+
+/// Where a dependency written as a table is taken from when it names no directory: its git repository, else its registry, else
+/// crates.io.
+fn source_of(each: &DetailedSchema) -> Source {
+    Source(
+        each.git
+            .as_ref()
+            .map(|text| text.0.as_str())
+            .or_else(|| each.registry.as_ref().map(|text| text.0.as_str()))
+            .unwrap_or(CRATES_IO)
+            .into(),
+    )
+}
+
+/// Where a dependency written as a table says its package comes from: its directory, else its git repository, else a registry.
+fn origin_of(each: &DetailedSchema) -> DependencyOrigin {
+    if each.path.is_some() {
+        DependencyOrigin::Path
+    } else if each.git.is_some() {
+        DependencyOrigin::Git
+    } else {
+        DependencyOrigin::Registry
+    }
+}
+
+/// The revision of its git repository a dependency written as a table names, by the key it writes it under.
+fn checkout_of(each: &DetailedSchema) -> Checkout {
+    Checkout {
+        branch: text(each.branch.clone(), |raw| Revision(raw.0.into())),
+        tag: text(each.tag.clone(), |raw| Revision(raw.0.into())),
+        rev: text(each.rev.clone(), |raw| Revision(raw.0.into())),
+    }
+}
+
+/// The packages `[patch]` and `[replace]` put in directories or take from git repositories.
+fn patches(
+    patch: BTreeMap<TomlTextSchema, BTreeMap<TomlTextSchema, DependencySchema>>,
+    replace: BTreeMap<TomlTextSchema, DependencySchema>,
+) -> Vec<Patch> {
+    let mut found = Vec::new();
+    for (source, table) in patch {
+        for (key, schema) in table {
+            if let DependencySchema::Detailed(each) = schema
+                && let Some(replacement) = replacement_of(each.path, each.git)
+            {
+                found.push(Patch {
+                    source: Source(source.0.clone().into()),
+                    package: PackageName(each.package.unwrap_or(key).0.into()),
+                    replacement,
+                });
+            }
+        }
+    }
+    // A `[replace]` key is `name:version` of a crates.io package.
+    for (key, schema) in replace {
+        if let DependencySchema::Detailed(each) = schema
+            && let Some(replacement) = replacement_of(each.path, each.git)
+        {
+            let name = key
+                .0
+                .split_once(REPLACED_VERSION)
+                .map_or(key.0.as_str(), |(name, _)| name);
+            found.push(Patch {
+                source: Source(CRATES_IO.into()),
+                package: PackageName(name.into()),
+                replacement,
+            });
+        }
+    }
+    found
+}
+
+/// Where a patch takes its package from: the directory it names, else the git repository; none when it names neither.
+fn replacement_of(
+    path: Option<TomlTextSchema>,
+    git: Option<TomlTextSchema>,
+) -> Option<Replacement> {
+    path.map(|path| Replacement::Directory(WrittenPath(path.0.into())))
+        .or_else(|| git.map(|url| Replacement::Repository(Source(url.0.into()))))
+}
+
+/// The dependencies of one table, each as the port has it.
+fn dependencies(
+    table: BTreeMap<TomlTextSchema, DependencySchema>,
+    kind: DependencyKind,
+    platform: &Section<Platform>,
+) -> Vec<DependencySection> {
+    table
+        .into_iter()
+        .map(|(key, schema)| match schema {
+            DependencySchema::Version(version) => DependencySection {
+                key: BindingName(key.0.into()),
+                kind,
+                platform: platform.clone(),
+                version: Section::Present(Version(version.0.into())),
+                path: Section::Absent,
+                package: Section::Absent,
+                source: Source(CRATES_IO.into()),
+                origin: DependencyOrigin::Registry,
+                optional: Optionality::Required,
+                workspace: Inheritance::Own,
+                checkout: Checkout::default(),
+            },
+            DependencySchema::Detailed(each) => DependencySection {
+                key: BindingName(key.0.into()),
+                kind,
+                platform: platform.clone(),
+                source: source_of(&each),
+                origin: origin_of(&each),
+                checkout: checkout_of(&each),
+                version: text(each.version, |raw| Version(raw.0.into())),
+                path: text(each.path, |raw| WrittenPath(raw.0.into())),
+                package: text(each.package, |raw| PackageName(raw.0.into())),
+                optional: chosen(
+                    each.optional,
+                    TomlFlagSchema(true),
+                    Optionality::Optional,
+                    Optionality::Required,
+                ),
+                workspace: chosen(
+                    each.workspace,
+                    TomlFlagSchema(true),
+                    Inheritance::Workspace,
+                    Inheritance::Own,
+                ),
+            },
+        })
+        .collect()
+}
+
+/// The dependencies of the `[workspace.dependencies]` table, each as the port has it.
+fn workspace_dependencies(
+    table: BTreeMap<TomlTextSchema, DependencySchema>,
+) -> Vec<WorkspaceDependency> {
+    table
+        .into_iter()
+        .map(|(key, schema)| match schema {
+            DependencySchema::Version(version) => WorkspaceDependency {
+                key: BindingName(key.0.into()),
+                version: Section::Present(Version(version.0.into())),
+                path: Section::Absent,
+                package: Section::Absent,
+                source: Source(CRATES_IO.into()),
+                origin: DependencyOrigin::Registry,
+                checkout: Checkout::default(),
+            },
+            DependencySchema::Detailed(each) => WorkspaceDependency {
+                key: BindingName(key.0.into()),
+                source: source_of(&each),
+                origin: origin_of(&each),
+                checkout: checkout_of(&each),
+                version: text(each.version, |raw| Version(raw.0.into())),
+                path: text(each.path, |raw| WrittenPath(raw.0.into())),
+                package: text(each.package, |raw| PackageName(raw.0.into())),
+            },
+        })
+        .collect()
 }
 
 #[cfg(test)]

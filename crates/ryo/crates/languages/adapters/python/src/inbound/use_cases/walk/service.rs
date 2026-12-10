@@ -15,7 +15,8 @@ use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
 
 use crate::domain::model_flow::types::FlowState;
-use crate::domain::model_view::types::{ModelPart, SemanticsAccess as _};
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_view::types::ModelPart;
 use crate::domain::rendering::constants::UNRENDERED;
 
 use crate::domain::rendering::types::{RenderRead, RenderRole};

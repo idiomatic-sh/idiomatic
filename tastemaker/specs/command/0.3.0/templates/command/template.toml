@@ -1,0 +1,48 @@
+description = "A command: declares `<Part>Arguments` with `clap::Args` and executes the command through composed services and `crate::output`."
+why = "Keeps a command thin: it parses `<Part>Arguments`, checks inputs through `schemas.rs`, composes its service through `composition.rs`, and presents results through `crate::output`."
+content = '''
+//! `{{ resource }} {{ part }}`: parses, checks, composes, calls the service, presents.
+
+/// The arguments of `{{ resource }} {{ part }}`.
+#[derive(clap::Args)]
+struct {{ part | pascal }}Arguments;
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource, captured from the path of the command's part; the directory's own name where the part has no resource." }
+part = { type = "identifier", from = "directory-name", description = "The command's directory name." }
+
+[[scenarios]]
+id = 'example-command'
+scenario = 'A command declaring pub(crate) or pub <Part>Arguments passes.'
+given.file = 'src/resources/greeting/show/command.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/command.rs' = '''
+//! `greeting show`: parses, checks, composes, calls the service, presents.
+
+#[derive(clap::Args)]
+pub(crate) struct ShowArguments;
+'''
+
+[[scenarios]]
+id = 'missing-arguments-struct'
+scenario = 'A command without <Part>Arguments fails.'
+given.file = 'src/resources/greeting/show/command.rs'
+given.params = { resource = 'greeting', part = 'show' }
+given.files.'src/resources/greeting/show/command.rs' = '''
+//! `greeting show`.
+
+pub fn run() {}
+'''
+then.findings = [
+  { rule = 'command#template', path = 'src/resources/greeting/show/command.rs' },
+]
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'src/resources/greeting/show/command.rs'
+given.params = { resource = 'greeting', part = 'show' }
+then.findings = [
+  { rule = 'command#count', path = '.' },
+]

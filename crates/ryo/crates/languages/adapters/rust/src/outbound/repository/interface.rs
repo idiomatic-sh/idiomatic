@@ -7,7 +7,7 @@ use crate::domain::paths::types::Height;
 use crate::domain::paths::types::Placement;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::types::{Entries, Looks};
 
 /// What every `repository` adapter implements.

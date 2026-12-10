@@ -11,13 +11,13 @@ use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::paths::types::{Asked, Relative};
-use crate::domain::targets::types::Inheritance;
-use crate::domain::targets::types::Manifest;
-use crate::domain::targets::types::PackageName;
-use crate::domain::targets::types::Platform;
-use crate::domain::targets::types::Replacement;
-use crate::domain::targets::types::Revision;
-use crate::domain::targets::types::Version;
+use crate::domain::rust_targets::types::Inheritance;
+use crate::domain::rust_targets::types::Manifest;
+use crate::domain::rust_targets::types::PackageName;
+use crate::domain::rust_targets::types::Platform;
+use crate::domain::rust_targets::types::Replacement;
+use crate::domain::rust_targets::types::Revision;
+use crate::domain::rust_targets::types::Version;
 use ryo_language::{Flag, NameText};
 
 /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.

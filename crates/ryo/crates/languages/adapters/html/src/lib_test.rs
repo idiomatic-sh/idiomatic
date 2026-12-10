@@ -108,22 +108,18 @@ fn probe_project_behavior() -> &'static str {
         notes: Vec::new(),
         wanted: Vec::new(),
     };
-    let resolved = reader.resolve(&req);
-    assert!(
-        resolved.is_ok(),
-        "empty HTML project resolution must succeed"
+    let done = reader
+        .resolve(&req)
+        .expect("empty HTML project resolution must succeed");
+    assert_eq!(
+        done.observed_entries.as_slice(),
+        observed.as_slice(),
+        "observed entries must be preserved in order"
     );
-    if let Ok(done) = resolved {
-        assert_eq!(
-            done.observed_entries.as_slice(),
-            observed.as_slice(),
-            "observed entries must be preserved in order"
-        );
-        assert!(
-            done.refused.is_empty() && done.consulted.is_empty() && done.unlisted.is_empty(),
-            "HTML project resolution reports no refusals, consulted, or unlisted paths"
-        );
-    }
+    assert!(
+        done.refused.is_empty() && done.consulted.is_empty() && done.unlisted.is_empty(),
+        "HTML project resolution reports no refusals, consulted, or unlisted paths"
+    );
     let linked_project = LinkedProject::new(reader, QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,

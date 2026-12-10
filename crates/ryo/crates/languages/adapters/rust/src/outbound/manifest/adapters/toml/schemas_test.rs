@@ -3,9 +3,9 @@
 use super::{ConfigSchema, ManifestSchema, ManifestSchemaError};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::Config;
-use crate::domain::targets::types::Manifest;
-use crate::domain::targets::types::Replacement;
+use crate::domain::rust_targets::types::Config;
+use crate::domain::rust_targets::types::Manifest;
+use crate::domain::rust_targets::types::Replacement;
 
 /// The shape a row converts.
 #[derive(Clone, Copy)]

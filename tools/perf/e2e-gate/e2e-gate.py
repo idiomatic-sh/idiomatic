@@ -489,8 +489,8 @@ def main(argv: list[str] | None = None) -> int:
     evidence_root = discover_evidence_root(args.evidence_root)
     targets_cache = discover_targets_cache(args.targets_cache)
 
-    py_pack = REPO_ROOT / "crates" / "ryo" / "languages" / "python" / "benchmarks" / "linters" / "ruff"
-    rs_pack = REPO_ROOT / "crates" / "ryo" / "languages" / "rust" / "benchmarks" / "linters" / "clippy"
+    py_pack = REPO_ROOT / "crates" / "ryo" / "crates" / "languages" / "adapters" / "python" / "benchmarks" / "linters" / "ruff"
+    rs_pack = REPO_ROOT / "crates" / "ryo" / "crates" / "languages" / "adapters" / "rust" / "benchmarks" / "linters" / "clippy"
     if not py_pack.is_dir() or not rs_pack.is_dir():
         print(f"ERROR: linter packs missing ({py_pack}, {rs_pack})", file=sys.stderr)
         return 2

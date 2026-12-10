@@ -2,9 +2,7 @@
 //! to relation fillers, the split borrow parts, and the filler value traits.
 
 use crate::domain::model::types::ReadIndexes;
-use ryo_language::{
-    ByteSlice, CatalogMembership, Dictionary, Elements, FileId, RelationsItem, Rows, Symbols, Tree,
-};
+use ryo_language::{ByteSlice, Elements, FileId, Symbols, Tree};
 
 /// The Rust language as the engine walks it, over the ports `P` its walk calls.
 #[derive(Clone, Copy, Debug)]
@@ -49,26 +47,4 @@ pub(crate) enum VisitScope {
     OwnOnly,
     /// The file's own elements followed by adopted macro expansion trees.
     WithExpansions,
-}
-
-/// Value convertible into a cell stored in the per-file dictionary.
-pub(crate) trait FileCell {
-    /// Converts `self` using `symbols`, `source`, and the per-file `words` dictionary.
-    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self;
-}
-
-/// Per-relation filler implemented by every Rust relation item over `RustFile`.
-pub(crate) trait RustFill
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-{
-    /// Catalog relation filled by this item.
-    type Relation: RelationsItem;
-
-    /// Fills `rows` from `file`, interning any derived text in `words`.
-    fn fill(
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-    );
 }

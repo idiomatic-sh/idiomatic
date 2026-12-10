@@ -3,8 +3,9 @@
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, RustFill, VisitScope};
+use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{end, has_child, kind, kind_bits, start};
 use crate::domain::syntax::types::{Kind, Offspring};

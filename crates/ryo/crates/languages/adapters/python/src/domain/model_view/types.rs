@@ -11,12 +11,6 @@ use crate::domain::standard_library::types::TargetVersion;
 use ryo_language::{FileId, FileTree};
 use std::cell::RefCell;
 
-/// The per-file view as the semantic fillers read it.
-pub(crate) trait SemanticsAccess {
-    /// The file's model with at least `part` built: built by the first fill that asks, inside the walk's visit frame.
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_>;
-}
-
 /// Which part of the model a filler reads: the flow part needs the lexical part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ModelPart {

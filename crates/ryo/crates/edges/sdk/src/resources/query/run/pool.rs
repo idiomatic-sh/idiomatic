@@ -1,5 +1,5 @@
-//! `WorkerPool` construction, host-parallelism capping, eager Rayon validation, and kit-forwarding
-//! scheduler adapters (`DefaultScheduler`, `SequentialScheduler`, `PoolScheduler`).
+//! `WorkerPool` construction, host-parallelism capping, eager Rayon verification, and
+//! kit-rebinding `PoolScheduler`.
 
 use super::connections::{DefaultScheduler, SequentialScheduler, host_parallelism};
 use super::types::WorkerPool;
@@ -9,161 +9,92 @@ use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread, Workers
 use ryo_query::{SchedulerError, SchedulerPort, WorkerCount};
 use std::sync::Arc;
 
-impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
-    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        J: Send,
-        T: Send,
-        F: Fn(JobNumber, J) -> T + Sync,
-    {
-        ryo_query::outbound::scheduler::factory::rayon_over(
-            self.connection.clone(),
-            self.kit.clone(),
-        )
-        .spread(jobs, work)
-    }
-
-    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
-    where
-        T: Send,
-        F: FnOnce() -> T + Send,
-    {
-        ryo_query::outbound::scheduler::factory::rayon_over(
-            self.connection.clone(),
-            self.kit.clone(),
-        )
-        .on_owner(work)
-    }
-
-    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        T: Send,
-        F: Fn(JobNumber, JobCount) -> T + Sync,
-    {
-        ryo_query::outbound::scheduler::factory::rayon_over(
-            self.connection.clone(),
-            self.kit.clone(),
-        )
-        .spread_workers(limit, work)
-    }
-}
-
-impl<I: Instruments> SchedulerPort for SequentialScheduler<I> {
-    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        J: Send,
-        T: Send,
-        F: Fn(JobNumber, J) -> T + Sync,
-    {
-        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).spread(jobs, work)
-    }
-
-    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
-    where
-        T: Send,
-        F: FnOnce() -> T + Send,
-    {
-        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone()).on_owner(work)
-    }
-
-    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        T: Send,
-        F: Fn(JobNumber, JobCount) -> T + Sync,
-    {
-        ryo_query::outbound::scheduler::factory::sequential(self.kit.clone())
-            .spread_workers(limit, work)
-    }
-}
-
 /// Clamps `asked` to the host's logical CPU count so oversized requests never spawn excessive OS
 /// threads.
 #[must_use = "size worker pool from clamped count"]
-pub(super) fn clamp_to_host(asked: Workers, host: u32) -> u32 {
-    let cap = host.max(1_u32);
+pub(super) fn clamp_to_host(asked: Workers, host: WorkersAsked) -> WorkerCount {
+    let cap = u32::from(host).max(1_u32);
     let requested = u32::try_from(asked.0.get()).unwrap_or(cap);
-    requested.min(cap).max(1_u32)
+    WorkerCount::from(requested.min(cap).max(1_u32))
 }
 
 impl From<Workers> for WorkerPool {
     fn from(workers: Workers) -> Self {
-        build_workers_pool(workers, host_parallelism())
+        let clamped = clamp_to_host(workers, host_parallelism());
+        let scheduler =
+            DefaultScheduler::for_workers(WorkersAsked::from(u32::from(clamped)), InstrumentsOff);
+        let rebindable = scheduler.connection.clone();
+        Self {
+            scheduler: Arc::new(scheduler),
+            workers: clamped,
+            rebindable_connection: Some(rebindable),
+        }
     }
 }
 
-impl WorkerPool {
-    /// Builds a host-clamped Rayon worker pool with silent default instrumentation, eagerly
-    /// validating pool construction so initialization failures surface immediately.
+impl<S: SchedulerPort> WorkerPool<S> {
+    /// Eagerly validates that the underlying thread pool can spawn and run a task on its owner
+    /// thread.
     ///
     /// # Errors
     ///
     /// Returns [`SchedulerError`] if the underlying Rayon pool cannot be created or initialized.
-    pub fn try_from_workers(workers: Workers) -> Result<Self, SchedulerError> {
-        try_build_workers_pool(workers, host_parallelism(), InstrumentsOff, true)
+    pub fn verify(&self) -> Result<(), SchedulerError> {
+        self.scheduler.on_owner(|| ())
     }
+}
 
+impl WorkerPool {
     /// Wraps a caller-supplied [`SchedulerPort`] and worker count without building a new pool.
-    #[must_use = "pass the WorkerPool into Linter::new, Linter::instrumented, or query::run"]
+    /// Clone the returned [`WorkerPool`] to share one scheduler across multiple `Linter` or
+    /// `Runner` instances.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
     pub fn over<S>(scheduler: S, workers: WorkerCount) -> WorkerPool<S>
     where
         S: SchedulerPort + 'static,
     {
-        Self::over_shared(Arc::new(scheduler), workers)
-    }
-
-    /// Wraps a caller-owned `Arc<S>` [`SchedulerPort`] handle and worker count without extra
-    /// indirection.
-    #[must_use = "pass the WorkerPool into Linter::new, Linter::instrumented, or query::run"]
-    pub const fn over_shared<S>(scheduler: Arc<S>, workers: WorkerCount) -> WorkerPool<S>
-    where
-        S: SchedulerPort + 'static,
-    {
         WorkerPool {
-            scheduler,
+            scheduler: Arc::new(scheduler),
             workers,
             rebindable_connection: None,
         }
     }
 
-    /// Builds a Rayon worker pool sized to the host's available parallelism, eagerly validating
-    /// pool creation and instrumenting every dispatch with `kit`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SchedulerError`] if the underlying Rayon pool cannot be created or initialized.
-    pub fn try_default<I>(kit: I) -> Result<WorkerPool<DefaultScheduler<I>>, SchedulerError>
+    /// Builds a Rayon worker pool sized to the host's available parallelism and instrumenting
+    /// every dispatch with `kit`.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn default_with<I>(kit: I) -> WorkerPool<DefaultScheduler<I>>
     where
         I: Instruments,
     {
         let host = host_parallelism();
-        let scheduler = DefaultScheduler::for_workers(WorkersAsked::from(host), kit);
-        scheduler.on_owner(|| ())?;
-        Ok(WorkerPool {
+        let scheduler = DefaultScheduler::for_workers(host, kit);
+        WorkerPool {
             scheduler: Arc::new(scheduler),
-            workers: WorkerCount::from(host),
+            workers: WorkerCount::from(u32::from(host)),
             rebindable_connection: None,
-        })
+        }
     }
 
-    /// Builds a Rayon worker pool clamped to host parallelism, eagerly validating pool creation
-    /// and instrumenting every dispatch with `kit`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SchedulerError`] if the underlying Rayon pool cannot be created or initialized.
-    pub fn with_workers<I>(
-        workers: Workers,
-        kit: I,
-    ) -> Result<WorkerPool<DefaultScheduler<I>>, SchedulerError>
+    /// Builds a Rayon worker pool clamped to host parallelism and instrumenting every dispatch
+    /// with `kit`.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn with_workers<I>(workers: Workers, kit: I) -> WorkerPool<DefaultScheduler<I>>
     where
         I: Instruments,
     {
-        try_build_workers_pool(workers, host_parallelism(), kit, false)
+        let clamped = clamp_to_host(workers, host_parallelism());
+        let scheduler = DefaultScheduler::for_workers(WorkersAsked::from(u32::from(clamped)), kit);
+        WorkerPool {
+            scheduler: Arc::new(scheduler),
+            workers: clamped,
+            rebindable_connection: None,
+        }
     }
 
     /// Builds a single-worker pool that runs every job inline on the calling thread while
     /// instrumenting every dispatch with `kit`.
-    #[must_use = "pass the WorkerPool into Linter::new, Linter::instrumented, or query::run"]
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
     pub fn current_thread<I>(kit: I) -> WorkerPool<SequentialScheduler<I>>
     where
         I: Instruments,
@@ -176,42 +107,9 @@ impl WorkerPool {
     }
 }
 
-/// Builds a host-clamped [`WorkerPool`] for `From<Workers>`, marking its connection rebindable so
-/// `Linter::instrumented` can attach the session's measurement kit.
-fn build_workers_pool(workers: Workers, host: u32) -> WorkerPool {
-    let clamped = clamp_to_host(workers, host);
-    let scheduler = DefaultScheduler::for_workers(WorkersAsked::from(clamped), InstrumentsOff);
-    let rebindable = scheduler.connection.clone();
-    WorkerPool {
-        scheduler: Arc::new(scheduler),
-        workers: WorkerCount::from(clamped),
-        rebindable_connection: Some(rebindable),
-    }
-}
-
-/// Builds and eagerly validates a host-clamped [`WorkerPool`] instrumented with `kit`.
-fn try_build_workers_pool<I>(
-    workers: Workers,
-    host: u32,
-    kit: I,
-    rebindable: bool,
-) -> Result<WorkerPool<DefaultScheduler<I>>, SchedulerError>
-where
-    I: Instruments,
-{
-    let clamped = clamp_to_host(workers, host);
-    let scheduler = DefaultScheduler::for_workers(WorkersAsked::from(clamped), kit);
-    scheduler.on_owner(|| ())?;
-    let rebindable_connection = rebindable.then(|| scheduler.connection.clone());
-    Ok(WorkerPool {
-        scheduler: Arc::new(scheduler),
-        workers: WorkerCount::from(clamped),
-        rebindable_connection,
-    })
-}
-
 /// Internal scheduler handle that automatically re-binds a `From<Workers>` Rayon connection to the
-/// active session kit `K` so instrumentation points are never dropped in `Linter::instrumented`.
+/// active session kit `K` so instrumentation points are never dropped in `Linter::instrumented` or
+/// `Runner::instrumented`.
 #[derive(Debug)]
 pub(super) enum PoolScheduler<S, K: Instruments> {
     /// Caller-supplied or already-instrumented scheduler paired with its pool worker count.
@@ -246,21 +144,6 @@ impl<S, K: Instruments> PoolScheduler<S, K> {
             Some(connection) => Self::Rebound(DefaultScheduler::with_connection(connection, kit)),
             None => Self::Direct {
                 scheduler: SharedScheduler::from_arc(pool.scheduler),
-                workers: pool.workers,
-            },
-        }
-    }
-
-    /// Selects either a kit-rebound Rayon handle (when `pool` was built via uninstrumented
-    /// `From<Workers>`) or the pool's direct scheduler by borrowing `pool`.
-    #[must_use = "pass PoolScheduler into composition"]
-    pub(super) fn from_pool(pool: &WorkerPool<S>, kit: K) -> Self {
-        match &pool.rebindable_connection {
-            Some(connection) => {
-                Self::Rebound(DefaultScheduler::with_connection(connection.clone(), kit))
-            }
-            None => Self::Direct {
-                scheduler: SharedScheduler::from_arc(Arc::clone(&pool.scheduler)),
                 workers: pool.workers,
             },
         }

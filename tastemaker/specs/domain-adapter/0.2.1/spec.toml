@@ -1,0 +1,182 @@
+description = "A pure in-memory domain or domain-adapter crate (such as `kernel/table/adapters/store`, `engine`, or `languages/interface`) organized by domain concepts with opaque handles and zero hex layers."
+why = "Implements domain contracts or cohesive pure in-memory execution stages using the exact same concept/subconcept role-filename layout as `idiomatic.arch/domain`, while allowing opaque private-field handles (`WorkerTable`, `Store`, `FileBuffers`) and constructor-injected collaborators with zero I/O."
+specs = [
+  { spec = "idiomatic.arch/concept@0.3.2", include = ["src/{concept}"], description = "Each concept contributes pure role files and optional single-level private sub-concepts under `concepts/`." },
+]
+templates = [
+  { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+]
+rules = [
+  { alias = "adapter-dependencies", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = { param = "normal-packages" }, dev-packages = { param = "dev-packages" } }, description = "Normal and build dependencies use declared contracts. Development-only helpers are admitted only under dev-dependencies." },
+  { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and re-exports names." },
+  { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a concept, never a hex layer folder." },
+  { rule = "role-filenames", include = ["src/**"], params = { collections = [] }, description = "Every file under src/ uses a domain role filename." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations only." },
+  { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/concepts/*/*.rs"], description = "Each role with written behavior has an adjacent proof." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
+  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface leaves implementation to its implementers." },
+  { rule = "idiomatic.arch/types-shape@0.1.0", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
+  { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/*/schema.rs", "src/*/concepts/*/schema.rs"], description = "A schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions or inherent impl blocks." },
+  { rule = "idiomatic.arch/no-process-globals@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain-adapter source declares no `static` items and invokes no `thread_local!` macros." },
+  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.0", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain-adapter crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.0", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any domain-adapter crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
+  { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain adapter code has no external I/O." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
+]
+
+[params]
+adapter-packages = { type = "set<string>", description = "Exact internal package identities whose own role is a concrete adapter implementation; [] declares none." }
+normal-packages = { type = "list<string>", description = "Internal contract packages consumed by this implementation in production." }
+dev-packages = { type = "list<string>", description = "Internal packages allowed only for development targets." }
+internal-packages = { type = "list<string>", description = "All internal package identities of the product." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/domain-adapter", include = ["store"], params = { adapter-packages = ["other-adapter"], internal-packages = ["table", "store", "replay", "metrics"], normal-packages = ["table", "metrics"], dev-packages = ["replay"] } }]
+templates = [
+  { template = "idiomatic.arch/unchecked", file = "store/Cargo.toml" },
+  { template = "idiomatic.arch/unchecked", file = "store/src/lib.rs" },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["store"]
+resolver = "3"
+'''
+files.'store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'store/src/lib.rs' = '''
+pub mod pool;
+pub mod tables;
+'''
+files.'store/src/pool.rs' = '''
+pub mod interface;
+pub mod types;
+pub mod service;
+#[cfg(test)]
+mod types_test;
+#[cfg(test)]
+mod service_test;
+'''
+files.'store/src/pool/interface.rs' = '''
+//! Column pool port.
+pub trait Pool { fn take(&self) -> usize; }
+'''
+files.'store/src/pool/types.rs' = '''
+//! Opaque pooled batch.
+pub struct Batch { pub count: usize }
+impl From<usize> for Batch { fn from(count: usize) -> Self { Self { count } } }
+'''
+files.'store/src/pool/types_test.rs' = '''
+//! Batch proof.
+use super::types::Batch;
+#[test]
+fn constructs_batch() { let _ = Batch::from(1); }
+'''
+files.'store/src/pool/service.rs' = '''
+//! Pool service.
+use super::interface::Pool;
+pub struct PoolService;
+impl Pool for PoolService { fn take(&self) -> usize { 1 } }
+'''
+files.'store/src/pool/service_test.rs' = '''
+//! Pool proof.
+use super::{interface::Pool, service::PoolService};
+#[test]
+fn takes_one() { assert_eq!(PoolService.take(), 1); }
+'''
+files.'store/src/tables.rs' = '''
+pub mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'store/src/tables/service.rs' = '''
+//! Tables adapter.
+pub fn empty() -> usize { 0 }
+'''
+files.'store/src/tables/service_test.rs' = '''
+//! Tables proof.
+#[test]
+fn empty_is_zero() { assert_eq!(super::service::empty(), 0); }
+'''
+
+[[scenarios]]
+id = "opaque-domain-adapter"
+scenario = "An opaque domain adapter with an interface, data-only types, and behavior proofs passes cleanly."
+
+[[scenarios]]
+id = "rejects-hex-layer-and-unknown-roles"
+scenario = "Hex layer folders and domain-named helper files are rejected."
+given.files.'store/src/domain/tables.rs' = 'pub mod service;'
+given.files.'store/src/tables/helper.rs' = 'pub fn bad() {}'
+then.only = ["idiomatic.arch/domain-adapter/no-hex-folders", "idiomatic.arch/domain-adapter/role-filenames"]
+then.findings = [
+  { rule = "idiomatic.arch/domain-adapter/no-hex-folders", path = "store/src/domain/tables.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/domain/tables.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/tables/helper.rs" },
+]
+
+[[scenarios]]
+id = "rejects-types-behavior-schema-behavior-globals-and-adapter-deps"
+scenario = "Inherent impls/free fns in types.rs and schema.rs, process globals in service.rs, and concrete adapter deps are reported."
+given.files.'store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+other-adapter = "0.1"
+'''
+given.files.'store/src/pool.rs' = '''
+pub mod interface;
+pub mod types;
+pub mod schema;
+pub mod service;
+#[cfg(test)]
+mod types_test;
+#[cfg(test)]
+mod service_test;
+'''
+given.files.'store/src/pool/types.rs' = '''
+pub struct Batch { count: usize }
+impl Batch { pub const fn new(count: usize) -> Self { Self { count } } }
+'''
+given.files.'store/src/pool/schema.rs' = '''
+pub struct Layout { pub cols: usize }
+pub fn cols(l: &Layout) -> usize { l.cols }
+'''
+given.files.'store/src/tables/service.rs' = '''
+static COUNT: usize = 0;
+pub fn empty() -> usize { COUNT }
+'''
+then.only = [
+  "idiomatic.arch/types-shape",
+  "idiomatic.arch/schema-shape",
+  "idiomatic.arch/no-process-globals",
+  "idiomatic.arch/no-adapter-dependencies",
+]
+then.findings = [
+  { rule = "idiomatic.arch/types-shape", path = "store/src/pool/types.rs", line = 2 },
+  { rule = "idiomatic.arch/schema-shape", path = "store/src/pool/schema.rs", line = 2 },
+  { rule = "idiomatic.arch/no-process-globals", path = "store/src/tables/service.rs", line = 1 },
+  { rule = "idiomatic.arch/no-adapter-dependencies", path = "store/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "benched-domain-adapter-must-cover-implemented-service-methods"
+scenario = "A domain-adapter crate with benches/ that omits a method of its implemented service trait is reported."
+given.files.'store/benches/performance.rs' = '''
+fn main() {}
+'''
+then.only = ["idiomatic.arch/replay-covers-interface-methods"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-covers-interface-methods", path = "store/src/pool/interface.rs", line = 2 },
+]

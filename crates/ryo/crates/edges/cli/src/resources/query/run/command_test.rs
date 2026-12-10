@@ -32,8 +32,15 @@ use crate::output::render::factory::render;
 use crate::output::render::types::Format;
 use crate::resources::{CliRunner, CommandLine, command};
 
-/// What a row gives the command: the command line, one argument at a time.
-type Input = Vec<&'static str>;
+/// What a row gives the command: either a command line or a focused seam/contract proof.
+enum CaseInput {
+    /// Command line arguments to run through `RunCommand`.
+    Line(Vec<&'static str>),
+    /// Standalone contract or seam verification executed through the `CASES` table.
+    Proof(fn()),
+}
+/// Row input alias required by `idiomatic.arch/command/command-test`.
+type Input = CaseInput;
 /// Line count printed on success, and how many lines name `notes.txt`.
 type Value = (usize, usize);
 /// How the command ends when it does not succeed.
@@ -105,20 +112,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("prints_rows"),
         word: Word::Succeeds,
-        input: || vec!["--root", SAMPLE, "--text", FUNCTIONS],
+        input: || Input::Line(vec!["--root", SAMPLE, "--text", FUNCTIONS]),
         expect: Expect::Value((3_usize, 0_usize)),
     },
     Case {
         name: CaseName("prints_one_json_document"),
         word: Word::Succeeds,
-        input: || vec!["--root", SAMPLE, "--json", "--text", FUNCTIONS],
+        input: || Input::Line(vec!["--root", SAMPLE, "--json", "--text", FUNCTIONS]),
         expect: Expect::Value((1_usize, 0_usize)),
     },
     Case {
         name: CaseName("prints_no_json_when_the_process_holds_more_memory_than_the_budget"),
         word: Word::Fails,
         input: || {
-            vec![
+            Input::Line(vec![
                 "--root",
                 SAMPLE,
                 "--json",
@@ -126,14 +133,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 "100000",
                 "--text",
                 FUNCTIONS,
-            ]
+            ])
         },
         expect: Expect::Error(Outcome::Error),
     },
     Case {
         name: CaseName("prints_the_columns_and_the_unread_file_when_no_row_matches"),
         word: Word::Succeeds,
-        input: || vec!["--root", EMPTY, "--text", FUNCTIONS],
+        input: || Input::Line(vec!["--root", EMPTY, "--text", FUNCTIONS]),
         expect: Expect::Value((2_usize, 1_usize)),
     },
     Case {
@@ -141,84 +148,84 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "the_file_listed_unread_is_the_stray_one_and_not_the_manifest_a_language_reads",
         ),
         word: Word::Succeeds,
-        input: || vec!["--root", MANIFEST, "--text", FUNCTIONS],
+        input: || Input::Line(vec!["--root", MANIFEST, "--text", FUNCTIONS]),
         expect: Expect::Value((2_usize, 1_usize)),
     },
     Case {
         name: CaseName("an_or_prints_the_rows_of_either_alternative"),
         word: Word::Succeeds,
-        input: || vec!["--root", SAMPLE, "--text", EITHER],
+        input: || Input::Line(vec!["--root", SAMPLE, "--text", EITHER]),
         expect: Expect::Value((3_usize, 0_usize)),
     },
     Case {
         name: CaseName("a_row_matching_both_alternatives_of_an_or_is_printed_once"),
         word: Word::Succeeds,
-        input: || vec!["--root", SAMPLE, "--text", BOTH],
+        input: || Input::Line(vec!["--root", SAMPLE, "--text", BOTH]),
         expect: Expect::Value((2_usize, 0_usize)),
     },
     Case {
         name: CaseName("a_query_of_a_relation_the_project_fills_prints_its_rows"),
         word: Word::Succeeds,
-        input: || vec!["--root", PACKAGES, "--text", DEPENDENCIES],
+        input: || Input::Line(vec!["--root", PACKAGES, "--text", DEPENDENCIES]),
         expect: Expect::Value((7_usize, 0_usize)),
     },
     Case {
         name: CaseName("two_queries_print_the_rows_of_each_the_project_relations_included"),
         word: Word::Succeeds,
         input: || {
-            vec![
+            Input::Line(vec![
                 "--root",
                 PACKAGES,
                 "--text",
                 FUNCTIONS,
                 "--text",
                 DEPENDENCIES,
-            ]
+            ])
         },
         expect: Expect::Value((11_usize, 0_usize)),
     },
     Case {
         name: CaseName("a_where_on_the_joined_side_keeps_the_rows_it_matches"),
         word: Word::Succeeds,
-        input: || vec!["--root", SAMPLE, "--text", JOINED_SIDE],
+        input: || Input::Line(vec!["--root", SAMPLE, "--text", JOINED_SIDE]),
         expect: Expect::Value((2_usize, 0_usize)),
     },
     Case {
         name: CaseName("a_where_on_a_column_the_joined_side_lacks_is_an_error"),
         word: Word::Refuses,
-        input: || vec!["--root", SAMPLE, "--text", JOINED_UNKNOWN],
+        input: || Input::Line(vec!["--root", SAMPLE, "--text", JOINED_UNKNOWN]),
         expect: Expect::Error(Outcome::Error),
     },
     Case {
         name: CaseName("a_wrong_query_is_an_error"),
         word: Word::Refuses,
-        input: || vec!["--root", SAMPLE, "--text", MISSPELLED],
+        input: || Input::Line(vec!["--root", SAMPLE, "--text", MISSPELLED]),
         expect: Expect::Error(Outcome::Error),
     },
     Case {
         name: CaseName("unknown_flag_is_refused"),
         word: Word::Refuses,
-        input: || vec!["--bogus", "--text", FUNCTIONS],
+        input: || Input::Line(vec!["--bogus", "--text", FUNCTIONS]),
         expect: Expect::Error(Outcome::Failure),
     },
     Case {
         name: CaseName("a_blank_text_is_refused"),
         word: Word::Refuses,
-        input: || vec!["--text", ""],
+        input: || Input::Line(vec!["--text", ""]),
         expect: Expect::Error(Outcome::Failure),
     },
     Case {
         name: CaseName("fails_when_the_process_holds_more_memory_than_the_budget"),
         word: Word::Fails,
         input: || {
-            vec![
+            Input::Line(vec![
                 "--root",
                 SAMPLE,
                 "--memory-budget",
                 "100000",
                 "--text",
                 FUNCTIONS,
-            ]
+            ])
         },
         expect: Expect::Error(Outcome::Error),
     },
@@ -226,20 +233,69 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("fails_when_the_root_is_a_file"),
         word: Word::Fails,
         input: || {
-            vec![
+            Input::Line(vec![
                 "--root",
                 "tests/fixtures/sample/lib.rs",
                 "--text",
                 FUNCTIONS,
-            ]
+            ])
         },
         expect: Expect::Error(Outcome::Error),
     },
     Case {
         name: CaseName("fails_when_the_root_is_not_there"),
         word: Word::Fails,
-        input: || vec!["--root", "tests/fixtures/missing", "--text", FUNCTIONS],
+        input: || {
+            Input::Line(vec![
+                "--root",
+                "tests/fixtures/missing",
+                "--text",
+                FUNCTIONS,
+            ])
+        },
         expect: Expect::Error(Outcome::Error),
+    },
+    Case {
+        name: CaseName("the_rows_shape_keeps_every_row_and_counts_past_the_limit"),
+        word: Word::Succeeds,
+        input: || Input::Proof(the_rows_shape_keeps_every_row_and_counts_past_the_limit),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("the_executor_answers_as_the_old_engine_does"),
+        word: Word::Succeeds,
+        input: || Input::Proof(the_executor_answers_as_the_old_engine_does),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("query_run_names_no_sdk_type"),
+        word: Word::Succeeds,
+        input: || Input::Proof(query_run_names_no_sdk_type),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("query_run_composes_one_scheduler"),
+        word: Word::Succeeds,
+        input: || Input::Proof(query_run_composes_one_scheduler),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("the_refusal_port_spans_every_validate_refusal"),
+        word: Word::Succeeds,
+        input: || Input::Proof(the_refusal_port_spans_every_validate_refusal),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("query_run_crosses_lint_once"),
+        word: Word::Succeeds,
+        input: || Input::Proof(query_run_crosses_lint_once),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("query_run_opens_output_stream_only_after_rows_succeeds"),
+        word: Word::Succeeds,
+        input: || Input::Proof(query_run_opens_output_stream_only_after_rows_succeeds),
+        expect: Expect::Value((0_usize, 0_usize)),
     },
 ];
 
@@ -294,7 +350,14 @@ fn edge_of(root: String, format: Format) -> Edge<Off> {
 }
 
 /// Runs `query run` on one command line and returns its line count and stray count, or its outcome.
-fn subject(line: Input) -> Result<Value, Failure> {
+fn subject(input: Input) -> Result<Value, Failure> {
+    let line = match input {
+        Input::Line(line) => line,
+        Input::Proof(check) => {
+            check();
+            return Ok((0_usize, 0_usize));
+        }
+    };
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Failure)?;
     let (resolved_root, _guard) = resolve_root(parsed.root.as_deref());
@@ -388,7 +451,6 @@ fn steady(result: Printed) -> Printed {
 }
 
 /// Every row is kept even when two share a key, and `--limit` counts rows past the limit.
-#[test]
 fn the_rows_shape_keeps_every_row_and_counts_past_the_limit() {
     let all = printed(&["--root", SAMPLE, "--text", SHARED_KEY]).expect("the query runs");
     assert_eq!(
@@ -413,7 +475,9 @@ fn the_rows_shape_keeps_every_row_and_counts_past_the_limit() {
 fn lines_compared() -> Vec<Vec<&'static str>> {
     let mut lines: Vec<Vec<&'static str>> = Vec::new();
     for case in CASES {
-        let line = (case.input)();
+        let Input::Line(line) = (case.input)() else {
+            continue;
+        };
         if line.contains(&"--bogus") || line.contains(&"") {
             continue;
         }
@@ -455,7 +519,6 @@ fn digest_of(text: &str) -> String {
 }
 
 /// Byte gate over the 45 frozen `query run` answers.
-#[test]
 fn the_executor_answers_as_the_old_engine_does() {
     let mut differing = Vec::new();
     let index = std::fs::read_to_string(format!("{FROZEN}/index.txt"))
@@ -495,7 +558,6 @@ fn the_executor_answers_as_the_old_engine_does() {
 }
 
 /// Proves the CLI manifest and `query run` command name no SDK crate or type (REQ-CLI-3).
-#[test]
 fn query_run_names_no_sdk_type() {
     let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
         .expect("read Cargo.toml");
@@ -573,7 +635,6 @@ impl SchedulerPort for RecordingScheduler {
 }
 
 /// Proves `build_ports` places the exact injected `Arc<S>` scheduler into `RowsPorts`.
-#[test]
 fn query_run_composes_one_scheduler() {
     let recording = Arc::new(RecordingScheduler);
     let edge = edge_of(SAMPLE.to_owned(), Format::Quiet);
@@ -610,7 +671,6 @@ impl ValidateUseCase for FakeValidate {
 
 /// Proves [`CliRefusal`] spans `Refused`, `Uncompilable`, and `UnknownKind` (located & unlocated),
 /// and preserves `Refusal::Unspanned` when `ValidateUseCase` accepts the query (REQ-CLI-6).
-#[test]
 fn the_refusal_port_spans_every_validate_refusal() {
     let query = RyoQlQuery::try_from(QueryView::from(FUNCTIONS)).expect("valid query text");
     let span = QuerySpan {
@@ -709,7 +769,6 @@ impl RowsUseCase for FakeRows {
 
 /// Proves `answered_with` calls `RowsUseCase::rows` exactly once and prints either the fixed
 /// report or forwards the exact `RowsError` Display text (REQ-CLI-1, REQ-CLI-2).
-#[test]
 fn query_run_crosses_lint_once() {
     let query = RyoQlQuery::try_from(QueryView::from(FUNCTIONS)).expect("valid query");
     let request = RunRequest {
@@ -811,7 +870,6 @@ impl crate::output::render::interface::Render for CountingRender {
 
 /// Proves `query run` executes `rows()` before opening the output stream/pager and never opens
 /// the stream/pager when `rows()` refuses or fails.
-#[test]
 fn query_run_opens_output_stream_only_after_rows_succeeds() {
     let registered = LanguageRegistry::new(Off)
         .connect()

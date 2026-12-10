@@ -143,12 +143,15 @@ fn registered_node_selectors_use_the_programs_own_ordinals() {
         service::call(&plan, 2.into())
     }))
     .unwrap_err();
+    let panic_payload = std::panic::catch_unwind(|| {
+        let mut program = service::logical_program();
+        service::subject(&mut program, 0.into(), crate::SubjectScope::AllRows);
+    })
+    .expect_err("subject on empty program must panic");
     assert!(
-        std::panic::catch_unwind(|| {
-            let mut program = service::logical_program();
-            service::subject(&mut program, 0.into(), crate::SubjectScope::AllRows);
-        })
-        .is_err()
+        panic_payload.downcast_ref::<&str>().is_some()
+            || panic_payload.downcast_ref::<String>().is_some(),
+        "panic payload must carry a diagnostic string"
     );
 }
 

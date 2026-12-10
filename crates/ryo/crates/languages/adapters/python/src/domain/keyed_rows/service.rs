@@ -21,7 +21,9 @@ use crate::domain::model_view::types::QualifiedPath;
 
 use crate::domain::model_names::types::DottedText;
 
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticsAccess};
+use crate::domain::model_view::interface::{ModelView as _, SemanticsAccess};
+use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::types::{ModelPart, ModelRead};
 
 use ryo_language::{
     BindingReadRow, BindingShadowRow, CellWord, Dictionary, Lookup as _, LookupScopeRow, NameText,
@@ -54,7 +56,7 @@ impl KeyedRows for KeyedRowsService {
     where
         V: SemanticsAccess,
     {
-        let read = file.semantics(ModelPart::Lexical);
+        let read = ModelViewService.read(file, ModelPart::Lexical);
         if let Some(row) =
             own_place(read, key).and_then(|at| LexicalFactsService.scope_row(read, at))
         {
@@ -71,7 +73,7 @@ impl KeyedRows for KeyedRowsService {
     ) where
         V: SemanticsAccess,
     {
-        let read = file.semantics(ModelPart::Lexical);
+        let read = ModelViewService.read(file, ModelPart::Lexical);
         let Some(at) = own_place(read, key) else {
             return;
         };
@@ -92,7 +94,7 @@ impl KeyedRows for KeyedRowsService {
     ) where
         V: SemanticsAccess,
     {
-        let read = file.semantics(ModelPart::Lexical);
+        let read = ModelViewService.read(file, ModelPart::Lexical);
         let Some(at) = own_place(read, key) else {
             return;
         };

@@ -56,29 +56,27 @@ impl LanguageRegistration for CapturingRegistrar {
 
 #[test]
 fn linked_and_linked_with_settings_succeed() {
-    let default_connection = crate::linked(QuietInstruments);
-    assert!(default_connection.is_ok(), "default linked() must succeed");
+    let default_connection =
+        crate::linked(QuietInstruments).expect("default linked() must succeed");
+    assert_eq!(default_connection.name().as_ref(), "python");
 
     let settings = PythonParserSettings::new(PythonTargetVersion::Py312);
-    let custom_connection = crate::linked_with_settings(settings, QuietInstruments);
-    assert!(
-        custom_connection.is_ok(),
-        "linked_with_settings(Py312) must succeed"
-    );
+    let custom_connection = crate::linked_with_settings(settings, QuietInstruments)
+        .expect("linked_with_settings(Py312) must succeed");
+    assert_eq!(custom_connection.name().as_ref(), "python");
 }
 
 #[test]
 fn register_and_register_with_settings_deliver_python_reads_project() {
     let mut registrar = CapturingRegistrar::default();
-    let default_name = crate::register(QuietInstruments, &mut registrar);
-    assert!(default_name.is_ok(), "register() must succeed");
+    let default_name =
+        crate::register(QuietInstruments, &mut registrar).expect("register() must succeed");
+    assert_eq!(default_name.as_ref(), "python");
 
     let settings = PythonParserSettings::new(PythonTargetVersion::Py310);
-    let custom_name = crate::register_with_settings(settings, QuietInstruments, &mut registrar);
-    assert!(
-        custom_name.is_ok(),
-        "register_with_settings(Py310) must succeed"
-    );
+    let custom_name = crate::register_with_settings(settings, QuietInstruments, &mut registrar)
+        .expect("register_with_settings(Py310) must succeed");
+    assert_eq!(custom_name.as_ref(), "python");
 
     assert_eq!(registrar.names.len(), 2_usize);
     assert_eq!(

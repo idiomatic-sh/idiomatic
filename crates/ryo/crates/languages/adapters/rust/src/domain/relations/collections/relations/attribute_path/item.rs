@@ -4,8 +4,9 @@
 use crate::domain::attribute_paths::interface::AttributePaths as _;
 use crate::domain::attribute_paths::service::AttributePathsService;
 use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, RustFill, VisitScope};
+use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{end, kind_bits, start};
 use crate::domain::syntax::types::Kind;

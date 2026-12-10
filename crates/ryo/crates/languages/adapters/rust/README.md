@@ -137,6 +137,10 @@ The rust domain's `refinements` concept.
 
 The rust domain's `relations` concept.
 
+### `rust_targets`
+
+The rust domain's `rust_targets` concept: the source file of every target Cargo finds in a package, by what the manifest declares and by where the files are.
+
 ### scopes
 
 The rust domain's `scopes` concept.
@@ -145,9 +149,6 @@ The rust domain's `scopes` concept.
 
 The rust domain's `syntax` concept.
 
-### targets
-
-The rust domain's `targets` concept: the source file of every target Cargo finds in a package, by what the manifest declares and by where the files are.
 
 ### tokens
 

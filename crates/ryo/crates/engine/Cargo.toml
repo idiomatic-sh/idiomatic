@@ -1,7 +1,6 @@
 [package]
 name = "idiomatic-sh-ryo-engine"
 description = "Pure in-memory query execution VM combining file screening, per-file scanning, and cross-file evaluation for Ryo."
-workspace = "../../tmp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

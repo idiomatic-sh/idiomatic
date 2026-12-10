@@ -1,7 +1,0 @@
-# interface-shape
-
-## 0.2.0
-
-Written for a domain concept's `interface.rs` (`idiomatic.arch/concept@0.2.0`), and shared. A handle is a trait that another trait of the file names anywhere in its declaration (a method's return or parameter, an associated type's bound, a supertrait, a generic bound), where 0.1.0 counted only a trait a method returns; the table's `Tables` beside `TableRead`, `ColumnRead`, `TableWrite`, `TableFill`, and the operators' `Run` beside `PlanInputs`, `Resources`, are one interface each. Exactly one root (a trait no other trait of the file names); no free function; no default body at all (0.1.0 admitted a body that called only the trait's own methods on `self`; its three call arms are one). Only the root is held to a `self` method, and a root whose supertraits are handles of the file bundles them and needs none (`trait RowWriter: Rows<A> + Rows<B> {}`); a handle may be a marker (`trait Term: Copy {}`). Scenarios kept from 0.1.0 with their default bodies removed or now refused (`default-body`, `default-calls-*`), `handle-without-self-method` now passes; new `domain-handles`, `bundle-of-handles` (pass), `bundle-of-foreign-traits`, `domain-second-interface` (refused).
-
-Draft change (bead ryo-fmx3.1.13.23.4.127, against tm-entries.md 5b): the draft kept 0.1.0's value-trait arm silently; the stub interfaces have a root with no method (`ryo_relations::RowWriter`, a bundle of `Rows<Row>` supertraits) and a marker handle (`ryo_relations::Term: Copy`), so the arm reads the root only and admits a bundle of the file's handles.

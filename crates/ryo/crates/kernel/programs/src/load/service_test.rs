@@ -648,11 +648,17 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
         },
         &mut dict,
     );
+    let mut bound_count = 0_usize;
     for worker in &workers {
-        let Ok(_) = crate::bind::service::reads(&bound, worker.binding) else {
-            panic!("binding {:?} should succeed", worker.binding);
-        };
+        let _read_inputs = crate::bind::service::reads(&bound, worker.binding)
+            .unwrap_or_else(|err| panic!("binding {:?} should succeed: {err:?}", worker.binding));
+        bound_count += 1_usize;
     }
+    assert_eq!(
+        bound_count,
+        workers.len(),
+        "every requested binding must succeed"
+    );
 }
 
 /// Construct a [`RuleSource`] with no parameters or tables.

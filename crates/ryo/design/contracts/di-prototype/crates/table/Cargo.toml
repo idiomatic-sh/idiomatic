@@ -1,5 +1,0 @@
-[package]
-name = "table"
-edition.workspace = true
-version.workspace = true
-publish.workspace = true

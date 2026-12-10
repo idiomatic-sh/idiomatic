@@ -6,8 +6,9 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
-use crate::domain::syntax::types::{Kind, Output as _};
+use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, finished, writer};
 

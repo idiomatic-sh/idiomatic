@@ -4,7 +4,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{NameText, Offset, Position};
+use ryo_language::Position;
 
 /// What a node or a token of a Go syntax tree is: a node of `go/ast`, a token of `go/token`, or an extra they lack. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -56,16 +56,4 @@ pub(crate) struct Spelled {
     pub at: Position,
     /// Which token it is.
     pub token: Token,
-}
-
-/// Where a file's syntax is written as its elements come. What writes a tree writes it once, through this.
-pub(crate) trait Output {
-    /// Opens a node of `kind` at `start`.
-    fn enter(&mut self, kind: Kind, start: Offset);
-    /// Writes a token of `kind` from `start` to `end`, with the text its library decoded from it when it has one.
-    fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
-    /// Closes the innermost node at `end`.
-    fn leave(&mut self, end: Offset);
-    /// Records what is said of the file at a place.
-    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset);
 }

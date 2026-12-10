@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ryo_language::{FilePath, Offset};
 
-use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, Spelling, Unfollowed};
+use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleSpelling, Unfollowed};
 use crate::domain::package_index::types::ListIndex;
 use crate::domain::packages::types::PackageRefusal;
 use crate::domain::paths::types::RepoPath;
@@ -30,7 +30,7 @@ pub(crate) struct SourceDependencyLink {
     /// Where it ends.
     pub end: Offset,
     /// The path as the file writes it, its whitespace left out.
-    pub written: Spelling,
+    pub written: ModuleSpelling,
 }
 
 /// What linking the files of a repository came to.
@@ -78,7 +78,7 @@ pub(crate) struct UnplacedLink<'a> {
     /// Where it ends.
     pub end: Offset,
     /// The path as the file writes it, its whitespace left out.
-    pub written: &'a Spelling,
+    pub written: &'a ModuleSpelling,
 }
 
 /// The module trees drawn for the crate roots of one package.

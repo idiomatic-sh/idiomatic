@@ -6,8 +6,9 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::outbound::syntax::fixtures::contract::check;
+use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort as _;
-use crate::outbound::syntax::types::{OpaqueMacros, Output, SyntaxSource};
+use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
     ExpansionId, ExpansionMarks as _, ExpansionMarksService, KindBits, NameText, Offset, Position,
@@ -22,6 +23,14 @@ struct TableOutput<'a, 'b> {
 }
 
 impl Output for TableOutput<'_, '_> {
+    fn string_values(&self) -> ryo_language::Flag {
+        ryo_language::Flag::Raised
+    }
+
+    fn numeric_values(&self) -> ryo_language::Flag {
+        ryo_language::Flag::Raised
+    }
+
     fn enter(&mut self, kind: KindBits, start: Offset) {
         BuildersService.enter_node(self.elements, kind, start);
     }
@@ -35,6 +44,20 @@ impl Output for TableOutput<'_, '_> {
             Some(value) => BuildersService.decoded_token(self.elements, kind, start, end, value),
             None => BuildersService.token(self.elements, kind, start, end),
         }
+    }
+
+    fn token_decoded_with(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        write: impl FnOnce(&mut crate::outbound::syntax::types::TapeTexts) -> ryo_language::Flag,
+    ) {
+        let mut scratch = crate::outbound::syntax::types::TapeTexts::default();
+        let ok = write(&mut scratch);
+        let decoded =
+            (ok == ryo_language::Flag::Raised).then_some(NameText::from(scratch.0.as_str()));
+        self.token(kind, start, end, decoded);
     }
 
     fn property(&mut self, key: PropertyId, value: NameText<'_>) {

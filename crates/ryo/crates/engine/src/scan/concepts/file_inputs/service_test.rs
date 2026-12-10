@@ -434,7 +434,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
         };
         match mode {
             0 => {
-                assert!(outcome.is_ok());
+                let () = outcome.expect("lazy fill must succeed");
                 assert_eq!(cache.lazy_state(), LazyFillState::Clean);
                 assert_eq!(inputs.rows_known(rel), RowsKnown::NoRows);
                 match PlanInputs::facts(&inputs, 0_u32.into()) {
@@ -445,7 +445,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
                 }
             }
             1 | 2 => {
-                assert!(outcome.is_ok());
+                let () = outcome.expect("lazy fill must succeed");
                 assert_eq!(cache.lazy_state(), LazyFillState::Clean);
                 assert_eq!(cache.partials_snapshot().len(), 1_usize);
                 assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);

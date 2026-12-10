@@ -331,7 +331,7 @@ fn visit_parses_once_per_file() {
             );
         },
     );
-    assert!(result.is_ok(), "visit succeeds");
+    let () = result.expect("visit succeeds");
     assert_eq!(
         parses.load(Ordering::SeqCst),
         1_usize,
@@ -353,32 +353,28 @@ fn visit_parses_once_per_file() {
 
 #[test]
 fn link_macro_and_unavailable_capability_constant() {
-    let custom = crate::link!(
+    let (name, build) = crate::link!(
         "sample",
         walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
         instruments: Off,
         register: &mut RecordingRegistrar,
+    )
+    .expect("link! registers through custom LanguageRegistration");
+    assert_eq!(
+        name.as_ref(),
+        "sample",
+        "preserves registered language name"
     );
-    assert!(
-        custom.is_ok(),
-        "link! registers through custom LanguageRegistration"
-    );
-    if let Ok((name, build)) = custom {
-        assert_eq!(
-            name.as_ref(),
-            "sample",
-            "preserves registered language name"
-        );
-        assert!(!build.as_ref().is_empty(), "records crate package version");
-    }
+    assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
         walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
         instruments: Off,
-    );
-    assert!(ordinary.is_ok(), "link! builds ordinary LanguageConnection");
+    )
+    .expect("link! builds ordinary LanguageConnection");
+    assert_eq!(ordinary.name().as_ref(), "sample");
     assert!(
         !<&str>::from(UNAVAILABLE_CAPABILITY).is_empty(),
         "UNAVAILABLE_CAPABILITY non-empty"

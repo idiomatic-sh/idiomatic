@@ -1,0 +1,29 @@
+description = "The types an SDK entry owns (handles, pools, or report types)."
+why = "Places `types.rs` in an SDK entry without forcing a single `<Verb>Report` struct when the entry exposes composed handles such as `Linter`, `Runner`, `Validator`, or typed cache/report wrappers."
+content = '''
+//! Public types for `{{ resource }} {{ part }}`.
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The entry name." }
+
+[[scenarios]]
+id = 'entry-types-passes'
+scenario = 'An entry types.rs file with public handle types passes.'
+given.file = 'src/resources/query/run/types.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/types.rs' = '''
+//! Public types for `query run`.
+
+pub struct Runner;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The types file is missing.'
+given.file = 'src/resources/query/run/types.rs'
+given.params = { resource = 'query', part = 'run' }
+then.findings = [
+  { rule = 'entry-types#count', path = '.' },
+]

@@ -448,11 +448,16 @@ fn empty_cross_file_run_completes_cleanly_and_records_points() {
         bindings: &[],
         registered_work: Count::from(0_usize),
     };
-    let answer = service.cross_file(run, Handovers(Vec::new()), &mut retained);
-    assert!(answer.is_ok(), "empty cross-file run must succeed");
+    let answer = service
+        .cross_file(run, Handovers(Vec::new()), &mut retained)
+        .expect("empty cross-file run must succeed");
+    assert!(answer.rules.is_empty(), "empty run produces no answers");
+    let snapshot = recorder
+        .snapshot()
+        .expect("cross-file spread must record balanced instrumentation spans");
     assert!(
-        recorder.snapshot().is_ok(),
-        "cross-file spread must record balanced instrumentation spans"
+        !snapshot.threads.is_empty(),
+        "cross-file spread must record at least one point"
     );
 
     let failing_service = build_service(FailingSchedulerFake::unavailable(), Recorder::default());
@@ -461,10 +466,12 @@ fn empty_cross_file_run_completes_cleanly_and_records_points() {
         bindings: &[],
         registered_work: Count::from(0_usize),
     };
-    let empty_fail = failing_service.cross_file(run_two, Handovers(Vec::new()), &mut retained);
+    let empty_fail = failing_service
+        .cross_file(run_two, Handovers(Vec::new()), &mut retained)
+        .expect("zero-group cross-file run completes without invoking scheduler");
     assert!(
-        empty_fail.is_ok(),
-        "zero-group cross-file run completes without invoking scheduler"
+        empty_fail.rules.is_empty(),
+        "zero-group run produces no answers"
     );
 }
 

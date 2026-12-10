@@ -1,8 +1,9 @@
 //! The `visibility` relation of the language: the visibility an item, a field or a variant is written with, as written.
 
 use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, RustFill, VisitScope};
+use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{collapsed, end, kind_bits, start};
 use crate::domain::syntax::types::Kind;

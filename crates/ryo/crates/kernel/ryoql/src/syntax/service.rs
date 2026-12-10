@@ -321,12 +321,14 @@ owned_strings!(
     TypeName
 );
 
+// ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor pinned in SDK API
 impl TryFrom<QueryView<'_>> for RyoQlQuery {
     type Error = QueryBundleError;
     fn try_from(value: QueryView<'_>) -> Result<Self, Self::Error> {
         standalone(value)
     }
 }
+// ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor pinned in SDK API
 impl TryFrom<QueryText> for RyoQlQuery {
     type Error = QueryBundleError;
     fn try_from(value: QueryText) -> Result<Self, Self::Error> {

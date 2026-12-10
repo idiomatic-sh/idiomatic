@@ -51,7 +51,7 @@ fn settle_succeeds_leaving_no_line() {
     let slot = ProgressSlot::default();
     slot.settle();
     slot.settle();
-    assert!(slot.is_empty(), "settled slot holds no progress bar");
+    slot.assert_no_bar();
     let quiet = render(Format::Quiet, slot);
     assert!(
         matches!(

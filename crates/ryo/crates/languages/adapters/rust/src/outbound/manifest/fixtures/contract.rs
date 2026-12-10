@@ -1,7 +1,7 @@
 //! What every `manifest` adapter must pass.
 
 use crate::domain::paths::types::FileText;
-use crate::domain::targets::types::Inheritance;
+use crate::domain::rust_targets::types::Inheritance;
 use ryo_language::DependencyKind;
 use ryo_language::Optionality;
 
@@ -9,8 +9,8 @@ use super::super::errors::ManifestError;
 use super::super::interface::ManifestPort;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::Config;
-use crate::domain::targets::types::Manifest;
+use crate::domain::rust_targets::types::Config;
+use crate::domain::rust_targets::types::Manifest;
 
 /// What a row of the contract is given: the text of a manifest.
 type Input = &'static str;

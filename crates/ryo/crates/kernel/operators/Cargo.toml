@@ -1,5 +1,4 @@
 [package]
-workspace = "../../../tmp"
 name = "idiomatic-sh-ryo-operators"
 version.workspace = true
 edition.workspace = true

@@ -54,15 +54,16 @@ impl LanguageRegistration for RootCapturingRegistrar {
 
 #[test]
 fn linked_succeeds() {
-    let connection = crate::linked(RootQuietInstruments);
-    assert!(connection.is_ok(), "linked() must succeed");
+    let connection = crate::linked(RootQuietInstruments).expect("linked() must succeed");
+    assert_eq!(connection.name().as_ref(), "typescript");
 }
 
 #[test]
 fn register_delivers_typescript_walk() {
     let mut registrar = RootCapturingRegistrar::default();
-    let registered = crate::register(RootQuietInstruments, &mut registrar);
-    assert!(registered.is_ok(), "register() must succeed");
+    let registered =
+        crate::register(RootQuietInstruments, &mut registrar).expect("register() must succeed");
+    assert_eq!(registered.as_ref(), "typescript");
     assert_eq!(registrar.names.len(), 1_usize);
     assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);
 }

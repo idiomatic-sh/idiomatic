@@ -248,9 +248,12 @@ fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
             matches!(adapter.stat(bad), Err(CorpusError::Unreadable { .. })),
             "stat must reject escaping/absolute path {bad:?}"
         );
-        assert!(
-            adapter.executable(bad).is_err(),
+        let exec_err = adapter.executable(bad).expect_err(&format!(
             "executable must reject escaping/absolute path {bad:?}"
+        ));
+        assert!(
+            !exec_err.to_string().is_empty(),
+            "executable error must carry a diagnostic for {bad:?}"
         );
         assert_eq!(
             adapter.observe_entry(Path::new(bad.as_ref())),

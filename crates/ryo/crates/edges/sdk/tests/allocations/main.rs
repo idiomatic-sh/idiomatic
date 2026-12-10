@@ -11,8 +11,8 @@ use ryo::query::{
     CaseSource, ClosedInventory, Corpus, ExecutablePermission, FilePath, GivenProjectInventory,
     LanguageName, LanguageRegistrations, Linter, NamedQuery, ProjectAuthorityInputs,
     ProjectSearchScope, QueryApplicability, QueryRequest, QueryText, RepositorySource, RuleId,
-    RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, WorkerPool, WrittenText, cache,
-    validate,
+    RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator, WorkerPool, WrittenText,
+    cache,
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -579,31 +579,27 @@ fn assert_warm_memory_and_validate_zero_leak() {
         "warm memory cache replays must retain zero extra live heap blocks"
     );
 
-    // 5. Zero-leak proof across repeated `query::validate` calls (zero Vec<LanguageConnection> leak).
-    let langs = alloc_languages();
+    // 5. Zero-leak proof across repeated `Validator::validate` calls.
+    let validator = Validator::new(alloc_languages());
     let query = RyoQlQuery::try_from(QueryText::from(String::from(FUNC_QUERY))).expect("query");
-    let _warm_val = validate(
-        &langs,
-        ValidateRequest {
+    let _warm_val = validator
+        .validate(ValidateRequest {
             text: query.clone(),
             hosted: Vec::new(),
             observations: Vec::new(),
             named: Vec::new(),
-        },
-    )
-    .expect("warm validate");
+        })
+        .expect("warm validate");
     let before_val = dhat::HeapStats::get();
     for _ in 0_usize..8_usize {
-        let rep = validate(
-            &langs,
-            ValidateRequest {
+        let rep = validator
+            .validate(ValidateRequest {
                 text: query.clone(),
                 hosted: Vec::new(),
                 observations: Vec::new(),
                 named: Vec::new(),
-            },
-        )
-        .expect("validate succeeds");
+            })
+            .expect("validate succeeds");
         assert!(
             u64::from(rep.steps) >= 1_u64,
             "validated query must report at least one step"

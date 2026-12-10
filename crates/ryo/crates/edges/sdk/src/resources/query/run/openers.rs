@@ -1,10 +1,9 @@
 //! Per-worker language opener registry bridging heterogeneous registered languages onto
 //! `ryo_engine`'s `WholeFileOpeners` and `WholeFileWorker`.
 
-use super::composition::{SdkProjectPopulation, SdkScanEnv, SdkWorkerStore};
-use instrumentation::Instruments;
 use ryo_engine::{
-    Scan as _, ScanResult, ScanService, WholeFileOpeners, WholeFileWorker, WorkerFile,
+    CrossFileSink, FileAnswers, JobRules, Scan, ScanEnv, ScanFile, ScanInputs, ScanResult,
+    ScanService, ScanWorkers, WholeFileOpeners, WholeFileWorker, WorkerFile,
 };
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FileProject,
@@ -12,9 +11,82 @@ use ryo_language::{
     NumberedFile, NumberedReader, Relation, RenderOutcome, RenderRequest, Symbols, TableFill,
     TypedReader, VisitRequest, WalkError,
 };
-use ryo_query::RequestHosts;
-use ryo_tree::{FileTree, LocateService};
+use ryo_table::{StoreFactory, WorkerShare};
+use ryo_tree::FileTree;
 use std::sync::Arc;
+
+/// Shareable wrapper around a composed [`Scan`] service so both `QueryPorts` and `RowsPorts`
+/// can borrow the same scan service cleanly.
+#[derive(Debug)]
+pub(super) struct SharedScan<T>(pub(super) Arc<T>);
+
+impl<T> Clone for SharedScan<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
+    type Locate = T::Locate;
+    type Store = T::Store;
+    type Host = T::Host;
+    type Project = T::Project;
+    type Shared<'p>
+        = T::Shared<'p>
+    where
+        Self::Host: 'p;
+    type Scratch<'s>
+        = T::Scratch<'s>
+    where
+        Self: 's;
+
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    where
+        Self::Host: 'p,
+    {
+        self.0.share(inputs)
+    }
+
+    fn open<'s, 'p>(
+        &'s self,
+        shared: &'s Self::Shared<'p>,
+        share: WorkerShare,
+        rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        Self::Host: 'p,
+    {
+        self.0.open(shared, share, rules)
+    }
+}
+
+impl<T: Scan> Scan for SharedScan<T> {
+    fn scan<'s, X, O>(
+        &'s self,
+        file: ScanFile<'_, Self::Project, O>,
+        scratch: &mut Self::Scratch<'s>,
+        findings: &mut FileAnswers<Self::Store>,
+        cross_file: &mut X,
+    ) -> ScanResult
+    where
+        X: CrossFileSink<Self::Store>,
+        O: FileProject,
+    {
+        self.0.scan(file, scratch, findings, cross_file)
+    }
+
+    fn visit_file<O, R>(
+        &self,
+        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: TypedReader,
+    {
+        self.0.visit_file(file, reader)
+    }
+}
 
 /// Sized forwarding wrapper allowing a borrowed `&mut dyn FactSource` to satisfy
 /// `NumberedConsumer::consume<F: FactSource>` (which requires `F: Sized`).
@@ -109,26 +181,25 @@ impl TypedReader for WorkerReader<'_> {
 }
 
 /// Opened per-worker handle retaining one language reader across files.
-pub(super) struct RegisteredWorker<'s, K: Instruments> {
+pub(super) struct RegisteredWorker<'s, E: ScanEnv> {
     /// Borrowed scan service receiving each file visit.
-    scan: &'s ScanService<SdkScanEnv<K>>,
+    scan: &'s ScanService<E>,
     /// Retained per-worker language reader.
     reader: WorkerReader<'s>,
 }
 
-impl<K: Instruments>
-    WholeFileWorker<SdkWorkerStore<K>, LocateService<K>, RequestHosts, SdkProjectPopulation<K>>
-    for RegisteredWorker<'_, K>
+impl<E: ScanEnv> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate, E::Host, E::Project>
+    for RegisteredWorker<'_, E>
 {
     fn scan<O>(
         &mut self,
         file: WorkerFile<
             '_,
             '_,
-            SdkWorkerStore<K>,
-            LocateService<K>,
-            RequestHosts,
-            SdkProjectPopulation<K>,
+            <E::Stores as StoreFactory>::Store,
+            E::Locate,
+            E::Host,
+            E::Project,
             O,
         >,
     ) -> ScanResult
@@ -157,26 +228,22 @@ impl RegisteredOpeners {
     }
 }
 
-impl<K: Instruments>
+impl<E: ScanEnv>
     WholeFileOpeners<
-        SdkWorkerStore<K>,
-        LocateService<K>,
-        RequestHosts,
-        SdkProjectPopulation<K>,
-        ScanService<SdkScanEnv<K>>,
+        <E::Stores as StoreFactory>::Store,
+        E::Locate,
+        E::Host,
+        E::Project,
+        ScanService<E>,
     > for RegisteredOpeners
 {
     type Worker<'s>
-        = RegisteredWorker<'s, K>
+        = RegisteredWorker<'s, E>
     where
         Self: 's,
-        ScanService<SdkScanEnv<K>>: 's;
+        ScanService<E>: 's;
 
-    fn open<'s>(
-        &'s self,
-        number: LanguageNumber,
-        scan: &'s ScanService<SdkScanEnv<K>>,
-    ) -> Self::Worker<'s> {
+    fn open<'s>(&'s self, number: LanguageNumber, scan: &'s ScanService<E>) -> Self::Worker<'s> {
         let index = usize::try_from(u32::from(number)).unwrap_or(usize::MAX);
         debug_assert!(
             index < self.registered.len(),

@@ -178,12 +178,14 @@ fn published_suffix_is_released_when_its_last_owner_leaves() {
                 );
             }
             "unwind" => {
-                assert!(
-                    std::panic::catch_unwind(move || {
-                        let _held = words;
-                        panic!("cancel");
-                    })
-                    .is_err()
+                let panic_payload = std::panic::catch_unwind(move || {
+                    let _held = words;
+                    panic!("cancel");
+                })
+                .expect_err("panic inside catch_unwind must propagate as Err");
+                assert_eq!(
+                    panic_payload.downcast_ref::<&str>().copied(),
+                    Some("cancel")
                 );
             }
             _ => drop(words),

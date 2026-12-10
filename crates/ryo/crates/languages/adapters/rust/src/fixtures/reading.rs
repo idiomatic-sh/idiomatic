@@ -1,6 +1,6 @@
 //! Reading a source with the language's own walk, for tests of relation items.
 
-use crate::domain::file_view::types::RustFill;
+use crate::domain::file_view::interface::RustFill;
 use crate::fixtures::contracts::walk;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, all_columns, fill_with};
 use crate::outbound::syntax::types::SyntaxSource;

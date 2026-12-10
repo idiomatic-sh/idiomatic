@@ -40,9 +40,12 @@ fn kind_check_accepts_and_refuses_exact_and_pattern_queries() {
             plan.unplanned
         );
         let checked = check_query(query);
+        let judged = service.judge(&checked, &kinds).unwrap_or_else(|err| {
+            panic!("expected accepted query #{idx} to judge cleanly: {err:?}")
+        });
         assert!(
-            service.judge(&checked, &kinds).is_ok(),
-            "expected accepted query #{idx} to judge cleanly"
+            !judged.headings.is_empty(),
+            "accepted query #{idx} must emit at least one heading"
         );
     }
 

@@ -1,8 +1,9 @@
 //! Round-scoped disk corpus adapters, root-accurate missing-contribution lookups, canonical root
 //! normalization, and lock-free-during-dispatch [`RootedQuery`] routing.
 
+use super::connections::canonical_root_key;
+use super::constants::MISSING_ANSWER_MESSAGE;
 use crate::domain::cache::types::{KeptRun as _, SharedKeptRun};
-use crate::resources::query::cache::composition::canonical_or_lexical;
 use core::fmt;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
@@ -25,9 +26,6 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 /// Maximum number of distinct canonical repository roots retained in one `Linter`'s per-root
 /// use-case table so long-lived linters scanning unbounded temporary directories cannot leak memory.
 const MAX_RETAINED_ROOTS: usize = 64_usize;
-
-/// Diagnostic used if an inner `QueryUseCase` ever returns fewer answers than requests.
-const MISSING_ANSWER_MESSAGE: &str = "query use case returned fewer answers than requests";
 
 /// Factory trait constructing a fresh disk-backed [`CorpusPort`] for a given [`RootPath`].
 pub(crate) trait DiskCorpusFactory: Send + Sync {
@@ -81,18 +79,6 @@ where
         skipped.extend(self.cache.skipped(&root).0);
         (self.open_corpus)(root, SkippedDirectories(skipped), self.kit.clone())
     }
-}
-
-/// Production builder opening one concrete `ignore` disk corpus adapter for `root`.
-pub(super) fn build_ignore_corpus<K>(
-    root: RootPath,
-    skipped: SkippedDirectories,
-    kit: K,
-) -> impl CorpusPort
-where
-    K: Instruments,
-{
-    ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, kit)
 }
 
 /// Per-root disk [`CorpusPort`] that swaps in a fresh `CorpusIgnoreAdapter` at the start of every
@@ -224,17 +210,6 @@ impl<F: DiskCorpusFactory> MissingContribution for SdkMissingContribution<F> {
         let failure = corpus.missing_contribution(&originating, path);
         ToolMessage::from(String::from(failure))
     }
-}
-
-/// Canonicalizes a disk request's root path into a stable UTF-8 key so `/r`, `/r/`, `./r`, and
-/// symlinked aliases resolve to the same root entry without false splits.
-pub(super) fn canonical_root_key(path: &Path) -> Option<RootPath> {
-    // Reject non-UTF-8 raw paths up front so `PipelineService` surfaces `PathNotText`.
-    let _raw_utf8 = path.to_str()?;
-    let normalized = canonical_or_lexical(path)?;
-    normalized
-        .to_str()
-        .map(|text| RootPath::from(text.to_owned()))
 }
 
 /// Ordered key wrapper for deterministic root grouping in multi-root disk batches.
@@ -380,7 +355,7 @@ where
                     }),
                 ) => Err(err),
                 Ok(_) | Err(_) => Err(QueryError::Execution {
-                    reason: Message::from(reason),
+                    reason: reason.clone(),
                 }),
             })
             .collect()

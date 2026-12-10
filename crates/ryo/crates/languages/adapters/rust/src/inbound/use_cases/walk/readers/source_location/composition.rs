@@ -2,8 +2,9 @@
 //! `\n`, at `\r` and at `\r\n`; a column is the bytes from the start of its line; a line is numbered from one.
 
 use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileParts, RustFile, RustFill, VisitScope};
+use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
     ByteSlice, ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _,
     ElementReadsService, Integer, Offset, RelationsItem, Rows, SourceLocation,

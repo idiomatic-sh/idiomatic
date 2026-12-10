@@ -13,7 +13,7 @@ use crate::domain::paths::types::Look;
 use crate::domain::paths::types::Placement;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
-use crate::domain::targets::types::WrittenPath;
+use crate::domain::rust_targets::types::WrittenPath;
 
 /// The files the contract's repository holds: the path and the text of each.
 pub(crate) const FILES: &[(&str, &str)] = &[

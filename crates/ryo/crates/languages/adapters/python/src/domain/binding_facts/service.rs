@@ -26,7 +26,8 @@ use crate::domain::model_lexical::types::{NamespaceKey, NodeClass};
 
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticsAccess};
+use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::qualification::constants::NOT_APPLICABLE;
 use ryo_language::{
     BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow, Count,

@@ -5,7 +5,7 @@ use ryo_language::RootPath;
 use ryo_query::WorkerCount;
 
 use super::command::ValidateArguments;
-use super::composition::compose;
+use super::composition::build;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::edge::Edge;
 use crate::languages::LanguageRegistry;
@@ -90,7 +90,7 @@ fn subject(line: Input) -> Result<Value, Failure> {
         quiet,
         Off,
     );
-    compose(&edge)
+    build(&edge)
         .answer(parsed.arguments)
         .map(|verdict| verdict.to_string().lines().count())
 }

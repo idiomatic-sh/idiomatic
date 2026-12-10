@@ -1,9 +1,8 @@
 //! The `view` service of the model: free functions named by verb, with no IO and no ports.
 
 use super::interface::ModelView;
-use super::types::{
-    Built, ModelPart, ModelRead, PartState, PythonFile, SemanticModel, SemanticsAccess,
-};
+use super::interface::SemanticsAccess;
+use super::types::{Built, ModelPart, ModelRead, PartState, PythonFile, SemanticModel};
 use crate::domain::model_declarations::interface::ModelDeclarations as _;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
@@ -134,5 +133,12 @@ impl ModelView for ModelViewService {
             ModelFlowService.list_reads_by_node(&mut model.flow);
             built.reads_by_node = PartState::Ready;
         }
+    }
+
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
+    where
+        V: SemanticsAccess,
+    {
+        view.semantics(part)
     }
 }

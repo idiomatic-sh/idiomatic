@@ -1,5 +1,4 @@
 [package]
-workspace = "../../../tmp"
 name = "idiomatic-sh-ryo"
 version.workspace = true
 edition.workspace = true
@@ -23,6 +22,18 @@ path = "src/main.rs"
 name = "performance"
 path = "benches/performance.rs"
 harness = false
+
+[[test]]
+name = "command_line"
+path = "tests/command_line.rs"
+
+[[test]]
+name = "command_tree"
+path = "tests/command_tree.rs"
+
+[[test]]
+name = "readme"
+path = "tests/readme.rs"
 
 [[test]]
 name = "smoke"

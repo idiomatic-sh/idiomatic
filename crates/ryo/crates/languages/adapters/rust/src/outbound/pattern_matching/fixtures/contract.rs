@@ -5,7 +5,7 @@ use super::super::interface::PatternMatchingPort;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
-use crate::domain::targets::types::Pattern;
+use crate::domain::rust_targets::types::Pattern;
 
 /// What a row of the contract is given: a pattern and a path.
 type Input = (&'static str, &'static str);
