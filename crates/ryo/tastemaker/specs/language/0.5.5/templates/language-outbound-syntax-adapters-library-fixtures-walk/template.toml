@@ -14,7 +14,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
 /// The library's tree of `text`: parsed by the library, each node and token gathered with its range.
-#[must_use]
 pub(crate) fn walked(text: &str) -> Walked {
 {%- if scaffold | default(false) %}
     // A scaffold: replace this with the parse by the library and the gathering of its nodes and tokens.
@@ -63,7 +62,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
 /// The library's tree of `text`: parsed by the library, each node and token gathered with its range.
-#[must_use]
 pub(crate) fn walked(text: &str) -> Walked {
     let length = Offset(u32::try_from(text.len()).unwrap_or(u32::MAX));
     Walked {
@@ -93,7 +91,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
 /// The library's tree of `text`: parsed by the library, each node and token gathered with its range.
-#[must_use]
 pub(crate) fn walked(text: &str) -> Walked {
     let length = Offset(u32::try_from(text.len()).unwrap_or(u32::MAX));
     Walked {

@@ -9,7 +9,6 @@ use ryo_language;
 
 {% if scaffold | default(false) %}
 /// Whether `path` names a {{ lang }} file: one ending in the language's extension.
-#[must_use]
 pub fn reads(path: ryo_language::SourcePath<'_>) -> ryo_language::Recognition {
     if path.0.ends_with(EXTENSION) {
         ryo_language::Recognition::Reads

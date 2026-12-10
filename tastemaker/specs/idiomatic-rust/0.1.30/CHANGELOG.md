@@ -1,3 +1,7 @@
+# 0.1.30
+
+- Exclude crate-local test-support harness files (`**/tests/support.rs`, `**/tests/support/**`) from `idiomatic.arch/test-imports@0.1.0` alongside `**/tests/fixtures/**` and `**/tests/ui/**`.
+
 # 0.1.29
 
 - Update `idiomatic.arch/no-collaborator-params` from `0.1.1` to `0.1.2` so crate-root composition entry points (`src/lib.rs`, `src/main.rs`) are excluded alongside `factory.rs` and `composition.rs`.

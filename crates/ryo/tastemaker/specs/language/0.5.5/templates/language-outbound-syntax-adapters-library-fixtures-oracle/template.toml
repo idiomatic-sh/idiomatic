@@ -7,7 +7,6 @@ use crate::fixtures::contract::OracleRows;
 
 {% if scaffold | default(false) %}
 /// What the library reads in `text` that `rows` do not say: the differences, none when the rows agree.
-#[must_use]
 pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
     let _ = (text, rows);
     Vec::new()

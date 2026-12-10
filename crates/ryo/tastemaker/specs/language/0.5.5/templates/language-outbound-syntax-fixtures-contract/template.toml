@@ -72,7 +72,6 @@ fn table_of(adapter: &impl SyntaxPort, text: &str) -> Elements {
 
 {% if scaffold | default(false) %}
 /// Every element of the table the adapter reads `source` into, in order: its kind and the text it spans.
-#[must_use]
 pub(crate) fn elements_of(
     adapter: &impl SyntaxPort,
     source: &str,

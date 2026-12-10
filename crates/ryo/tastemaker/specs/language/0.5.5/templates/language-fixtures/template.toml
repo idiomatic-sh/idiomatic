@@ -17,7 +17,6 @@ use crate::outbound::syntax::fixtures::library;
 use crate::fixtures::contract::{Fixtures, Shape};
 
 /// The fixtures of the language.
-#[must_use]
 pub(crate) fn expected() -> Fixtures {
     Fixtures {
         kinds: kinds::shown(),
@@ -66,7 +65,6 @@ use crate::outbound::syntax::fixtures::library;
 use crate::fixtures::contract::{Fixtures, Shape};
 
 /// The fixtures of the language.
-#[must_use]
 pub(crate) fn expected() -> Fixtures {
     Fixtures {
         kinds: kinds::shown(),
@@ -112,7 +110,6 @@ use crate::outbound::syntax::fixtures::library;
 use crate::fixtures::contract::{Fixtures, Shape};
 
 /// The fixtures of the language.
-#[must_use]
 pub(crate) fn expected() -> Fixtures {
     Fixtures {
         kinds: kinds::shown(),

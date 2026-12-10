@@ -1,6 +1,6 @@
 description = "Outside the crates that own cells, no cell read from a table is copied into a container: no type expression in a signature, a field, a `static`, a `const`, a `type` alias or a turbofish is an owned list of cells; a local cell list holds only cells the function makes, reaches the store and is never returned or stored; nothing a table lends is cloned, turned into a vector or collected; and no iterator over a reader's cells is collected, extended or pushed."
-why = "Hot data stays in the store (PATTERN.md section 8): the store is injected and swapped (section 7), so it chooses the layout, the pool and the budget of every cell. A cell list kept outside it bypasses all three: it is allocated per call, outlives the store's budget and holds a copy that the store cannot release or measure. The store chooses the representation of a reader or cursor; both implement `Copy`. a caller reads a cell where it stands (`cursor.at(row)`) and hands rows, not cells, between steps (`Vec<RowNumber>` selections are admitted). A registered test-only table store may own the actual buffers of its declared reader and writer. This is proven by the paired test modules, implemented ryo_table ports, associated storage types and publication method. Other declarations and callers remain subject to this rule. The one sanctioned cell list is the fill path: the store lends its spare (`fill.take()`), the function pushes cells it makes, and hands the list back (`fill.column(v)`). Read as written, with no type inference: a cell type is a path the entry lists in `cell-types` (written, or through a `use` of the file, renamed too); an owned list is `Vec<C>`, `VecDeque<C>`, `Box<[C]>`, `Rc<[C]>`, `Arc<[C]>` or `[C; N]` (so `SmallVec<[C; N]>` too), written in a type or a path (`Vec::<C>::with_capacity`); a lent value is the result of a call to a method named in `lent-methods`, a binding a `let` initialises with one, or a field of a parameter or `let` annotated with a `lent-types` type; a store sink is a method named in `sink-methods`, a fill source one named in `fill-methods`. A collect explicitly projecting a function or impl type parameter without a written cursor or reader equality bound through the real TableColumns cursor or Tables reader, optionally inside Result, may retain store-defined handles. Concrete projections remain checked, since a concrete cursor can itself hold a cell. This source check cannot establish the representation of a downstream generic instantiation. Any mapped cell access in that collection or an inferred or unrelated associated type remains checked. Methods are matched by name alone, so a method of another type with a lent method's name reads as lent. Bindings are matched by name within their function. An associated type of a trait impl (`type Words = [CellWord; 2];` for `RelationsItem`) is the trait's contract, held where the trait is declared, and not read here. Not seen: a list typed only by inference (`let v = Vec::new(); v.push(cursor.at(r))` is arm (d)'s only when written as an iterator chain), a cell list built inside a macro's tokens, and a struct literal that stores a local list by field shorthand."
-params = { test-table-stores = { type = "set<string>", description = "Exactly the registered test-store directories. Each requires a reader, writer, factory and concrete Tables implementation in its paired fixture files." }, cell-types = { type = "set<string>", description = "The cell types, as globs over the written path (`[\"CellWord\", \"*::CellWord\"]`)." }, lent-methods = { type = "set<string>", description = "The methods whose result a table lends, by name (`read`, `column`, `cell`, `at`, `facts`, `frontier`, `hosted`, `observation`, `rows`)." }, lent-types = { type = "set<string>", description = "The types whose fields are lent cells, as globs over the written path (`[\"AdmittedSubjects\", \"*::AdmittedSubjects\"]`)." }, sink-methods = { type = "set<string>", description = "The store's methods that take a cell list back, by name (`column`, `row`)." }, fill-methods = { type = "set<string>", description = "The store's methods that lend a spare cell list to fill, by name (`take`)." } }
+why = "Hot data stays in the store (PATTERN.md section 8): the store is injected and swapped (section 7), so it chooses the layout, the pool and the budget of every cell. A cell list kept outside it bypasses all three: it is allocated per call, outlives the store's budget and holds a copy that the store cannot release or measure. The store chooses the representation of a reader or cursor; both implement `Copy`. a caller reads a cell where it stands (`cursor.at(row)`) and hands rows, not cells, between steps (`Vec<RowNumber>` selections are admitted). A registered test-only table store may own the actual buffers of its declared reader and writer (proven by the paired test modules, implemented ryo_table ports, associated storage types and publication method), or of a test-only `TableFill` sink in its test-support files (`tests/support.rs`, `tests/support/**`, `src/fixtures/**`), scoped to the sink's `impl TableFill for <S>`, its owning struct `<S>`, and its inherent `impl <S>` blocks in that file. Other declarations and callers remain subject to this rule. The one sanctioned cell list is the fill path: the store lends its spare (`fill.take()`), the function pushes cells it makes, and hands the list back (`fill.column(v)`). Read as written, with no type inference: a cell type is a path the entry lists in `cell-types` (written, or through a `use` of the file, renamed too); an owned list is `Vec<C>`, `VecDeque<C>`, `Box<[C]>`, `Rc<[C]>`, `Arc<[C]>` or `[C; N]` (so `SmallVec<[C; N]>` too), written in a type or a path (`Vec::<C>::with_capacity`); a lent value is the result of a call to a method named in `lent-methods`, a binding a `let` initialises with one, or a field of a parameter or `let` annotated with a `lent-types` type; a store sink is a method named in `sink-methods`, a fill source one named in `fill-methods`. A collect explicitly projecting a function or impl type parameter without a written cursor or reader equality bound through the real TableColumns cursor or Tables reader, optionally inside Result, may retain store-defined handles. Concrete projections remain checked, since a concrete cursor can itself hold a cell. This source check cannot establish the representation of a downstream generic instantiation. Any mapped cell access in that collection or an inferred or unrelated associated type remains checked. Methods are matched by name alone, so a method of another type with a lent method's name reads as lent. Bindings are matched by name within their function. An associated type of a trait impl (`type Words = [CellWord; 2];` for `RelationsItem`) is the trait's contract, held where the trait is declared, and not read here. Not seen: a list typed only by inference (`let v = Vec::new(); v.push(cursor.at(r))` is arm (d)'s only when written as an iterator chain), a cell list built inside a macro's tokens, and a struct literal that stores a local list by field shorthand."
+params = { test-table-stores = { type = "set<string>", description = "Exactly the registered test-store directories. Each authorizes either a paired fake/builder `Tables` test store or a test-only `TableFill` sink in `tests/support.rs`, `tests/support/**`, or `src/fixtures/**`." }, cell-types = { type = "set<string>", description = "The cell types, as globs over the written path (`[\"CellWord\", \"*::CellWord\"]`)." }, lent-methods = { type = "set<string>", description = "The methods whose result a table lends, by name (`read`, `column`, `cell`, `at`, `facts`, `frontier`, `hosted`, `observation`, `rows`)." }, lent-types = { type = "set<string>", description = "The types whose fields are lent cells, as globs over the written path (`[\"AdmittedSubjects\", \"*::AdmittedSubjects\"]`)." }, sink-methods = { type = "set<string>", description = "The store's methods that take a cell list back, by name (`column`, `row`)." }, fill-methods = { type = "set<string>", description = "The store's methods that lend a spare cell list to fill, by name (`take`)." } }
 
 query = '''
 param test-table-stores: set<string>;
@@ -349,7 +349,37 @@ let storage-method-owners = union(left=trait-method-owners,right=inherent-method
 let local-bodies = select l.id as id from storage-method-owners as l join proven-pairs as r on l.file=r.fake;
 let local-authority = union(left=local-layout,right=local-bodies);
 let storage-authority = union(left=local-authority,right=store-bodies);
-let body-syntax = axis(from=storage-authority,relation="syntax-child",direction=descendant,domain=tree-nodes);
+let support-root-files = capture(from=fixture-files,path="file",pattern="{*base}/tests/support.rs",captures=["base"]);
+let support-dir-files = capture(from=fixture-files,path="file",pattern="{*base}/tests/support/{*rest}",captures=["base","rest"]);
+let src-fixture-files = capture(from=fixture-files,path="file",pattern="{*base}/src/fixtures/{*rest}",captures=["base","rest"]);
+let support-root-projected = project(from=support-root-files,columns=["base","file"]);
+let support-dir-projected = project(from=support-dir-files,columns=["base","file"]);
+let src-fixture-projected = project(from=src-fixture-files,columns=["base","file"]);
+let support-files-1 = union(left=support-root-projected,right=support-dir-projected);
+let support-files-all = union(left=support-files-1,right=src-fixture-projected);
+let registered-support = select * from support-files-all where glob_any(base,$test-table-stores);
+let support-targets = select * from literal-values where glob_any(value,"{**/tests/support.rs,**/tests/support/**,tests/support.rs,tests/support/**}");
+let support-target-attributes = axis(from=support-targets,relation="syntax-child",direction=ancestor,domain=fixture-attributes);
+let support-target-modules = select r.declaration as decl,r.file as file from support-target-attributes as l join "decorates" as r on l.related=r.occurrence where r.target in ["path","cfg_attr"];
+let support-unsafe-modules = antijoin(left=support-target-modules,right=test-cfgs,left-on=["decl"],right-on=["decl"]);
+let support-strings = select l.id as id from "syntax-tree" as l where glob_any(l.text,"{*tests/support.rs*,*tests/support/*}");
+let support-direct-includes = axis(from=support-strings,relation="syntax-child",direction=ancestor,domain=includes);
+let support-include-files = select r.file as file from support-direct-includes as l join includes as r on l.related=r.id;
+let support-path-files = project(from=support-unsafe-modules,columns=["file"]);
+let support-unguarded-files = union(left=support-path-files,right=support-include-files);
+let support-exposed-packages = capture(from=support-unguarded-files,path="file",pattern="{*base}/src/{*source}",captures=["base","source"]);
+let private-support = antijoin(left=registered-support,right=support-exposed-packages,left-on=["base"],right-on=["base"]);
+let fill-ports = select * from bound-ports where glob_any(port,"{TableFill,*::TableFill}");
+let fill-sinks = select l.id as id,l.file as file,l.spelling as spelling from fill-ports as l join private-support as r on l.file=r.file;
+let fill-sink-impls = project(from=fill-sinks,columns=["id"]);
+let struct-defs = select id,file,name from "defines" where kind="struct";
+let fill-sink-structs = select l.id as id from struct-defs as l join fill-sinks as r on l.file=r.file and l.name=r.spelling;
+let inherent-impl-files = select l.id as id,l.file as file,r.spelling as spelling from impls as l join inherent-names as r on l.id=r.id;
+let fill-sink-inherents = select l.id as id from inherent-impl-files as l join fill-sinks as r on l.file=r.file and l.spelling=r.spelling;
+let fill-sink-1 = union(left=fill-sink-impls,right=fill-sink-structs);
+let fill-sink-authority = union(left=fill-sink-1,right=fill-sink-inherents);
+let all-storage-authority = union(left=storage-authority,right=fill-sink-authority);
+let body-syntax = axis(from=all-storage-authority,relation="syntax-child",direction=descendant,domain=tree-nodes);
 let checked-owners = select r.file as file,r.span as span from body-syntax as l join tree-nodes as r on l.related=r.id;
 let outside-store = antijoin(left=findings,right=checked-owners,left-on=["file","span"],right-on=["file","span"]);
 emit outside-store subject "file" key("span", "problem");
@@ -902,3 +932,156 @@ fn gather<'a, T: ryo_table::TableColumns<Cursor<'a> = Single>>(reader: &'a T, ke
 }
 """
 then.findings = [{ path="src/use.rs", line=2 }]
+
+[[scenarios]]
+id = "table-fill-sink-in-tests-support"
+scenario = "A test-only TableFill sink in a registered crate's tests/support.rs owns its cell buffer."
+given.files.'packages/accepted/tests/support.rs' = '''
+struct Collector {
+    columns: Vec<Vec<CellWord>>,
+}
+
+impl Collector {
+    fn new() -> Self {
+        Self { columns: Vec::new() }
+    }
+
+    fn take_cells(&mut self) -> Vec<CellWord> {
+        let mut out = Vec::<CellWord>::new();
+        out
+    }
+}
+
+impl ryo_language::TableFill for Collector {
+    fn take(&mut self) -> Vec<CellWord> {
+        Vec::new()
+    }
+
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.columns.push(cells);
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "table-fill-sink-in-tests-support-subdir"
+scenario = "An imported TableFill sink in a registered crate's tests/support/ subdirectory owns its cell buffer."
+given.files.'packages/accepted/tests/support/sink.rs' = '''
+use ryo_table::TableFill;
+
+struct Sink(Vec<CellWord>);
+
+impl Sink {
+    fn cells(&self) -> Vec<CellWord> {
+        self.0.clone()
+    }
+}
+
+impl TableFill for Sink {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.0 = cells;
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "table-fill-sink-in-src-fixtures"
+scenario = "A test-only TableFill sink in a registered crate's src/fixtures/ owns its cell buffer."
+given.files.'packages/accepted/src/fixtures/reading.rs' = '''
+struct ReadingSink {
+    cells: Vec<CellWord>,
+}
+
+impl ReadingSink {
+    fn into_cells(self) -> Vec<CellWord> {
+        self.cells
+    }
+}
+
+impl ryo_language::TableFill for ReadingSink {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "table-fill-sink-does-not-exempt-unrelated-items"
+scenario = "An unrelated struct or function beside a TableFill sink in tests/support.rs is still rejected."
+given.files.'packages/accepted/tests/support.rs' = '''
+struct Collector {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for Collector {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+
+struct Rogue {
+    cells: Vec<CellWord>,
+}
+'''
+then.findings = [{ path = "packages/accepted/tests/support.rs", line = 12 }]
+
+[[scenarios]]
+id = "table-fill-sink-rejected-in-production-src"
+scenario = "A TableFill sink in production src/domain/service.rs of a registered crate is still rejected."
+given.files.'packages/accepted/src/domain/service.rs' = '''
+struct ProductionSink {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for ProductionSink {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+then.findings = [
+  { path = "packages/accepted/src/domain/service.rs", line = 2 },
+  { path = "packages/accepted/src/domain/service.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "table-fill-sink-rejected-in-unregistered-crate"
+scenario = "A TableFill sink in tests/support.rs of an unregistered crate is still rejected."
+given.files.'packages/other/tests/support.rs' = '''
+struct Collector {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for Collector {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+then.findings = [
+  { path = "packages/other/tests/support.rs", line = 2 },
+  { path = "packages/other/tests/support.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "table-fill-sink-rejected-when-included-from-production-src"
+scenario = "A TableFill sink in tests/support.rs loses its exemption when included unguarded from production src/."
+given.files.'packages/accepted/tests/support.rs' = '''
+struct Collector {
+    cells: Vec<CellWord>,
+}
+
+impl ryo_language::TableFill for Collector {
+    fn column(&mut self, cells: Vec<CellWord>) {
+        self.cells = cells;
+    }
+}
+'''
+given.files.'packages/accepted/src/lib.rs' = '#[path="../tests/support.rs"] mod support;'
+then.findings = [
+  { path = "packages/accepted/tests/support.rs", line = 2 },
+  { path = "packages/accepted/tests/support.rs", line = 6 },
+]

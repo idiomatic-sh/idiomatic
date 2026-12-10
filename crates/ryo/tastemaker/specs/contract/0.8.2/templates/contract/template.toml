@@ -106,7 +106,6 @@ pub(crate) struct {{ part | pascal }}Contract;
 
 impl {{ part | pascal }}Contract {
     /// `{{ part }}`, which calls no port.
-    #[must_use]
     pub(crate) fn new() -> Self {
         Self
     }
@@ -450,7 +449,6 @@ use ryo_language::{
 pub(crate) struct ProjectContract;
 
 impl ProjectContract {
-    #[must_use]
     pub(crate) fn new() -> Self {
         Self
     }
@@ -502,7 +500,7 @@ pub(crate) struct ProjectContract<E> {
 }
 
 impl<E> ProjectContract<E> {
-    #[must_use]
+    #[must_use = "the project contract is passed to language linking"]
     pub(crate) const fn new(env: E) -> Self {
         Self { env }
     }

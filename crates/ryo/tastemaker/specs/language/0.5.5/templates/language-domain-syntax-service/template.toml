@@ -16,7 +16,6 @@ ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown
 
 {% if scaffold | default(false) %}
 /// The kind of the element at `at`.
-#[must_use]
 pub fn kind(tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
     kind_of(ryo_language::kind_at(tree.elements, at))
 }
@@ -24,7 +23,6 @@ pub fn kind(tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
 
 {% if scaffold | default(false) %}
 /// Whether the element at `at` is a token, a leaf, and not a node.
-#[must_use]
 pub fn is_token(tree: &Tree<'_>, at: ryo_language::Position) -> Leaf {
     if ryo_language::flags_at(tree.elements, at).0 & ryo_language::TOKEN.0 == 0 {
         Leaf::Node
@@ -48,7 +46,6 @@ pub fn kind_symbol(
 
 {% if scaffold | default(false) %}
 /// The text of the token at `at`; no text for a node.
-#[must_use]
 pub fn token_text(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol {
     if is_token(tree, at) == Leaf::Token {
         ryo_language::text_at(tree.elements, at)

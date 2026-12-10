@@ -12,7 +12,6 @@ use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::{{ library }};
 
 /// The `walk` contract, over the language's syntax port.
-#[must_use]
 pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
     WalkUseCaseImpl::new(Arc::new({{ library }}()))
 }
@@ -35,7 +34,6 @@ use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::library;
 
 /// The `walk` contract, over the language's syntax port.
-#[must_use]
 pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
     WalkUseCaseImpl::new(Arc::new(library()))
 }
@@ -55,7 +53,7 @@ use crate::inbound::use_cases::walk::use_case::WalkUseCaseImpl;
 use crate::outbound::syntax::factory::library;
 
 /// The `walk` contract, over the language's syntax port.
-#[must_use]
+#[must_use = "the walk contract is called by conformance tests"]
 pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase {
     WalkUseCaseImpl::new(Arc::new(library()))
 }

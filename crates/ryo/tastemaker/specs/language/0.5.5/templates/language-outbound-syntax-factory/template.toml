@@ -7,7 +7,6 @@ content = '''
 //! only by an edge.
 
 /// The `{{ library }}` syntax adapter: the parser library the language reads with.
-#[must_use]
 pub(crate) fn {{ library }}() -> impl crate::outbound::syntax::interface::SyntaxPort {
     super::adapters::{{ library }}::adapter::Syntax{{ library | pascal }}Adapter
 }
@@ -25,7 +24,6 @@ given.files.'src/outbound/syntax/factory.rs' = '''
 //! only by an edge.
 
 /// The `library` syntax adapter: the parser library the language reads with.
-#[must_use]
 pub(crate) fn library() -> impl crate::outbound::syntax::interface::SyntaxPort {
     super::adapters::library::adapter::SyntaxLibraryAdapter
 }
@@ -40,7 +38,7 @@ given.files.'src/outbound/syntax/factory.rs' = '''
 //! only by an edge.
 
 /// The `library` syntax adapter: the parser library the language reads with.
-#[must_use]
+#[must_use = "the syntax adapter is passed to the walk use case"]
 pub(crate) fn library() -> impl crate::outbound::syntax::interface::SyntaxPort {
     super::adapters::library::adapter::SyntaxLibraryAdapter
 }

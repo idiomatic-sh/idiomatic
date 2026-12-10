@@ -40,7 +40,7 @@ rules = [
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["**"], exclude = ["**/src/domain/**", "**/src/inbound/use_cases/**", "**/src/outbound/**", "**/src/application/**", "**/adapters/**", "{cli}/src/output/pager.rs", "**/connections.rs", "**/main.rs", "**/build.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/fixtures/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures.rs", "**/fixtures/*.rs"], description = "Files, processes and sockets are reached only at the boundary." },
   { rule = "idiomatic.arch/module-declares@0.2.1", params = { native-suite-modules = { param = "native-suite-modules" } }, include = ["**/src/**", "**/Cargo.toml"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**"], description = "Every module file declares exactly the files beside it, or Cargo explicitly owns the source as a test target." },
   { rule = "idiomatic.arch/fixtures-reach@0.1.1", include = ["**/*.rs", "**/Cargo.toml"], description = "Every target uses its own test support." },
-  { rule = "idiomatic.arch/test-imports@0.1.0", include = ["**/tests/**/*.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/Cargo.toml"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], params = { test-contracts = { param = "test-contracts" }, allowed = ["*::types", "*::types::*", "*::errors", "*::errors::*", "*::factory", "*::factory::*", "*::linked", "*::linked::*", "*::selects"] }, description = "A crate's integration tests name their own crate and, of another crate, only its fixtures, its public types and errors, its factories, an SDK resource's contract and a language's `linked`: a scenario of another crate's logic lives in that crate." },
+  { rule = "idiomatic.arch/test-imports@0.1.0", include = ["**/tests/**/*.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/Cargo.toml"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**", "**/tests/support.rs", "**/tests/support/**"], params = { test-contracts = { param = "test-contracts" }, allowed = ["*::types", "*::types::*", "*::errors", "*::errors::*", "*::factory", "*::factory::*", "*::linked", "*::linked::*", "*::selects"] }, description = "A crate's integration tests name their own crate and, of another crate, only its fixtures, its public types and errors, its factories, an SDK resource's contract and a language's `linked`: a scenario of another crate's logic lives in that crate." },
   { rule = "no-domain-concept-cycles", include = ["**/src/domain/**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/tests/**", "**/fixtures/**", "**/fixtures.rs", "**/benches/**", "**/benchmarks/provider/**"], description = "No domain concept lies on a cycle of imports between domain concepts: level error, no baseline." },
   { rule = "hex-cohesion", include = ["**/src/inbound/use_cases.rs", "**/src/inbound/use_cases/**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/acceptance.rs", "**/tests/**", "**/fixtures/**", "**/fixtures.rs", "**/benches/**", "**/benchmarks/provider/**"], params = { internal-crates = { param = "internal-crates" } }, description = "A core's use cases form one connected group through the ports, domain concepts and application services they name: groups that share nothing are more than one hex." },
   { rule = "idiomatic.arch/constants-once@0.2.0", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures/**", "**/fixtures.rs", "{apart}/**"], description = "A string constant is declared in one file: the same name holding the same string in two files is one concept written twice. The directories `apart` names (a language each) hold their own, since none may depend on another." },
@@ -1798,3 +1798,62 @@ then.only = ['idiomatic.arch/no-automatically-derived']
 then.findings = [
   { rule = 'idiomatic.arch/no-automatically-derived', path = 'demo/src/work.rs', line = 3 },
 ]
+
+[[scenarios]]
+id = 'test-support-excluded-from-test-imports'
+scenario = 'Crate-local test-support harness files (`tests/support.rs` and `tests/support/tables.rs`) are excluded from `test-imports`.'
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], stream-parameters = [], domain-shapes = [], immutable-path-files = [], immutable-path-inputs = [], concept-roles = [], migration-peers = [], original-sources = [], replacement-sources = [], signed-forwarders = [], native-suite-modules = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+]
+'''
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["demo", "other"]
+resolver = "3"
+'''
+given.files.'demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "demo"
+path = "src/lib.rs"
+
+[dev-dependencies]
+other = { package = "demo-other", path = "../other" }
+'''
+given.files.'other/Cargo.toml' = '''
+[package]
+name = "demo-other"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "other"
+path = "src/lib.rs"
+'''
+given.files.'other/src/lib.rs' = '''
+//! The other crate.
+
+pub mod domain {
+    /// Compares.
+    pub fn compare() {}
+}
+'''
+given.files.'demo/tests/support.rs' = '''
+//! Local test support root.
+
+use other::domain::compare;
+'''
+given.files.'demo/tests/support/tables.rs' = '''
+//! Local test support tables.
+
+use other::domain::compare;
+'''
+then.only = ['idiomatic.arch/test-imports']
+then.findings = []

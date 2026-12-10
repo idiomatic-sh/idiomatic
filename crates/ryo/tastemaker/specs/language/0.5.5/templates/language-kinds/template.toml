@@ -27,7 +27,6 @@ pub(super) fn shown() -> Vec<KindSample> {
 /// How the language shows a kind of its trees: the source whose tree holds it, for a kind a relation reads, and for every other the
 /// reason no relation models it. The match has no wildcard arm, so a kind the
 /// grammar gains is a compile error until it is shown.
-#[must_use]
 pub(crate) const fn sample(kind: Kind) -> Sample {
     match kind {
         Kind::Node(Node::SourceFile) => Sample::Node(SampleText("")),
@@ -70,7 +69,6 @@ pub(super) fn shown() -> Vec<KindSample> {
 /// How the language shows a kind of its trees: the source whose tree holds it, for a kind a relation reads, and for every other the
 /// reason no relation models it. The match has no wildcard arm, so a kind the
 /// grammar gains is a compile error until it is shown.
-#[must_use]
 pub(crate) const fn sample(kind: Kind) -> Sample {
     match kind {
         Kind::Node(Node::SourceFile) => Sample::Node(SampleText("")),
@@ -110,7 +108,6 @@ pub(super) fn shown() -> Vec<KindSample> {
 /// How the language shows a kind of its trees: the source whose tree holds it, for a kind a relation reads, and for every other the
 /// reason no relation models it. The match has no wildcard arm, so a kind the
 /// grammar gains is a compile error until it is shown.
-#[must_use]
 pub(crate) const fn sample(kind: Kind) -> Sample {
     match kind {
         Kind::Node(Node::SourceFile) => Sample::Node(SampleText("")),

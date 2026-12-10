@@ -7,13 +7,11 @@ content = '''
 use crate::fixtures::contract::{LibraryWalk, Oracle};
 
 /// How the library walks its own tree of a file: what the conformance holds our tree to the shape of.
-#[must_use]
 pub(crate) fn walk() -> LibraryWalk {
     crate::outbound::syntax::adapters::{{ library }}::fixtures::walk::walked
 }
 
 /// How the library reads the document of a file: what the conformance holds the rows to.
-#[must_use]
 pub(crate) fn oracle() -> Oracle {
     crate::outbound::syntax::adapters::{{ library }}::fixtures::oracle::oracle
 }
@@ -31,13 +29,11 @@ given.files.'src/outbound/syntax/fixtures/library.rs' = '''
 use crate::fixtures::contract::{LibraryWalk, Oracle};
 
 /// How the library walks its own tree of a file: what the conformance holds our tree to the shape of.
-#[must_use]
 pub(crate) fn walk() -> LibraryWalk {
     crate::outbound::syntax::adapters::library::fixtures::walk::walked
 }
 
 /// How the library reads the document of a file: what the conformance holds the rows to.
-#[must_use]
 pub(crate) fn oracle() -> Oracle {
     crate::outbound::syntax::adapters::library::fixtures::oracle::oracle
 }
@@ -52,13 +48,11 @@ given.files.'src/outbound/syntax/fixtures/library.rs' = '''
 use crate::fixtures::contract::{LibraryWalk, Oracle};
 
 /// How the library walks its own tree of a file: what the conformance holds our tree to the shape of.
-#[must_use]
 pub(crate) fn walk() -> LibraryWalk {
     crate::outbound::syntax::adapters::library::fixtures::walk::walked
 }
 
 /// How the library reads the document of a file: what the conformance holds the rows to.
-#[must_use]
 pub(crate) fn oracle() -> Oracle {
     crate::outbound::syntax::adapters::library::fixtures::oracle::oracle
 }
