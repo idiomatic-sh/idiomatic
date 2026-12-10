@@ -269,6 +269,7 @@ impl Scan for ReplayScan {
                     rows: ReplayAnswers {
                         kinds: vec![CellKind::Number],
                         rows: vec![(vec![CellWord::from(lines)], 1_u32, 1_u32)],
+                        index: Vec::new(),
                     },
                     words: AnswerWords::new(),
                     partial: Vec::new(),
@@ -430,6 +431,7 @@ impl CrossFile for ReplayCrossFile {
                         rows: ReplayAnswers {
                             kinds: vec![CellKind::Number],
                             rows: vec![(vec![CellWord::from(7_u64)], 1_u32, 1_u32)],
+                            index: Vec::new(),
                         },
                         words: AnswerWords::new(),
                         partial: Vec::new(),

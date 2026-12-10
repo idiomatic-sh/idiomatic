@@ -76,6 +76,8 @@ pub(crate) struct LanguageWalkSnapshot {
     pub expansions_included: FxHashSet<Relation>,
     /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.
     pub absent_coverage: FxHashSet<Relation>,
+    /// Catalog relations bound as `InputSource::Project` (supplied via `project_tables`, not walk).
+    pub project_supplied: FxHashSet<Relation>,
     /// Catalog relation identity per `RelationInput` for tree-supplied `InputSource::Absent` reads.
     pub input_relations: FxHashMap<RelationInput, Relation>,
 }

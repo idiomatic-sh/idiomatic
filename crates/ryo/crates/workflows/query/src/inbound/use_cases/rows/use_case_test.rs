@@ -149,10 +149,7 @@ impl Scan for RowsFakeScan {
             findings.rules.push(RuleOutcome {
                 binding: enabled.binding,
                 answer: RuleAnswer::Rows {
-                    rows: RowsFakeAnswers {
-                        kinds: vec![CellKind::Number],
-                        rows,
-                    },
+                    rows: RowsFakeAnswers::from_rows(vec![CellKind::Number], rows),
                     words: AnswerWords::new(),
                     partial: Vec::new(),
                 },

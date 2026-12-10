@@ -1,7 +1,7 @@
 //! Unit tests for `engine_plan::service` verifying `RuleCut::ProjectOnly` routing behavior, plus
 //! shared real-engine test helpers used across `pipeline`, `query`, and `rows` regression proofs.
 
-use super::service::{build_routed_shards, build_slot_plan};
+use super::service::{build_routed_shards, build_slot_plan, slice_candidate_ordinals};
 use super::types::{RouteFileLength, SelectedRuleFiles};
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
 use crate::domain::route::service_test::fake_store::{
@@ -10,9 +10,9 @@ use crate::domain::route::service_test::fake_store::{
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
 use ryo_engine::{
-    BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService,
-    MissingContribution, PriceService, ProjectPopulation, Scan as _, ScanEnv, ScanParts,
-    ScanResult, ScanService, ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv,
+    BindingLayout, BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService,
+    MissingContribution, PriceService, ProjectPopulation, ProjectReach, Scan as _, ScanEnv,
+    ScanParts, ScanResult, ScanService, ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv,
     ScreeningPassService, SerialSpread, UnboundedBudget, WholeFileOpeners, WholeFileWorker,
     WitnessRunService, WorkerFile,
 };
@@ -184,7 +184,7 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
         FilePath::from("README.md".to_owned()),
         FilePath::from("src/lib.ext".to_owned()),
     ];
-    let slot_plan = build_slot_plan(&paths, Vec::new(), Count::from(2_usize), &loaded);
+    let slot_plan = build_slot_plan(&paths, Vec::new(), Count::from(2_usize), &loaded, &[]);
     assert_eq!(
         slot_plan.closed_rules.len(),
         1_usize,
@@ -218,6 +218,7 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
         &specs,
         &selected,
         &loaded,
+        slot_plan.scan_bindings.as_slice(),
         ShardBudget::from(2_usize),
     );
     assert_eq!(routed.selection_per_file.len(), 2_usize);
@@ -312,6 +313,8 @@ impl Fillers for ExtWalk {
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
             Coverage::Answers
+        } else if CatalogService.scope_of(relation) == ryo_relations::RowScope::Project {
+            Coverage::Elsewhere
         } else {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
         }
@@ -1103,6 +1106,7 @@ fn build_routed_shards_deduplicates_identical_selections_and_separates_distinct_
         &specs,
         &selected,
         &loaded,
+        &[],
         ShardBudget::from(4_usize),
     );
     assert_eq!(
@@ -1117,5 +1121,700 @@ fn build_routed_shards_deduplicates_identical_selections_and_separates_distinct_
     assert_ne!(
         routed.selection_per_file[0], routed.selection_per_file[1],
         "files with different enabled rules must get distinct SelectionNumbers"
+    );
+}
+
+fn build_proved_sliceable_programs() -> Programs {
+    use ryo_plan::{Cut, FileSlice};
+
+    let split_rule = PlannedRule {
+        rule: RuleOrdinal::from(0_u32),
+        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("file".to_owned()),
+            key: vec![ColumnName::from("file".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::Split(Cut {
+            crossing: Vec::new(),
+            steps: vec![StepScope::CrossFile],
+            emit: StepScope::CrossFile,
+        }),
+        slice: RuleSlice::Sliced(FileSlice {
+            relations: vec![Relation::ModuleIdentity],
+            steps: vec![StepScope::PerFile],
+        }),
+        scopes: vec![StepScope::CrossFile],
+    };
+    let plan = Plan {
+        indices: HashMap::from([(RuleOrdinal::from(0_u32), Count::from(0_usize))]),
+        relations: vec![PlanRelation {
+            name: RelationName::from("module-identity".to_owned()),
+            source: RelationSource::Catalog(Relation::ModuleIdentity),
+            shape: catalog_shape(Relation::ModuleIdentity),
+        }],
+        rules: vec![split_rule],
+        unplanned: Vec::new(),
+    };
+    let entry = LoadEntry {
+        rule: RuleOrdinal::from(0_u32),
+        result: Ok(AdmittedRule {
+            plan: ryo_operators::PreparedProgram::default(),
+            bases: Box::new([ProgramBase {
+                name: RelationName::from("module-identity".to_owned()),
+                input: RelationInput::from(0_u32),
+                node: PlanNodeId::from(0_u32),
+            }]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Unneeded,
+                layout: LayoutUse::Proved,
+            },
+            coverage: vec![
+                (
+                    BindingSlice::Ordinary,
+                    RuleCoverage {
+                        emit: StepScope::CrossFile,
+                        frontiers: Box::new([]),
+                        reads: Box::new([]),
+                        negative_file: Box::new([]),
+                        negative_project: Box::new([]),
+                    },
+                ),
+                (
+                    BindingSlice::FileSlice,
+                    RuleCoverage {
+                        emit: StepScope::PerFile,
+                        frontiers: Box::new([]),
+                        reads: Box::new([]),
+                        negative_file: Box::new([]),
+                        negative_project: Box::new([]),
+                    },
+                ),
+            ],
+        }),
+    };
+    programs(
+        FrozenDictionary::default(),
+        TextId::from(0_u32),
+        vec![plan],
+        vec![entry],
+    )
+}
+
+#[test]
+fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rules() {
+    let loaded = build_proved_sliceable_programs();
+    let paths = [FilePath::from("pkg/mod.ext".to_owned())];
+    assert_eq!(
+        slice_candidate_ordinals(Count::from(1_usize), &loaded),
+        vec![RuleOrdinal::from(0_u32)],
+        "LayoutUse::Proved cross-file rule with PerFile FileSlice coverage must be a slice candidate"
+    );
+
+    let per_file_plan = build_slot_plan(
+        &paths,
+        Vec::new(),
+        Count::from(1_usize),
+        &loaded,
+        &[ProjectReach::PerFile],
+    );
+    assert!(
+        per_file_plan.closed_rules.is_empty(),
+        "Proved + PerFile rule must run 100% during Scan with zero closed_rules"
+    );
+    assert_eq!(
+        per_file_plan.scan_bindings[0].slice,
+        BindingSlice::FileSlice
+    );
+    assert_eq!(
+        per_file_plan.scan_bindings[0].layout,
+        BindingLayout::Selected(Count::from(0_usize))
+    );
+
+    let whole_plan = build_slot_plan(
+        &paths,
+        Vec::new(),
+        Count::from(1_usize),
+        &loaded,
+        &[ProjectReach::WholeProject],
+    );
+    assert_eq!(
+        whole_plan.closed_rules.len(),
+        1_usize,
+        "WholeProject reach must safely fall back to CrossFile closed_rules"
+    );
+    assert_eq!(whole_plan.scan_bindings[0].slice, BindingSlice::Ordinary);
+    assert_eq!(
+        whole_plan.scan_bindings[0].layout,
+        BindingLayout::NoneNeeded
+    );
+}
+
+struct ModuleIdProjectEngine;
+
+impl ProjectEngine for ModuleIdProjectEngine {
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::ModuleIdentity {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+    fn project(
+        &self,
+        _request: &ProjectRequest,
+        _symbols: &mut ryo_language::Symbols,
+        _out: &mut dyn RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+}
+
+struct ModuleIdLanguagePort {
+    connections: Vec<LanguageConnection>,
+}
+
+impl ModuleIdLanguagePort {
+    fn new() -> Self {
+        let walk = NumberedWalk::new(ExtWalk, Off).expect("ext walk links");
+        let conn = LanguageConnection::new(
+            LanguageName::from("ext".to_owned()),
+            LanguageBuild::from("ext-mod-id-1".to_owned()),
+            walk,
+            ModuleIdProjectEngine,
+        );
+        Self {
+            connections: vec![conn],
+        }
+    }
+}
+
+impl LanguagePort for ModuleIdLanguagePort {
+    fn connections(&self) -> &[LanguageConnection] {
+        &self.connections
+    }
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(vec![LinkedName::from("ext".to_owned())])
+    }
+    fn project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut ryo_language::Symbols,
+        rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        use ryo_language::{ModuleIdentityRow, SymbolTable as _};
+
+        if project.wanted.contains(&Relation::ModuleIdentity) {
+            for (idx, path) in project.files.iter().enumerate() {
+                let mod_name = if path.as_ref().contains("bad") {
+                    "BadMod"
+                } else {
+                    "good_mod"
+                };
+                let sym = |sym_tbl: &mut ryo_language::Symbols, text: &str| {
+                    SymbolTableService.intern_derived(
+                        sym_tbl,
+                        ByteSlice::from(&[][..]),
+                        NameText::from(text),
+                    )
+                };
+                let row = ModuleIdentityRow {
+                    file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                    path: sym(symbols, path.as_ref()),
+                    module_name: sym(symbols, mod_name),
+                    package_name: sym(symbols, "pkg"),
+                    package_root_name: sym(symbols, "pkg"),
+                };
+                <dyn RowWriter as Rows<ModuleIdentityRow>>::write(rows, row);
+            }
+        }
+        Ok(ProjectAnswer::default())
+    }
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons(Vec::new())
+    }
+}
+
+struct StaticFileProject {
+    scope: ryo_language::ProjectSearchScope,
+}
+
+impl FileProject for StaticFileProject {
+    fn entry(&self, _path: &Path) -> ryo_language::ObservedEntryState {
+        ryo_language::ObservedEntryState::Missing
+    }
+    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
+        ObservedEntries::default()
+    }
+    fn search_scope(&self) -> &ryo_language::ProjectSearchScope {
+        &self.scope
+    }
+}
+
+struct SliceSyntaxEnv;
+impl ryo_ryoql::syntax::service::SyntaxEnv for SliceSyntaxEnv {
+    type Instruments = Off;
+}
+
+struct SliceLoadEnv;
+impl ryo_programs::load::service::LoadEnv for SliceLoadEnv {
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<SliceSyntaxEnv>, Off>;
+    type Lower = LowerService<FullLowerEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+
+struct SliceBindEnv;
+impl ryo_programs::bind::service::BindEnv for SliceBindEnv {
+    type Lower = LowerService<FullLowerEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Catalog = CatalogService;
+    type Instruments = Off;
+}
+
+struct SliceWorker<'s> {
+    scan: &'s ScanService<SliceScanEnv>,
+    walk: &'s NumberedWalk<ExtWalk, Off>,
+}
+
+impl WholeFileWorker<FakeStore, LocateService<Off>, RequestHosts, FullProjectPopulation>
+    for SliceWorker<'_>
+{
+    fn scan<O>(
+        &mut self,
+        file: WorkerFile<
+            '_,
+            '_,
+            FakeStore,
+            LocateService<Off>,
+            RequestHosts,
+            FullProjectPopulation,
+            O,
+        >,
+    ) -> ScanResult
+    where
+        O: FileProject,
+    {
+        let mut reader = self.walk.open_typed();
+        self.scan.visit_file(file, &mut reader)
+    }
+}
+
+struct SliceOpeners {
+    walk: Arc<NumberedWalk<ExtWalk, Off>>,
+}
+
+impl
+    WholeFileOpeners<
+        FakeStore,
+        LocateService<Off>,
+        RequestHosts,
+        FullProjectPopulation,
+        ScanService<SliceScanEnv>,
+    > for SliceOpeners
+{
+    type Worker<'s> = SliceWorker<'s>;
+    fn open<'s>(
+        &'s self,
+        _language: LanguageNumber,
+        scan: &'s ScanService<SliceScanEnv>,
+    ) -> Self::Worker<'s> {
+        SliceWorker {
+            scan,
+            walk: &self.walk,
+        }
+    }
+}
+
+struct SliceScanEnv;
+impl ScanEnv for SliceScanEnv {
+    type Host = RequestHosts;
+    type Project = FullProjectPopulation;
+    type Stores = FakeStore;
+    type Locate = LocateService<Off>;
+    type Openers = SliceOpeners;
+    type ScreeningPass = ScreeningPassService<FullPassEnv>;
+    type Run = FullRun;
+    type Bind = ryo_programs::BindService<SliceBindEnv>;
+    type PrepareScreens = ScreenService<FullScreenEnv>;
+    type Catalog = CatalogService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Instruments = Off;
+}
+
+struct SliceCfEnv;
+impl CrossFileEnv for SliceCfEnv {
+    type Language = ModuleIdLanguagePort;
+    type Stores = FakeStore;
+    type Host = RequestHosts;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Run = FullRun;
+    type Locate = LocateService<Off>;
+    type Spread = SerialSpread<Off>;
+    type Budget = UnboundedBudget<Off>;
+    type Missing = NoopMissing;
+    type Instruments = Off;
+}
+
+fn load_module_id_rule(
+    prepared: &[super::types::PreparedLanguage],
+    spec: &AdmittedRuleSpec,
+    query_text: &str,
+) -> Programs {
+    use crate::outbound::load::interface::LoadPort as _;
+    use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
+    use ryo_plan::RuleRole;
+
+    let linked: Vec<_> = prepared.iter().map(|item| item.linked.clone()).collect();
+    let rule_text = RuleText::Written(ryo_ryoql::QueryText::from(query_text.to_owned()));
+    let catalog =
+        ryo_ryoql::syntax::service::query_module_catalog_try_new([]).expect("empty module catalog");
+    let rule = LoadRule {
+        rule: &spec.id,
+        role: RuleRole::Emits,
+        text: &rule_text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    };
+    let pack = LoadPack {
+        modules: &catalog,
+        rules: std::slice::from_ref(&rule),
+    };
+    let group = LoadGroup {
+        packs: std::slice::from_ref(&pack),
+        hosted: &[],
+        languages: linked.as_slice(),
+    };
+    let load_svc = ryo_programs::LoadService::<SliceLoadEnv>::new(
+        ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<SliceSyntaxEnv>::new(Off), Off),
+        build_lower_service(),
+        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+        TermsService,
+        Off,
+    );
+    let load_port = crate::outbound::load::factory::programs(load_svc, Off);
+    load_port
+        .load(LoadGroups {
+            groups: std::slice::from_ref(&group),
+        })
+        .remove(0_usize)
+        .programs
+}
+
+fn build_slice_scan_and_cross_file() -> (ScanService<SliceScanEnv>, CrossFileService<SliceCfEnv>) {
+    let cross_file = CrossFileService::<SliceCfEnv>::new(CrossFileParts {
+        language: ModuleIdLanguagePort::new(),
+        stores: FakeStore,
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run: RunService::new(
+            KernelsService::new(CompareService::new(Off), Off),
+            StopsService::new(Off),
+            Off,
+        ),
+        locate: LocateService::new(Off),
+        spread: SerialSpread::new(Off),
+        budget: UnboundedBudget::new(Off),
+        missing: NoopMissing,
+        instruments: Off,
+    });
+    let scan = ScanService::<SliceScanEnv>::new(ScanParts {
+        pass: ScreeningPassService::new(build_screen_service(), SymbolTableService, Off),
+        run: RunService::new(
+            KernelsService::new(CompareService::new(Off), Off),
+            StopsService::new(Off),
+            Off,
+        ),
+        stores: FakeStore,
+        bind: ryo_programs::BindService::<SliceBindEnv>::new(
+            build_lower_service(),
+            PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+            CatalogService,
+            Off,
+        ),
+        prepare_screens: build_screen_service(),
+        locate: LocateService::new(Off),
+        catalog: CatalogService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        openers: SliceOpeners {
+            walk: Arc::new(NumberedWalk::new(ExtWalk, Off).expect("ext walk links")),
+        },
+        instruments: Off,
+    });
+    (scan, cross_file)
+}
+
+fn scan_slice_files_loop<'a>(
+    scan: &'a ScanService<SliceScanEnv>,
+    scratch: &mut <ScanService<SliceScanEnv> as ryo_engine::ScanWorkers>::Scratch<'a>,
+    handover: &mut ryo_engine::Handover<FakeStore>,
+    source_paths: &[SourcePath<'_>],
+    file_langs: &[ryo_engine::FileLanguage],
+    project_tables: &[FullProjectPopulation],
+) -> Vec<crate::domain::decode::concepts::batch_decode::types::FileOutcomes<FakeStore>> {
+    use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
+    use ryo_engine::{
+        EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes, FileRead,
+        ProjectNotes, RequestPlace, RowKeeping, ScanFile, SelectionNumber, SyntaxGate,
+    };
+    use ryo_language::ProjectSearchScope;
+
+    let observe = StaticFileProject {
+        scope: ProjectSearchScope::Undeclared,
+    };
+    let root = RootPath::from("/workspace".to_owned());
+    let enabled = [EnabledRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        syntax: SyntaxGate::AnySyntax,
+        rows: RowKeeping::OnePerKey,
+        request: RequestPlace::from(0_u32),
+    }];
+    let sources = [b"alpha".as_slice(), b"beta".as_slice()];
+    let mut file_outcomes = Vec::new();
+    let mut answers = FileAnswers::default();
+    for (idx, (&src_bytes, &src_path)) in sources.iter().zip(source_paths.iter()).enumerate() {
+        answers.clear();
+        let mut file_handover = handover.file();
+        let _res = scan.scan(
+            ScanFile {
+                file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                path: src_path,
+                language: file_langs[idx],
+                read: FileRead::Available {
+                    bytes: FileBytes::from(src_bytes),
+                    executable: ExecutablePermission::NotExecutable,
+                },
+                rules: EnabledRules {
+                    selection: SelectionNumber::from(0_u32),
+                    rules: &enabled,
+                },
+                naming: LanguageNaming::Detected,
+                observe: &observe,
+                project_tables,
+                project: ProjectNotes::Unwanted,
+                executable: Ok(ExecutablePermission::NotExecutable),
+                root: &root,
+            },
+            scratch,
+            &mut answers,
+            &mut file_handover,
+        );
+        drop(file_handover);
+        file_outcomes.push(FileOutcomes {
+            file_index: Count::from(idx),
+            outcomes: core::mem::take(&mut answers.rules),
+        });
+    }
+    file_outcomes
+}
+
+fn scan_two_files_with_project_tables(
+    scan: &ScanService<SliceScanEnv>,
+    lang: &ModuleIdLanguagePort,
+    prepared: &[super::types::PreparedLanguage],
+    loaded_programs: &Programs,
+    plan: &super::types::SlotExecutionPlan,
+    population: FullProjectPopulation,
+    paths: &[FilePath; 2],
+) -> Vec<crate::domain::decode::concepts::batch_decode::types::FileOutcomes<FakeStore>> {
+    use super::service::{build_scan_targets, build_screen_languages};
+    use ryo_engine::{
+        AbsentWord, FileLanguage, Handover, JobRules, ScanInputs, ScanLanguage, ScanLoad,
+        ScanWorkers as _, ScreenRequirements, TransferVocabulary, WorkerState as _,
+    };
+    use ryo_programs::{absent_word, symbols as program_symbols};
+    use ryo_table::WorkerShare;
+
+    let reqs = ScreenRequirements::for_programs(loaded_programs);
+    let loads = [ScanLoad {
+        programs: loaded_programs,
+        requirements: &reqs,
+    }];
+    let screen_langs = build_screen_languages(lang.connections(), prepared);
+    let scan_langs: Vec<ScanLanguage<'_>> = lang
+        .connections()
+        .iter()
+        .zip(prepared.iter())
+        .zip(screen_langs.iter())
+        .map(|((connection, prep), screen_lang)| ScanLanguage {
+            connection,
+            linked: &prep.linked,
+            screen: screen_lang,
+        })
+        .collect();
+    let file_langs = [
+        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    ];
+    let targets = build_scan_targets(&file_langs, &plan.all_places);
+    let source_paths: Vec<SourcePath<'_>> = paths
+        .iter()
+        .map(|path| SourcePath::from(path.as_ref()))
+        .collect();
+    let shared = scan.share(ScanInputs {
+        loads: &loads,
+        bindings: plan.scan_bindings.as_slice(),
+        languages: scan_langs.as_slice(),
+        targets: targets.as_slice(),
+        paths: source_paths.as_slice(),
+        hosted: &plan.hosts,
+    });
+    let mut scratch = scan.open(
+        &shared,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(plan.all_places.as_slice()),
+    );
+    let vocab = [TransferVocabulary {
+        language: LanguageNumber::from(0_u32),
+        reasons: lang.connections()[0].walk().unknown_reasons(),
+    }];
+    let mut handover: Handover<FakeStore> = Handover::new(
+        program_symbols(loaded_programs),
+        AbsentWord::Known(absent_word(loaded_programs)),
+        &vocab,
+    );
+    let project_tables = [population];
+    let file_outcomes = scan_slice_files_loop(
+        scan,
+        &mut scratch,
+        &mut handover,
+        &source_paths,
+        &file_langs,
+        &project_tables,
+    );
+    scratch.close();
+    file_outcomes
+}
+
+#[test]
+fn proved_per_file_project_rule_executes_in_scan_with_zero_handover_and_exact_findings() {
+    use super::service::prepare_languages;
+    use crate::domain::decode::concepts::batch_decode::service::decode_slot_answers;
+    use crate::domain::decode::types::{Cell, Slot};
+    use ryo_engine::{CrossFile as _, ProjectAuthority, ProjectInputs, ProjectRoot};
+    use ryo_language::{GivenProjectInventory, ProjectSearchScope};
+
+    let lang = ModuleIdLanguagePort::new();
+    let prepared = prepare_languages(lang.connections());
+    let query_text = "let raw_ids = select file, \"module-name\" as name from \"module-identity\";\nlet ids = select file from raw_ids where name = \"BadMod\";\nlet nodes = select id, file, span from \"function\";\nlet hits = select l.id as id, l.file as file, l.span as span from nodes as l join ids as r on l.file = r.file;\nemit hits subject file key(id);";
+    let spec = make_spec("bad_mod_fn", query_text);
+    let loaded_programs = load_module_id_rule(&prepared, &spec, query_text);
+    let candidates = slice_candidate_ordinals(Count::from(1_usize), &loaded_programs);
+    assert_eq!(candidates, vec![RuleOrdinal::from(0_u32)]);
+
+    let (scan, cross_file) = build_slice_scan_and_cross_file();
+    let paths = [
+        FilePath::from("pkg/bad.ext".to_owned()),
+        FilePath::from("pkg/good.ext".to_owned()),
+    ];
+    let root = RootPath::from("/workspace".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let given_inv = GivenProjectInventory::default();
+    let observe = StaticFileProject {
+        scope: ProjectSearchScope::Undeclared,
+    };
+    let population = cross_file.project_population(
+        &loaded_programs,
+        candidates.as_slice(),
+        ProjectInputs {
+            root: &root,
+            authority: ProjectAuthority::Given,
+            root_check: ProjectRoot::Usable,
+            inventory: &paths,
+            observe: &observe,
+            scope: &scope,
+            given_inventory: &given_inv,
+        },
+    );
+    assert_eq!(
+        population.per_file(RuleOrdinal::from(0_u32)),
+        ProjectReach::PerFile
+    );
+    let plan = build_slot_plan(
+        &paths,
+        Vec::new(),
+        Count::from(1_usize),
+        &loaded_programs,
+        &[population.per_file(RuleOrdinal::from(0_u32))],
+    );
+    assert_eq!(plan.closed_rules.len(), 0_usize);
+    assert_eq!(plan.scan_bindings[0].slice, BindingSlice::FileSlice);
+    assert_eq!(
+        plan.scan_bindings[0].layout,
+        BindingLayout::Selected(Count::from(0_usize))
+    );
+
+    let file_outcomes = scan_two_files_with_project_tables(
+        &scan,
+        &lang,
+        &prepared,
+        &loaded_programs,
+        &plan,
+        population,
+        &paths,
+    );
+    let decoded = decode_slot_answers(
+        &paths,
+        std::slice::from_ref(&spec),
+        &loaded_programs,
+        &file_outcomes,
+        &[],
+    )
+    .expect("decode succeeds");
+    assert_eq!(decoded.rows.len(), 1_usize);
+    assert_eq!(
+        decoded.rows[0].subject,
+        Slot::Value(Cell::File(FilePath::from("pkg/bad.ext".to_owned())))
     );
 }

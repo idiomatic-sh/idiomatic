@@ -263,6 +263,7 @@ impl Scan for PointsScan {
                     rows: PointsAnswers {
                         kinds: vec![CellKind::Number],
                         rows: vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
+                        index: Vec::new(),
                     },
                     words: AnswerWords::new(),
                     partial: Vec::new(),
@@ -421,6 +422,7 @@ impl CrossFile for PointsCrossFile {
                         rows: PointsAnswers {
                             kinds: vec![CellKind::Number],
                             rows: vec![(vec![CellWord::from(7_u64)], 1_u32, 1_u32)],
+                            index: Vec::new(),
                         },
                         words: AnswerWords::new(),
                         partial: Vec::new(),

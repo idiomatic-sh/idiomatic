@@ -163,10 +163,10 @@ impl Scan for FakeScan {
         for enabled in file.rules.rules {
             let answer = match &self.behavior {
                 ScanBehavior::EmitByteLength => RuleAnswer::Rows {
-                    rows: FakeAnswers {
-                        kinds: vec![CellKind::Number],
-                        rows: vec![(vec![CellWord::from(byte_len)], 1_u32, 1_u32)],
-                    },
+                    rows: FakeAnswers::from_rows(
+                        vec![CellKind::Number],
+                        vec![(vec![CellWord::from(byte_len)], 1_u32, 1_u32)],
+                    ),
                     words: AnswerWords::new(),
                     partial: Vec::new(),
                 },
@@ -306,10 +306,10 @@ impl CrossFile for FakeCrossFile {
                         request: req.request,
                         rule: closed.rule,
                         answer: RuleAnswer::Rows {
-                            rows: FakeAnswers {
-                                kinds: vec![CellKind::Number],
-                                rows: vec![(vec![word], 2_u32, 3_u32)],
-                            },
+                            rows: FakeAnswers::from_rows(
+                                vec![CellKind::Number],
+                                vec![(vec![word], 2_u32, 3_u32)],
+                            ),
                             words: AnswerWords::new(),
                             partial: Vec::new(),
                         },

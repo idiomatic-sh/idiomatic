@@ -381,6 +381,7 @@ where
             return Facts::Unknown;
         };
         if slot.get().is_none()
+            && !self.walk.project_supplied.contains(&relation)
             && self.cache.fill_completeness() == FillCompleteness::Complete
             && let (Some(provider), Some(buffers_cell), RunWordsView::Lazy(words_cell)) = (
                 self.provider.as_ref(),

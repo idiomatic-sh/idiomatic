@@ -13,8 +13,8 @@ use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, ShardBudge
 use rustc_hash::FxHashMap;
 use ryo_engine::{
     Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
-    Numbering, Offered, RelationOffer, RequestPlace, RowKeeping, ScanBinding, ScanCounters,
-    ScanTarget, ScreenLanguage, SelectionNumber, SyntaxGate,
+    Numbering, Offered, ProjectReach, RelationOffer, RequestPlace, RowKeeping, ScanBinding,
+    ScanCounters, ScanTarget, ScreenLanguage, SelectionNumber, SyntaxGate,
 };
 use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNaming, LanguageNumber, Recognition, SourcePath,
@@ -22,8 +22,9 @@ use ryo_language::{
 use ryo_operators::{RuleOrdinal, StepScope};
 use ryo_plan::{BindingSlice, ContextObservation, DeclaredShape, RuleCut};
 use ryo_programs::{
-    LinkedLanguage, Parameter, Programs, RelationSupply, Supply, coverage as program_coverage,
-    hosted as program_hosted, program_cut,
+    LayoutUse, LinkedLanguage, Parameter, Programs, RelationSupply, Supply,
+    admission as program_admission, coverage as program_coverage, hosted as program_hosted,
+    program_cut,
 };
 use ryo_relations::{
     Catalog as _, CatalogService, Class, Description as _, DescriptionService, FieldWord, FileId,
@@ -205,6 +206,28 @@ pub fn build_rule_packs(
     packs
 }
 
+/// Collects rule ordinals whose lowered plan proved per-file project slicing (`LayoutUse::Proved`)
+/// and whose ordinary cut would otherwise require cross-file evaluation.
+#[must_use = "pass slice candidate ordinals into CrossFile::project_population"]
+pub fn slice_candidate_ordinals(rule_count: Count, programs: &Programs) -> Vec<RuleOrdinal> {
+    let rules_len = usize::from(rule_count);
+    let mut candidates = Vec::new();
+    for idx in 0_usize..rules_len {
+        let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let ordinary_cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
+        let needs_cross_file = ordinary_cov.emit == StepScope::CrossFile
+            || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal);
+        if needs_cross_file
+            && program_admission(programs, ordinal).layout == LayoutUse::Proved
+            && program_coverage(programs, ordinal, BindingSlice::FileSlice).emit
+                == StepScope::PerFile
+        {
+            candidates.push(ordinal);
+        }
+    }
+    candidates
+}
+
 /// Builds host tables, scan bindings, and cross-file schedule for one admitted slot.
 #[must_use = "use the slot execution plan for scan and cross-file phases"]
 pub fn build_slot_plan(
@@ -212,6 +235,7 @@ pub fn build_slot_plan(
     hosted: Vec<HostRelation>,
     rule_count: Count,
     programs: &Programs,
+    project_reach: &[ProjectReach],
 ) -> SlotExecutionPlan {
     let rules_len = usize::from(rule_count);
     let mut path_index: BTreeMap<FilePath, FileId> = BTreeMap::new();
@@ -238,18 +262,35 @@ pub fn build_slot_plan(
                 table,
             })
             .collect();
+        let ordinary_cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
+        let needs_cross_file = ordinary_cov.emit == StepScope::CrossFile
+            || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal);
+        let reach = project_reach
+            .get(idx)
+            .copied()
+            .unwrap_or(ProjectReach::WholeProject);
+        let use_file_slice = needs_cross_file
+            && reach == ProjectReach::PerFile
+            && program_admission(programs, ordinal).layout == LayoutUse::Proved
+            && program_coverage(programs, ordinal, BindingSlice::FileSlice).emit
+                == StepScope::PerFile;
+        let (slice, layout) = if use_file_slice {
+            (
+                BindingSlice::FileSlice,
+                BindingLayout::Selected(Count::from(0_usize)),
+            )
+        } else {
+            (BindingSlice::Ordinary, BindingLayout::NoneNeeded)
+        };
         scan_bindings.push(ScanBinding {
             load: Count::from(0_usize),
             rule: ordinal,
-            slice: BindingSlice::Ordinary,
+            slice,
             hosted: hosted_refs,
-            layout: BindingLayout::NoneNeeded,
+            layout,
             given: Box::new([]),
         });
-        let cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
-        if cov.emit == StepScope::CrossFile
-            || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal)
-        {
+        if needs_cross_file && !use_file_slice {
             closed_rules.push(ClosedRule {
                 binding: place,
                 rule: ordinal,
@@ -270,14 +311,15 @@ pub fn build_slot_plan(
 /// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
 /// worker shards.
 ///
-/// Project-only rules (`RuleCut::ProjectOnly`) are evaluated in the cross-file phase and omitted
-/// from per-file selections.
+/// Project-only rules (`RuleCut::ProjectOnly`) that remain on `BindingSlice::Ordinary` are
+/// evaluated in the cross-file phase and omitted from per-file selections.
 #[must_use = "dispatch the routed shards to the worker scheduler"]
 pub fn build_routed_shards(
     file_lengths: &[RouteFileLength],
     specs: &[AdmittedRuleSpec],
     selected_per_rule: &[SelectedRuleFiles],
     programs: &Programs,
+    scan_bindings: &[ScanBinding],
     shard_budget: ShardBudget,
 ) -> RoutedShards {
     let file_count = file_lengths.len();
@@ -291,7 +333,10 @@ pub fn build_routed_shards(
         let mut enabled = Vec::new();
         for (rule_idx, selected) in selected_per_rule.iter().enumerate() {
             let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
-            if matches!(program_cut(programs, ordinal), RuleCut::ProjectOnly) {
+            let is_file_sliced = scan_bindings
+                .get(rule_idx)
+                .is_some_and(|binding| binding.slice == BindingSlice::FileSlice);
+            if !is_file_sliced && matches!(program_cut(programs, ordinal), RuleCut::ProjectOnly) {
                 continue;
             }
             if selected.files.contains(&file_key) {

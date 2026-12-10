@@ -76,6 +76,7 @@ where
                     1_u32,
                     1_u32,
                 )],
+                index: Vec::new(),
             };
             let mut decoded =
                 decode_rows_answer(&rule, &path, &emit, &shape, &answers, &words, &[]);

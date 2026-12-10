@@ -380,3 +380,49 @@ fn project_only_input_and_unclaimed_node_table_and_unsliced_refusal() {
         InputSource::Absent
     );
 }
+
+#[test]
+fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
+    use ryo_plan::FileSlice;
+
+    let ord = RuleOrdinal::from(0_u32);
+    let b_slice = BindingNumber(Count::from(0_usize));
+    let loaded = build_programs(
+        vec![catalog_rel(Relation::ModuleIdentity)],
+        vec![PlannedRule {
+            rule: ord,
+            steps: vec![base(0)],
+            emit: RuleEmit::Written(simple_emit(StepNumber::from(0_usize))),
+            cut: RuleCut::Split(Cut {
+                steps: vec![StepScope::CrossFile],
+                crossing: Vec::new(),
+                emit: StepScope::CrossFile,
+            }),
+            slice: RuleSlice::Sliced(FileSlice {
+                relations: vec![Relation::ModuleIdentity],
+                steps: vec![StepScope::PerFile],
+            }),
+            scopes: vec![StepScope::CrossFile],
+        }],
+    );
+    let workers = [WorkerRule {
+        rule: ord,
+        given: Vec::new(),
+        binding: b_slice,
+        slice: BindingSlice::FileSlice,
+    }];
+    let bound = bind_with(
+        &loaded,
+        BindLanguage::Unclaimed,
+        &workers,
+        MockPrepare::default(),
+    );
+    assert!(
+        reads(&bound, b_slice).is_ok(),
+        "FileSlice binding reading a sliced project relation must be accepted, not refused"
+    );
+    assert_eq!(
+        input(&bound, RelationInput::from(0_u32)),
+        InputSource::Project(RelationName::from("module-identity".to_owned()))
+    );
+}

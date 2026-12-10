@@ -46,6 +46,7 @@ use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::route::concepts::engine_plan::service::{
     accumulate_scan_counters, build_routed_shards, build_rule_packs, build_scan_targets,
     build_screen_languages, build_slot_plan, file_language_for, prepare_languages,
+    slice_candidate_ordinals,
 };
 use crate::domain::route::concepts::engine_plan::types::{
     OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles, SlotExecutionPlan,
@@ -82,9 +83,9 @@ use ryo_engine::{
     CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission as EngineExecutable, FileAnswers,
     FileBytes as EngineFileBytes, FileLanguage, FileRead, Handover, Handovers, InputReadFailure,
     JobRules, ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation,
-    ProjectRoot, RequestFile, RequestPlace, Scan, ScanCounters, ScanFile, ScanInputs, ScanLanguage,
-    ScanLoad, ScanWorkers, ScreenRequirements, SelectionNumber, TransferVocabulary,
-    WorkerState as _,
+    ProjectReach, ProjectRoot, RequestFile, RequestPlace, Scan, ScanBinding, ScanCounters,
+    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements, SelectionNumber,
+    TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -92,6 +93,7 @@ use ryo_language::{
     ObservedEntryState, ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath,
     ToolMessage,
 };
+use ryo_operators::RuleOrdinal;
 use ryo_plan::RuleRole;
 use ryo_programs::{LinkedLanguage, Programs, absent_word, symbols as program_symbols};
 use ryo_relations::FileId;
@@ -191,6 +193,9 @@ pub trait PipelineEnv: Send + Sync {
     /// Measuring kit.
     type Instruments: Instruments;
 }
+
+/// Owned per-file project population shared between `CrossFile` and `Scan`.
+type SlotPopulation<E> = <<E as PipelineEnv>::Scan as ScanWorkers>::Project;
 
 /// All concrete collaborators handed once into [`PipelineService::new`].
 pub struct PipelineParts<E: PipelineEnv> {
@@ -1845,6 +1850,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         selected_per_rule: &[SelectedRuleFiles],
         programs: &Programs,
+        scan_bindings: &[ScanBinding],
     ) -> crate::domain::route::concepts::engine_plan::types::RoutedShards {
         let route_start = self
             .parts
@@ -1866,6 +1872,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             &slot.specs,
             selected_per_rule,
             programs,
+            scan_bindings,
             ShardBudget::from(MAX_SCAN_SHARDS),
         );
         self.parts.instruments.leave(
@@ -1886,6 +1893,45 @@ impl<E: PipelineEnv> PipelineService<E> {
         routed
     }
 
+    /// Prepares per-file project tables and builds the slot execution plan.
+    fn plan_slot_with_population<'a>(
+        &self,
+        slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        loaded: &LoadedGroupState,
+        physical_project: &PhysicalProject<'a, E::Corpus>,
+        project_authority: ProjectAuthority<'_>,
+        root_check: ProjectRoot,
+    ) -> (SlotPopulation<E>, SlotExecutionPlan) {
+        let rule_count = slot.specs.len();
+        let slice_candidates = slice_candidate_ordinals(Count::from(rule_count), &loaded.programs);
+        let population = self.parts.cross_file.project_population(
+            &loaded.programs,
+            slice_candidates.as_slice(),
+            ProjectInputs {
+                root: &slot.listed.root,
+                authority: project_authority,
+                root_check,
+                inventory: slot.listed.paths.as_ref(),
+                observe: physical_project,
+                scope: &slot.listed.request.project_search_scope,
+                given_inventory: &slot.listed.request.given_project_inventory,
+            },
+        );
+        let project_reach: Vec<ProjectReach> = (0_usize..rule_count)
+            .map(|idx| {
+                population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            })
+            .collect();
+        let plan = build_slot_plan(
+            slot.listed.paths.as_ref(),
+            slot.listed.request.hosted.clone(),
+            Count::from(rule_count),
+            &loaded.programs,
+            &project_reach,
+        );
+        (population, plan)
+    }
+
     /// Executes steps 4 through 7 for one admitted slot with resident `Programs`.
     fn execute_single_slot(
         &self,
@@ -1901,13 +1947,6 @@ impl<E: PipelineEnv> PipelineService<E> {
         counters.bindings = Count::from(usize::from(counters.bindings).saturating_add(rule_count));
         counters.sources = Count::from(usize::from(counters.sources).saturating_add(file_count));
         let selected_per_rule = self.select_rule_files(slot);
-        let plan = build_slot_plan(
-            slot.listed.paths.as_ref(),
-            slot.listed.request.hosted.clone(),
-            Count::from(rule_count),
-            &loaded.programs,
-        );
-        let routed = self.route_slot_shards(slot, &selected_per_rule, &loaded.programs);
         let observation_log = DiskObservationLog::default();
         let overlay_path_set: BTreeSet<FilePath> = slot.listed.overlays.keys().cloned().collect();
         let overlay_project = OverlayProject {
@@ -1925,18 +1964,18 @@ impl<E: PipelineEnv> PipelineService<E> {
         };
         let project_authority = resolve_project_authority(&slot.listed);
         let root_check = self.resolve_root_check(&slot.listed);
-        let population = self.parts.cross_file.project_population(
+        let (population, plan) = self.plan_slot_with_population(
+            slot,
+            loaded,
+            &physical_project,
+            project_authority,
+            root_check.clone(),
+        );
+        let routed = self.route_slot_shards(
+            slot,
+            &selected_per_rule,
             &loaded.programs,
-            plan.rule_ordinals.as_slice(),
-            ProjectInputs {
-                root: &slot.listed.root,
-                authority: project_authority,
-                root_check: root_check.clone(),
-                inventory: slot.listed.paths.as_ref(),
-                observe: &physical_project,
-                scope: &slot.listed.request.project_search_scope,
-                given_inventory: &slot.listed.request.given_project_inventory,
-            },
+            plan.scan_bindings.as_slice(),
         );
         let file_languages: Vec<FileLanguage> = slot
             .files

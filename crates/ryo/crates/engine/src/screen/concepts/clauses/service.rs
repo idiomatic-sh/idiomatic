@@ -282,7 +282,7 @@ pub(crate) fn bind_clause_atoms(
         } else {
             Presence::Absent
         };
-        let early_retire = if cut == CutStatus::FileLocal && has_late_reads == Presence::Absent {
+        let early_retire = if cut == CutStatus::FileLocal && reads.declared.is_empty() {
             EarlyRetireEligibility::Eligible
         } else {
             EarlyRetireEligibility::Deferred

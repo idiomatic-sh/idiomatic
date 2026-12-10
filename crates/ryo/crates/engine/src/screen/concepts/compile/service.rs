@@ -13,7 +13,7 @@ use crate::screen::concepts::compact::service::compact_and_optimize;
 use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::service::{ExactAnalyzer, base_exact_row, build_certificate};
-use crate::screen::concepts::exact::types::ColumnProvenance;
+use crate::screen::concepts::exact::types::{ColumnProvenance, DomainColumnAlignment};
 use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
 use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
 use crate::screen::concepts::roots::service::{AdmittedBinding, single_domain_step};
@@ -317,6 +317,19 @@ pub(crate) fn build_pattern_key(test: &StepTest, symbols: &FrozenDictionary) -> 
         | Function::Pascal
         | Function::Snake => None,
     }
+}
+
+/// Borrowed metadata describing a tested input column's kind, provenance, and domain alignment.
+#[derive(Clone, Copy)]
+struct StepColumnMeta {
+    /// Declared cell kind of the tested input column.
+    col_kind: Option<CellKind>,
+    /// Traced provenance of the tested input column.
+    provenance: ColumnProvenance,
+    /// Alignment between the tested tree column and the input witness's `domain_column`.
+    alignment: DomainColumnAlignment,
+    /// Optional fact slot when the input originates from a single catalog fact table.
+    fact_slot: Option<FactSlot>,
 }
 
 /// Borrowed context for applying one static `StepTest` onto a node's gate witness.
@@ -751,16 +764,24 @@ where
             test.column,
             &input.target.offers,
         );
-        let symbols = ryo_programs::symbols(input.loaded);
-        if let Some(validity) = apply_exact_literal_test(
-            &mut state.program,
-            input.target,
-            test,
-            symbols,
+        let alignment = self.exact.domain_column_alignment(
+            input.plan,
+            node,
+            test.input,
+            test.column,
+            input_witness.domain_column,
+            &input.target.offers,
+        );
+        let meta = StepColumnMeta {
             col_kind,
             provenance,
-            gate,
-        ) {
+            alignment,
+            fact_slot: input_witness.fact_slot,
+        };
+        let symbols = ryo_programs::symbols(input.loaded);
+        if let Some(validity) =
+            apply_exact_literal_test(&mut state.program, input.target, test, symbols, meta, gate)
+        {
             return validity;
         }
         let Some(pattern_key) = build_pattern_key(test, symbols) else {
@@ -814,14 +835,7 @@ where
             PatternValidity::Refused
         } else {
             let mut exact_valid = PatternValidity::Valid;
-            attach_pattern(
-                &mut state.program,
-                pat_slot,
-                provenance,
-                input_witness.fact_slot,
-                gate,
-                &mut exact_valid,
-            );
+            attach_pattern(&mut state.program, pat_slot, meta, gate, &mut exact_valid);
             exact_valid
         }
     }
@@ -1977,17 +1991,75 @@ fn select_output_join_domain(
     None
 }
 
-/// Applies a wildcard-free kind, field, or source-text `GlobAny` test directly onto `gate.domain`.
+/// Applies a tree node-domain predicate (`kind`, `field`, or `text`) onto `gate` according to
+/// `alignment`, intersecting `gate.domain` only when `alignment` proves matching node identity.
+fn attach_aligned_tree_domain(
+    program: &mut WitnessProgram,
+    test_dom: DomainId,
+    alignment: DomainColumnAlignment,
+    allow_edge_parent: Presence,
+    gate: &mut GateWitness,
+) -> PatternValidity {
+    match alignment {
+        DomainColumnAlignment::SameNode => {
+            gate.domain = add_domain_inst(
+                program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: test_dom,
+                },
+            );
+            PatternValidity::Valid
+        }
+        DomainColumnAlignment::EdgeParent if allow_edge_parent == Presence::Present => {
+            let some_dom = add_need_inst(program, ScreenNeed::Some(test_dom));
+            gate.need = add_need_inst(
+                program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: some_dom,
+                },
+            );
+            let parent_dom = if test_dom == DOMAIN_EMPTY {
+                DOMAIN_EMPTY
+            } else {
+                add_domain_inst(program, ScreenDomain::Parents(test_dom))
+            };
+            gate.domain = add_domain_inst(
+                program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: parent_dom,
+                },
+            );
+            PatternValidity::Refused
+        }
+        DomainColumnAlignment::EdgeParent | DomainColumnAlignment::Different => {
+            let some_dom = add_need_inst(program, ScreenNeed::Some(test_dom));
+            gate.need = add_need_inst(
+                program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: some_dom,
+                },
+            );
+            PatternValidity::Refused
+        }
+    }
+}
+
+/// Applies a wildcard-free kind, field, or source-text `GlobAny` test onto `gate`, intersecting
+/// into `gate.domain` only when `meta.alignment` proves the tested column and `domain_column`
+/// track the same node position (or parent/child of the same own-tree edge).
 fn apply_exact_literal_test(
     program: &mut WitnessProgram,
     target: &CompileTarget,
     test: &StepTest,
     symbols: &FrozenDictionary,
-    col_kind: Option<CellKind>,
-    provenance: ColumnProvenance,
+    meta: StepColumnMeta,
     gate: &mut GateWitness,
 ) -> Option<PatternValidity> {
-    match provenance {
+    match meta.provenance {
         ColumnProvenance::SyntaxKind => {
             if target.kinds.is_empty() {
                 return Some(PatternValidity::Refused);
@@ -2008,14 +2080,13 @@ fn apply_exact_literal_test(
                     );
                 }
             }
-            gate.domain = add_domain_inst(
+            Some(attach_aligned_tree_domain(
                 program,
-                ScreenDomain::Both {
-                    left: gate.domain,
-                    right: kind_dom,
-                },
-            );
-            Some(PatternValidity::Valid)
+                kind_dom,
+                meta.alignment,
+                Presence::Absent,
+                gate,
+            ))
         }
         ColumnProvenance::ChildField => {
             if target.fields.is_empty() {
@@ -2042,16 +2113,15 @@ fn apply_exact_literal_test(
                     );
                 }
             }
-            gate.domain = add_domain_inst(
+            Some(attach_aligned_tree_domain(
                 program,
-                ScreenDomain::Both {
-                    left: gate.domain,
-                    right: field_dom,
-                },
-            );
-            Some(PatternValidity::Valid)
+                field_dom,
+                meta.alignment,
+                Presence::Present,
+                gate,
+            ))
         }
-        ColumnProvenance::SourceText if col_kind != Some(CellKind::File) => {
+        ColumnProvenance::SourceText if meta.col_kind != Some(CellKind::File) => {
             let literals = exact_literal_globs(test, symbols)?;
             let mut text_dom = DOMAIN_EMPTY;
             for literal in literals {
@@ -2064,14 +2134,13 @@ fn apply_exact_literal_test(
                     },
                 );
             }
-            gate.domain = add_domain_inst(
+            Some(attach_aligned_tree_domain(
                 program,
-                ScreenDomain::Both {
-                    left: gate.domain,
-                    right: text_dom,
-                },
-            );
-            Some(PatternValidity::Valid)
+                text_dom,
+                meta.alignment,
+                Presence::Absent,
+                gate,
+            ))
         }
         ColumnProvenance::SourceText
         | ColumnProvenance::FactColumn { .. }
@@ -2083,13 +2152,12 @@ fn apply_exact_literal_test(
 fn attach_pattern(
     program: &mut WitnessProgram,
     pat_slot: PatternSlot,
-    provenance: ColumnProvenance,
-    fact_slot: Option<FactSlot>,
+    meta: StepColumnMeta,
     gate: &mut GateWitness,
     exact_valid: &mut PatternValidity,
 ) {
-    if let ColumnProvenance::FactColumn { column, .. } = provenance
-        && let Some(slot) = fact_slot
+    if let ColumnProvenance::FactColumn { column, .. } = meta.provenance
+        && let Some(slot) = meta.fact_slot
     {
         let m_need = add_need_inst(
             program,
@@ -2123,21 +2191,7 @@ fn attach_pattern(
                 right: m_dom,
             },
         );
-    } else if provenance == ColumnProvenance::SourceText {
-        let m_dom = add_domain_inst(
-            program,
-            ScreenDomain::TextMatching {
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            },
-        );
-        gate.domain = add_domain_inst(
-            program,
-            ScreenDomain::Both {
-                left: gate.domain,
-                right: m_dom,
-            },
-        );
+    } else if meta.provenance == ColumnProvenance::SourceText {
         let m_need = add_need_inst(
             program,
             ScreenNeed::SyntaxMatches {
@@ -2152,6 +2206,24 @@ fn attach_pattern(
                 right: m_need,
             },
         );
+        if meta.alignment == DomainColumnAlignment::SameNode {
+            let m_dom = add_domain_inst(
+                program,
+                ScreenDomain::TextMatching {
+                    pattern: pat_slot,
+                    polarity: Polarity::Positive,
+                },
+            );
+            gate.domain = add_domain_inst(
+                program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: m_dom,
+                },
+            );
+        } else {
+            *exact_valid = PatternValidity::Refused;
+        }
     } else {
         *exact_valid = PatternValidity::Refused;
     }

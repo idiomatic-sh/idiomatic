@@ -118,23 +118,24 @@ impl Tables for Store {
     }
 
     fn bound(&self, slot: &Self::Validated) -> Self::Table {
-        let mut table = slot.table.clone();
+        let mut rows = slot.table.rows.clone();
         if let Some(mapping) = slot.words.get() {
-            for (cells, _, _) in &mut table.rows {
-                for (cell, &kind) in cells.iter_mut().zip(table.kinds.iter()) {
+            for (cells, _, _) in &mut rows {
+                for (cell, &kind) in cells.iter_mut().zip(slot.table.kinds.iter()) {
                     if kind == CellKind::Symbol {
                         *cell = run_word(mapping, *cell);
                     }
                 }
             }
         }
-        table
+        TestTable::from_rows(slot.table.kinds.clone(), rows)
     }
 
-    fn distinct(&mut self, mut table: Self::Table) -> Self::Table {
+    fn distinct(&mut self, table: Self::Table) -> Self::Table {
         let mut seen = BTreeSet::new();
-        table.rows.retain(|row| seen.insert(row.0.clone()));
-        table
+        let mut rows = table.rows;
+        rows.retain(|row| seen.insert(row.0.clone()));
+        TestTable::from_rows(table.kinds, rows)
     }
 
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> Self::DistinctKeys {
@@ -180,7 +181,7 @@ impl Tables for Store {
         for piece in pieces {
             rows.extend(piece.rows.iter().cloned());
         }
-        Ok(TestTable { kinds, rows })
+        Ok(TestTable::from_rows(kinds, rows))
     }
 
     fn write_answers(&mut self, shape: &Self::Prepared, _room: RowCount) -> Self::AnswerWriter {

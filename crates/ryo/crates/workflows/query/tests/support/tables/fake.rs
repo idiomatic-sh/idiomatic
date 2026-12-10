@@ -4,6 +4,7 @@
 
 mod builder;
 
+use rustc_hash::FxHashMap;
 use ryo_table::{
     AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, ColumnRead, Count, MatchedRows,
     PackTables, PackedColumn, RowCount, RowHit, RowNumber, StoreFactory, StoredRead, TableColumns,
@@ -17,6 +18,29 @@ pub(crate) struct TestTable {
     pub kinds: Vec<CellKind>,
     /// Rows of `(cells, line, column)`.
     pub rows: Vec<(Vec<CellWord>, u32, u32)>,
+    /// Per-column equality lookup index backing [`TableRead::rows_of`].
+    pub index: Vec<FxHashMap<u64, Vec<RowNumber>>>,
+}
+
+impl TestTable {
+    /// Constructs a [`TestTable`] and indexes each payload column for [`TableRead::rows_of`].
+    pub(crate) fn from_rows(kinds: Vec<CellKind>, rows: Vec<(Vec<CellWord>, u32, u32)>) -> Self {
+        let mut index: Vec<FxHashMap<u64, Vec<RowNumber>>> = Vec::new();
+        if !rows.is_empty() {
+            index.resize_with(kinds.len(), FxHashMap::default);
+            for (row_idx, (cells, _, _)) in rows.iter().enumerate() {
+                if let Ok(raw_row) = u32::try_from(row_idx) {
+                    let rn = RowNumber::from(raw_row);
+                    for (col_idx, &word) in cells.iter().enumerate() {
+                        if let Some(col_map) = index.get_mut(col_idx) {
+                            col_map.entry(u64::from(word)).or_default().push(rn);
+                        }
+                    }
+                }
+            }
+        }
+        Self { kinds, rows, index }
+    }
 }
 
 impl StoredRead for TestTable {
@@ -114,8 +138,15 @@ impl TableRead for TestReader<'_> {
         }
     }
 
-    fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
-        MatchedRows(&[])
+    fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let hits = self
+            .0
+            .index
+            .get(col_idx)
+            .and_then(|map| map.get(&u64::from(key)))
+            .map_or(&[][..], Vec::as_slice);
+        MatchedRows(hits)
     }
 
     fn find(
@@ -151,10 +182,7 @@ impl TestWriter {
     /// Converts accumulated rows or column buffers into a finished [`TestTable`].
     pub(crate) fn into_table(self) -> TestTable {
         if !self.rows.is_empty() || self.columns.is_empty() {
-            return TestTable {
-                kinds: self.kinds,
-                rows: self.rows,
-            };
+            return TestTable::from_rows(self.kinds, self.rows);
         }
         let row_count = self.columns.first().map_or(0_usize, Vec::len);
         let mut rows = Vec::with_capacity(row_count);
@@ -170,10 +198,7 @@ impl TestWriter {
                 .collect();
             rows.push((cells, 0_u32, 0_u32));
         }
-        TestTable {
-            kinds: self.kinds,
-            rows,
-        }
+        TestTable::from_rows(self.kinds, rows)
     }
 }
 
@@ -299,10 +324,7 @@ impl PackTables for Store {
                 rows.push((cells, 0_u32, 0_u32));
             }
         }
-        Ok(TestTable {
-            kinds: table.kinds.clone(),
-            rows,
-        })
+        Ok(TestTable::from_rows(table.kinds.clone(), rows))
     }
 }
 

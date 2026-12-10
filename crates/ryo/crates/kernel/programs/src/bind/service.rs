@@ -108,6 +108,16 @@ impl<E: BindEnv> BindService<E> {
                             return Err(RuleRefusal::NoEngineSchema);
                         };
                         let facts = self.catalog_facts(relation);
+                        if facts.scope == RowScope::Project
+                            && worker.slice == BindingSlice::FileSlice
+                            && let RuleSlice::Sliced(file_slice) = &planned.slice
+                            && file_slice.relations.contains(&relation)
+                        {
+                            if let Some(slot) = inputs.get_mut(input_index) {
+                                *slot = InputSource::Project(plan_rel.name.clone());
+                            }
+                            continue;
+                        }
                         classify_catalog_base(
                             &facts,
                             language,

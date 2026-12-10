@@ -806,3 +806,101 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         "eligible FileLocal binding with filled reads must retire to Skip in contents on Whole parse"
     );
 }
+
+#[test]
+fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
+    use super::service::bind_clause_atoms;
+    use super::types::{
+        ClauseList, DerivedBindingRequirements, DerivedRequirements, RuleRequirements,
+    };
+    use crate::screen::types::ScreenTarget;
+    use ryo_operators::{HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
+    use ryo_plan::RuleCut;
+    use ryo_programs::{BindEntry, BoundEmit, BoundRule, RuleReads};
+    use ryo_table::ColumnNumber;
+
+    let binding = BindingNumber(Count::from(0_usize));
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::service::step_nodes(std::collections::BTreeMap::new()),
+        Vec::new(),
+        vec![BindEntry {
+            rule: RuleOrdinal::from(0_u32),
+            binding,
+            result: Ok(BoundRule {
+                emit: BoundEmit {
+                    node: PlanNodeId::from(0_u32),
+                    subject: ColumnNumber::from(0_u32),
+                    key: Box::new([]),
+                },
+                cut: RuleCut::FileLocal,
+                reads: RuleReads {
+                    filled: Box::new([]),
+                    declared: Box::new([]),
+                    tree: Box::new([]),
+                    hosted: Box::new([HostedNumber::from(0_u32)]),
+                },
+                crossings: Box::new([]),
+            }),
+        }],
+    );
+    let derived = DerivedRequirements {
+        entries: vec![DerivedBindingRequirements {
+            binding,
+            requirements: Arc::new(RuleRequirements {
+                unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
+                shape: ClauseList::default(),
+                words: ClauseList::default(),
+            }),
+        }],
+        insertions: Count::from(0_usize),
+    };
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let prepared = bind_clause_atoms(&derived, &bound, ScreenTarget::Unclaimed, &mut dict);
+    let plan = prepared
+        .table
+        .by_binding
+        .get(&binding)
+        .expect("binding clause plan");
+    assert_eq!(
+        plan.early_retire,
+        EarlyRetireEligibility::Eligible,
+        "FileLocal binding with hosted reads and no declared reads must be eligible for early retire"
+    );
+    assert_eq!(
+        plan.has_late_reads,
+        Presence::Present,
+        "has_late_reads must stay Present for Recovered-parse DeferredEmpty safety"
+    );
+    let screens = Screens {
+        program: WitnessProgram::empty(),
+        clauses: prepared.table,
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let whole_file = counting_file(
+        build_tree(&[1_u16], &[0_u16]),
+        Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        &[],
+    );
+    let service = ClausesService::new(Off);
+    let mut scratch = ScreenScratch::default();
+    let mut verdicts = [Verdict::Run];
+    service.contents(
+        &screens,
+        &[binding],
+        &whole_file,
+        &mut scratch,
+        &mut verdicts,
+    );
+    assert_eq!(
+        verdicts,
+        [Verdict::Skip],
+        "hosted-only FileLocal binding must retire to Skip in contents on Whole parse"
+    );
+}

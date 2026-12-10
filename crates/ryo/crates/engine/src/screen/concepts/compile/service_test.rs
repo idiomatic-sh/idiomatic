@@ -1007,3 +1007,356 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         "flag fact equality must NEVER emit FactColumnMatches (Bug #4 invariant)"
     );
 }
+
+fn syntax_child_shape() -> Shape {
+    Shape::from(vec![
+        ShapeColumn {
+            name: col("parent"),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: col("child"),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: col("ordinal"),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: col("field"),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: col("file"),
+            kind: CellKind::File,
+        },
+    ])
+}
+
+#[derive(Clone, Copy)]
+struct DummyWitnessReader;
+
+#[derive(Clone, Copy)]
+struct DummyWitnessCursor;
+
+impl ryo_table::ColumnRead for DummyWitnessCursor {
+    fn at(&self, _row: ryo_table::RowNumber) -> ryo_table::CellWord {
+        ryo_table::CellWord::from(0_u64)
+    }
+}
+
+impl ryo_table::StoredRead for DummyWitnessReader {
+    fn width(&self) -> Count {
+        Count::from(0_usize)
+    }
+    fn kind(&self, _column: ColumnNumber) -> CellKind {
+        CellKind::Number
+    }
+    fn rows(&self) -> ryo_table::RowCount {
+        ryo_table::RowCount::from(0_usize)
+    }
+    fn cell(&self, _row: ryo_table::RowNumber, _column: ColumnNumber) -> ryo_table::CellWord {
+        ryo_table::CellWord::from(0_u64)
+    }
+}
+
+impl ryo_table::TableColumns for DummyWitnessReader {
+    type Cursor<'c> = DummyWitnessCursor;
+    fn column(&self, _column: ColumnNumber) -> Self::Cursor<'_> {
+        DummyWitnessCursor
+    }
+}
+
+struct TreeOnlyWitnessFile {
+    tree: ryo_tree::FileTree,
+}
+
+impl crate::screen::interface::ScreenFile for TreeOnlyWitnessFile {
+    type Tree = ryo_tree::FileTree;
+    type Reader<'r> = DummyWitnessReader;
+    fn tree(&self) -> &Self::Tree {
+        &self.tree
+    }
+    fn source(&self) -> ryo_language::ByteSlice<'_> {
+        ryo_language::ByteSlice::from(b"if c {}".as_slice())
+    }
+    fn path(&self) -> ryo_language::SourcePath<'_> {
+        ryo_language::SourcePath::from("crates/ignore/src/pathutil.rs")
+    }
+    fn parse(&self) -> crate::screen::types::ParseRecovery {
+        crate::screen::types::ParseRecovery::Whole
+    }
+    fn words(&self) -> crate::screen::types::PositionWords<'_> {
+        crate::screen::types::PositionWords::NotProjected
+    }
+    fn complete(&self) -> crate::screen::types::Completeness {
+        crate::screen::types::Completeness {
+            kinds: crate::screen::types::ProjectionCoverage::Complete,
+            fields: crate::screen::types::ProjectionCoverage::Complete,
+            words: crate::screen::types::ProjectionCoverage::Complete,
+        }
+    }
+    fn read_in_part(&self) -> &[Relation] {
+        &[]
+    }
+    fn rows_known(&self, _relation: Relation) -> crate::screen::types::RowsKnown {
+        crate::screen::types::RowsKnown::Unknown
+    }
+    fn facts(&self, _relation: Relation) -> crate::screen::types::Facts<Self::Reader<'_>> {
+        crate::screen::types::Facts::Rows(DummyWitnessReader)
+    }
+    fn any_word(
+        &self,
+        _relation: Relation,
+        _column: ColumnNumber,
+        _test: impl FnMut(crate::screen::types::ScreenWord<'_>) -> crate::screen::types::WordMatch,
+    ) -> crate::screen::types::WordScan {
+        crate::screen::types::WordScan::Unknown
+    }
+    fn test_text(
+        &self,
+        _word: ryo_symbols::TextId,
+        test: impl for<'w> FnOnce(TextBytes<'w>) -> crate::screen::types::WordMatch,
+    ) -> crate::screen::types::WordMatch {
+        test(TextBytes::from(b"".as_slice()))
+    }
+    fn field_words(&self) -> &[ryo_table::CellWord] {
+        &[]
+    }
+    fn find(&self, _spelling: TextBytes<'_>) -> ryo_symbols::TextLookup {
+        ryo_symbols::TextLookup::Missing
+    }
+    fn projection_domain(
+        &self,
+        _binding: ryo_plan::BindingNumber,
+        _place: ryo_operators::FrontierPlace,
+    ) -> crate::screen::types::DomainDemand {
+        crate::screen::types::DomainDemand::Unneeded
+    }
+}
+
+fn aliased_col(alias: &str, name: &str) -> PlanExpression {
+    use ryo_operators::AliasName;
+    PlanExpression::Column(ExpressionColumn {
+        column: col(name),
+        alias: SourceAlias::Written(AliasName::from(alias.to_owned())),
+    })
+}
+
+fn build_if_then_branch_plan() -> (
+    ryo_programs::Programs,
+    PreparedProgram,
+    ryo_operators::PlanNodeId,
+) {
+    use ryo_operators::{AliasName, Comparator, RowComparison, SharedItems};
+
+    let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
+    let tree_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(0_u32),
+        catalog: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+        form: TreeForm::Elements,
+        columns: &cols,
+    });
+    let child_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(1_u32),
+        catalog: Relation::SyntaxChild,
+        slot: Count::from(1_usize),
+        form: TreeForm::Edges,
+        columns: &cols,
+    });
+    let base_tree = OperatorCall::Base(RelationInput::from(0_u32));
+    let base_child = OperatorCall::Base(RelationInput::from(1_u32));
+    let sel_ifs = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_expr("kind", "if-expr").into()),
+    );
+    let join_roles = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(0),
+                alias: SourceAlias::Written(AliasName::from("l".to_owned())),
+            },
+            SelectSource {
+                step: StepNumber::from(1),
+                alias: SourceAlias::Written(AliasName::from("r".to_owned())),
+            },
+        ],
+        columns: SelectedColumns::Items(SharedItems::from(vec![
+            SelectItem {
+                name: col("parent"),
+                value: aliased_col("l", "parent"),
+            },
+            SelectItem {
+                name: col("child"),
+                value: aliased_col("l", "child"),
+            },
+            SelectItem {
+                name: col("field"),
+                value: aliased_col("l", "field"),
+            },
+        ])),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(aliased_col("l", "parent")),
+                right: Box::new(aliased_col("r", "id")),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    });
+    let sel_thens = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_expr("field", "then-branch").into()),
+    );
+
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
+    ryo_operators::prepare::service::input(&mut logical, child_in, syntax_child_shape());
+    let (tree_inputs, child_inputs) = ([tree_in], [child_in]);
+    let n_tree = add_per_file_node(&mut logical, &base_tree, &tree_inputs);
+    let n_child = add_per_file_node(&mut logical, &base_child, &child_inputs);
+    let from_tree = [PlanInput::Node(n_tree)];
+    let n_ifs = add_per_file_node(&mut logical, &sel_ifs, &from_tree);
+    let roles_inputs = [PlanInput::Node(n_child), PlanInput::Node(n_ifs)];
+    let n_roles = add_per_file_node(&mut logical, &join_roles, &roles_inputs);
+    let from_roles = [PlanInput::Node(n_roles)];
+    let n_thens = add_per_file_node(&mut logical, &sel_thens, &from_roles);
+
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
+    let programs = ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::<LoadEntry>::new(),
+    );
+    (programs, plan, n_thens)
+}
+
+fn tree_with_parent_and_child_field(
+    parent_kind: KindBits,
+    child_kind: KindBits,
+    child_field: ryo_tree::FieldCode,
+) -> ryo_tree::FileTree {
+    use ryo_table::Offset;
+    use ryo_tree::{FieldCode, FileTree, TreeWrite as _};
+
+    let mut tree = FileTree::default();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
+    writer.enter_node(parent_kind, FieldCode::from(0_u16), Offset::from(0_u32));
+    writer.enter_node(child_kind, child_field, Offset::from(5_u32));
+    writer.leave_node(Offset::from(7_u32));
+    writer.leave_node(Offset::from(7_u32));
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    tree
+}
+
+#[test]
+fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_parent_kind() {
+    use super::types::{BindingWitnessPlan, RootIndex};
+    use crate::screen::concepts::clauses::types::ClauseTable;
+    use crate::screen::concepts::evaluate::interface::WitnessRun as _;
+    use crate::screen::concepts::evaluate::service::WitnessRunService;
+    use crate::screen::concepts::patterns::types::PatternText;
+    use crate::screen::types::{ScreenScratch, Screens, Verdict};
+    use ryo_operators::RuleOrdinal;
+    use ryo_plan::BindingNumber;
+    use ryo_tree::FieldCode;
+
+    let (programs, plan, n_thens) = build_if_then_branch_plan();
+    let if_kind = KindBits::from(1_u16);
+    let block_kind = KindBits::from(2_u16);
+    let then_field = FieldCode::from(1_u16);
+    let other_field = FieldCode::from(2_u16);
+
+    let mut kinds = FxHashMap::default();
+    let _k1 = kinds.insert(PatternText(Box::from("if-expr")), if_kind);
+    let _k2 = kinds.insert(PatternText(Box::from("block-expr")), block_kind);
+    let mut fields = FxHashMap::default();
+    let _f1 = fields.insert(PatternText(Box::from("then-branch")), then_field);
+    let _f2 = fields.insert(PatternText(Box::from("condition")), other_field);
+    let target = CompileTarget {
+        offers: FxHashMap::default(),
+        kinds,
+        fields,
+    };
+
+    let compiler = WitnessCompiler::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        ryo_operators::OperatorCatalogService::new(Off),
+    );
+    let mut state = CompileState::with_scope(super::types::ScopeTag(11_u64));
+    let input = CompileInput {
+        loaded: &programs,
+        plan: &plan,
+        target: &target,
+    };
+    let w_thens = compiler.compile_node(&mut state, input, n_thens);
+    let binding = BindingNumber(Count::from(0_usize));
+    let root_idx = RootIndex(state.program.roots.len());
+    state.program.roots.push(w_thens.need);
+    let _old = state.program.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: vec![root_idx].into_boxed_slice(),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    state.program.arrange_by(default_family_cost);
+    let screens = Screens {
+        program: state.program,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+
+    let runner = WitnessRunService::new(Off);
+    let mut scratch = ScreenScratch::default();
+    let matching_file = TreeOnlyWitnessFile {
+        tree: tree_with_parent_and_child_field(if_kind, block_kind, then_field),
+    };
+    let mut verdicts = [Verdict::Run];
+    runner.checks(
+        &screens,
+        &[binding],
+        &matching_file,
+        &mut scratch,
+        &mut verdicts,
+    );
+    assert_eq!(
+        verdicts,
+        [Verdict::Run],
+        "if-expr parent with then-branch block-expr child MUST return Verdict::Run, NEVER Skip"
+    );
+
+    let non_matching_file = TreeOnlyWitnessFile {
+        tree: tree_with_parent_and_child_field(if_kind, block_kind, other_field),
+    };
+    let mut verdicts_skip = [Verdict::Run];
+    runner.checks(
+        &screens,
+        &[binding],
+        &non_matching_file,
+        &mut scratch,
+        &mut verdicts_skip,
+    );
+    assert_eq!(
+        verdicts_skip,
+        [Verdict::Skip],
+        "if-expr without any then-branch child must still be soundly skipped"
+    );
+}

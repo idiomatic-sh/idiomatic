@@ -433,6 +433,7 @@ where
                         self.catalog.relation_named(NameRef::from(name.as_ref()))
                     {
                         let _ins = non_absent_rels.insert(rel);
+                        let _proj = walk.project_supplied.insert(rel);
                     }
                 }
                 InputSource::Named(_) | InputSource::Hosted(_) => {}

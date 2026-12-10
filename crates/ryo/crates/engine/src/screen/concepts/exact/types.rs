@@ -64,3 +64,15 @@ pub(crate) enum ColumnProvenance {
     /// Derived (`ColumnOrigin::Made`) or non-text/other column.
     Other,
 }
+
+/// Relationship between a tested tree column and the input's tracked node-domain column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DomainColumnAlignment {
+    /// Tested column and tracked `domain_column` originate from the exact same node position.
+    SameNode,
+    /// Tested column is an own-tree `syntax-child` field, and `domain_column` tracks that same
+    /// edge's `parent` node position rather than its `child` position.
+    EdgeParent,
+    /// Tracked `domain_column` is absent, comes from a different join branch, or tracks another node.
+    Different,
+}

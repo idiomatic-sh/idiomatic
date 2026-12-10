@@ -339,10 +339,10 @@ impl Scan for MatrixScan {
             findings.rules.push(RuleOutcome {
                 binding: enabled.binding,
                 answer: RuleAnswer::Rows {
-                    rows: FakeAnswers {
-                        kinds: vec![CellKind::Number],
-                        rows: vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
-                    },
+                    rows: FakeAnswers::from_rows(
+                        vec![CellKind::Number],
+                        vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
+                    ),
                     words: AnswerWords::new(),
                     partial: Vec::new(),
                 },

@@ -221,6 +221,7 @@ impl Scan for BddScan {
                         rows: BddAnswers {
                             kinds: vec![CellKind::Number],
                             rows,
+                            index: Vec::new(),
                         },
                         words: AnswerWords::new(),
                         partial: Vec::new(),
@@ -234,6 +235,7 @@ impl Scan for BddScan {
                             rows: BddAnswers {
                                 kinds: vec![CellKind::Number],
                                 rows: vec![(vec![CellWord::from(byte_len)], 1_u32, 1_u32)],
+                                index: Vec::new(),
                             },
                             words: AnswerWords::new(),
                             partial: vec![PartialRead {

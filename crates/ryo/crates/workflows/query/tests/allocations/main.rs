@@ -154,6 +154,7 @@ impl Scan for AllocScan {
                     rows: AllocAnswers {
                         kinds: vec![CellKind::Number],
                         rows: vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
+                        index: Vec::new(),
                     },
                     words: AnswerWords::new(),
                     partial: Vec::new(),

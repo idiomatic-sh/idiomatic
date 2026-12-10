@@ -2,7 +2,8 @@
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::types::{
-    ColumnProvenance, ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth,
+    ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField, LocationColumn,
+    RowDerivation, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
@@ -32,14 +33,33 @@ use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, NameText, Shape};
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
+/// Physical column index of `id` in `TreeForm::Elements` (`id, kind, text, file, span`).
+const TREE_ID_COLUMN: u32 = 0_u32;
+
 /// Physical column index of `kind` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_KIND_COLUMN: u32 = 1_u32;
 
 /// Physical column index of `text` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_TEXT_COLUMN: u32 = 2_u32;
 
+/// Physical column index of `parent` in `TreeForm::Edges` (`parent, child, ordinal, field, file`).
+const EDGE_PARENT_COLUMN: u32 = 0_u32;
+
+/// Physical column index of `child` in `TreeForm::Edges` (`parent, child, ordinal, field, file`).
+const EDGE_CHILD_COLUMN: u32 = 1_u32;
+
 /// Physical column index of `field` in `TreeForm::Edges` (`parent, child, ordinal, field, file`).
 const EDGE_FIELD_COLUMN: u32 = 3_u32;
+
+/// Traced own-tree origin of a column, recording the exact `(node, input)` branch path to its leaf.
+struct TreeColumnOrigin {
+    /// Sequence of `(node, input)` hops traversed backwards through `ColumnOrigin::Input`.
+    path: Vec<(PlanNodeId, InputNumber)>,
+    /// Tree leaf form (`Elements` or `Edges`).
+    form: TreeForm,
+    /// Physical column ordinal in the originating tree relation.
+    physical: ColumnNumber,
+}
 
 /// Borrowed immutable inputs for bottom-up rule clause collection.
 #[derive(Clone, Copy)]
@@ -370,6 +390,115 @@ where
             }
         }
         ColumnProvenance::Other
+    }
+
+    /// Traces `(node, input, column)` backwards through `ColumnOrigin::Input` hops to an own-tree
+    /// `Elements` or `Edges` leaf, recording the exact `(node, input)` branch path and physical column.
+    fn trace_tree_column_origin(
+        &self,
+        plan: &PreparedProgram,
+        mut node: PlanNodeId,
+        mut input: InputNumber,
+        mut column: ColumnNumber,
+        offers: &FxHashMap<Relation, TargetOffer>,
+    ) -> Option<TreeColumnOrigin> {
+        let mut visited = FxHashSet::default();
+        let mut path = Vec::new();
+        while visited.insert((node, input, column)) {
+            path.push((node, input));
+            let sources = ryo_operators::prepare::service::sources(plan, node);
+            match sources.get(usize::from(input)) {
+                Some(BoundSource::Tree {
+                    relation,
+                    form: form @ (TreeForm::Elements | TreeForm::Edges),
+                    columns,
+                    ..
+                }) => {
+                    let expands = offers
+                        .get(relation)
+                        .map_or(Expansions::Included, |item| item.expands);
+                    let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
+                        == TreeCoverage::OwnTree;
+                    if !own_tree {
+                        return None;
+                    }
+                    let physical = physical_column(columns, column)?;
+                    return Some(TreeColumnOrigin {
+                        path,
+                        form: *form,
+                        physical,
+                    });
+                }
+                Some(BoundSource::Node(upstream)) => {
+                    let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
+                    let col_idx = usize::try_from(u32::from(column)).ok()?;
+                    match up_summary.columns.get(col_idx) {
+                        Some(ColumnOrigin::Input {
+                            input: up_in,
+                            column: up_col,
+                        }) => {
+                            node = *upstream;
+                            input = *up_in;
+                            column = *up_col;
+                        }
+                        Some(ColumnOrigin::Made) | None => return None,
+                    }
+                }
+                Some(
+                    BoundSource::Catalog { .. }
+                    | BoundSource::Tree {
+                        form: TreeForm::Places | TreeForm::TokenLinks,
+                        ..
+                    }
+                    | BoundSource::Other,
+                )
+                | None => return None,
+            }
+        }
+        None
+    }
+
+    /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
+    /// same upstream branch path to the same own-tree node or edge row.
+    #[must_use = "Verify DomainColumnAlignment before intersecting a tree StepTest domain into gate.domain."]
+    pub(crate) fn domain_column_alignment(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        input: InputNumber,
+        test_column: ColumnNumber,
+        domain_column: Option<ColumnNumber>,
+        offers: &FxHashMap<Relation, TargetOffer>,
+    ) -> DomainColumnAlignment {
+        let Some(dom_col) = domain_column else {
+            return DomainColumnAlignment::Different;
+        };
+        let Some(test_origin) =
+            self.trace_tree_column_origin(plan, node, input, test_column, offers)
+        else {
+            return DomainColumnAlignment::Different;
+        };
+        let Some(dom_origin) = self.trace_tree_column_origin(plan, node, input, dom_col, offers)
+        else {
+            return DomainColumnAlignment::Different;
+        };
+        if test_origin.form != dom_origin.form || test_origin.path != dom_origin.path {
+            return DomainColumnAlignment::Different;
+        }
+        match test_origin.form {
+            TreeForm::Elements if dom_origin.physical == ColumnNumber::from(TREE_ID_COLUMN) => {
+                DomainColumnAlignment::SameNode
+            }
+            TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_CHILD_COLUMN) => {
+                DomainColumnAlignment::SameNode
+            }
+            TreeForm::Edges if dom_origin.physical == ColumnNumber::from(EDGE_PARENT_COLUMN) => {
+                DomainColumnAlignment::EdgeParent
+            }
+            TreeForm::Elements | TreeForm::Edges | TreeForm::Places | TreeForm::TokenLinks => {
+                DomainColumnAlignment::Different
+            }
+        }
     }
 
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
