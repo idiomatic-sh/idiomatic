@@ -1,21 +1,25 @@
-//! Shared behavioral fixtures for `idiomatic-sh-ryo-sdk` integration tests: a local `WalkUseCase`
-//! provider, a local counting `SchedulerPort`, and a local recording `Instruments` adapter.
+//! Shared behavioral fixtures for `idiomatic-sh-ryo-sdk` integration tests: `DemoWalk`,
+//! `BetaWalk` (second language at ordinal >= 1), `ObservingProjectEngine` (cross-file project
+//! relation with real `observe_entry` recording), `CountingScheduler`, `RecordingReport`, and
+//! `RecordingInstruments`.
 
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
+use ryo::query::report::{RoundTally, SessionReportPort};
 use ryo::query::{
-    FixedNamesError, Glob, GlobSchema, LanguageName, LanguageRegistrations, SchedulerError,
-    SchedulerPort,
+    EntryObservation, FilePath, Glob, GlobSchema, LanguageName, LanguageRegistrations,
+    ObservedEntryState, SchedulerError, SchedulerPort,
 };
 use ryo_language::author::types::RootPath;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits, LanguageBuild,
-    LanguageNaming, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NamedRequest,
-    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    FilePackageRow, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
+    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, IdentifierTest, Intern as _,
+    KindBits, LanguageBuild, LanguageNaming, LanguageRegistration as _, ManifestName, NO_FIELD,
+    NameText, NamedRequest, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
+    ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
     ProjectRequest, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest,
     Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness,
     TableFill, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError,
@@ -34,6 +38,12 @@ const KIND_ROOT: u16 = 1_u16;
 const KIND_FUNC: u16 = 2_u16;
 /// Field code for a function token's name.
 const FIELD_NAME: u16 = 1_u16;
+
+/// Marker token in `.demo` source text that causes `DemoWalk` to report `SyntaxCompleteness::Partial`.
+pub(crate) const PARTIAL_SYNTAX_MARKER: &str = "SYNTAX_ERR";
+
+/// Relative manifest path probed by [`ObservingProjectEngine`].
+pub(crate) const OBSERVED_MANIFEST_PATH: &str = "pkg/manifest.cfg";
 
 /// Minimal identifier character classifier for `DemoWalk`.
 struct DemoIdentifiers;
@@ -59,13 +69,16 @@ impl IdentifierTest for DemoIdentifiers {
 static DEMO_IDENTIFIERS: DemoIdentifiers = DemoIdentifiers;
 
 /// Local `WalkUseCase` provider reading `.demo` files and emitting one `FunctionRow` per
-/// whitespace-delimited token starting with `fn_` (or every token when `include_plain` is set).
+/// whitespace-delimited token starting with `fn_` (or every non-marker token when `include_plain`
+/// is set). Reports `SyntaxCompleteness::Partial` when the source contains [`PARTIAL_SYNTAX_MARKER`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DemoWalk {
     /// Parser configuration identity distinguishing two provider configurations for cache tests.
     pub(crate) config: &'static [u8; 7],
     /// When true, emits a function row even for tokens without the `fn_` prefix.
     pub(crate) include_plain: bool,
+    /// Whether this walk participates in project-level relations (`ProjectUse::Reads`).
+    pub(crate) uses_project: bool,
 }
 
 impl Default for DemoWalk {
@@ -73,6 +86,7 @@ impl Default for DemoWalk {
         Self {
             config: b"demo-v1",
             include_plain: false,
+            uses_project: false,
         }
     }
 }
@@ -85,6 +99,8 @@ pub(crate) struct DemoFileState<'f> {
     file: FileId,
     /// Raw source bytes.
     source: &'f [u8],
+    /// Whether the file contained a syntax error marker.
+    has_syntax_error: bool,
 }
 
 /// Filler writing `FunctionRow`s from every `KIND_FUNC` token.
@@ -139,9 +155,14 @@ impl Fillers for DemoWalk {
         ConnectionService.filled::<DemoFunctionItem>(file, words, demand, rows)
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+        let syntax = if file.has_syntax_error {
+            SyntaxCompleteness::Incomplete
+        } else {
+            SyntaxCompleteness::Complete
+        };
         FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
+            syntax,
             lexical: SyntaxCompleteness::Complete,
         }
     }
@@ -257,6 +278,240 @@ impl WalkUseCase for DemoWalk {
     }
 
     fn uses_project(&self) -> ProjectUse {
+        if self.uses_project {
+            ProjectUse::Reads
+        } else {
+            ProjectUse::Ignores
+        }
+    }
+
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut Self::Scratch,
+        visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
+        let raw: &[u8] = request.source.into();
+        let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
+        let mut has_syntax_error = false;
+        tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
+        let mut idx = 0_usize;
+        while idx < raw.len() {
+            while raw.get(idx).is_some_and(u8::is_ascii_whitespace) {
+                idx += 1_usize;
+            }
+            let start = idx;
+            while raw.get(idx).is_some_and(|byte| !byte.is_ascii_whitespace()) {
+                idx += 1_usize;
+            }
+            if let Some(token) = raw.get(start..idx)
+                && !token.is_empty()
+            {
+                if token == PARTIAL_SYNTAX_MARKER.as_bytes() {
+                    has_syntax_error = true;
+                } else if self.include_plain || token.starts_with(b"fn_") {
+                    tree.token(
+                        KindBits::from(KIND_FUNC),
+                        FieldCode::from(FIELD_NAME),
+                        Offset::from(u32::try_from(start).unwrap_or(u32::MAX)),
+                        Offset::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                    );
+                } else {
+                    // Ignored non-function token.
+                }
+            }
+        }
+        tree.leave_node(end);
+        let finished = ryo_tree::tree_write::service::finished(tree);
+        let mut state = DemoFileState {
+            tree: finished,
+            file: request.file,
+            source: raw,
+            has_syntax_error,
+        };
+        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        visit.visit(FileFacts {
+            file: request.file,
+            path: request.path,
+            tree: finished,
+            source: request.source,
+            facts: &mut facts,
+        });
+        Ok(())
+    }
+}
+
+/// Second language walk (`beta`) recognizing `.beta` files and emitting one `FunctionRow` per
+/// `beta_<name>` token, verifying multi-language registration (ordinal >= 1) in `RegisteredOpeners`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BetaWalk;
+
+/// Per-file state for [`BetaWalk`].
+pub(crate) struct BetaFileState<'f> {
+    /// Finished syntax tree.
+    tree: &'f FileTree,
+    /// Stable file identifier.
+    file: FileId,
+    /// Raw source bytes.
+    source: &'f [u8],
+}
+
+/// Filler emitting `FunctionRow`s for [`BetaWalk`].
+struct BetaFunctionItem;
+
+ryo_language::fills! {
+    BetaFunctionItem => Function, walk(BetaWalk) |file, words, rows| {
+        for idx in 0_usize..usize::from(file.tree.element_count()) {
+            let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            if file.tree.form_of(at) == ElementForm::Token
+                && file.tree.kind_of(at) == KindBits::from(KIND_FUNC)
+            {
+                let span = file.tree.span_of(at);
+                let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
+                let end = usize::try_from(u32::from(span.end)).unwrap_or(start);
+                let text = file.source.get(start..end).unwrap_or(&[]);
+                let sym = Symbol::from(u32::from(words.intern(TextBytes::from(text))));
+                rows.write(FunctionRow {
+                    id: CellsService.node_id(file.file, at),
+                    name: sym,
+                    file: file.file,
+                    span,
+                });
+            }
+        }
+    }
+}
+
+impl Fillers for BetaWalk {
+    type File<'f> = BetaFileState<'f>;
+    ryo_language::each_relation!(all_but_demo);
+
+    fn function(
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<FunctionRow>,
+    ) -> Fill {
+        ConnectionService.filled::<BetaFunctionItem>(file, words, demand, rows)
+    }
+
+    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn coverage(relation: Relation) -> Coverage {
+        if relation == Relation::Function
+            || DescriptionService.provenance_of(relation) == Provenance::Engine
+        {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+
+    fn named(
+        _file: &mut Self::File<'_>,
+        request: NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        request
+            .relations
+            .iter()
+            .map(|_| Err(WalkError::Unsupported))
+            .collect()
+    }
+
+    fn notes(
+        _file: &mut Self::File<'_>,
+        _tree: &FileTree,
+        _source: ByteSlice<'_>,
+        out: &mut Bytes,
+    ) {
+        *out = Bytes::default();
+    }
+
+    fn render(
+        _file: &mut Self::File<'_>,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+
+    fn spells(kind: KindBits) -> TextCarriage {
+        if kind == KindBits::from(KIND_FUNC) {
+            TextCarriage::Carries
+        } else {
+            TextCarriage::Omitted
+        }
+    }
+
+    fn vocabulary() -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(vec![
+                NameText::from("blank"),
+                NameText::from("root"),
+                NameText::from("function"),
+            ]),
+            fields: FieldNames(vec![NameText::from(""), NameText::from("name")]),
+            fixed: FixedNames(vec![NameText::from("beta")]),
+        }
+    }
+}
+
+impl WalkUseCase for BetaWalk {
+    type Scratch = ();
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::literal(b"beta-v1")
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+        if std::path::Path::new(path.as_ref())
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("beta"))
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ProjectUse {
         ProjectUse::Ignores
     }
 
@@ -281,8 +536,7 @@ impl WalkUseCase for DemoWalk {
                 idx += 1_usize;
             }
             if let Some(token) = raw.get(start..idx)
-                && !token.is_empty()
-                && (self.include_plain || token.starts_with(b"fn_"))
+                && token.starts_with(b"beta_")
             {
                 tree.token(
                     KindBits::from(KIND_FUNC),
@@ -294,7 +548,7 @@ impl WalkUseCase for DemoWalk {
         }
         tree.leave_node(end);
         let finished = ryo_tree::tree_write::service::finished(tree);
-        let mut state = DemoFileState {
+        let mut state = BetaFileState {
             tree: finished,
             file: request.file,
             source: raw,
@@ -311,8 +565,8 @@ impl WalkUseCase for DemoWalk {
     }
 }
 
-/// No-op [`ProjectEngine`] paired with [`DemoWalk`] for integration testing.
-struct NoopProjectEngine;
+/// No-op [`ProjectEngine`] paired with [`DemoWalk`] for file-local integration testing.
+pub(crate) struct NoopProjectEngine;
 
 impl ProjectEngine for NoopProjectEngine {
     fn coverage(&self, _relation: Relation) -> Coverage {
@@ -360,6 +614,90 @@ impl ProjectEngine for NoopProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
 }
 
+/// Cross-file [`ProjectEngine`] that observes [`OBSERVED_MANIFEST_PATH`] on disk and emits one
+/// `FilePackageRow` per `.demo` file if and only if that manifest file exists.
+pub(crate) struct ObservingProjectEngine;
+
+impl ProjectEngine for ObservingProjectEngine {
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::FilePackage {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        request: &ProjectRequest,
+        _symbols: &mut ryo_language::Symbols,
+        out: &mut dyn RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        let receipt: Vec<EntryObservation> = ProjectContextService
+            .entries(&request.observed_entries)
+            .to_vec();
+        let manifest_present = receipt.iter().any(|obs| {
+            obs.path.as_ref() == OBSERVED_MANIFEST_PATH && obs.state == ObservedEntryState::File
+        });
+        if manifest_present {
+            for (idx, path) in request.files.iter().enumerate() {
+                if std::path::Path::new(path.as_ref())
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
+                {
+                    let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                    Rows::<FilePackageRow>::write(
+                        out,
+                        FilePackageRow {
+                            path: file_id,
+                            package: FileId::from(0_u32),
+                        },
+                    );
+                }
+            }
+        }
+        Ok(Resolved {
+            observed_entries: receipt,
+            ..Resolved::default()
+        })
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest, entries: &mut ProjectEntries) {
+        entries
+            .0
+            .push(FilePath::from(String::from(OBSERVED_MANIFEST_PATH)));
+    }
+}
+
 /// Builds a `Glob` from raw pattern text.
 pub(crate) fn glob_of(pattern: &str) -> Result<Glob, String> {
     Glob::try_from(GlobSchema::from(String::from(pattern))).map_err(|err| err.to_string())
@@ -371,19 +709,79 @@ pub(crate) fn root_path(path: &std::path::Path) -> RootPath {
 }
 
 /// Registers `DemoWalk` into a fresh [`LanguageRegistrations`] bundle.
-pub(crate) fn demo_registrations<K>(
-    walk: DemoWalk,
-) -> Result<LanguageRegistrations<K>, FixedNamesError>
+pub(crate) fn demo_registrations<K>(walk: DemoWalk) -> Result<LanguageRegistrations<K>, String>
 where
     K: Instruments,
 {
     let mut bundle = LanguageRegistrations::<K>::default();
-    let numbered = NumberedWalk::new(walk, Off)?;
-    let _ordinal = bundle.register(
-        LanguageName::from(String::from("demo")),
-        LanguageBuild::from(String::from("0.1.0")),
-        numbered,
-        NoopProjectEngine,
+    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let _ordinal = bundle
+        .register(
+            LanguageName::from(String::from("demo")),
+            LanguageBuild::from(String::from("0.1.0")),
+            numbered,
+            NoopProjectEngine,
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(bundle)
+}
+
+/// Registers `DemoWalk` paired with [`ObservingProjectEngine`] for cross-file & B1 tests.
+pub(crate) fn observing_demo_registrations<K>() -> Result<LanguageRegistrations<K>, String>
+where
+    K: Instruments,
+{
+    let mut bundle = LanguageRegistrations::<K>::default();
+    let walk = DemoWalk {
+        uses_project: true,
+        ..DemoWalk::default()
+    };
+    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let _ordinal = bundle
+        .register(
+            LanguageName::from(String::from("demo")),
+            LanguageBuild::from(String::from("0.1.0")),
+            numbered,
+            ObservingProjectEngine,
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(bundle)
+}
+
+/// Registers both `demo` (ordinal 0) and `beta` (ordinal 1) into one [`LanguageRegistrations`]
+/// bundle.
+pub(crate) fn multi_language_registrations<K>() -> Result<LanguageRegistrations<K>, String>
+where
+    K: Instruments,
+{
+    let mut bundle = LanguageRegistrations::<K>::default();
+    let demo_walk = NumberedWalk::new(DemoWalk::default(), Off).map_err(|err| err.to_string())?;
+    let beta_walk = NumberedWalk::new(BetaWalk, Off).map_err(|err| err.to_string())?;
+    let demo_ord = bundle
+        .register(
+            LanguageName::from(String::from("demo")),
+            LanguageBuild::from(String::from("0.1.0")),
+            demo_walk,
+            NoopProjectEngine,
+        )
+        .map_err(|err| err.to_string())?;
+    let beta_ord = bundle
+        .register(
+            LanguageName::from(String::from("beta")),
+            LanguageBuild::from(String::from("0.1.0")),
+            beta_walk,
+            NoopProjectEngine,
+        )
+        .map_err(|err| err.to_string())?;
+    assert_eq!(
+        u32::from(demo_ord),
+        0_u32,
+        "first language ordinal must be 0"
+    );
+    assert_eq!(
+        u32::from(beta_ord),
+        1_u32,
+        "second language ordinal must be 1"
     );
     Ok(bundle)
 }
@@ -393,6 +791,8 @@ where
 pub(crate) struct CountingScheduler {
     /// Total jobs executed through `spread`.
     pub(crate) jobs: Arc<AtomicUsize>,
+    /// Total `spread` calls invoked.
+    pub(crate) spread_calls: Arc<AtomicUsize>,
     /// Total callbacks executed through `on_owner`.
     pub(crate) owner_calls: Arc<AtomicUsize>,
 }
@@ -404,9 +804,10 @@ impl SchedulerPort for CountingScheduler {
         T: Send,
         F: Fn(JobNumber, J) -> T + Sync,
     {
+        let _prev_spread = self.spread_calls.fetch_add(1_usize, Ordering::Relaxed);
         let mut values = Vec::with_capacity(jobs.len());
         for (idx, job) in jobs.into_iter().enumerate() {
-            let _prev = self.jobs.fetch_add(1_usize, Ordering::Relaxed);
+            let _prev_jobs = self.jobs.fetch_add(1_usize, Ordering::Relaxed);
             let num = JobNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
             values.push(work(num, job));
         }
@@ -423,13 +824,47 @@ impl SchedulerPort for CountingScheduler {
     }
 }
 
-/// Local recording measurement kit capturing completed points and outcomes.
+/// Local recording [`SessionReportPort`] capturing every [`RoundTally`] delivered per round.
+#[derive(Clone, Default)]
+pub(crate) struct RecordingReport {
+    /// Ordered list of recorded round tallies.
+    pub(crate) rounds: Arc<Mutex<Vec<RoundTally>>>,
+}
+
+impl RecordingReport {
+    /// Returns a snapshot of all recorded rounds.
+    pub(crate) fn snapshot(&self) -> Vec<RoundTally> {
+        self.rounds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl SessionReportPort for RecordingReport {
+    fn round(&self, tally: &RoundTally) {
+        self.rounds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(tally.clone());
+    }
+}
+
+/// Local recording measurement kit capturing completed points and `(point, outcome)` pairs.
 #[derive(Clone, Default)]
 pub(crate) struct RecordingInstruments {
     /// Recorded completed point names.
     pub(crate) completed: Arc<Mutex<Vec<String>>>,
     /// Recorded `(point, outcome)` pairs.
     pub(crate) outcomes: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl RecordingInstruments {
+    /// Drains and returns all recorded `(point, outcome)` pairs so far.
+    pub(crate) fn take_outcomes(&self) -> Vec<(String, String)> {
+        let mut guard = self.outcomes.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *guard)
+    }
 }
 
 impl Instruments for RecordingInstruments {

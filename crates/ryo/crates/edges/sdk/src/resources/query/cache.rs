@@ -1,7 +1,7 @@
 //! `query cache`: caller-chosen findings stores for [`crate::resources::query::run::types::Linter`].
 
 pub(crate) mod composition;
-pub mod entry;
+pub(crate) mod entry;
 pub(crate) mod schemas;
 
 #[cfg(test)]

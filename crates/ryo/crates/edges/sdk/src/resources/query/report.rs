@@ -1,9 +1,9 @@
 //! `query report`: session report sinks and tally vocabulary.
 
 pub(crate) mod composition;
-pub mod entry;
+pub(crate) mod entry;
 pub(crate) mod schemas;
-pub mod types;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod entry_test;

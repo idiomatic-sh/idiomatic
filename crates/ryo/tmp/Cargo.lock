@@ -1312,6 +1312,8 @@ dependencies = [
 name = "idiomatic-sh-ryo-sdk"
 version = "0.2.0"
 dependencies = [
+ "dhat",
+ "divan",
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-engine",
  "idiomatic-sh-ryo-language",

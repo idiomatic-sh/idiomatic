@@ -1,100 +1,221 @@
-//! Unit tests for `query report` selectors and `CheckSessionLineReport` formatting.
+//! Unit tests for `query report` selectors, `RoundCountSchema` production filtering, and
+//! `CheckSessionLineReport` formatting.
 
 use super::entry::{
     check_session_line, check_session_line_with, node_counters_event, node_counters_event_with, off,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use instrumentation::Off as InstrumentsOff;
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_query::{RoundTally, SessionReportPort as _};
+use ryo_table::Count;
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// Report selector variant exercised by one `CASES` row.
+/// Local recording kit verifying session report points and outcomes.
+#[derive(Clone, Default)]
+struct ReportKit {
+    /// Recorded `(point, outcome)` pairs.
+    outcomes: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl Instruments for ReportKit {
+    type Start = PointName;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        point
+    }
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.outcomes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                String::from(<&str>::from(point)),
+                String::from(<&str>::from(outcome)),
+            ));
+    }
+}
+
+/// Report selector scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum ReportChoice {
     /// Selects `report::off()`.
     Off,
-    /// Selects `report::check_session_line()`.
+    /// Selects `report::check_session_line()` with a 1-call round tally.
     CheckSessionLine,
-    /// Selects `report::check_session_line_with(InstrumentsOff)`.
+    /// Selects `report::check_session_line()` with a 0-call tally (ignored by `RoundCountSchema`).
+    CheckSessionLineSkipsEmptyRound,
+    /// Selects `report::check_session_line_with(kit)`.
     CheckSessionLineWith,
     /// Selects `report::node_counters_event()`.
     NodeCountersEvent,
-    /// Selects `report::node_counters_event_with(InstrumentsOff)`.
+    /// Selects `report::node_counters_event_with(kit)` verifying the `"emitted"` outcome.
     NodeCountersEventWith,
+}
+
+/// Structured observation returned by each `query report` test scenario.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReportOutcome {
+    /// Silent or uninstrumented sink accepted the round tally cleanly.
+    Accepted,
+    /// `CHECK_SESSION live` line contained the expected `calls=` count and recorded outcome.
+    SessionLine {
+        /// Whether `CHECK_SESSION live` appeared in the formatted output.
+        has_live_header: bool,
+        /// Whether `calls=1` appeared in the formatted output.
+        has_expected_calls: bool,
+        /// Recorded outcome on the injected kit (when instrumented).
+        outcome: Option<&'static str>,
+    },
+    /// Node counters event emitted with exact point and outcome.
+    NodeEvent {
+        /// Exact `(point, outcome)` recorded on the kit.
+        recorded: Option<(&'static str, &'static str)>,
+    },
 }
 
 /// Input type alias matching the `entry-test` template.
 type Input = ReportChoice;
 /// Output value type alias matching the `entry-test` template.
-type Value = bool;
+type Value = ReportOutcome;
 /// Failure type alias matching the `entry-test` template.
 type Failure = &'static str;
 
-/// Rows proving each report selector records and formats round tallies.
+/// Rows proving each report selector records, filters, and formats round tallies.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("off accepts a round tally without error"),
         word: Word::Succeeds,
         input: || ReportChoice::Off,
-        expect: Expect::Value(true),
+        expect: Expect::Value(ReportOutcome::Accepted),
     },
     Case {
         name: CaseName("check_session_line shares tallies across clones and writes summary lines"),
         word: Word::Succeeds,
         input: || ReportChoice::CheckSessionLine,
-        expect: Expect::Value(true),
+        expect: Expect::Value(ReportOutcome::SessionLine {
+            has_live_header: true,
+            has_expected_calls: true,
+            outcome: None,
+        }),
     },
     Case {
-        name: CaseName("check_session_line_with writes summary lines with injected kit"),
+        name: CaseName("check_session_line skips zero-call empty rounds via RoundCountSchema"),
+        word: Word::Succeeds,
+        input: || ReportChoice::CheckSessionLineSkipsEmptyRound,
+        expect: Expect::Value(ReportOutcome::SessionLine {
+            has_live_header: true,
+            has_expected_calls: false,
+            outcome: None,
+        }),
+    },
+    Case {
+        name: CaseName("check_session_line_with writes summary lines and records kit outcome"),
         word: Word::Succeeds,
         input: || ReportChoice::CheckSessionLineWith,
-        expect: Expect::Value(true),
+        expect: Expect::Value(ReportOutcome::SessionLine {
+            has_live_header: true,
+            has_expected_calls: true,
+            outcome: Some("recorded"),
+        }),
     },
     Case {
         name: CaseName("node_counters_event accepts a round tally"),
         word: Word::Succeeds,
         input: || ReportChoice::NodeCountersEvent,
-        expect: Expect::Value(true),
+        expect: Expect::Value(ReportOutcome::Accepted),
     },
     Case {
-        name: CaseName("node_counters_event_with accepts a round tally with injected kit"),
+        name: CaseName("node_counters_event_with emits exact session_report.round outcome"),
         word: Word::Succeeds,
         input: || ReportChoice::NodeCountersEventWith,
-        expect: Expect::Value(true),
+        expect: Expect::Value(ReportOutcome::NodeEvent {
+            recorded: Some(("session_report.round", "emitted")),
+        }),
     },
 ];
 
 /// Runs one report selector over a synthetic round tally.
-fn subject(choice: ReportChoice) -> Result<bool, &'static str> {
-    let tally = RoundTally::default();
+fn subject(choice: ReportChoice) -> Result<ReportOutcome, &'static str> {
+    let one_call = RoundTally {
+        calls: Count::from(1_usize),
+        requests: Count::from(1_usize),
+        ..RoundTally::default()
+    };
     match choice {
         ReportChoice::Off => {
-            off().round(&tally);
-            Ok(true)
+            off().round(&one_call);
+            Ok(ReportOutcome::Accepted)
         }
         ReportChoice::CheckSessionLine => {
             let report = check_session_line();
             let sink = report.clone();
-            sink.round(&tally);
+            sink.round(&one_call);
             let mut out = Vec::new();
             report.write(&mut out).map_err(|_err| "write failed")?;
             let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
-            Ok(rendered.contains("CHECK_SESSION live"))
+            Ok(ReportOutcome::SessionLine {
+                has_live_header: rendered.contains("CHECK_SESSION live"),
+                has_expected_calls: rendered.contains("calls=1"),
+                outcome: None,
+            })
+        }
+        ReportChoice::CheckSessionLineSkipsEmptyRound => {
+            let report = check_session_line();
+            report.round(&RoundTally::default());
+            let mut out = Vec::new();
+            report.write(&mut out).map_err(|_err| "write failed")?;
+            let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
+            Ok(ReportOutcome::SessionLine {
+                has_live_header: rendered.contains("CHECK_SESSION live"),
+                has_expected_calls: rendered.contains("calls=1"),
+                outcome: None,
+            })
         }
         ReportChoice::CheckSessionLineWith => {
-            let report = check_session_line_with(InstrumentsOff);
-            report.round(&tally);
+            let kit = ReportKit::default();
+            let report = check_session_line_with(kit.clone());
+            report.round(&one_call);
             let mut out = Vec::new();
             report.write(&mut out).map_err(|_err| "write failed")?;
             let rendered = String::from_utf8(out).map_err(|_err| "utf8 failed")?;
-            Ok(rendered.contains("CHECK_SESSION live"))
+            let outcome = match kit
+                .outcomes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .first()
+                .map(|(_, label)| label.as_str())
+            {
+                Some("recorded") => Some("recorded"),
+                Some(_) => return Err("unexpected session report outcome"),
+                None => None,
+            };
+            Ok(ReportOutcome::SessionLine {
+                has_live_header: rendered.contains("CHECK_SESSION live"),
+                has_expected_calls: rendered.contains("calls=1"),
+                outcome,
+            })
         }
         ReportChoice::NodeCountersEvent => {
-            node_counters_event().round(&tally);
-            Ok(true)
+            node_counters_event().round(&one_call);
+            Ok(ReportOutcome::Accepted)
         }
         ReportChoice::NodeCountersEventWith => {
-            node_counters_event_with(InstrumentsOff).round(&tally);
-            Ok(true)
+            let kit = ReportKit::default();
+            node_counters_event_with(kit.clone()).round(&one_call);
+            let outcomes = kit
+                .outcomes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            let recorded = match outcomes.as_slice() {
+                [(pt, out)] if pt == "session_report.round" && out == "emitted" => {
+                    Some(("session_report.round", "emitted"))
+                }
+                _ => None,
+            };
+            Ok(ReportOutcome::NodeEvent { recorded })
         }
     }
 }

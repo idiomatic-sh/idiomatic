@@ -1,16 +1,10 @@
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
 
-#![expect(
-    unreachable_pub,
-    dead_code,
-    reason = "cases template declares pub types and all four Word variants inside a cfg(test) module"
-)]
-
 use std::fmt::Debug;
 
 /// The case word of a row: the four a part's cases are named with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Word {
+pub(crate) enum Word {
     /// The operation completes and answers the expected value.
     Succeeds,
     /// The input is refused with the expected error variant.
@@ -23,7 +17,7 @@ pub enum Word {
 
 /// What a row expects: a value or a full error.
 #[derive(Debug)]
-pub enum Expect<V, E> {
+pub(crate) enum Expect<V, E> {
     /// The value the subject answers, compared by equality.
     Value(V),
     /// The error the subject fails with, compared in full by equality.
@@ -32,19 +26,19 @@ pub enum Expect<V, E> {
 
 /// What a case shows, in the product's nouns.
 #[derive(Clone, Copy, Debug)]
-pub struct CaseName(pub &'static str);
+pub(crate) struct CaseName(pub(crate) &'static str);
 
 /// One row of a part's cases.
 #[derive(Debug)]
-pub struct Case<I, V, E> {
+pub(crate) struct Case<I, V, E> {
     /// What the case shows.
-    pub name: CaseName,
+    pub(crate) name: CaseName,
     /// The row's one case word.
-    pub word: Word,
+    pub(crate) word: Word,
     /// Builds the row's input from the fixtures or a constructor.
-    pub input: fn() -> I,
+    pub(crate) input: fn() -> I,
     /// The expected value or error.
-    pub expect: Expect<V, E>,
+    pub(crate) expect: Expect<V, E>,
 }
 
 /// Runs every row of `cases` whose word is `word` through `subject` and asserts its expectation.
@@ -58,7 +52,7 @@ pub struct Case<I, V, E> {
 /// # Panics
 ///
 /// When a row's expectation is not met, or its kind does not match its word.
-pub fn run<I, V, E>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> Result<V, E>)
+pub(crate) fn run<I, V, E>(cases: &[Case<I, V, E>], word: Word, subject: impl Fn(I) -> Result<V, E>)
 where
     V: PartialEq + Debug,
     E: PartialEq + Debug,

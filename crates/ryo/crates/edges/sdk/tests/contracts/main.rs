@@ -4,22 +4,28 @@ mod fixtures;
 
 use core::num::NonZeroUsize;
 use fixtures::{
-    CountingScheduler, DemoWalk, RecordingInstruments, demo_registrations, glob_of, root_path,
+    CountingScheduler, DemoWalk, OBSERVED_MANIFEST_PATH, PARTIAL_SYNTAX_MARKER,
+    RecordingInstruments, RecordingReport, demo_registrations, glob_of,
+    multi_language_registrations, observing_demo_registrations, root_path,
 };
 use ryo::query::cache::KeptRun as _;
 use ryo::query::{
-    Cell, ClosedInventory, Corpus, CorpusListing, FilePath, GivenProjectInventory, InstrumentsOff,
-    LanguageRegistrations, Line, LineColumn, Linter, MemoryBudget, MemoryBytes, NamedQuery,
-    OperatorName, Place, ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability,
-    QueryBundleError, QueryError, QueryRequest, QueryText, RefusedKind, RepositorySource, RowLimit,
-    RowsError, RuleId, RunRequest, RyoQlQuery, SkipReason, Skipped, Slot, SourceLanguage,
-    ValidateError, ValidateRequest, WorkerCount, WorkerPool, Workers, WrittenText, cache,
-    operator_word, report, run, validate,
+    ByteOffset, CaseSource, Cell, ClosedInventory, Corpus, CorpusListing, ExecutablePermission,
+    FilePath, GivenProjectInventory, InstrumentsOff, LanguageName, Line, LineColumn, Linter,
+    MemoryBudget, MemoryBytes, NamedQuery, OperatorName, Place, Port, ProjectAuthorityInputs,
+    ProjectSearchScope, QueryApplicability, QueryBundleError, QueryError, QueryRequest, QuerySpan,
+    QueryText, RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError, RuleId,
+    RunRequest, RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot, SourceLanguage,
+    SourceText, ValidateError, ValidateRequest, WorkerCount, WorkerPool, Workers, WrittenText,
+    cache, operator_word, report, run, validate, validate_with,
 };
+use ryo_language::{LanguageBuild, LanguageRegistration as _, NumberedWalk};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 /// Builds a `RyoQlQuery` from raw source text.
 fn query_of(text: &str) -> Result<RyoQlQuery, QueryBundleError> {
@@ -62,13 +68,29 @@ fn walked_request(root: &Path, id: RuleId, query: RyoQlQuery) -> QueryRequest {
     }
 }
 
-/// Query selecting every `function` row emitted by `DemoWalk`.
+/// Builds a single-rule in-memory `QueryRequest` with `sources`.
+fn given_request(
+    root: &Path,
+    id: RuleId,
+    query: RyoQlQuery,
+    sources: Vec<CaseSource>,
+) -> QueryRequest {
+    let mut req = walked_request(root, id, query);
+    req.corpus = Corpus::Given(sources);
+    req
+}
+
+/// Query selecting every `function` row emitted by `DemoWalk` / `BetaWalk`.
 const FUNCTION_QUERY: &str =
     "let f = select name, file, span from \"function\";\nemit f subject \"file\" key(\"span\");";
 
 /// Query selecting every walked `filesystem.file` path.
 const FILES_QUERY: &str =
     "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");";
+
+/// Cross-file query selecting project `file-package` rows emitted by `ObservingProjectEngine`.
+const FILE_PACKAGE_QUERY: &str =
+    "let p = select path, package from \"file-package\";\nemit p subject \"path\" key(\"path\");";
 
 #[test]
 fn a_violation_is_reported_with_its_file_and_its_place() {
@@ -102,7 +124,7 @@ fn a_violation_is_reported_with_its_file_and_its_place() {
 }
 
 #[test]
-fn multi_worker_rayon_pool_matches_single_worker_and_default_pools() {
+fn multi_worker_rayon_pool_is_deterministic_across_repeated_runs_and_matches_host_parallelism() {
     let dir = tempfile::tempdir().expect("tempdir");
     for idx in 0_usize..8_usize {
         fs::write(
@@ -111,6 +133,23 @@ fn multi_worker_rayon_pool_matches_single_worker_and_default_pools() {
         )
         .expect("write demo file");
     }
+
+    let host_cpus = std::thread::available_parallelism().map_or(1_usize, NonZeroUsize::get);
+    let host_expected = WorkerCount::from(u32::try_from(host_cpus).unwrap_or(u32::MAX));
+
+    let default_worker_pool = WorkerPool::try_default(InstrumentsOff).expect("default rayon pool");
+    assert_eq!(
+        default_worker_pool.workers(),
+        host_expected,
+        "try_default must report actual host parallelism"
+    );
+
+    let clamped_pool = WorkerPool::from(Workers(NonZeroUsize::new(4096_usize).expect("non-zero")));
+    assert_eq!(
+        clamped_pool.workers(),
+        host_expected,
+        "From<Workers> must clamp oversized counts to host CPU count"
+    );
 
     let one = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
@@ -122,9 +161,9 @@ fn multi_worker_rayon_pool_matches_single_worker_and_default_pools() {
         WorkerPool::from(Workers(NonZeroUsize::new(4_usize).expect("non-zero"))),
         cache::off(),
     );
-    let default_pool = Linter::new(
+    let default_linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
-        WorkerPool::try_default(InstrumentsOff).expect("default rayon pool"),
+        default_worker_pool,
         cache::off(),
     );
 
@@ -137,26 +176,34 @@ fn multi_worker_rayon_pool_matches_single_worker_and_default_pools() {
         .as_ref()
         .expect("1-worker report")
         .clone();
-    let report_four = four.lint(vec![req.clone()])[0]
-        .as_ref()
-        .expect("4-worker report")
-        .clone();
-    let report_default = default_pool.lint(vec![req])[0]
+    let report_default = default_linter.lint(vec![req.clone()])[0]
         .as_ref()
         .expect("default-pool report")
         .clone();
 
     assert_eq!(report_one.rows.len(), 16_usize);
-    assert_eq!(report_one.rows, report_four.rows);
     assert_eq!(report_one.rows, report_default.rows);
+
+    // Run 10 consecutive rounds on the 4-worker pool to assert deterministic emission order.
+    for round in 0_usize..10_usize {
+        let report_four = four.lint(vec![req.clone()])[0]
+            .as_ref()
+            .expect("4-worker report")
+            .clone();
+        assert_eq!(
+            report_four.rows, report_one.rows,
+            "4-worker output diverged on round {round}"
+        );
+    }
 }
 
 #[test]
-fn worker_pool_over_executes_scan_jobs_on_caller_scheduler() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    fs::write(dir.path().join("a.demo"), "fn_one").expect("write a");
-    fs::write(dir.path().join("b.demo"), "fn_two").expect("write b");
+fn worker_pool_over_executes_scan_and_cross_file_jobs_with_exact_counts() {
+    let scan_dir = tempfile::tempdir().expect("tempdir");
+    fs::write(scan_dir.path().join("a.demo"), "fn_one").expect("write a");
+    fs::write(scan_dir.path().join("b.demo"), "fn_two").expect("write b");
 
+    // Per-file scan with exact owner and spread job counts.
     let scheduler = CountingScheduler::default();
     let pool = WorkerPool::over(scheduler.clone(), WorkerCount::from(2_u32));
     let linter = Linter::new(
@@ -164,9 +211,8 @@ fn worker_pool_over_executes_scan_jobs_on_caller_scheduler() {
         pool,
         cache::off(),
     );
-
     let mut req = walked_request(
-        dir.path(),
+        scan_dir.path(),
         rule_id("fns").expect("rule id"),
         query_of(FUNCTION_QUERY).expect("query"),
     );
@@ -176,8 +222,74 @@ fn worker_pool_over_executes_scan_jobs_on_caller_scheduler() {
     let answers = linter.lint(vec![req]);
     let report = answers[0].as_ref().expect("lint succeeds");
     assert_eq!(report.rows.len(), 2_usize);
-    assert!(scheduler.owner_calls.load(Ordering::Relaxed) >= 1_usize);
-    assert!(scheduler.jobs.load(Ordering::Relaxed) >= 1_usize);
+    assert_eq!(
+        scheduler.owner_calls.load(Ordering::Relaxed),
+        1_usize,
+        "exact owner call count for one round"
+    );
+    assert_eq!(
+        scheduler.spread_calls.load(Ordering::Relaxed),
+        1_usize,
+        "exact spread call count for file scan"
+    );
+    assert_eq!(
+        scheduler.jobs.load(Ordering::Relaxed),
+        2_usize,
+        "exact job count for two claimed files"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("a.demo"), "fn_one").expect("write a");
+    fs::write(dir.path().join("b.demo"), "fn_two").expect("write b");
+    fs::create_dir_all(dir.path().join("pkg")).expect("mkdir pkg");
+    fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
+
+    // Closed cross-file query with `cache::off()` uses the caller's pooled scheduler.
+    let cf_scheduler = CountingScheduler::default();
+    let cf_linter = Linter::new(
+        observing_demo_registrations().expect("observing demo"),
+        WorkerPool::over(cf_scheduler.clone(), WorkerCount::from(2_u32)),
+        cache::off(),
+    );
+    let cf_req = walked_request(
+        dir.path(),
+        rule_id("pkg-files").expect("rule id"),
+        query_of(FILE_PACKAGE_QUERY).expect("query"),
+    );
+    let cf_report = cf_linter.lint(vec![cf_req.clone()])[0]
+        .as_ref()
+        .expect("cross-file lint succeeds")
+        .clone();
+    assert_eq!(cf_report.rows.len(), 2_usize);
+    assert_eq!(
+        cf_scheduler.owner_calls.load(Ordering::Relaxed),
+        1_usize,
+        "exact owner call count for cross-file round"
+    );
+    assert_eq!(
+        cf_scheduler.spread_calls.load(Ordering::Relaxed),
+        2_usize,
+        "pooled cross-file spread must run on caller's scheduler (1 scan spread + 1 cross-file spread)"
+    );
+
+    // With `cache::at`, closed cross-file spread serializes to 1 worker inline (not caller pool).
+    let disk_scheduler = CountingScheduler::default();
+    let disk_store = dir.path().join(".ryo-disk-cache");
+    let disk_linter = Linter::new(
+        observing_demo_registrations().expect("observing demo"),
+        WorkerPool::over(disk_scheduler.clone(), WorkerCount::from(2_u32)),
+        cache::at(disk_store),
+    );
+    let disk_report = disk_linter.lint(vec![cf_req])[0]
+        .as_ref()
+        .expect("disk-cached cross-file lint succeeds")
+        .clone();
+    assert_eq!(disk_report.rows.len(), 2_usize);
+    assert_eq!(
+        disk_scheduler.spread_calls.load(Ordering::Relaxed),
+        1_usize,
+        "DiskStore limits closed_workers to 1, so only file scan spreads on caller pool"
+    );
 }
 
 #[test]
@@ -197,10 +309,14 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
         rule.include.push(glob_of("**/*.demo").expect("valid glob"));
     }
 
-    let first = Linter::new(
+    let cold_kit = RecordingInstruments::default();
+    let cold_tally = RecordingReport::default();
+    let first = Linter::instrumented(
         demo_registrations(DemoWalk::default()).expect("demo"),
-        WorkerPool::current_thread(InstrumentsOff),
-        cache::at(store_dir.clone()),
+        WorkerPool::current_thread(cold_kit.clone()),
+        cache::at_with(store_dir.clone(), cold_kit.clone()),
+        cold_kit.clone(),
+        cold_tally.clone(),
     );
     let cold = first.lint(vec![req.clone()])[0]
         .as_ref()
@@ -211,19 +327,48 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
         cold.rows[0].subject,
         Slot::Value(Cell::File(FilePath::from(String::from("real.demo"))))
     );
+    let cold_outcomes = cold_kit.take_outcomes();
+    assert!(
+        cold_outcomes.contains(&(String::from("query.query.kept"), String::from("missing"))),
+        "cold run must miss cache: {cold_outcomes:?}"
+    );
+    assert_eq!(
+        usize::from(cold_tally.snapshot()[0].files),
+        1_usize,
+        "cold run must parse 1 file"
+    );
 
     // Publication finished synchronously before `lint` returned: a second linter sees the warm
-    // store while `first` is still alive.
-    let second = Linter::new(
+    // store while `first` is still alive, with ZERO files parsed and `cache.read=loaded`,
+    // `query.kept=found`. This test FAILS if `cache::off()` is substituted.
+    let warm_kit = RecordingInstruments::default();
+    let warm_tally = RecordingReport::default();
+    let second = Linter::instrumented(
         demo_registrations(DemoWalk::default()).expect("demo"),
-        WorkerPool::current_thread(InstrumentsOff),
-        cache::at(store_dir),
+        WorkerPool::current_thread(warm_kit.clone()),
+        cache::at_with(store_dir, warm_kit.clone()),
+        warm_kit.clone(),
+        warm_tally.clone(),
     );
     let warm = second.lint(vec![req.clone()])[0]
         .as_ref()
         .expect("warm lint")
         .clone();
     assert_eq!(warm.rows, cold.rows);
+    let warm_outcomes = warm_kit.take_outcomes();
+    assert!(
+        warm_outcomes.contains(&(String::from("cache.read"), String::from("loaded"))),
+        "warm run must load findings from disk cache: {warm_outcomes:?}"
+    );
+    assert!(
+        warm_outcomes.contains(&(String::from("query.query.kept"), String::from("found"))),
+        "warm run must hit cache: {warm_outcomes:?}"
+    );
+    assert_eq!(
+        usize::from(warm_tally.snapshot()[0].files),
+        0_usize,
+        "warm cache hit must parse 0 files"
+    );
     drop(first);
 
     // With `cache::off()`, nothing skips `.ryo-cache`, so both files are listed and scanned.
@@ -239,38 +384,566 @@ fn cache_at_replays_warm_run_before_drop_and_skips_store_dir_beneath_root() {
     assert_eq!(all.rows.len(), 2_usize);
 }
 
+#[cfg(unix)]
 #[test]
-fn cache_memory_reuses_and_multi_root_batch_preserves_request_order() {
-    let repo_a = tempfile::tempdir().expect("repo_a");
-    let repo_b = tempfile::tempdir().expect("repo_b");
-    fs::write(repo_a.path().join("only_a.demo"), "fn_a").expect("write a");
-    fs::write(repo_b.path().join("only_b1.demo"), "fn_b1").expect("write b1");
-    fs::write(repo_b.path().join("only_b2.demo"), "fn_b2").expect("write b2");
+fn cache_at_skips_store_dir_when_root_is_a_symlink() {
+    let base = tempfile::tempdir().expect("tempdir");
+    let real_root = base.path().join("real_repo");
+    let store_dir = real_root.join(".ryo-cache");
+    fs::create_dir_all(&store_dir).expect("mkdir cache");
+    fs::write(real_root.join("real.demo"), "fn_real").expect("write real");
+    fs::write(store_dir.join("inside_cache.demo"), "fn_hidden").expect("write hidden");
 
+    let symlink_root = base.path().join("link_repo");
+    std::os::unix::fs::symlink(&real_root, &symlink_root).expect("create symlink");
+
+    // Store passed via real path, lint request root passed via symlink (like macOS /tmp -> /private/tmp).
     let linter = Linter::new(
         demo_registrations(DemoWalk::default()).expect("demo"),
         WorkerPool::current_thread(InstrumentsOff),
-        cache::memory(),
+        cache::at(store_dir),
+    );
+    let report = linter.lint(vec![walked_request(
+        &symlink_root,
+        rule_id("fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    )])[0]
+        .as_ref()
+        .expect("symlinked walk succeeds")
+        .clone();
+    assert_eq!(
+        report.rows.len(),
+        1_usize,
+        "symlinked root walk must skip canonical store directory"
+    );
+    assert_eq!(
+        report.rows[0].subject,
+        Slot::Value(Cell::File(FilePath::from(String::from("real.demo"))))
+    );
+}
+
+/// Verifies B1 create/delete `observe_entry` invalidation on one reused `Linter` (memory or disk).
+fn assert_b1_create_delete_invalidation(
+    dir: &Path,
+    pkg_req: &QueryRequest,
+    use_disk_cache: bool,
+) -> Result<(), String> {
+    let manifest = dir.join(OBSERVED_MANIFEST_PATH);
+    if manifest.exists() {
+        fs::remove_file(&manifest).map_err(|err| format!("clean manifest: {err}"))?;
+    }
+    let kit = RecordingInstruments::default();
+    let store_dir = dir.join(".ryo-b1-cache");
+    if store_dir.exists() {
+        fs::remove_dir_all(&store_dir).map_err(|err| format!("clean store: {err}"))?;
+    }
+    let linter = if use_disk_cache {
+        Linter::instrumented(
+            observing_demo_registrations().map_err(|err| format!("observing demo: {err}"))?,
+            WorkerPool::current_thread(kit.clone()),
+            cache::at_with(store_dir, kit.clone()),
+            kit.clone(),
+            report::off(),
+        )
+    } else {
+        Linter::instrumented(
+            observing_demo_registrations().map_err(|err| format!("observing demo: {err}"))?,
+            WorkerPool::current_thread(kit.clone()),
+            cache::memory_with(kit.clone()),
+            kit.clone(),
+            report::off(),
+        )
+    };
+
+    // Round 1: manifest missing -> 0 rows, cache miss.
+    let a1 = linter.lint(vec![pkg_req.clone()]);
+    let r1 = a1
+        .first()
+        .ok_or_else(|| String::from("missing round 1 answer"))?
+        .as_ref()
+        .map_err(|err| format!("round 1: {err}"))?;
+    assert_eq!(
+        r1.rows.len(),
+        0_usize,
+        "round 1 must emit 0 rows before manifest creation (disk={use_disk_cache})"
+    );
+    let o1 = kit.take_outcomes();
+    assert!(
+        o1.contains(&(String::from("query.query.kept"), String::from("missing"))),
+        "round 1 must miss cache (disk={use_disk_cache}): {o1:?}"
+    );
+
+    // Round 2: unchanged -> warm cache hit!
+    let a2 = linter.lint(vec![pkg_req.clone()]);
+    let r2 = a2
+        .first()
+        .ok_or_else(|| String::from("missing round 2 answer"))?
+        .as_ref()
+        .map_err(|err| format!("round 2: {err}"))?;
+    assert_eq!(
+        r2.rows.len(),
+        0_usize,
+        "round 2 must replay 0 rows when unchanged (disk={use_disk_cache})"
+    );
+    let o2 = kit.take_outcomes();
+    assert!(
+        o2.contains(&(String::from("query.query.kept"), String::from("found"))),
+        "round 2 must hit cache when disk is unchanged (disk={use_disk_cache}): {o2:?}"
+    );
+
+    // Create pkg/manifest.cfg between rounds on the SAME reused Linter!
+    let parent = manifest
+        .parent()
+        .ok_or_else(|| String::from("manifest missing parent dir"))?;
+    fs::create_dir_all(parent).map_err(|err| format!("mkdir pkg: {err}"))?;
+    fs::write(&manifest, "created").map_err(|err| format!("create manifest: {err}"))?;
+
+    // Round 3: entry creation MUST invalidate cached findings and emit 1 row!
+    let a3 = linter.lint(vec![pkg_req.clone()]);
+    let r3 = a3
+        .first()
+        .ok_or_else(|| String::from("missing round 3 answer"))?
+        .as_ref()
+        .map_err(|err| format!("round 3: {err}"))?;
+    assert_eq!(
+        r3.rows.len(),
+        1_usize,
+        "creating observed entry must produce fresh findings (disk={use_disk_cache})"
+    );
+    let o3 = kit.take_outcomes();
+    assert!(
+        o3.contains(&(String::from("query.query.kept"), String::from("missing"))),
+        "creating observed entry must invalidate cache hit (disk={use_disk_cache}): {o3:?}"
+    );
+
+    // Delete pkg/manifest.cfg between rounds on the SAME reused Linter!
+    fs::remove_file(&manifest).map_err(|err| format!("delete manifest: {err}"))?;
+
+    // Round 4: entry deletion MUST invalidate cached findings and drop back to 0 rows!
+    let a4 = linter.lint(vec![pkg_req.clone()]);
+    let r4 = a4
+        .first()
+        .ok_or_else(|| String::from("missing round 4 answer"))?
+        .as_ref()
+        .map_err(|err| format!("round 4: {err}"))?;
+    assert_eq!(
+        r4.rows.len(),
+        0_usize,
+        "deleting observed entry must produce fresh findings (disk={use_disk_cache})"
+    );
+    let o4 = kit.take_outcomes();
+    assert!(
+        o4.contains(&(String::from("query.query.kept"), String::from("missing"))),
+        "deleting observed entry must invalidate cache hit (disk={use_disk_cache}): {o4:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn b1_reused_linter_invalidates_cache_on_entry_create_delete_and_file_edit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("sample.demo"), "fn_one").expect("write sample");
+
+    // Use `CorpusListing::Listed(["sample.demo"])` so the scope key stays IDENTICAL across
+    // creating and deleting `pkg/manifest.cfg` — proving `observe_entry` cache invalidation
+    // directly (with the B1 bug, stale `observe_entry` memoization replayed wrong cached rows!).
+    let mut pkg_req = walked_request(
+        dir.path(),
+        rule_id("pkg-check").expect("rule id"),
+        query_of(FILE_PACKAGE_QUERY).expect("query"),
+    );
+    pkg_req.corpus = Corpus::Disk(CorpusListing::Listed(
+        ryo_query::outbound::corpus::types::PathList::from(vec![FilePath::from(String::from(
+            "sample.demo",
+        ))]),
+    ));
+
+    for use_disk_cache in [false, true] {
+        assert_b1_create_delete_invalidation(dir.path(), &pkg_req, use_disk_cache)
+            .expect("b1 create/delete invalidation");
+    }
+
+    // Content edit invalidation on reused Linter with `cache::memory_with`.
+    let edit_kit = RecordingInstruments::default();
+    let edit_linter = Linter::instrumented(
+        demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(edit_kit.clone()),
+        cache::memory_with(edit_kit.clone()),
+        edit_kit.clone(),
+        report::off(),
+    );
+    let fn_req = walked_request(
+        dir.path(),
+        rule_id("fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    );
+    let before = edit_linter.lint(vec![fn_req.clone()])[0]
+        .as_ref()
+        .expect("before edit")
+        .clone();
+    assert_eq!(before.rows.len(), 1_usize);
+    drop(edit_kit.take_outcomes());
+
+    fs::write(dir.path().join("sample.demo"), "fn_one fn_two").expect("edit file");
+    let after = edit_linter.lint(vec![fn_req])[0]
+        .as_ref()
+        .expect("after edit")
+        .clone();
+    assert_eq!(after.rows.len(), 2_usize);
+    let edit_outcomes = edit_kit.take_outcomes();
+    assert!(
+        edit_outcomes.contains(&(String::from("query.query.kept"), String::from("missing"))),
+        "content edit must invalidate cache: {edit_outcomes:?}"
+    );
+}
+
+/// Verifies canonical root aliasing (`z_repo` + `z_repo/.`) crosses `QueryUseCase::query` once.
+fn assert_single_crossing_canonical_aliases(
+    z_repo: &Path,
+    id: &RuleId,
+    query: &RyoQlQuery,
+) -> Result<(), String> {
+    let same_root_tally = RecordingReport::default();
+    let canon_linter = Linter::instrumented(
+        demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+        InstrumentsOff,
+        same_root_tally.clone(),
+    );
+    let alias_batch = vec![
+        walked_request(z_repo, id.clone(), query.clone()),
+        walked_request(&z_repo.join("."), id.clone(), query.clone()),
+    ];
+    let alias_answers = canon_linter.lint(alias_batch);
+    assert_eq!(
+        alias_answers.len(),
+        2_usize,
+        "alias batch must return two answers"
+    );
+    let alias_first = alias_answers
+        .first()
+        .ok_or_else(|| String::from("missing alias 0"))?
+        .as_ref()
+        .map_err(|err| format!("alias 0: {err}"))?;
+    let alias_second = alias_answers
+        .get(1)
+        .ok_or_else(|| String::from("missing alias 1"))?
+        .as_ref()
+        .map_err(|err| format!("alias 1: {err}"))?;
+    assert_eq!(alias_first.rows.len(), 1_usize, "alias 0 must return 1 row");
+    assert_eq!(
+        alias_second.rows.len(),
+        1_usize,
+        "alias 1 must return 1 row"
+    );
+    let alias_rounds = same_root_tally.snapshot();
+    assert_eq!(
+        alias_rounds.len(),
+        1_usize,
+        "equivalent root spellings must execute in a single QueryUseCase::query call"
+    );
+    let alias_round = alias_rounds
+        .first()
+        .ok_or_else(|| String::from("missing alias round"))?;
+    assert_eq!(
+        usize::from(alias_round.calls),
+        2_usize,
+        "single canonical round must report 2 calls"
+    );
+    Ok(())
+}
+
+/// Verifies multi-root `Corpus::Given` batches cross `QueryUseCase::query` once (`rounds == 1`).
+fn assert_single_crossing_given_batch(
+    z_repo: &Path,
+    a_repo: &Path,
+    id: &RuleId,
+    query: &RyoQlQuery,
+) -> Result<(), String> {
+    let given_tally = RecordingReport::default();
+    let given_linter = Linter::instrumented(
+        demo_registrations(DemoWalk::default()).map_err(|err| format!("demo: {err}"))?,
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+        InstrumentsOff,
+        given_tally.clone(),
+    );
+    let given_batch = vec![
+        given_request(
+            z_repo,
+            id.clone(),
+            query.clone(),
+            vec![CaseSource {
+                path: FilePath::from(String::from("z.demo")),
+                text: SourceText::from(String::from("fn_z")),
+                executable: ExecutablePermission::PosixNotExecutable,
+            }],
+        ),
+        given_request(
+            a_repo,
+            id.clone(),
+            query.clone(),
+            vec![CaseSource {
+                path: FilePath::from(String::from("a.demo")),
+                text: SourceText::from(String::from("fn_a1 fn_a2")),
+                executable: ExecutablePermission::PosixNotExecutable,
+            }],
+        ),
+    ];
+    let given_answers = given_linter.lint(given_batch);
+    let given_z = given_answers
+        .first()
+        .ok_or_else(|| String::from("missing given z"))?
+        .as_ref()
+        .map_err(|err| format!("given z: {err}"))?;
+    let given_a = given_answers
+        .get(1)
+        .ok_or_else(|| String::from("missing given a"))?
+        .as_ref()
+        .map_err(|err| format!("given a: {err}"))?;
+    assert_eq!(given_z.rows.len(), 1_usize, "given z must emit 1 row");
+    assert_eq!(given_a.rows.len(), 2_usize, "given a must emit 2 rows");
+    let given_rounds = given_tally.snapshot();
+    assert_eq!(
+        given_rounds.len(),
+        1_usize,
+        "multi-root Corpus::Given batch must cross QueryUseCase::query once"
+    );
+    let given_round = given_rounds
+        .first()
+        .ok_or_else(|| String::from("missing given round"))?;
+    assert_eq!(
+        usize::from(given_round.calls),
+        2_usize,
+        "single Corpus::Given round must report 2 calls"
+    );
+    Ok(())
+}
+
+/// Verifies canonical root aliasing (`z_repo` + `z_repo/.`) and multi-root `Corpus::Given`
+/// batches each cross `QueryUseCase::query` exactly once (`rounds == 1`, `calls == 2`).
+fn assert_single_crossing_canonical_and_given_batches(
+    z_repo: &Path,
+    a_repo: &Path,
+    id: &RuleId,
+    query: &RyoQlQuery,
+) -> Result<(), String> {
+    assert_single_crossing_canonical_aliases(z_repo, id, query)?;
+    assert_single_crossing_given_batch(z_repo, a_repo, id, query)
+}
+
+#[test]
+fn cache_memory_reuses_and_multi_root_batch_deterministically_reorders_and_canonicalizes() {
+    let base = tempfile::tempdir().expect("base");
+    let z_repo = base.path().join("z_repo");
+    let a_repo = base.path().join("a_repo");
+    fs::create_dir_all(&z_repo).expect("mkdir z_repo");
+    fs::create_dir_all(&a_repo).expect("mkdir a_repo");
+    fs::write(z_repo.join("only_z.demo"), "fn_z").expect("write z");
+    fs::write(a_repo.join("only_a1.demo"), "fn_a1").expect("write a1");
+    fs::write(a_repo.join("only_a2.demo"), "fn_a2").expect("write a2");
+
+    let kit = RecordingInstruments::default();
+    let tally = RecordingReport::default();
+    let linter = Linter::instrumented(
+        demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(kit.clone()),
+        cache::memory_with(kit.clone()),
+        kit.clone(),
+        tally.clone(),
     );
     let id = rule_id("fns").expect("rule id");
     let query = query_of(FUNCTION_QUERY).expect("query");
+
+    // Put `z_repo` BEFORE `a_repo` so lexicographical sorting ALWAYS triggers scatter/reorder!
     let batch = vec![
-        walked_request(repo_a.path(), id.clone(), query.clone()),
-        walked_request(repo_b.path(), id, query),
+        walked_request(&z_repo, id.clone(), query.clone()),
+        walked_request(&a_repo, id.clone(), query.clone()),
     ];
     let first = linter.lint(batch.clone());
+    drop(kit.take_outcomes());
+    let rounds_after_first = tally.snapshot().len();
     let second = linter.lint(batch);
+    let warm_outcomes = kit.take_outcomes();
+    let rounds_after_second = tally.snapshot();
 
     assert_eq!(first.len(), 2_usize);
-    assert_eq!(first[0].as_ref().expect("repo_a").rows.len(), 1_usize);
-    assert_eq!(first[1].as_ref().expect("repo_b").rows.len(), 2_usize);
+    assert_eq!(first[0].as_ref().expect("z_repo").rows.len(), 1_usize);
+    assert_eq!(first[1].as_ref().expect("a_repo").rows.len(), 2_usize);
     assert_eq!(
-        first[0].as_ref().expect("repo_a").rows,
-        second[0].as_ref().expect("repo_a repeat").rows
+        first[0].as_ref().expect("z_repo").rows,
+        second[0].as_ref().expect("z_repo repeat").rows
     );
     assert_eq!(
-        first[1].as_ref().expect("repo_b").rows,
-        second[1].as_ref().expect("repo_b repeat").rows
+        first[1].as_ref().expect("a_repo").rows,
+        second[1].as_ref().expect("a_repo repeat").rows
+    );
+    let found_hits = warm_outcomes
+        .iter()
+        .filter(|(pt, out)| pt == "query.query.kept" && out == "found")
+        .count();
+    assert_eq!(
+        found_hits, 2_usize,
+        "second round must hit in-memory cache for both roots: {warm_outcomes:?}"
+    );
+    let warm_parsed_files: usize = rounds_after_second[rounds_after_first..]
+        .iter()
+        .map(|round| usize::from(round.files))
+        .sum();
+    assert_eq!(
+        warm_parsed_files, 0_usize,
+        "warm memory hit must parse 0 files"
+    );
+
+    assert_single_crossing_canonical_and_given_batches(&z_repo, &a_repo, &id, &query)
+        .expect("single-crossing canonical and given batches");
+}
+
+#[test]
+fn b2_concurrent_lint_across_threads_and_inside_rayon_pool_never_deadlocks() {
+    let base = tempfile::tempdir().expect("base");
+    let mut roots = Vec::new();
+    for idx in 0_usize..4_usize {
+        let repo = base.path().join(format!("repo_{idx}"));
+        fs::create_dir_all(&repo).expect("mkdir repo");
+        for file_idx in 0_usize..=idx {
+            fs::write(
+                repo.join(format!("f_{file_idx}.demo")),
+                format!("fn_r{idx}_{file_idx}"),
+            )
+            .expect("write demo");
+        }
+        roots.push(repo);
+    }
+
+    let pool = WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero")));
+    let linter = Arc::new(Linter::new(
+        demo_registrations(DemoWalk::default()).expect("demo"),
+        pool.clone(),
+        cache::memory(),
+    ));
+    let id = rule_id("fns").expect("rule id");
+    let query = query_of(FUNCTION_QUERY).expect("query");
+
+    // 1. Concurrent `Linter::lint` across 4 OS threads (both distinct roots and repeated shared root).
+    let mut handles = Vec::new();
+    for (idx, repo) in roots.iter().cloned().enumerate() {
+        let shared_linter = Arc::clone(&linter);
+        let id = id.clone();
+        let query = query.clone();
+        handles.push(std::thread::spawn(move || {
+            for _ in 0_usize..3_usize {
+                let answers =
+                    shared_linter.lint(vec![walked_request(&repo, id.clone(), query.clone())]);
+                let report = answers[0].as_ref().expect("concurrent lint succeeds");
+                assert_eq!(report.rows.len(), idx + 1_usize);
+            }
+        }));
+    }
+    for handle in handles {
+        handle
+            .join()
+            .expect("worker thread completed without panic");
+    }
+
+    // 2. Nested `Linter::lint` called concurrently from workers of the EXACT SAME 2-thread Rayon
+    //    pool! Previously this deadlocked on `RootedQuery::gate: Mutex<()>`.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let nested_roots = roots;
+    let nested_id = id;
+    let nested_query = query;
+    let driver = std::thread::spawn(move || {
+        let shared_conn = ryo_query::outbound::scheduler::factory::SharedPoolConnection::new(
+            ryo_query::outbound::scheduler::types::WorkersAsked::from(2_u32),
+        );
+        let inner_sched = ryo_query::outbound::scheduler::factory::rayon_over(
+            shared_conn.clone(),
+            InstrumentsOff,
+        );
+        let outer_sched =
+            ryo_query::outbound::scheduler::factory::rayon_over(shared_conn, InstrumentsOff);
+        let nested_linter = Arc::new(Linter::new(
+            demo_registrations(DemoWalk::default()).expect("demo"),
+            WorkerPool::over(inner_sched, WorkerCount::from(2_u32)),
+            cache::memory(),
+        ));
+        let results = outer_sched
+            .spread(nested_roots, |_job, repo| {
+                let ans = nested_linter.lint(vec![walked_request(
+                    &repo,
+                    nested_id.clone(),
+                    nested_query.clone(),
+                )]);
+                ans[0]
+                    .as_ref()
+                    .expect("nested lint inside same Rayon pool")
+                    .rows
+                    .len()
+            })
+            .expect("nested spread completes");
+        tx.send(results.values).expect("send results");
+    });
+
+    let nested_counts = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("nested lint inside the same Rayon pool must not deadlock");
+    driver.join().expect("driver joined");
+    assert_eq!(nested_counts, vec![1_usize, 2_usize, 3_usize, 4_usize]);
+}
+
+#[test]
+fn multi_language_registrations_and_unclaimed_files_work_together() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("alpha.demo"), "fn_from_demo").expect("write demo");
+    fs::write(dir.path().join("gamma.beta"), "beta_from_beta").expect("write beta");
+    fs::write(dir.path().join("readme.txt"), "unclaimed text").expect("write txt");
+
+    let mut langs = multi_language_registrations::<InstrumentsOff>().expect("two languages");
+    // Duplicate language name must be refused cleanly.
+    let dup = langs.register(
+        LanguageName::from(String::from("demo")),
+        LanguageBuild::from(String::from("0.2.0")),
+        NumberedWalk::new(DemoWalk::default(), InstrumentsOff).expect("walk"),
+        fixtures::NoopProjectEngine,
+    );
+    assert!(matches!(
+        dup,
+        Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "demo"
+    ));
+
+    let linter = Linter::new(
+        langs,
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+
+    let fn_report = linter.lint(vec![walked_request(
+        dir.path(),
+        rule_id("all-fns").expect("rule id"),
+        query_of(FUNCTION_QUERY).expect("query"),
+    )])[0]
+        .as_ref()
+        .expect("multi-lang function lint succeeds")
+        .clone();
+    assert_eq!(
+        fn_report.rows.len(),
+        2_usize,
+        "both ordinal 0 (.demo) and ordinal 1 (.beta) must emit function rows"
+    );
+
+    let files_report = linter.lint(vec![walked_request(
+        dir.path(),
+        rule_id("all-files").expect("rule id"),
+        query_of(FILES_QUERY).expect("query"),
+    )])[0]
+        .as_ref()
+        .expect("filesystem.file lint succeeds")
+        .clone();
+    assert_eq!(
+        files_report.rows.len(),
+        3_usize,
+        "unclaimed readme.txt must be listed alongside claimed .demo and .beta files"
     );
 }
 
@@ -298,6 +971,7 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
         demo_registrations(DemoWalk {
             config: b"demo-v1",
             include_plain: false,
+            uses_project: false,
         })
         .expect("demo v1"),
         WorkerPool::current_thread(InstrumentsOff),
@@ -307,6 +981,7 @@ fn distinct_native_cache_directories_and_configuration_identities_stay_isolated(
         demo_registrations(DemoWalk {
             config: b"demo-v2",
             include_plain: true,
+            uses_project: false,
         })
         .expect("demo v2"),
         WorkerPool::current_thread(InstrumentsOff),
@@ -364,20 +1039,29 @@ fn report_adapters_record_live_session_lines_and_node_counters() {
     assert!(text.contains("calls=1"));
     assert!(text.contains("requests=1"));
 
+    let event_kit = RecordingInstruments::default();
     let events_linter = Linter::instrumented(
         demo_registrations(DemoWalk::default()).expect("demo"),
-        WorkerPool::current_thread(InstrumentsOff),
+        WorkerPool::current_thread(event_kit.clone()),
         cache::off(),
-        InstrumentsOff,
-        report::node_counters_event(),
+        event_kit.clone(),
+        report::node_counters_event_with(event_kit.clone()),
     );
     let _events_report = events_linter.lint(vec![req])[0]
         .as_ref()
         .expect("node_counters_event lint succeeds");
+    let event_outcomes = event_kit.take_outcomes();
+    assert!(
+        event_outcomes.contains(&(
+            String::from("session_report.round"),
+            String::from("emitted")
+        )),
+        "node_counters_event_with must record emitted outcome: {event_outcomes:?}"
+    );
 }
 
 #[test]
-fn refused_rule_in_linter_is_attributed_with_validate_span() {
+fn refused_rule_in_linter_is_attributed_with_exact_validate_span() {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("one.demo"), "fn_one").expect("write one");
 
@@ -388,6 +1072,10 @@ fn refused_rule_in_linter_is_attributed_with_validate_span() {
     );
     let bad_query =
         "let x = select id from \"unknown-relation\";\nemit x subject \"id\" key(\"id\");";
+    let expected_start = bad_query
+        .find("\"unknown-relation\"")
+        .expect("relation literal offset");
+    let expected_end = expected_start + "\"unknown-relation\"".len();
     let id = rule_id("bad-rule").expect("rule id");
     let answers = linter.lint(vec![walked_request(
         dir.path(),
@@ -399,8 +1087,72 @@ fn refused_rule_in_linter_is_attributed_with_validate_span() {
         Err(QueryError::Rule { id: got_id, error }) => {
             assert_eq!(*got_id, id);
             assert_eq!(error.kind, RefusedKind::UnknownRelation);
+            assert_eq!(
+                error.span,
+                QuerySpan {
+                    start: ByteOffset::from(expected_start),
+                    end: ByteOffset::from(expected_end),
+                },
+                "refused rule must carry exact validate span"
+            );
         }
         other => panic!("expected QueryError::Rule, got {other:?}"),
+    }
+}
+
+#[test]
+fn invalid_roots_are_refused_with_typed_errors() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file_path = dir.path().join("not_a_dir.demo");
+    fs::write(&file_path, "fn_one").expect("write file");
+    let missing_path = dir.path().join("does_not_exist");
+
+    let linter = Linter::new(
+        demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+    let id = rule_id("fns").expect("rule id");
+    let query = query_of(FUNCTION_QUERY).expect("query");
+
+    let missing_ans = linter.lint(vec![walked_request(
+        &missing_path,
+        id.clone(),
+        query.clone(),
+    )]);
+    assert!(
+        matches!(
+            missing_ans.as_slice(),
+            [Err(QueryError::Io {
+                what: Port::Corpus,
+                ..
+            })]
+        ),
+        "missing root must fail with Io(Corpus): {missing_ans:?}"
+    );
+
+    let file_ans = linter.lint(vec![walked_request(&file_path, id.clone(), query.clone())]);
+    assert!(
+        matches!(
+            file_ans.as_slice(),
+            [Err(QueryError::Io {
+                what: Port::Corpus,
+                ..
+            })]
+        ),
+        "file-not-directory root must fail with Io(Corpus): {file_ans:?}"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        let non_utf8 = PathBuf::from(OsStr::from_bytes(b"/tmp/ryo-\xff-invalid"));
+        let utf8_ans = linter.lint(vec![walked_request(&non_utf8, id, query)]);
+        assert!(
+            matches!(utf8_ans.as_slice(), [Err(QueryError::PathNotText { .. })]),
+            "non-UTF-8 root must fail with PathNotText: {utf8_ans:?}"
+        );
     }
 }
 
@@ -408,6 +1160,8 @@ fn refused_rule_in_linter_is_attributed_with_validate_span() {
 fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget() {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("a.demo"), "fn_first fn_second").expect("write a");
+    fs::create_dir_all(dir.path().join("pkg")).expect("mkdir pkg");
+    fs::write(dir.path().join(OBSERVED_MANIFEST_PATH), "manifest").expect("write manifest");
 
     let pool = WorkerPool::current_thread(InstrumentsOff);
     let table = run(
@@ -427,6 +1181,34 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
     assert_eq!(usize::from(table.total), 2_usize);
     assert_eq!(table.rows.len(), 1_usize);
 
+    // Cross-file project query through `query::run`!
+    let cf_table = run(
+        observing_demo_registrations::<InstrumentsOff>().expect("observing"),
+        &pool,
+        MemoryBudget::Unbounded,
+        RunRequest {
+            root: dir.path().to_path_buf(),
+            queries: vec![query_of(FILE_PACKAGE_QUERY).expect("query")],
+            limit: RowLimit::default(),
+        },
+    )
+    .expect("cross-file query::run succeeds");
+    assert_eq!(usize::from(cf_table.total), 1_usize);
+
+    // Empty queries rejected by RunRequestSchema!
+    let empty_err = run(
+        demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo"),
+        &pool,
+        MemoryBudget::Unbounded,
+        RunRequest {
+            root: dir.path().to_path_buf(),
+            queries: Vec::new(),
+            limit: RowLimit::default(),
+        },
+    )
+    .expect_err("0 queries must be refused");
+    assert!(matches!(empty_err, RowsError::Query { .. }));
+
     let budget_err = run(
         demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo"),
         &pool,
@@ -443,7 +1225,8 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
 
 #[test]
 fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
-    let languages = demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo");
+    let kit = RecordingInstruments::default();
+    let languages = demo_registrations::<RecordingInstruments>(DemoWalk::default()).expect("demo");
     let examples = [
         "let s = select id, file, span from \"syntax-tree\";\nemit s subject \"file\" key(\"span\");",
         "let s = select id, file, span from \"syntax-tree\";\nlet p = project(from=s, columns=[\"file\", \"span\"]);\nemit p subject \"file\" key(\"span\");",
@@ -466,7 +1249,7 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     assert_eq!(examples.len(), 17_usize);
 
     for (idx, text) in examples.iter().enumerate() {
-        let report = validate(
+        let report = validate_with(
             &languages,
             ValidateRequest {
                 text: query_of(text).expect("non-blank example"),
@@ -474,6 +1257,7 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
                 observations: Vec::new(),
                 named: Vec::new(),
             },
+            kit.clone(),
         )
         .unwrap_or_else(|err| panic!("example {idx} failed validation: {err:?}"));
         assert!(u64::from(report.steps) >= 1_u64);
@@ -519,27 +1303,91 @@ fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
 
 #[test]
 fn pass_rule_policies() {
-    let query = query_of(FILES_QUERY).expect("query");
-    for applicability in [
-        QueryApplicability::Always,
-        QueryApplicability::AcceptedSyntax,
-    ] {
-        let rule = NamedQuery {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("clean.demo"), "fn_clean").expect("write clean");
+    fs::write(
+        dir.path().join("broken.demo"),
+        format!("fn_broken {PARTIAL_SYNTAX_MARKER}"),
+    )
+    .expect("write broken");
+
+    let always_id = rule_id("rule-always").expect("rule id");
+    let accepted_id = rule_id("rule-accepted").expect("rule id");
+    let query = query_of(FUNCTION_QUERY).expect("query");
+
+    let mut rules = BTreeMap::new();
+    let _old1 = rules.insert(
+        always_id.clone(),
+        NamedQuery {
             observations: Vec::new(),
             query: query.clone(),
-            applicability,
+            applicability: QueryApplicability::Always,
             parameters: BTreeMap::new(),
             include: vec![glob_of("**/*.demo").expect("valid glob")],
             exclude: Vec::new(),
-        };
-        assert_eq!(rule.applicability, applicability);
-    }
-    assert_eq!(QueryApplicability::default(), QueryApplicability::Always);
-    let skipped = Skipped {
-        rule: rule_id("rule").expect("rule id"),
-        path: FilePath::from(String::from("bad.demo")),
-        reason: SkipReason::SyntaxError,
-    };
-    assert_eq!(skipped.reason, SkipReason::SyntaxError);
-    let _empty = LanguageRegistrations::<InstrumentsOff>::default();
+        },
+    );
+    let _old2 = rules.insert(
+        accepted_id.clone(),
+        NamedQuery {
+            observations: Vec::new(),
+            query,
+            applicability: QueryApplicability::AcceptedSyntax,
+            parameters: BTreeMap::new(),
+            include: vec![glob_of("**/*.demo").expect("valid glob")],
+            exclude: Vec::new(),
+        },
+    );
+
+    let linter = Linter::new(
+        demo_registrations(DemoWalk::default()).expect("demo"),
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+    let report = linter.lint(vec![QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: dir.path().to_path_buf(),
+        project_search_scope: ProjectSearchScope::default(),
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Walked),
+        beside: Vec::new(),
+    }])[0]
+        .as_ref()
+        .expect("lint succeeds")
+        .clone();
+
+    let always_rows = report
+        .rows
+        .iter()
+        .filter(|row| row.rule == always_id)
+        .count();
+    let accepted_rows = report
+        .rows
+        .iter()
+        .filter(|row| row.rule == accepted_id)
+        .count();
+    assert_eq!(
+        always_rows, 2_usize,
+        "QueryApplicability::Always must run on both clean.demo and broken.demo"
+    );
+    assert_eq!(
+        accepted_rows, 1_usize,
+        "QueryApplicability::AcceptedSyntax must emit only on clean.demo"
+    );
+    assert_eq!(
+        report.skipped,
+        vec![Skipped {
+            rule: accepted_id,
+            path: FilePath::from(String::from("broken.demo")),
+            reason: SkipReason::SyntaxError,
+        }],
+        "AcceptedSyntax rule must record SkipReason::SyntaxError on partial-syntax file"
+    );
 }

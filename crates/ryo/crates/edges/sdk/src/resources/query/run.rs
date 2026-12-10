@@ -1,10 +1,15 @@
-//! `query run`: `Linter`, `WorkerPool`, `DefaultScheduler`, and `query::run`.
+//! `query run`: `Linter`, `WorkerPool`, `DefaultScheduler`, `SequentialScheduler`, and
+//! `query::run`.
 
 pub(crate) mod composition;
 pub(crate) mod connections;
-pub mod entry;
+pub(crate) mod corpus;
+pub(crate) mod entry;
+pub(crate) mod headings;
+pub(crate) mod openers;
+pub(crate) mod pool;
 pub(crate) mod schemas;
-pub mod types;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod entry_test;

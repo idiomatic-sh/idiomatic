@@ -23,6 +23,10 @@ path = "tests/contracts/main.rs"
 name = "points"
 path = "tests/points/main.rs"
 
+[[test]]
+name = "allocations"
+path = "tests/allocations/main.rs"
+
 [[bench]]
 name = "performance"
 path = "benches/performance.rs"
@@ -44,6 +48,8 @@ ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", vers
 ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.2.0" }
 
 [dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
 tempfile.workspace = true
 
 [lints]

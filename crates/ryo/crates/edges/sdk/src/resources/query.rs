@@ -2,15 +2,15 @@
 
 pub mod cache;
 pub mod report;
-pub mod run;
-pub mod validate;
+pub(crate) mod run;
+pub(crate) mod validate;
 
 pub use crate::domain::capacity::types::Workers;
-pub use crate::domain::language::types::LanguageRegistrations;
-pub use run::connections::DefaultScheduler;
-pub use run::entry::run;
+pub use crate::domain::language::types::{LanguageRegistrations, RegistrationError};
+pub use run::connections::{DefaultScheduler, SequentialScheduler};
+pub use run::entry::{run, run_instrumented};
 pub use run::types::{Linter, WorkerPool};
-pub use validate::entry::{operator_word, validate};
+pub use validate::entry::{operator_word, validate, validate_with};
 
 pub use instrumentation::Off as InstrumentsOff;
 pub use ryo_engine::ProviderFault;
@@ -80,6 +80,7 @@ pub use ryo_query::RepositorySource;
 pub use ryo_query::RowKey;
 pub use ryo_query::RowLimit;
 pub use ryo_query::RowsError;
+pub use ryo_query::RowsError as RunError;
 pub use ryo_query::RunReport;
 pub use ryo_query::RunRequest;
 pub use ryo_query::SchedulerError;

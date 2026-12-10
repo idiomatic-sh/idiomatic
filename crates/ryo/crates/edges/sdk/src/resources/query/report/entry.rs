@@ -5,7 +5,7 @@ use super::composition::{
     build_node_counters_event_silent, build_off,
 };
 use super::types::CheckSessionLineReport;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_query::outbound::session_report::interface::SessionReportPort;
 
 /// Returns a report sink that discards every round tally.
@@ -16,21 +16,13 @@ pub fn off() -> impl SessionReportPort {
 
 /// Returns a cloneable `CHECK_SESSION live` report sink using silent instrumentation.
 #[must_use = "clone the report sink, pass one clone to Linter::instrumented, and write after the run"]
-pub fn check_session_line() -> CheckSessionLineReport<
-    ryo_query::outbound::session_report::factory::CheckSessionLineConnection,
-    instrumentation::Off,
-> {
+pub fn check_session_line() -> CheckSessionLineReport<InstrumentsOff> {
     build_check_session_line_silent()
 }
 
 /// Returns a cloneable `CHECK_SESSION live` report sink instrumented with `kit`.
 #[must_use = "clone the report sink, pass one clone to Linter::instrumented, and write after the run"]
-pub fn check_session_line_with<I>(
-    kit: I,
-) -> CheckSessionLineReport<
-    ryo_query::outbound::session_report::factory::CheckSessionLineConnection,
-    I,
->
+pub fn check_session_line_with<I>(kit: I) -> CheckSessionLineReport<I>
 where
     I: Instruments,
 {
