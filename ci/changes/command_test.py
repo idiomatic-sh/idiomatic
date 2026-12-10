@@ -44,3 +44,13 @@ def test_a_refused_request_exits_2_and_writes_no_output(tmp_path, capsys, monkey
         "changes: docs/guide.md is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py\n",
     )
     assert not output.exists()
+
+
+def test_base_flag_and_github_base_ref_fallback(monkeypatch) -> None:
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+    assert command.parse(["--event=pull_request", "--product="]).base == ""
+    assert command.parse(["--event=pull_request", "--product=", "--base=perf/wave-a-engine-cpu-rss"]).base == "perf/wave-a-engine-cpu-rss"
+    monkeypatch.setenv("GITHUB_BASE_REF", "perf/wave-a-engine-cpu-rss")
+    assert command.parse(["--event=pull_request", "--product="]).base == "perf/wave-a-engine-cpu-rss"
+    assert command.parse(["--event=pull_request", "--product=", "--base="]).base == "perf/wave-a-engine-cpu-rss"
+    assert command.parse(["--event=pull_request", "--product=", "--base=perf/wave-b"]).base == "perf/wave-b"

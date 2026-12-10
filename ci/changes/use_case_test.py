@@ -15,8 +15,10 @@ class FakeDiff(Diff):
 
     def __init__(self, paths: tuple[str, ...]) -> None:
         self.changed = paths
+        self.seen_bases: list[str] = []
 
-    def paths(self) -> tuple[str, ...]:
+    def paths(self, base: str = "") -> tuple[str, ...]:
+        self.seen_bases.append(base)
         return self.changed
 
 
@@ -149,3 +151,11 @@ def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
     with pytest.raises(Refused) as refused:
         job().run(Request("schedule", ""))
     assert str(refused.value) == "schedule starts no check"
+
+
+def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
+    diff = FakeDiff(("projects/ryo/crates/engine/src/lib.rs",))
+    plan = UseCase(diff, FakeBuilds(), FakeManifest()).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
+    assert plan.products == ("ryo",)
+    assert plan.skips == ()
+    assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]
