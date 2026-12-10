@@ -1,0 +1,31 @@
+//! Contract for extracting TypeScript import bindings and module sources.
+
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::types::WordSink;
+use ryo_language::{Position, Symbol};
+
+/// Operations reading import bindings and module specifiers from a TypeScript syntax tree.
+pub(crate) trait Imports {
+    /// Iterates each imported binding node (or `at` itself for a side-effect import).
+    fn imports<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+
+    /// Local binding symbol of an import specifier, or unknown for dynamic `import(..)`/`require(..)`.
+    fn import_name(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Symbol;
+
+    /// Module source symbol of an import declaration, dynamic `import(..)`, or `require(..)`.
+    fn import_source(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Option<Symbol>;
+}

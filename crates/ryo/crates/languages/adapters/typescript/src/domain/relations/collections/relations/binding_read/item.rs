@@ -1,0 +1,53 @@
+//! TypeScript `binding_read` rows: each identifier reference, with how it uses its name and what the parser's semantic pass binds it
+//! to: one declaration, a name declared more than once, a name the language provides, or nothing.
+
+use crate::domain::bindings::interface::Bindings as _;
+use crate::domain::bindings::service::BindingsService;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::name_facts::interface::NameFacts as _;
+use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::service::ScopesService;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax_reading::interface::SyntaxReading as _;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use ryo_language::Integer;
+
+/// Reads the `binding_read` rows of one TypeScript file from its syntax tree.
+pub(crate) struct BindingReadItem;
+
+// The engine fills `binding-read` from the walked file: every row of the file, once.
+ryo_language::fills! {
+    BindingReadItem => ryo_language::BindingRead, walk(TypeScriptWalk) |file, words, rows| {
+        /// One row of the relation.
+        type Row = <ryo_language::BindingRead as ryo_language::RelationsItem>::Row;
+        let file = &*file;
+        let mut word_buf = file.model.word_buf.borrow_mut();
+        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+        for at in FileViewService.of_kinds(
+            file,
+            &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
+        ) {
+            let Some(context) = BindingsService.context(file, &mut words, at) else {
+                continue;
+            };
+            let index = BindingsService.indexed(file, &file.model.bindings);
+            let state = BindingsService.state(file, &mut words, &index, at);
+            rows.write(Row {
+                reference: FileViewService.node_cell(file, at),
+                name: NameFactsService.identifier(file, &mut words, at),
+                scope: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
+                phase: FileViewService.node_cell(file, BindingsService.phase(file, at)),
+                context,
+                state,
+                since_major: Integer::from(0),
+                since_minor: Integer::from(0),
+                file: file.file,
+                span: FileViewService.span_at(file, at),
+            });
+        }
+    }
+}

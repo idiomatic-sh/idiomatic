@@ -1,0 +1,195 @@
+//! Small npm repositories and a manifest reader harness for unit tests.
+
+use super::contract::{EmptyProject, QuietKit};
+use super::contracts;
+use crate::domain::links::types::Linked;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    ByteSlice, Bytes, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory,
+    LanguageNaming, ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing, NoteRequest,
+    ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, RelationsItem,
+    ReportText, Repository, RootPath, Rows, SourcePath, Symbol, SymbolTable as _,
+    SymbolTableService, Symbols, VisitRequest, WalkRequest,
+};
+
+/// A workspace of npm, pnpm and TypeScript manifests, by path and text, that the project contract reads whole.
+pub(crate) const WORKSPACE: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"root","workspaces":{"packages":["packages/*","!packages/skip"]},"dependencies":{"core":"workspace:*","outside":"=4.6.0","alias":"npm:core@1"},"devDependencies":{"core":"*"},"peerDependencies":{"core":"*"},"optionalDependencies":{"util":"*"}}"#,
+    ),
+    ("packages/core/package.json", r#"{"name":"core"}"#),
+    ("packages/core/index.ts", "export const value = 1;"),
+    ("packages/util/package.json", r#"{"name":"util"}"#),
+    (
+        "packages/util/tsconfig.json",
+        "{ // config\n\"references\": [{\"path\":\"../core\"}], }",
+    ),
+    ("packages/core/tsconfig.json", "{}"),
+    ("packages/skip/package.json", r#"{"name":"skip"}"#),
+    ("index.ts", "export {};"),
+];
+
+/// A repository whose files import one another every way the links read: relative specifiers, a JavaScript ending written for a
+/// TypeScript file, a declaration file, a directory's `index`, an alias of `paths` and a path from `baseUrl`, a package of the repository
+/// and one outside it, and two imports that name a file of the repository no file is.
+pub(crate) const IMPORTS: &[(&str, &str)] = &[
+    (
+        "package.json",
+        r#"{"name":"app","workspaces":["packages/*"],"dependencies":{"core":"*"}}"#,
+    ),
+    (
+        "tsconfig.json",
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"],"@gone/*":["missing/*"]}}}"#,
+    ),
+    ("packages/core/package.json", r#"{"name":"core"}"#),
+    ("packages/core/index.ts", "export const value = 1;\n"),
+    (
+        "src/app.ts",
+        "import { a } from './a';\nimport { b } from '../lib/b.js';\nimport { c } from '@lib/c';\nimport type { D } from './types';\nimport { value } from 'core';\nimport { readFile } from 'node:fs';\nexport * from './dir';\nimport { x } from './missing';\nimport { y } from '@gone/y';\nimport { u } from 'lib/u';\n",
+    ),
+    ("src/a.ts", "export const a = 1;\n"),
+    ("lib/b.ts", ""),
+    ("lib/c.tsx", ""),
+    ("lib/u.ts", ""),
+    ("src/types.d.ts", ""),
+    ("src/dir/index.ts", "import { app } from '../app';\n"),
+];
+
+/// The project contract over the real adapters and notes, for the tests of the contract.
+#[must_use = "constructs the real TypeScript project use case for unit tests"]
+pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
+    contracts::project()
+}
+
+/// The notes the language's own walk leaves of the file at `path` whose text is `text`; empty for a file it does not read.
+#[must_use = "returns the per-file notes emitted by walking the file"]
+pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
+    let linked = match crate::linked(QuietKit) {
+        Ok(connection) => connection,
+        Err(error) => panic!("typescript language links cleanly for notes_of: {error}"),
+    };
+    let walk = linked.walk();
+    let mut reader = walk.open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let empty_project = EmptyProject::default();
+    let mut notes = Bytes::default();
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from(path),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(text.as_bytes()),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
+            fields: FieldRequest::Unwanted,
+        },
+        needs: RelationNeeds(&[]),
+        named: &[],
+        project: &empty_project,
+    };
+    let _visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
+        notes = file.notes.clone();
+    });
+    notes
+}
+
+/// The request of a run over the repository whose files are `files`, each with its path and its text, that asks for the relations
+/// `wanted`: the language's own walk notes each file.
+#[must_use = "builds a ProjectRequest for unit tests"]
+pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> ProjectRequest {
+    let mut files = files.to_vec();
+    files.sort_by_key(|(path, _)| *path);
+    ProjectRequest {
+        search_scope: ProjectSearchScope::default(),
+        given_inventory: GivenProjectInventory::default(),
+        observed_entries: ObservedEntries::default(),
+        repository: Repository::Disk,
+        root: RootPath::from(String::new()),
+        manifests: files
+            .iter()
+            .filter(|(path, _)| {
+                path.ends_with("package.json")
+                    || path.ends_with("tsconfig.json")
+                    || path.ends_with("pnpm-workspace.yaml")
+            })
+            .map(|(path, text)| ManifestFile {
+                path: FilePath::from((*path).to_owned()),
+                text: ManifestText::from((*text).to_owned()),
+            })
+            .collect(),
+        files: files
+            .iter()
+            .map(|(path, _)| FilePath::from((*path).to_owned()))
+            .collect(),
+        notes: files
+            .iter()
+            .map(|(path, text)| notes_of(path, text))
+            .collect(),
+        wanted,
+    }
+}
+
+/// A sink for the rows a manifest relation writes, which keeps them and counts the partial answers.
+pub(crate) struct Written<Row> {
+    /// The rows written, in order.
+    pub(crate) rows: Vec<Row>,
+    /// How many times the relation said its answer was partial.
+    pub(crate) partial: usize,
+}
+
+impl<Row> Rows<Row> for Written<Row> {
+    fn write(&mut self, row: Row) {
+        self.rows.push(row);
+    }
+
+    fn partial_at(&mut self, _file: FileId, _cause: ReportText<'_>, _missing: Missing) {
+        self.partial += 1;
+    }
+
+    fn partial(&mut self, _cause: ReportText<'_>, _missing: Missing) {
+        self.partial += 1;
+    }
+}
+
+/// What the item writes for the repository whose files are `files`, the run asking for the links between them.
+#[must_use = "returns the rows and symbols produced by the manifest item"]
+pub(crate) fn read<Item>(
+    files: &[(&str, &str)],
+) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
+where
+    Item: ManifestItem<Derived = Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+{
+    let request = request(
+        files,
+        vec![Relation::SourceDependency, Relation::AnalyzedSource],
+    );
+    let resolved = match project().resolve(&request) {
+        Ok(resolved) => resolved,
+        Err(error) => panic!("project resolved: {error}"),
+    };
+    let mut rows = Written {
+        rows: Vec::new(),
+        partial: 0,
+    };
+    let mut symbols = Symbols::default();
+    (Item::READER.read)(
+        &ManifestInput {
+            request: &request,
+            derived: &resolved.derived,
+        },
+        &mut symbols,
+        &mut rows,
+    );
+    (rows, symbols)
+}
+
+/// The text `symbol` stands for, or nothing when it stands for none.
+#[must_use = "returns the decoded symbol spelling"]
+pub(crate) fn shown(symbols: &Symbols, symbol: Symbol) -> String {
+    match SymbolTableService.text_of(symbols, ByteSlice::from(&[][..]), symbol) {
+        ryo_language::SymbolText::Text(text) => <&str>::from(text).to_owned(),
+        ryo_language::SymbolText::NoBytes | ryo_language::SymbolText::NotUtf8 => String::new(),
+    }
+}

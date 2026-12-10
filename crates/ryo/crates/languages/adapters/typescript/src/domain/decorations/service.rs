@@ -1,0 +1,87 @@
+//! Implementation of `Decorations`: reads arguments passed by a TypeScript decorator.
+
+use super::interface::Decorations;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::constants::{
+    BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, LINE_COMMENT, OPEN_PARAMETERS,
+};
+use crate::domain::name_facts::interface::NameFacts as _;
+use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax_reading::interface::SyntaxReading as _;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::types::WordSink;
+use ryo_language::{ByteSlice, Offset, Position, Symbol};
+
+/// Stateless service implementing `Decorations`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DecorationsService;
+
+impl Decorations for DecorationsService {
+    fn arguments(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Symbol {
+        let call = NameFactsService.nodes(tree, at).find(|child| {
+            SyntaxReadingService.kind(tree, *child) == Kind::Node(Node::CallExpression)
+        });
+        let between = call.and_then(|call| {
+            let mut parts = NameFactsService.nodes(tree, call);
+            let callee = parts.next()?;
+            let mut after = SyntaxReadingService.end_of(tree, callee);
+            if let Some(generic) = parts.next()
+                && SyntaxReadingService.kind(tree, generic)
+                    == Kind::Node(Node::TSTypeParameterInstantiation)
+            {
+                after = SyntaxReadingService.end_of(tree, generic);
+            }
+            let close = usize::try_from(u32::from(SyntaxReadingService.end_of(tree, call)))
+                .unwrap_or(usize::MAX)
+                .checked_sub(1)?;
+            let from = usize::try_from(u32::from(after)).unwrap_or(usize::MAX);
+            let bytes = <&[u8]>::from(tree.source);
+            if bytes.get(close) != CLOSE_PARAMETERS.as_bytes().first() {
+                return None;
+            }
+            let open = usize::try_from(u32::from(open_parenthesis(ByteSlice::from(
+                bytes.get(from..close)?,
+            ))?))
+            .unwrap_or(usize::MAX)
+            .checked_add(from)?;
+            Some((
+                Offset::from(u32::try_from(open.checked_add(1)?).unwrap_or(u32::MAX)),
+                Offset::from(u32::try_from(close).unwrap_or(u32::MAX)),
+            ))
+        });
+        let begun = SyntaxReadingService.begin_name(symbols);
+        if let Some((from, to)) = between {
+            SyntaxReadingService.push_span(symbols, tree.source, from, to);
+        }
+        SyntaxReadingService.end_name(symbols, begun)
+    }
+}
+
+/// Byte offset of the first non-comment `(` in `bytes`.
+fn open_parenthesis(bytes: ByteSlice<'_>) -> Option<Offset> {
+    let raw = <&[u8]>::from(bytes);
+    let mut at = 0;
+    while at < raw.len() {
+        let rest = raw.get(at..)?;
+        if let Some(inside) = rest.strip_prefix(BLOCK_COMMENT.as_bytes()) {
+            let end = inside
+                .windows(BLOCK_END.len())
+                .position(|pair| pair == BLOCK_END.as_bytes())?;
+            at += BLOCK_COMMENT.len() + end + BLOCK_END.len();
+        } else if let Some(inside) = rest.strip_prefix(LINE_COMMENT.as_bytes()) {
+            at += LINE_COMMENT.len() + inside.iter().position(|each| *each == b'\n')? + 1;
+        } else if rest.starts_with(OPEN_PARAMETERS.as_bytes()) {
+            return Some(Offset::from(u32::try_from(at).unwrap_or(u32::MAX)));
+        } else {
+            at += 1;
+        }
+    }
+    None
+}

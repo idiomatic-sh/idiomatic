@@ -1,0 +1,97 @@
+//! Contract for extracting names, bindings, parameters, comments, and bases from TypeScript trees.
+
+use super::types::{Assignment, NameReference, TokenSpelling};
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::types::WordSink;
+use ryo_language::{DeclarationKind, NameText, Position, Symbol};
+
+/// Operations extracting static names and syntactic roles from a TypeScript tree.
+pub(crate) trait NameFacts {
+    /// Direct AST node children of `at`, excluding tokens and extras.
+    fn nodes<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+    /// Exact source spelling of `at`.
+    fn text<'a>(&self, tree: &TypeScriptFile<'a>, at: Position) -> TokenSpelling<'a>;
+    /// Interns the source spelling of `at`.
+    fn written(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Symbol;
+    /// Unknown symbol for dynamic or anonymous names.
+    fn unknown(&self) -> Symbol;
+    /// Decoded identifier or literal string symbol for `at`.
+    fn identifier(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Symbol;
+    /// Decoded string literal or static template literal symbol for `at`.
+    fn string(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Option<Symbol>;
+    /// Comment body with leading/trailing delimiters stripped.
+    fn comment_content<'a>(&self, raw: NameText<'a>) -> NameText<'a>;
+    /// Direct child token of `at` matching `spelling`.
+    fn token(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        at: Position,
+        spelling: TokenSpelling<'_>,
+    ) -> Option<Position>;
+    /// First identifier child of `at` starting before `before`.
+    fn name_before(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        at: Position,
+        before: Option<Position>,
+    ) -> Option<Position>;
+    /// Static dotted target symbol for calls, decorators, and heritage clauses.
+    fn target(&self, tree: &TypeScriptFile<'_>, symbols: &mut WordSink<'_>, at: Position)
+    -> Symbol;
+    /// Parameter AST nodes of a callable node `at`.
+    fn parameters<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+    /// Simple parameter name symbol, or unknown for destructured parameters.
+    fn parameter_name(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        at: Position,
+    ) -> Symbol;
+    /// Binding identifier positions within pattern `at`.
+    fn bindings<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+    /// Declared binding positions owned by declaration `at`.
+    fn declared<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+    /// Catalog `DeclarationKind` for declaration node `at`.
+    fn declaration_kind(&self, tree: &TypeScriptFile<'_>, at: Position) -> DeclarationKind;
+    /// Whether identifier `at` is a reference use or a binding/property key.
+    fn referenced(&self, tree: &TypeScriptFile<'_>, at: Position) -> NameReference;
+    /// Direct string literal assignment pair at `at`, if any.
+    fn assignment(&self, tree: &TypeScriptFile<'_>, at: Position) -> Option<Assignment>;
+    /// Explicit base class/interface heritage nodes of `at`.
+    fn bases<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+}

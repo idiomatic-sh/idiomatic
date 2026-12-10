@@ -1,0 +1,78 @@
+//! Test fixtures for the `project` use case.
+
+use crate::domain::packages::types::{Fact, ManifestPath};
+use crate::inbound::use_cases::project::use_case::{
+    ManifestReaders, ProjectContract, ProjectPorts,
+};
+use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
+use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::notes::fixtures::fake::NotesFake;
+use ryo_language::{FilePath, ManifestFile, ManifestName, ProjectRequest, Refused};
+
+/// Single-reader test harness wrapping `ManifestReadingFake` for `project` use-case tests.
+#[derive(Debug, Default)]
+pub(crate) struct FakeManifestReaders {
+    /// Fake manifest reader invoked for claimed manifests.
+    pub(crate) reader: ManifestReadingFake,
+}
+
+impl ManifestReaders for FakeManifestReaders {
+    fn manifests(&self) -> &'static [ManifestName] {
+        self.reader.claims()
+    }
+
+    fn read_all(
+        &self,
+        _candidates: &[FilePath],
+        manifests: &[ManifestFile],
+        facts: &mut Vec<Fact>,
+        refused: &mut Vec<Refused>,
+    ) {
+        for manifest in manifests {
+            let claimed = self
+                .reader
+                .claims()
+                .iter()
+                .any(|name| manifest.path.as_ref().ends_with(<&str>::from(*name)));
+            if !claimed {
+                continue;
+            }
+            match self.reader.declared(manifest) {
+                Ok(declared) => facts.push(Fact {
+                    manifest: ManifestPath(manifest.path.as_ref().into()),
+                    about: self.reader.about(manifest),
+                    declared,
+                }),
+                Err(error) => refused.push(Refused {
+                    path: manifest.path.clone(),
+                    reason: ryo_language::ToolMessage::from(error.to_string()),
+                }),
+            }
+        }
+    }
+}
+
+/// Constructs a fake-backed `ProjectContract` for unit testing `project` use-case behavior.
+#[must_use = "constructs a fake-backed project use case for unit tests"]
+pub(crate) fn fake_project(
+    reader: ManifestReadingFake,
+) -> ProjectContract<FakeManifestReaders, NotesFake> {
+    ProjectContract::new(ProjectPorts {
+        readers: FakeManifestReaders { reader },
+        notes: NotesFake,
+    })
+}
+
+/// Runs `ProjectContract::resolve` over `request` and returns the count of packages and refusals.
+#[must_use = "returns package and refusal counts for assertions"]
+pub(crate) fn fake_resolve_counts(
+    reader: ManifestReadingFake,
+    request: &ProjectRequest,
+) -> Result<(usize, usize), ryo_language::ProjectError> {
+    let contract = fake_project(reader);
+    let resolved = ryo_language::project::interface::ProjectUseCase::resolve(&contract, request)?;
+    Ok((
+        resolved.derived.packages.entries.len(),
+        resolved.refused.len(),
+    ))
+}

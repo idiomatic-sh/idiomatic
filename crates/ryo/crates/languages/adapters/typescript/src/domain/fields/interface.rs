@@ -1,0 +1,16 @@
+//! Contract for TypeScript grammar field codes, names, and iteration.
+
+use super::types::Field;
+use ryo_language::{FieldCode, NameText};
+
+/// Operations computing field codes and names for TypeScript grammar roles.
+pub(crate) trait Fields {
+    /// Numeric field code stored in the file tree for `field`.
+    fn field_bits(&self, field: Field) -> FieldCode;
+
+    /// Kebab-case vocabulary name for `field`.
+    fn field_name(&self, field: Field) -> NameText<'static>;
+
+    /// Iterates every field role in ascending numeric order.
+    fn fields(&self) -> impl Iterator<Item = Field>;
+}

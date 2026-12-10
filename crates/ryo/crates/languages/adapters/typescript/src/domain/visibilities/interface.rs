@@ -1,0 +1,27 @@
+//! Contract for reading declaration visibilities (`export`, `export default`, accessibility modifiers).
+
+use super::types::Visible;
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::types::WordSink;
+use ryo_language::{ByteSpan, Position, Symbol};
+
+/// Operations extracting visibility modifiers from a TypeScript syntax tree.
+pub(crate) trait Visibilities {
+    /// Iterates every visibility entry emitted for declaration/export node `at`.
+    fn visible<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Visible> + 'a;
+
+    /// Byte span covered by `visible`.
+    fn span(&self, visible: &Visible) -> ByteSpan;
+
+    /// Interned visibility keyword text (space-separated) for `visible`.
+    fn written(
+        &self,
+        tree: &TypeScriptFile<'_>,
+        symbols: &mut WordSink<'_>,
+        visible: &Visible,
+    ) -> Symbol;
+}

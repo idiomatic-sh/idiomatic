@@ -1,0 +1,54 @@
+//! Unit cases for `SyntaxReadingService` and `WordSink`.
+
+use super::interface::SyntaxReading as _;
+use super::service::SyntaxReadingService;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model::types::WordBuffer;
+use ryo_language::{ByteSlice, FrozenDictionary, NameText, Offset, layer};
+
+/// Scenarios testing composite name assembly and lookup in `WordSink`.
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    /// Building a composite name from text and span parts returns the joined string and truncates the buffer.
+    CompositeName,
+}
+
+type Input = Scenario;
+type Value = String;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("composite_name_assembles_and_truncates_buffer"),
+    word: Word::Succeeds,
+    input: || Scenario::CompositeName,
+    expect: Expect::Value(String::new()),
+}];
+
+fn subject(scenario: Scenario) -> String {
+    match scenario {
+        Scenario::CompositeName => {
+            let mut words = layer(&FrozenDictionary::default());
+            let mut buf = WordBuffer::default();
+            let mut sink = SyntaxReadingService.word_sink(&mut words, &mut buf);
+            let src = ByteSlice::from(&b"alpha.beta"[..]);
+            let mark = SyntaxReadingService.begin_name(&mut sink);
+            SyntaxReadingService.push_text(&mut sink, NameText::from("pre:"));
+            SyntaxReadingService.push_span(
+                &mut sink,
+                src,
+                Offset::from(0_u32),
+                Offset::from(5_u32),
+            );
+            let sym = SyntaxReadingService.end_name(&mut sink, mark);
+            let got = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
+            assert_eq!(got, Some("pre:alpha"), "composite name must match");
+            assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
+            String::new()
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
