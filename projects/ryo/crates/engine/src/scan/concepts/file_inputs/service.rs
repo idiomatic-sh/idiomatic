@@ -129,8 +129,8 @@ where
 
     /// Returns the number of recorded partial reads without cloning.
     #[must_use = "Compare partial counts before cloning snapshots."]
-    pub(crate) fn partials_len(&self) -> usize {
-        self.partials.borrow().len()
+    pub(crate) fn partials_len(&self) -> Count {
+        Count::from(self.partials.borrow().len())
     }
 
     /// Checks whether `relation` has been recorded as partial.

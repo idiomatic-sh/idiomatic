@@ -36,8 +36,8 @@ use ryo_relations::{
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, StoredRead as _, TableWrite as _,
-    Tables,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowNumber, StoredRead as _,
+    TableColumns as _, TableFill as _, Tables,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -412,17 +412,19 @@ where
             let cols = ryo_table::table::service::columns(shape);
             let has_file_col = cols.iter().any(|col| col.kind == CellKind::File);
             let table = if has_file_col && !inv_numbers.is_empty() {
-                let (row_count, width, remapped_rows) = {
+                let mut remapped_filler =
+                    ryo_operators::run::service::write_filled(buffers, &prepared);
+                {
                     let reader = ryo_operators::run::service::read(buffers, &raw_table);
                     let rc = usize::from(reader.rows());
-                    let col_width = cols.len();
-                    let mut rows_buf: Vec<CellWord> =
-                        Vec::with_capacity(rc.saturating_mul(col_width));
-                    for row_idx in 0_usize..rc {
-                        let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                        for (col_idx, col) in cols.iter().enumerate() {
-                            let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-                            let cell = reader.cell(rn, cn);
+                    for (col_idx, col) in cols.iter().enumerate() {
+                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                        let cursor = reader.column(cn);
+                        let mut out_col = remapped_filler.take();
+                        out_col.reserve(rc);
+                        for row_idx in 0_usize..rc {
+                            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                            let cell = cursor.at(rn);
                             let mapped = if col.kind == CellKind::File {
                                 let idx = usize::try_from(u64::from(cell)).unwrap_or(usize::MAX);
                                 inv_numbers
@@ -431,21 +433,21 @@ where
                             } else {
                                 cell
                             };
-                            rows_buf.push(mapped);
+                            out_col.push(mapped);
                         }
+                        remapped_filler.column(out_col);
                     }
-                    (rc, col_width, rows_buf)
-                };
-                ryo_operators::run::service::release(buffers, raw_table);
-                let mut writer = ryo_operators::run::service::write(
-                    buffers,
-                    &prepared,
-                    RowCount::from(row_count),
-                );
-                for chunk in remapped_rows.chunks_exact(width) {
-                    writer.row(chunk);
                 }
-                writer.finish()
+                ryo_operators::run::service::release(buffers, raw_table);
+                let remapped_validated =
+                    match ryo_operators::run::service::filled(buffers, remapped_filler) {
+                        Ok(filled_table) => filled_table,
+                        Err(err) => {
+                            self.instruments.leave(start, &[]);
+                            return Err(FileRefusal::Table(err));
+                        }
+                    };
+                ryo_operators::run::service::bound(buffers, &remapped_validated)
             } else {
                 raw_table
             };

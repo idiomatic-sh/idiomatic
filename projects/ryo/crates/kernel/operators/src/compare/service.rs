@@ -50,6 +50,30 @@ impl<I: Instruments> CompareService<I> {
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+
+    /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
+    #[cfg(test)]
+    pub(crate) fn evaluate_dynamic_pattern(
+        &self,
+        function: Function,
+        left: ScalarCell,
+        right: ScalarCell,
+        answers: &mut super::types::AnswerBank,
+        res: &mut impl ScalarWords,
+    ) -> Result<ScalarCell, OperatorFault> {
+        let Some(slot) = lookup_dynamic_pattern_slot(function, right, answers, res) else {
+            let test = self.bind(function, spelling(right, res).0.as_ref().into())?;
+            return Ok(ScalarCell::from(matched(left, &test, res)));
+        };
+        if slot.state == DynamicPatternState::Missing {
+            let compiled = self.bind(function, res.symbols().text(slot.key.symbol))?;
+            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
+        }
+        Ok(
+            eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left, res)
+                .unwrap_or_else(|| ScalarCell::from(false)),
+        )
+    }
 }
 /// One entry in the closed scalar vocabulary.
 pub(crate) struct ScalarFunction {
@@ -651,34 +675,75 @@ pub(crate) fn test_scalar(
     ScalarCell::from(matched(value, test, res))
 }
 
-/// Evaluate a dynamic `glob_any` or `matches` predicate using worker-local per-`TextId` pattern caching.
-pub(crate) fn evaluate_dynamic_pattern(
-    compare: &impl Compare,
+/// Lifetime scope of a dynamically compiled pattern inside [`super::types::AnswerBank`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DynamicPatternScope {
+    /// Pattern `TextId` belongs to the frozen base dictionary and survives across files.
+    Base,
+    /// Pattern `TextId` belongs to the per-file local dictionary and clears at file end.
+    Local,
+}
+
+/// Cache occupancy status for a dynamic pattern lookup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DynamicPatternState {
+    /// Compiled pattern is already cached in [`super::types::AnswerBank`].
+    Cached,
+    /// Caller must compile the pattern via its injected [`Compare`] collaborator and store it.
+    Missing,
+}
+
+/// Resolved dynamic-pattern cache slot returned by [`lookup_dynamic_pattern_slot`].
+#[derive(Clone, Copy)]
+pub(crate) struct DynamicPatternSlot {
+    /// Cache key pairing scalar function and pattern `TextId`.
+    pub key: super::types::DynamicPatternKey,
+    /// Whether the key lives in the base or per-file dynamic cache.
+    pub scope: DynamicPatternScope,
+    /// Whether the compiled matcher is already present in `answers`.
+    pub state: DynamicPatternState,
+}
+
+/// Resolve the dynamic-pattern cache slot for `right` when it carries a `TextId`, syncing `answers`.
+pub(crate) fn lookup_dynamic_pattern_slot(
     function: Function,
-    left: ScalarCell,
     right: ScalarCell,
     answers: &mut super::types::AnswerBank,
     res: &mut impl ScalarWords,
-) -> Result<ScalarCell, OperatorFault> {
-    let Some(symbol) = spelling_id(right) else {
-        let test = compare.bind(function, spelling(right, res).0.as_ref().into())?;
-        return Ok(ScalarCell::from(matched(left, &test, res)));
-    };
+) -> Option<DynamicPatternSlot> {
+    let symbol = spelling_id(right)?;
     sync_base(answers, res.symbols());
-    let is_base = u32::from(symbol) < answers.base_count.0;
-    let key = super::types::DynamicPatternKey { function, symbol };
-    let compiled_missing = if is_base {
-        !answers.dynamic_base.contains_key(&key)
+    let scope = if u32::from(symbol) < answers.base_count.0 {
+        DynamicPatternScope::Base
     } else {
-        !answers.dynamic_local.contains_key(&key)
+        DynamicPatternScope::Local
     };
-    if compiled_missing {
-        let compiled = compare.bind(function, res.symbols().text(symbol))?;
-        #[cfg(test)]
-        {
-            answers.dynamic_compilations.0 += 1;
-        }
-        if is_base {
+    let key = super::types::DynamicPatternKey { function, symbol };
+    let present = match scope {
+        DynamicPatternScope::Base => answers.dynamic_base.contains_key(&key),
+        DynamicPatternScope::Local => answers.dynamic_local.contains_key(&key),
+    };
+    let state = if present {
+        DynamicPatternState::Cached
+    } else {
+        DynamicPatternState::Missing
+    };
+    Some(DynamicPatternSlot { key, scope, state })
+}
+
+/// Store a freshly compiled dynamic pattern into `answers` under its bounded base/local map.
+pub(crate) fn store_dynamic_pattern(
+    answers: &mut super::types::AnswerBank,
+    key: super::types::DynamicPatternKey,
+    scope: DynamicPatternScope,
+    compiled: BoundComparison,
+) {
+    #[cfg(test)]
+    {
+        answers.dynamic_compilations.0 += 1;
+    }
+    match scope {
+        DynamicPatternScope::Base => {
             if answers.dynamic_base.len() >= DYNAMIC_PATTERN_CACHE_CAP {
                 answers.dynamic_base.clear();
                 answers.dirty_dynamic_base.clear();
@@ -690,7 +755,8 @@ pub(crate) fn evaluate_dynamic_pattern(
                     last_file: None,
                 },
             );
-        } else {
+        }
+        DynamicPatternScope::Local => {
             if answers.dynamic_local.len() >= DYNAMIC_PATTERN_CACHE_CAP {
                 answers.dynamic_local.clear();
             }
@@ -703,20 +769,25 @@ pub(crate) fn evaluate_dynamic_pattern(
             );
         }
     }
-    let entry = if is_base {
-        answers.dynamic_base.get_mut(&key)
-    } else {
-        answers.dynamic_local.get_mut(&key)
-    };
-    let Some(cached) = entry else {
-        let test = compare.bind(function, res.symbols().text(symbol))?;
-        return Ok(ScalarCell::from(matched(left, &test, res)));
+}
+
+/// Evaluate `left` against a dynamic pattern already stored in `answers`, updating the last-file memo.
+pub(crate) fn eval_cached_dynamic_pattern(
+    answers: &mut super::types::AnswerBank,
+    key: super::types::DynamicPatternKey,
+    scope: DynamicPatternScope,
+    left: ScalarCell,
+    res: &mut impl ScalarWords,
+) -> Option<ScalarCell> {
+    let cached = match scope {
+        DynamicPatternScope::Base => answers.dynamic_base.get_mut(&key)?,
+        DynamicPatternScope::Local => answers.dynamic_local.get_mut(&key)?,
     };
     if left.0 == CellKind::File {
         if let Some(prev) = cached.last_file
             && prev.file == left.1
         {
-            return Ok(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
+            return Some(ScalarCell::from(prev.outcome == PredicateOutcome::Holds));
         }
         let was_clean = cached.last_file.is_none();
         let outcome = holds(&cached.compiled, res.path(left.1));
@@ -724,12 +795,12 @@ pub(crate) fn evaluate_dynamic_pattern(
             file: left.1,
             outcome,
         });
-        if is_base && was_clean {
+        if scope == DynamicPatternScope::Base && was_clean {
             answers.dirty_dynamic_base.push(key);
         }
-        return Ok(ScalarCell::from(outcome == PredicateOutcome::Holds));
+        return Some(ScalarCell::from(outcome == PredicateOutcome::Holds));
     }
-    Ok(ScalarCell::from(matched(left, &cached.compiled, res)))
+    Some(ScalarCell::from(matched(left, &cached.compiled, res)))
 }
 
 /// Apply a text-producing scalar function after all operands have been evaluated.

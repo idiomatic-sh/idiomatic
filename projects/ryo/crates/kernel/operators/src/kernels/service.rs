@@ -356,14 +356,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                             return Ok(ScalarCell::from(false));
                         }
                         if matches!(item.name, Function::GlobAny | Function::Matches) {
-                            return crate::compare::service::evaluate_dynamic_pattern(
-                                &self.compare,
-                                item.name,
-                                left,
-                                right,
-                                answers,
-                                res,
-                            );
+                            return self
+                                .evaluate_dynamic_pattern(item.name, left, right, answers, res);
                         }
                         let test = self
                             .compare
@@ -373,6 +367,42 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 }
             }
         })
+    }
+
+    /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
+    fn evaluate_dynamic_pattern(
+        &self,
+        function: Function,
+        left: ScalarCell,
+        right: ScalarCell,
+        answers: &mut crate::compare::types::AnswerBank,
+        res: &mut impl ScalarWords,
+    ) -> Result<ScalarCell, OperatorFault> {
+        let Some(slot) =
+            crate::compare::service::lookup_dynamic_pattern_slot(function, right, answers, res)
+        else {
+            let test = self
+                .compare
+                .bind(function, spelling(right, res).0.as_ref().into())?;
+            return Ok(ScalarCell::from(matched(left, &test, res)));
+        };
+        if slot.state == crate::compare::service::DynamicPatternState::Missing {
+            let compiled = self.compare.bind(
+                function,
+                ryo_symbols::Lookup::text(res.symbols(), slot.key.symbol),
+            )?;
+            crate::compare::service::store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
+        }
+        if let Some(cell) = crate::compare::service::eval_cached_dynamic_pattern(
+            answers, slot.key, slot.scope, left, res,
+        ) {
+            return Ok(cell);
+        }
+        let test = self.compare.bind(
+            function,
+            ryo_symbols::Lookup::text(res.symbols(), slot.key.symbol),
+        )?;
+        Ok(ScalarCell::from(matched(left, &test, res)))
     }
 
     /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.

@@ -33,7 +33,7 @@ use ryo_operators::{
 use ryo_relations::{FileId, Relation, RelationName, RowScope, TreeReading};
 use ryo_symbols::Dictionary;
 use ryo_table::{
-    ByteSpan, CellKind, ColumnNumber, ColumnRead as _, Count, Offset, Position, RowNumber, Shape,
+    ByteSpan, CellKind, ColumnNumber, ColumnRead as _, Offset, Position, RowNumber, Shape,
     StoredRead as _, TableColumns as _, Tables,
 };
 use ryo_tree::{FileTree, Line, LineColumn, Presence, TreeRead as _};
@@ -420,7 +420,7 @@ where
         let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
         let refusal_cell = RefCell::new(None);
         let view_dict = ryo_symbols::intern::service::seeded(&ctx.group.dictionary);
-        let partials_before = Count::from(worker_group.fact_cache.partials_len());
+        let partials_before = worker_group.fact_cache.partials_len();
         let spec = EvalNodeSpec {
             plan,
             node,
@@ -517,7 +517,7 @@ where
                 .runner()
                 .run(spec.plan, spec.node, buffers, inputs, resources)?;
             let before_len = usize::from(spec.partials_before);
-            if spec.cache.partials_len() > before_len {
+            if usize::from(spec.cache.partials_len()) > before_len {
                 let snapshot = spec.cache.partials_snapshot();
                 for item in snapshot.into_iter().skip(before_len) {
                     if !partials.contains(&item) {

@@ -395,14 +395,26 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     project_tables: &'a [<E::Scan as ScanWorkers>::Project],
 }
 
+/// Canonical sorted file-index set identifying a shared cross-file request group.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CrossFileFileSet(Vec<FileIndex>);
+
 /// One cross-file request group sharing an identical sorted file-index selection.
 struct CrossFileGroup {
     /// Sorted indices into the admitted slot's effective file list.
-    files: Vec<usize>,
+    files: Vec<FileIndex>,
     /// Closed rules evaluated over `files`.
     rules: Vec<ryo_engine::ClosedRule>,
     /// Assigned [`RequestPlace`] connecting scan handovers to this cross-file request.
     place: RequestPlace,
+}
+
+/// Partitioned cross-file request assignments and deduplicated groups for one slot.
+struct GroupedCrossFileRequests {
+    /// Request assignment per rule ordinal in the slot.
+    rule_requests: Vec<RequestPlace>,
+    /// Deduplicated cross-file request groups.
+    groups: Vec<CrossFileGroup>,
 }
 
 /// Inputs passed into the cross-file evaluation phase.
@@ -2048,8 +2060,14 @@ impl<E: PipelineEnv> PipelineService<E> {
             project_authority,
             root_check.clone(),
         );
-        let (rule_requests, cf_groups) =
-            group_cross_file_requests(&plan.closed_rules, &selected_per_rule, rule_count);
+        let GroupedCrossFileRequests {
+            rule_requests,
+            groups: cf_groups,
+        } = group_cross_file_requests(
+            &plan.closed_rules,
+            &selected_per_rule,
+            Count::from(rule_count),
+        );
         let routed = self.route_slot_shards(
             slot,
             &selected_per_rule,
@@ -2532,7 +2550,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 group
                     .files
                     .iter()
-                    .filter_map(|&idx| req_files.get(idx).cloned())
+                    .filter_map(|&idx| req_files.get(usize::from(idx)).cloned())
                     .collect()
             })
             .collect();
@@ -2588,29 +2606,30 @@ impl<E: PipelineEnv> PipelineService<E> {
 fn group_cross_file_requests(
     closed_rules: &[ryo_engine::ClosedRule],
     selected_per_rule: &[SelectedRuleFiles],
-    rule_count: usize,
-) -> (Vec<RequestPlace>, Vec<CrossFileGroup>) {
-    let mut rule_requests = vec![RequestPlace::from(0_u32); rule_count];
-    let mut cf_group_map: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+    rule_count: Count,
+) -> GroupedCrossFileRequests {
+    let mut rule_requests = vec![RequestPlace::from(0_u32); usize::from(rule_count)];
+    let mut cf_group_map: BTreeMap<CrossFileFileSet, usize> = BTreeMap::new();
     let mut cf_groups: Vec<CrossFileGroup> = Vec::new();
     for closed in closed_rules {
         let rule_idx = usize::from(closed.binding.0);
-        let mut indices: Vec<usize> = selected_per_rule
+        let mut indices: Vec<FileIndex> = selected_per_rule
             .get(rule_idx)
-            .map(|sel| sel.files.iter().map(|idx| usize::from(*idx)).collect())
+            .map(|sel| sel.files.iter().copied().collect())
             .unwrap_or_default();
         indices.sort_unstable();
         if indices.is_empty() {
             continue;
         }
-        let group_idx = if let Some(&existing) = cf_group_map.get(&indices) {
+        let key = CrossFileFileSet(indices);
+        let group_idx = if let Some(&existing) = cf_group_map.get(&key) {
             existing
         } else {
             let next = cf_groups.len();
             let place = RequestPlace::from(u32::try_from(next).unwrap_or(u32::MAX));
-            let _prev = cf_group_map.insert(indices.clone(), next);
+            let _prev = cf_group_map.insert(key.clone(), next);
             cf_groups.push(CrossFileGroup {
-                files: indices,
+                files: key.0,
                 rules: Vec::new(),
                 place,
             });
@@ -2623,5 +2642,8 @@ fn group_cross_file_requests(
             }
         }
     }
-    (rule_requests, cf_groups)
+    GroupedCrossFileRequests {
+        rule_requests,
+        groups: cf_groups,
+    }
 }
