@@ -323,14 +323,42 @@ impl LanguagePort for RowsFakeLanguage {
 struct RowsLoadEnv;
 
 impl LowerEnv for RowsLoadEnv {
-    type Compare = CompareService<Recorder>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Recorder>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Recorder>, Recorder>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
+}
+
+fn build_rows_lower(rec: &Recorder) -> LowerService<RowsLoadEnv> {
+    LowerService::<RowsLoadEnv>::new(LowerParts {
+        catalog: CatalogService,
+        operators: OperatorCatalogService::new(rec.clone()),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(rec.clone()),
+            rec.clone(),
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(rec.clone()),
+            rec.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            rec.clone(),
+        ),
+        passes: PassesService::new(rec.clone()),
+        partition: PartitionService::new(rec.clone()),
+        instruments: rec.clone(),
+    })
 }
 
 /// Self-contained `LoadPort` for `rows` tests using public `ryo_programs::programs(...)`.
@@ -340,16 +368,7 @@ struct RowsKernelLoad;
 impl LoadPort for RowsKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let rec = Recorder::default();
-        let lower = LowerService::<RowsLoadEnv>::new(LowerParts {
-            compare: CompareService::new(rec.clone()),
-            catalog: CatalogService,
-            description: DescriptionService,
-            terms: TermsService,
-            operators: OperatorCatalogService::new(rec.clone()),
-            passes: PassesService::new(rec.clone()),
-            partition: PartitionService::new(rec.clone()),
-            instruments: rec.clone(),
-        });
+        let lower = build_rows_lower(&rec);
         let prepare = PrepareService::new(
             KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
             rec,

@@ -132,10 +132,11 @@ let nested-concept-leaves = capture(from=non-glob-leaves, path="file", pattern="
 let top-concept-leaves-raw = capture(from=non-glob-leaves, path="file", pattern="src/{concept}/{role}.rs", captures=["concept", "role"]);
 let top-concept-leaves = extend(from=top-concept-leaves-raw, values={"root": ""});
 let concept-leaves-all = union(left=nested-concept-leaves, right=top-concept-leaves);
-let concept-leaves = select * from concept-leaves-all where not glob_any(concept, "{inbound,outbound,application,domain,resources,tests}") and glob_any(role, "{types,interface,service,errors,schema}");
-let crate-sub-target = capture(from=concept-leaves, path="target", pattern="crate::{src_concept}::concepts::{*rest}", captures=["src_concept", "rest"]);
-let same-crate-sub = select l."id" as "id" from crate-sub-target as l where l."concept" = l."src_concept";
-let super-sub = select l."id" as "id" from concept-leaves as l where glob_any(l."target", "super::concepts::*");
+let concept-leaves = select * from concept-leaves-all where not glob_any(concept, "{inbound,outbound,application,domain,resources,tests}") and glob_any(role, "{types,interface,errors,schema}");
+let crate-sub-target = capture(from=concept-leaves, path="target", pattern="crate::{src_concept}::concepts::{sub}::{src_role}::{*rest}", captures=["src_concept", "sub", "src_role", "rest"]);
+let same-crate-sub = select l."id" as "id" from crate-sub-target as l where l."concept" = l."src_concept" and l."role" = l."src_role";
+let super-sub-target = capture(from=concept-leaves, path="target", pattern="super::concepts::{sub}::{src_role}::{*rest}", captures=["sub", "src_role", "rest"]);
+let super-sub = select l."id" as "id" from super-sub-target as l where l."role" = l."src_role";
 let barrel-sub = union(left=same-crate-sub, right=super-sub);
 let non-service-leaves = select * from concept-leaves where glob_any(role, "{types,interface,errors,schema}");
 let crate-coll-target = capture(from=non-service-leaves, path="target", pattern="crate::{src_concept}::collections::{*rest}", captures=["src_concept", "rest"]);
@@ -158,16 +159,30 @@ let vis-inners = select * from tree-nodes where kind = "visibility-inner";
 let restricted-vis = select l."parent" as "id" from "syntax-child" as l join vis-inners as r on l."child" = r."id";
 let plain-pub-vis = antijoin(left=visibility, right=restricted-vis, left-on=["id"], right-on=["id"]);
 let plain-pub-owners = select l."parent" as "id" from "syntax-child" as l join plain-pub-vis as r on l."child" = r."id";
+let any-vis-owners = select l."parent" as "id" from "syntax-child" as l join visibility as r on l."child" = r."id";
+let plain-pub-mod-files = select l."file" as "file" from mod-nodes as l join plain-pub-owners as r on l."id" = r."id";
 let private-mods = antijoin(left=mod-nodes, right=plain-pub-owners, left-on=["id"], right-on=["id"]);
-let private-mod-kids = select l."id" as "id", l."file" as "file", r."child" as "child" from private-mods as l join "syntax-child" as r on l."id" = r."parent";
+let strictly-internal-mods = antijoin(left=private-mods, right=plain-pub-mod-files, left-on=["file"], right-on=["file"]);
+let private-mod-kids = select l."id" as "id", l."file" as "file", r."child" as "child" from strictly-internal-mods as l join "syntax-child" as r on l."id" = r."parent";
 let private-mod-name-nodes = select l."file" as "file", r."id" as "name_node" from private-mod-kids as l join tree-nodes as r on l."child" = r."id" where r."kind" = "name";
 let private-mod-names = select l."file" as "file", r."text" as "mod_name" from private-mod-name-nodes as l join token-edges as r on l."name_node" = r."parent";
 let nested-priv-mods = capture(from=private-mod-names, path="file", pattern="{*root}/src/{src_concept}.rs", captures=["root", "src_concept"]);
 let top-priv-mods-raw = capture(from=private-mod-names, path="file", pattern="src/{src_concept}.rs", captures=["src_concept"]);
 let top-priv-mods = extend(from=top-priv-mods-raw, values={"root": ""});
-let priv-concept-mods = union(left=nested-priv-mods, right=top-priv-mods);
+let priv-concept-mods-raw = union(left=nested-priv-mods, right=top-priv-mods);
+let lib-vis-mods = select l."id" as "id", l."file" as "file" from mod-nodes as l join any-vis-owners as r on l."id" = r."id" where glob_any(l."file", "{src/lib.rs,**/src/lib.rs}");
+let lib-vis-kids = select l."file" as "file", r."child" as "child" from lib-vis-mods as l join "syntax-child" as r on l."id" = r."parent";
+let lib-vis-name-nodes = select l."file" as "file", r."id" as "name_node" from lib-vis-kids as l join tree-nodes as r on l."child" = r."id" where r."kind" = "name";
+let lib-vis-names = select l."file" as "file", r."text" as "src_concept" from lib-vis-name-nodes as l join token-edges as r on l."name_node" = r."parent";
+let nested-lib-vis-raw = capture(from=lib-vis-names, path="file", pattern="{*root}/src/lib.rs", captures=["root"]);
+let nested-lib-vis = project(from=nested-lib-vis-raw, columns=["root", "src_concept"]);
+let top-lib-vis-raw = select src_concept from lib-vis-names where file = "src/lib.rs";
+let top-lib-vis-ext = extend(from=top-lib-vis-raw, values={"root": ""});
+let top-lib-vis = project(from=top-lib-vis-ext, columns=["root", "src_concept"]);
+let lib-non-priv-concepts = union(left=nested-lib-vis, right=top-lib-vis);
+let priv-concept-mods = antijoin(left=priv-concept-mods-raw, right=lib-non-priv-concepts, left-on=["root", "src_concept"], right-on=["root", "src_concept"]);
 let vocab-target = capture(from=types-leaves, path="target", pattern="crate::{src_concept}::{src_role}::{item}", captures=["src_concept", "src_role", "item"]);
-let vocab-only = select * from vocab-target where glob_any(src_role, "{types,errors}");
+let vocab-only = select * from vocab-target where src_role = "types";
 let barrel-priv-vocab = select l."id" as "id" from vocab-only as l join priv-concept-mods as r on l."root" = r."root" and l."src_concept" = r."src_concept" and l."src_role" = r."mod_name";
 let barrel-1 = union(left=barrel-sub, right=barrel-coll);
 let barrel-2 = union(left=barrel-1, right=barrel-err);
@@ -2353,4 +2368,28 @@ pub use crate::{terms::concepts::sub::types::A, public_peer::types::Bad};
 '''
 then.findings = [
   { path = "src/terms/types.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "service-subconcept-forwarding-and-pub-crate-concept-forwarding-refused"
+scenario = "Forwarding a service function from concepts::*::service, cross-role forwarding into types.rs, or forwarding from a public concept's pub(crate) errors module are all refused."
+given.exclude = ['**/src/lib.rs']
+given.files.'src/public_peer.rs' = '''
+pub mod types;
+pub(crate) mod errors;
+'''
+given.files.'src/public_peer/errors.rs' = '''
+pub struct PeerError;
+'''
+given.files.'src/terms/service.rs' = '''
+pub use crate::terms::concepts::sub::service::helper;
+'''
+given.files.'src/terms/types.rs' = '''
+pub use crate::terms::concepts::sub::service::helper;
+pub use crate::public_peer::errors::PeerError;
+'''
+then.findings = [
+  { path = "src/terms/service.rs", line = 1 },
+  { path = "src/terms/types.rs", line = 1 },
+  { path = "src/terms/types.rs", line = 2 },
 ]

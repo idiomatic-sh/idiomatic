@@ -1,50 +1,80 @@
-description = "SDK resource and sub-resource modules may only `pub use` public `types`/`errors`/`interface`/crate-root items or local SDK verb `entry`/`connections` exports — never `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, or wildcard globs."
-why = "An SDK resource module curates the public vocabulary and callable verbs of its resource without mirroring that list in tastemaker.toml. Structural boundary enforcement guarantees that no internal implementation layer (adapters, use cases, fixtures, services, compositions, factories, schemas, concepts, or wildcard re-exports) can leak onto the SDK's public surface."
+description = "SDK root and resource modules (`src/lib.rs`, `src/resources.rs`, `src/resources/**/*.rs`) may only `pub use` public PascalCase `types`/`errors`/`interface`/crate-root items or local SDK verb `entry`/`connections` exports (and `resources::<resource>` in `src/lib.rs`) — never `pub type` aliases, `pub extern crate`, whole-module re-exports, `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, or wildcard globs."
+why = "An SDK resource module curates the public vocabulary and callable verbs of its resource without mirroring that list in tastemaker.toml. Structural boundary enforcement across `src/lib.rs`, `src/resources.rs`, and `src/resources/**/*.rs` guarantees that no internal implementation layer (adapters, use cases, fixtures, services, compositions, factories, schemas, concepts, whole-module re-exports, `pub type` aliases, `pub extern crate`, or wildcard globs) can leak onto the SDK's public surface."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
-let uses = select * from tree-nodes where kind = "use";
 let visibilities = select * from tree-nodes where kind = "visibility";
-let use-kids = select l."id" as "id", l."file" as "file", l."span" as "span", r."child" as "child" from uses as l join "syntax-child" as r on l."id" = r."parent";
-let visible-uses = select l."id" as "id", l."file" as "file", l."span" as "span" from use-kids as l join visibilities as r on l."child" = r."id";
+let vis-owners = select l."parent" as "id" from "syntax-child" as l join visibilities as r on l."child" = r."id";
+
+let visible-uses = select l."id" as "id", l."file" as "file", l."span" as "span" from tree-nodes as l join vis-owners as r on l."id" = r."id" where l."kind" = "use";
 let import-leaves = select l."occurrence" as "id", l."file" as "file", l."span" as "span", l."target" as "target", l."binding" as "binding" from "static-import" as l;
 let pub-use-leaves = axis(from=visible-uses, relation="syntax-child", direction=descendant, domain=import-leaves);
 let leaves = select r."id" as "id", r."file" as "file", r."span" as "span", r."target" as "target", r."binding" as "binding" from pub-use-leaves as l join import-leaves as r on l."related" = r."id";
 
-let non-glob = select * from leaves where binding != "*" and not glob_any(target, "*::\*");
+let lib-leaves = select * from leaves where glob_any(file, "{src/lib.rs,**/src/lib.rs}");
+let lib-ok-1 = capture(from=lib-leaves, path="target", pattern="resources::{res}", captures=["res"]);
+let lib-ok-2 = capture(from=lib-leaves, path="target", pattern="crate::resources::{res}", captures=["res"]);
+let lib-ok-raw = union(left=lib-ok-1, right=lib-ok-2);
+let lib-ok = select l."id" as "id" from lib-ok-raw as l where l."binding" != "*" and not glob_any(l."res", "*::*");
+
+let res-leaves = select * from leaves where glob_any(file, "{src/resources/**/*.rs,**/src/resources/**/*.rs}");
+let non-glob = select * from res-leaves where binding != "*" and not glob_any(target, "*::\*");
 let non-internal = select * from non-glob where not glob_any(target, "{adapters,adapters::*,*::adapters,*::adapters::*,use_case,use_case::*,*::use_case,*::use_case::*,use_cases,use_cases::*,*::use_cases,*::use_cases::*,fixtures,fixtures::*,*::fixtures,*::fixtures::*,service,service::*,*::service,*::service::*,composition,composition::*,*::composition,*::composition::*,schemas,schemas::*,*::schemas,*::schemas::*,factory,factory::*,*::factory,*::factory::*,concepts,concepts::*,*::concepts,*::concepts::*,application,application::*,*::application,*::application::*,inbound,inbound::*,*::inbound,*::inbound::*,outbound,outbound::*,*::outbound,*::outbound::*}");
 
 let crate-root-two = capture(from=non-internal, path="target", pattern="{pkg}::{item}", captures=["pkg", "item"]);
-let crate-root-ok = select l."id" as "id" from crate-root-two as l where l."pkg" != "crate" and l."pkg" != "super" and l."pkg" != "self";
-let vocab-ok = select l."id" as "id" from non-internal as l where glob_any(l."target", "{*::types::*,*::errors::*,*::interface::*,types::*,errors::*,interface::*}");
+let crate-root-ok = select l."id" as "id" from crate-root-two as l where l."pkg" != "crate" and l."pkg" != "super" and l."pkg" != "self" and glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "*::*");
+
+let vocab-deep = capture(from=non-internal, path="target", pattern="{*prefix}::{role}::{item}", captures=["prefix", "role", "item"]);
+let vocab-deep-ok = select l."id" as "id" from vocab-deep as l where l."role" in ["types", "errors", "interface"] and glob_any(l."item", "[A-Z]*") and not glob_any(l."item", "*::*");
+let vocab-direct = capture(from=non-internal, path="target", pattern="{role}::{item}", captures=["role", "item"]);
+let vocab-direct-ok = select l."id" as "id" from vocab-direct as l where l."role" in ["types", "errors", "interface"] and not glob_any(l."item", "*::*");
+let vocab-ok = union(left=vocab-deep-ok, right=vocab-direct-ok);
+
 let local-entry-direct = capture(from=non-internal, path="target", pattern="entry::{item}", captures=["item"]);
 let local-entry-verb = capture(from=non-internal, path="target", pattern="{verb}::entry::{item}", captures=["verb", "item"]);
 let local-conn-verb = capture(from=non-internal, path="target", pattern="{verb}::connections::{item}", captures=["verb", "item"]);
-let local-verb-ok-1 = select l."id" as "id" from local-entry-direct as l;
-let local-verb-ok-2 = select l."id" as "id" from local-entry-verb as l where l."verb" != "crate" and l."verb" != "super";
-let local-verb-ok-3 = select l."id" as "id" from local-conn-verb as l where l."verb" != "crate" and l."verb" != "super";
+let local-verb-ok-1 = select l."id" as "id" from local-entry-direct as l where not glob_any(l."item", "*::*");
+let local-verb-ok-2 = select l."id" as "id" from local-entry-verb as l where l."verb" != "crate" and l."verb" != "super" and l."verb" != "self" and not glob_any(l."item", "*::*");
+let local-verb-ok-3 = select l."id" as "id" from local-conn-verb as l where l."verb" != "crate" and l."verb" != "super" and l."verb" != "self" and not glob_any(l."item", "*::*");
 
-let ok-1 = union(left=crate-root-ok, right=vocab-ok);
-let ok-2 = union(left=ok-1, right=local-verb-ok-1);
-let ok-3 = union(left=ok-2, right=local-verb-ok-2);
-let ok-all = union(left=ok-3, right=local-verb-ok-3);
+let ok-1 = union(left=lib-ok, right=crate-root-ok);
+let ok-2 = union(left=ok-1, right=vocab-ok);
+let ok-3 = union(left=ok-2, right=local-verb-ok-1);
+let ok-4 = union(left=ok-3, right=local-verb-ok-2);
+let ok-all = union(left=ok-4, right=local-verb-ok-3);
 
-let refused = antijoin(left=leaves, right=ok-all, left-on=["id"], right-on=["id"]);
-let findings = project(from=refused, columns=["file", "span", "target"]);
-emit findings subject "file" key("span");
+let refused-uses = antijoin(left=leaves, right=ok-all, left-on=["id"], right-on=["id"]);
+let f-uses = project(from=refused-uses, columns=["file", "span", "target"]);
+
+let visible-aliases = select l."file" as "file", l."span" as "span" from tree-nodes as l join vis-owners as r on l."id" = r."id" where l."kind" = "type-alias";
+let f-aliases = extend(from=visible-aliases, values={"target": "pub type alias"});
+
+let visible-externs = select l."file" as "file", l."span" as "span" from tree-nodes as l join vis-owners as r on l."id" = r."id" where l."kind" = "extern-crate";
+let f-externs = extend(from=visible-externs, values={"target": "pub extern crate"});
+
+let u1 = union(left=f-uses, right=f-aliases);
+let findings = union(left=u1, right=f-externs);
+emit findings subject "file" key("span", "target");
 '''
 
 [diagnostic]
 primary = "span"
-message = "SDK resource module re-exports forbidden internal path `{target}`"
-help = "Only re-export public crate-root items (`crate_name::Item`), public `types`/`errors`/`interface` items, or local verb `entry`/`connections` items — never `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, or wildcard globs."
+message = "SDK surface re-exports forbidden item `{target}`"
+help = "Only re-export `resources::<resource>` in `src/lib.rs`, public PascalCase crate-root or `types`/`errors`/`interface` items, or local verb `entry`/`connections` items — never `pub type` aliases, `pub extern crate`, whole modules, `adapters`, `use_case`, `fixtures`, `service`, `composition`, `schemas`, `factory`, `concepts`, or wildcard globs."
 
 [given]
-include = ['src/resources/*.rs', 'src/resources/*/*.rs']
+include = ['src/lib.rs', 'src/resources.rs', 'src/resources/**/*.rs']
 
 [[scenarios]]
 id = 'public-surface-reexports-pass'
-scenario = 'Crate-root items, public types/errors/interface items, and local verb entry/connections re-exports pass.'
+scenario = 'Root resource re-exports, PascalCase crate-root items, public types/errors/interface items, and local verb entry/connections re-exports pass.'
+given.files.'src/lib.rs' = '''
+pub mod resources;
+pub use resources::query;
+'''
+given.files.'src/resources.rs' = '''
+pub mod query;
+'''
 given.files.'src/resources/query.rs' = '''
 pub use crate::domain::capacity::types::Workers;
 pub use crate::domain::language::errors::RegistrationError;
@@ -85,4 +115,30 @@ then.findings = [
   { path = 'src/resources/query.rs', line = 7 },
   { path = 'src/resources/query.rs', line = 8 },
   { path = 'src/resources/query.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'pub-type-alias-pub-extern-crate-whole-module-and-root-leak-refused'
+scenario = 'pub type aliases, pub extern crate, whole-module re-exports (ryo_engine::scan), and non-resource re-exports in src/lib.rs or src/resources.rs are all refused.'
+given.files.'src/lib.rs' = '''
+pub mod resources;
+pub use ryo_engine::RunRequest;
+pub extern crate ryo_engine;
+'''
+given.files.'src/resources.rs' = '''
+pub mod query;
+pub use ryo_query::RunRequest;
+'''
+given.files.'src/resources/query.rs' = '''
+pub type Leak = ryo_query::outbound::store::adapters::DiskStore;
+pub extern crate ryo_query;
+pub use ryo_engine::scan;
+'''
+then.findings = [
+  { path = 'src/lib.rs', line = 2 },
+  { path = 'src/lib.rs', line = 3 },
+  { path = 'src/resources.rs', line = 2 },
+  { path = 'src/resources/query.rs', line = 1 },
+  { path = 'src/resources/query.rs', line = 2 },
+  { path = 'src/resources/query.rs', line = 3 },
 ]

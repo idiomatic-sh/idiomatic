@@ -444,11 +444,13 @@ impl CrossFile for PointsCrossFile {
 struct PointsLowerEnv;
 
 impl LowerEnv for PointsLowerEnv {
-    type Compare = CompareService<InnerOff>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<InnerOff>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
     type Passes = PassesService<InnerOff>;
     type Partition = PartitionService<InnerOff>;
     type Instruments = InnerOff;
@@ -487,11 +489,24 @@ fn admit_planned_rules(
     entries: &mut Vec<LoadEntry>,
 ) {
     let lower = LowerService::<PointsLowerEnv>::new(LowerParts {
-        compare: CompareService::new(InnerOff),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(InnerOff),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(InnerOff),
+            InnerOff,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(InnerOff),
+            InnerOff,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            InnerOff,
+        ),
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,

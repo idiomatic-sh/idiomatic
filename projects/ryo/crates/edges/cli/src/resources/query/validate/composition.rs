@@ -41,11 +41,11 @@ impl<I: Instruments> CheckEnv for ValidateCheck<I> {
 struct ValidateLower<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> LowerEnv for ValidateLower<I> {
-    type Compare = CompareService<I>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<I>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -70,11 +70,20 @@ where
         kit.clone(),
     );
     let lower = LowerService::<ValidateLower<I>>::new(LowerParts {
-        compare: CompareService::new(kit.clone()),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: operators.clone(),
+        expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(kit.clone()),
+            kit.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            kit.clone(),
+        ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),

@@ -23,7 +23,7 @@ fn split_extracts_only_reachable_steps_for_target_rule() {
         fragments: parse_modules(&[]),
     };
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

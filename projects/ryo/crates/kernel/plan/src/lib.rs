@@ -5,15 +5,23 @@
 mod cases;
 /// Expanded operator steps and reader adjacency inspected by passes and partition.
 pub mod expansion;
-mod kind_check;
+/// Syntax kind vocabulary checking over lowered steps.
+pub mod kind_check;
 /// Lowering, logical program merging, and typed query judgment.
 pub mod lower;
 /// File-local and cross-file cut analysis.
 pub mod partition;
 /// Marking passes over expanded steps.
 pub mod passes;
-mod typing;
+/// Typed validation run by `Lower::judge`.
+pub mod typing;
 
+pub use crate::expansion::interface::{Expand, ExpandRequest};
+pub use crate::expansion::service::ExpansionService;
+pub use crate::expansion::types::{ExpandedFailure, ExpandedPack, ExpandedRule, ExpandedUnplanned};
+pub use crate::kind_check::interface::KindCheck;
+pub use crate::kind_check::service::KindCheckService;
+pub use crate::kind_check::types::KindVerdict;
 pub use crate::lower::errors::{PlanError, RuleIdSchemaError};
 pub use crate::lower::interface::Lower;
 pub use crate::lower::service::{LowerEnv, LowerParts, LowerService};
@@ -30,3 +38,7 @@ pub use crate::partition::types::{
     RuleSlice,
 };
 pub use crate::passes::service::PassesService;
+pub use crate::typing::errors::TypingError;
+pub use crate::typing::interface::Typing;
+pub use crate::typing::service::TypingService;
+pub use crate::typing::types::{ArgumentFault, LocatedFault, TypedQuery};

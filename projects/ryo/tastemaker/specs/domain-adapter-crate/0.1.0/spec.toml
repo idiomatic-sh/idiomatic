@@ -1,5 +1,5 @@
-description = "Composite spec for a pure in-memory Ryo domain-adapter crate (`store`, `engine`, `languages/interface`): combines zero-mirror `rust-crate`, `domain-adapter@0.3.0`, `domain-benchmarks`, `service-takes-instruments`, and `native-module-declarations`."
-why = "All three Ryo domain-adapter crates share identical crate, domain-adapter, benchmark, instrument, and suite-index invariants. Composing them once lets `projects/ryo/tastemaker.toml` declare them concisely without repetition."
+description = "Composite spec for a pure in-memory Ryo domain-adapter crate (`store`, `engine`, `languages/interface`): combines zero-mirror `rust-crate`, `domain-adapter@0.3.0`, `domain-benchmarks`, and `native-module-declarations`."
+why = "All three Ryo domain-adapter crates share identical crate, domain-adapter, benchmark, and suite-index invariants. Composing them once lets `projects/ryo/tastemaker.toml` declare them concisely without repetition."
 specs = [
   { spec = "idiomatic.arch/rust-crate@0.1.0", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and flat domain unit layout." },
   { spec = "idiomatic.arch/domain-adapter@0.3.0", include = ["."], params = { adapter-packages = { param = "adapter-packages" } }, description = "Pure in-memory domain-adapter concept structure and adapter exclusion." },
@@ -31,8 +31,11 @@ unsafe_code = "forbid"
 files.'store/Cargo.toml' = '''
 [package]
 name = "demo-store"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 
 [[bench]]

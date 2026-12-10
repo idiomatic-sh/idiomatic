@@ -32,7 +32,7 @@ fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
     );
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

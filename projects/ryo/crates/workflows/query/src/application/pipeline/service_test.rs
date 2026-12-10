@@ -486,11 +486,13 @@ impl CrossFile for MatrixCrossFile {
 
 struct MatrixLowerEnv;
 impl LowerEnv for MatrixLowerEnv {
-    type Compare = CompareService<Recorder>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Recorder>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Recorder>, Recorder>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
     type Passes = PassesService<Recorder>;
     type Partition = PartitionService<Recorder>;
     type Instruments = Recorder;
@@ -601,11 +603,24 @@ impl LoadPort for MatrixLoad {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
         let lower = LowerService::<MatrixLowerEnv>::new(LowerParts {
-            compare: CompareService::new(rec.clone()),
             catalog: CatalogService,
-            description: DescriptionService,
-            terms: TermsService,
             operators: OperatorCatalogService::new(rec.clone()),
+            expand: ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(rec.clone()),
+                rec.clone(),
+            ),
+            kind_check: ryo_plan::KindCheckService::new(
+                CatalogService,
+                CompareService::new(rec.clone()),
+                rec.clone(),
+            ),
+            typing: ryo_plan::TypingService::new(
+                CatalogService,
+                DescriptionService,
+                TermsService,
+                rec.clone(),
+            ),
             passes: PassesService::new(rec.clone()),
             partition: PartitionService::new(rec.clone()),
             instruments: rec.clone(),

@@ -7,7 +7,7 @@
 /// ```compile_fail,E0277
 /// use std::{path::Path, sync::Arc};
 /// let original = Arc::<Path>::from(Path::new("source"));
-/// let captured = ryo_operators::run::service::capture_path(original);
+/// let captured = ryo_operators::capture_path(original);
 /// let _: Arc<Path> = captured.into();
 /// ```
 ///

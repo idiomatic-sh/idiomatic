@@ -1,10 +1,9 @@
 //! Plan lowering, logical program merging, and query judgment service.
 
-use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::interface::{Expand, ExpandRequest};
+use crate::expansion::service::calls;
 use crate::expansion::types::{ExpandedPack, StepsInner};
-use crate::kind_check::interface::KindCheck as _;
-use crate::kind_check::service::KindCheckService;
+use crate::kind_check::interface::KindCheck;
 use crate::kind_check::types::KindVerdict;
 use crate::lower::concepts::bases::service::{
     assemble_logical_program, borrow_input, catalog_owned_input, resolve_non_catalog_base,
@@ -35,31 +34,30 @@ use crate::lower::types::{
 use crate::partition::interface::Partition;
 use crate::partition::types::PartitionedRuleData;
 use crate::passes::interface::Passes;
-use crate::typing::interface::Typing as _;
-use crate::typing::service::TypingService;
+use crate::typing::interface::Typing;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::{
-    Compare, LogicalProgram, OperatorCall, OperatorCatalog, PlanInput, PlanNodeId, RelationInput,
+    LogicalProgram, OperatorCall, OperatorCatalog, PlanInput, PlanNodeId, RelationInput,
     RuleOrdinal, StepNumber, StepScope,
 };
-use ryo_relations::{Catalog, Description, KindVocabularies, Relation, Terms, TreeReading};
+use ryo_relations::{Catalog, KindVocabularies, Relation, TreeReading};
 use ryo_ryoql::{CheckError, CheckedQuery};
 use ryo_table::Count;
 use std::collections::{BTreeMap, HashMap};
 
 /// Collaborator environment required to construct [`LowerService`].
 pub trait LowerEnv: Send + Sync {
-    /// Operators' comparison binder used by kind checks.
-    type Compare: Compare + Send + Sync;
-    /// Relations' catalog used by lowering, kind checks, and logical merging.
+    /// Relations' catalog used by lowering and logical merging.
     type Catalog: Catalog + Send + Sync;
-    /// Relations' column vocabulary descriptions used by `judge`.
-    type Description: Description + Send + Sync;
-    /// Relations' closed word sets and owners used by `judge`.
-    type Terms: Terms + Send + Sync;
     /// Operators' catalog used to compute step inputs and output shapes.
     type Operators: OperatorCatalog + Send + Sync;
+    /// Pack expansion seam.
+    type Expand: Expand;
+    /// Syntax kind check seam.
+    type KindCheck: KindCheck;
+    /// Typed query checking seam run by `judge`.
+    type Typing: Typing;
     /// Marking passes run over expanded steps.
     type Passes: Passes;
     /// Cut analysis run over each planned rule.
@@ -71,16 +69,16 @@ pub trait LowerEnv: Send + Sync {
 /// Collaborator bundle passed to [`LowerService::new`].
 #[derive(Debug)]
 pub struct LowerParts<E: LowerEnv> {
-    /// Operators' comparison binder.
-    pub compare: E::Compare,
     /// Relations' catalog.
     pub catalog: E::Catalog,
-    /// Relations' column descriptions.
-    pub description: E::Description,
-    /// Relations' closed vocabulary terms.
-    pub terms: E::Terms,
     /// Operators' catalog.
     pub operators: E::Operators,
+    /// Pack expansion seam.
+    pub expand: E::Expand,
+    /// Syntax kind check seam.
+    pub kind_check: E::KindCheck,
+    /// Typed query checking seam.
+    pub typing: E::Typing,
     /// Marking passes seam.
     pub passes: E::Passes,
     /// Partition seam.
@@ -92,16 +90,16 @@ pub struct LowerParts<E: LowerEnv> {
 /// Concrete [`Lower`] service holding its eight injected collaborators.
 #[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
-    /// Operators' comparison binder.
-    compare: E::Compare,
     /// Relations' catalog.
     catalog: E::Catalog,
-    /// Relations' column descriptions.
-    description: E::Description,
-    /// Relations' closed vocabulary terms.
-    terms: E::Terms,
     /// Operators' catalog.
     operators: E::Operators,
+    /// Pack expansion seam.
+    expand: E::Expand,
+    /// Syntax kind check seam.
+    kind_check: E::KindCheck,
+    /// Typed query checking seam.
+    typing: E::Typing,
     /// Marking passes seam.
     passes: E::Passes,
     /// Partition seam.
@@ -115,22 +113,22 @@ impl<E: LowerEnv> LowerService<E> {
     #[must_use = "Constructing LowerService has no effect unless the service is used."]
     pub fn new(
         LowerParts {
-            compare,
             catalog,
-            description,
-            terms,
             operators,
+            expand,
+            kind_check,
+            typing,
             passes,
             partition,
             instruments,
         }: LowerParts<E>,
     ) -> Self {
         Self {
-            compare,
             catalog,
-            description,
-            terms,
             operators,
+            expand,
+            kind_check,
+            typing,
             passes,
             partition,
             instruments,
@@ -173,8 +171,6 @@ impl<E: LowerEnv> LowerService<E> {
             .filter(|rule| rule.role == RuleRole::Emits)
             .count();
         let single_rule_pack = emitting_count == 1;
-        let kind_checker =
-            KindCheckService::new(&self.catalog, &self.compare, self.instruments.clone());
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
@@ -194,7 +190,8 @@ impl<E: LowerEnv> LowerService<E> {
                 split_rule_steps(&expanded.steps, rule.ordinal, &rule.emit)
             };
             if let KindVerdict::Unknown(unknown) =
-                kind_checker.check(calls(&rule_steps), &plan.relations, kinds)
+                self.kind_check
+                    .check(calls(&rule_steps), &plan.relations, kinds)
             {
                 self.instruments
                     .outcome(PlanPoint::Lower.into(), PlanOutcome::Refused.into());
@@ -323,13 +320,8 @@ impl<E: LowerEnv> LowerService<E> {
         query: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
-        let typing = TypingService::new(
-            &self.catalog,
-            &self.description,
-            &self.terms,
-            self.instruments.clone(),
-        );
-        let typed = typing
+        let typed = self
+            .typing
             .check(query)
             .map_err(|fault| PlanError::Refused(CheckError::from(*fault)))?;
 
@@ -341,9 +333,7 @@ impl<E: LowerEnv> LowerService<E> {
         }
 
         let JudgePack { pack, declared } = build_judge_pack(query);
-        let expansion =
-            ExpansionService::new(&self.catalog, &self.operators, self.instruments.clone());
-        let mut expanded = expansion.expand(ExpandRequest {
+        let mut expanded = self.expand.expand(ExpandRequest {
             pack: &pack,
             hosted: &query.hosted,
             declared: &declared,
@@ -357,14 +347,12 @@ impl<E: LowerEnv> LowerService<E> {
         else {
             return Err(PlanError::MissingEmit);
         };
-        if !kinds.0.is_empty() {
-            let kind_checker =
-                KindCheckService::new(&self.catalog, &self.compare, self.instruments.clone());
-            if let KindVerdict::Unknown(unknown) =
-                kind_checker.check(calls(&expanded.steps), &expanded.relations, kinds)
-            {
-                return Err(PlanError::UnknownKind(unknown));
-            }
+        if !kinds.0.is_empty()
+            && let KindVerdict::Unknown(unknown) =
+                self.kind_check
+                    .check(calls(&expanded.steps), &expanded.relations, kinds)
+        {
+            return Err(PlanError::UnknownKind(unknown));
         }
         let steps = count_reachable_steps(&expanded.steps, written_emit.step);
         Ok(JudgedQuery {
@@ -396,9 +384,7 @@ impl<E: LowerEnv> Lower for LowerService<E> {
                 .count();
             total_emitting += emitting_in_pack;
 
-            let expansion =
-                ExpansionService::new(&self.catalog, &self.operators, self.instruments.clone());
-            let mut expanded = expansion.expand(ExpandRequest {
+            let mut expanded = self.expand.expand(ExpandRequest {
                 pack,
                 hosted: request.hosted,
                 declared: request.declared,

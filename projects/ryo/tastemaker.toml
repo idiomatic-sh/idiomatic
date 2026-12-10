@@ -80,3 +80,13 @@ include = [
   "crates/kernel/relations/src/terms/collections/vocabularies",
   "crates/kernel/operators/src/compare/collections/functions",
 ]
+
+[[specs]]
+spec = "idiomatic.ryo/compile-fail-suite"
+include = ["crates/languages/interface"]
+params = { min-fail = 8, min-pass = 1 }
+
+[[specs]]
+spec = "idiomatic.ryo/compile-fail-suite"
+include = ["crates/kernel/relations"]
+params = { min-fail = 1, min-pass = 0 }

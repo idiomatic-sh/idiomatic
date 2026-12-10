@@ -32,11 +32,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub(crate) struct ContractLowerEnv;
 
 impl LowerEnv for ContractLowerEnv {
-    type Compare = CompareService<NoopInstruments>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<NoopInstruments>;
+    type Expand = ryo_plan::ExpansionService<
+        CatalogService,
+        OperatorCatalogService<NoopInstruments>,
+        NoopInstruments,
+    >;
+    type KindCheck = ryo_plan::KindCheckService<
+        CatalogService,
+        CompareService<NoopInstruments>,
+        NoopInstruments,
+    >;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, NoopInstruments>;
     type Passes = PassesService<NoopInstruments>;
     type Partition = PartitionService<NoopInstruments>;
     type Instruments = NoopInstruments;
@@ -45,11 +54,24 @@ impl LowerEnv for ContractLowerEnv {
 /// Builds a real plan lowering service for adapter contract proofs.
 pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(NoopInstruments),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(NoopInstruments),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(NoopInstruments),
+            NoopInstruments,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(NoopInstruments),
+            NoopInstruments,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            NoopInstruments,
+        ),
         passes: PassesService::new(NoopInstruments),
         partition: PartitionService::new(NoopInstruments),
         instruments: NoopInstruments,

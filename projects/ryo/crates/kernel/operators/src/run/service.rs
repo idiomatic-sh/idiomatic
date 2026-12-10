@@ -253,8 +253,6 @@ where
     buffers.as_mut().store.release(value);
 }
 
-pub use crate::run::concepts::resources::service::{bytes, capture_path};
-
 use instrumentation::Instruments;
 
 impl<S: Tables> PackTables for FileBuffers<S> {

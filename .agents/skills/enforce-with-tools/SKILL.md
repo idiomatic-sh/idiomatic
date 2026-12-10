@@ -16,6 +16,8 @@ Whenever the user has to ask whether an agreed design choice or convention was f
    - **Separate hard invariants from soft guidelines.** Keep diagnostic messages accurate: an architectural invariant must be fixed; a soft guideline (such as `file-length` on production source) must state clearly that cohesive hot kernels and services may stay whole with a documented `// ignore: <rule> - <reason>` rather than being shredded or worked around. Test files are exempt from `file-length` so suites are never artificially split.
    - **Strict at crate/concept seams, lean inside private hot algorithms.** Enforce full `nu-hex`, `domain`, and `port` discipline at every crate and domain-concept boundary (`interface.rs`, DI via `*Env`/`Service::new`, passive `types.rs`/`schema.rs`), without forcing artificial trait/factory boilerplate or file shredding inside private leaf execution algorithms (such as `kernels/concepts/band` or `flat_eval`).
    - **Never mutate published rule/spec versions in place.** Bump to a new version and preserve full historical `CHANGELOG.md` entries.
+   - **Never add per-file or per-symbol allowlist params to `tastemaker.toml` as a workaround.** Fix the code or fix the rule's structural predicate instead.
+   - **Never bucket core DI/architecture rule failures as template/spec drift.** Failures on core rules (`no-collaborator-params`, `no-packed-strings`, `edges-apart`, `no-process-globals`, etc.) must always be triaged as real findings, never dismissed alongside noisy template drift.
 
 2. **Shared test-harness helper or CI check (for semantic guarantees static AST rules cannot prove):**
    - Use a shared harness helper (for example, scaling row/cell count N vs 4N in allocation tests) or a CI verification script beside existing contract checks (for example, scanning unparsed snapshot formats like `.stderr`/`.snap` or cross-checking spec prose against compiled enums).
@@ -24,7 +26,7 @@ Whenever the user has to ask whether an agreed design choice or convention was f
 
 Do not rely on `tm check == 0` alone to declare work clean:
 
-1. **Stage 1 — Adversarial self-review (proactive, as you go):** Audit the change yourself against the crate's `spec.md`, `PATTERN.md`, `REVIEW-CHECKLIST.md`, and `DECISIONS.md` (DI discipline, passive `types.rs`/`schema.rs`, local test fakes, real crossing & N/4N allocation proofs, measuring-point completeness, replay coverage, and zero sneaky workarounds). Fix what you catch and report candid feedback immediately.
+1. **Stage 1 — Adversarial self-review (proactive, as you go):** Audit the change yourself against our living tools and skills (`interface-ownership`, `tm check`, `e2e-gate.py` — DI discipline, passive `types.rs`/`schema.rs`, local test fakes, real crossing & N/4N allocation proofs, measuring-point completeness, replay coverage, and zero sneaky workarounds). Fix what you catch and report candid feedback immediately.
 2. **Stage 2 — Independent adversarial review:** Run an independent read-only adversarial review with a **fresh-context independent adversarial reviewer** (for example, Claude, Codex, or a fresh read-only adversarial subagent with no shared author context). When an adversarial reviewer exposes a workaround that slipped past Tastemaker, tighten the rule first, re-run `tm validate`, and then redo the code fix against the stricter rule.
 
 ## Proactively check progress and propose rule or spec improvements

@@ -1,10 +1,11 @@
-description = "A name ending `Schema` or `SchemaError` is written only in a schemas.rs and its schemas_test.rs, unless it is a domain vocabulary type or error defined in a non-adapter `types.rs` or `errors.rs`."
-why = "A wire shape is the data a part does not control, and it never leaves the file that owns it: schemas.rs holds the shapes, the decode function that reads bytes into the core's type, the conversions and the refusal, and the adapter, command or entry calls the decode function and receives core types. So a name ending `Schema` or `SchemaError` outside `schemas.rs` and `schemas_test.rs` is a shape that leaked, unless that exact name is genuinely defined as a domain vocabulary struct, enum, or enum variant inside a non-adapter `types.rs` or `errors.rs` (never inside `schemas.rs` or `adapters/**`) and not referenced through a `schemas::` module path."
+description = "A name ending `Schema` or `SchemaError` is written only in a schemas.rs and its schemas_test.rs, never leaked outside `schemas.rs` (even if shadowed in `types.rs`), and never defined as a serde DTO or adapter type outside `schemas.rs`."
+why = "A wire shape is the data a part does not control, and it never leaves the file that owns it: schemas.rs holds the shapes, the decode function that reads bytes into the core's type, the conversions and the refusal, and the adapter, command or entry calls the decode function and receives core types. Any type defined in any `schemas.rs` is unconditionally confined to `schemas.rs`/`schemas_test.rs` (a same-named struct in `types.rs` can never whitelist it). Outside `schemas.rs`, a `*Schema`/`*SchemaError` identifier is permitted only when it is a pure non-serde domain vocabulary struct, enum, or variant defined in a non-adapter `types.rs` or `errors.rs`, never defined in any `schemas.rs`, and never referenced through a `schemas::` module path."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
-let identifiers = select * from tree-tokens where kind = "ident";
+let all-idents = select * from tree-tokens where kind = "ident";
+let identifiers = select * from all-idents where not glob_any(file, "{**/schemas.rs,schemas.rs,**/schemas_test.rs,schemas_test.rs}");
 let names = select * from identifiers where glob_any(text, "{*Schema,*SchemaError}");
 let uses = select * from tree-nodes where kind = "use";
 let error-names = select * from identifiers where glob_any(text, "*SchemaError");
@@ -13,13 +14,26 @@ let imported = axis(from=error-parents, relation="syntax-child", direction=ances
 let imported-tokens = project(from=imported, columns=["token"]);
 let shapes = antijoin(left=names, right=imported-tokens, left-on=["id"], right-on=["token"]);
 
-let domain-type-defs = select name from "defines" where kind in ["struct", "enum"] and glob_any(file, "{**/types.rs,types.rs,**/errors.rs,errors.rs}") and not glob_any(file, "**/adapters/**");
+let schema-file-defs = select name from "defines" where kind in ["struct", "enum", "type-alias"] and glob_any(file, "{**/schemas.rs,schemas.rs}");
+
+let domain-type-def-rows = select id, name from "defines" where kind in ["struct", "enum"] and glob_any(file, "{**/types.rs,types.rs,**/errors.rs,errors.rs}") and not glob_any(file, "**/adapters/**");
+let attr-nodes = select id from tree-nodes where kind = "attr";
+let def-children = select l.id as def_id, l.name as name, r.child as cid from domain-type-def-rows as l join "syntax-child" as r on l.id = r.parent;
+let def-attrs = select l.def_id as def_id, l.name as name, r.id as id from def-children as l join attr-nodes as r on l.cid = r.id;
+let def-attr-idents = axis(from=def-attrs, relation="syntax-child", direction=descendant, domain=all-idents);
+let serde-def-names = select l.name as name from def-attr-idents as l join all-idents as r on l.related = r.id where r.text in ["Serialize", "Deserialize", "serde"];
+
+let domain-type-names-raw = project(from=domain-type-def-rows, columns=["name"]);
+let domain-type-defs = antijoin(left=domain-type-names-raw, right=serde-def-names, left-on=["name"], right-on=["name"]);
+
 let variant-nodes = select id, file from tree-nodes where kind = "variant" and glob_any(file, "{**/types.rs,types.rs,**/errors.rs,errors.rs}") and not glob_any(file, "**/adapters/**");
 let name-nodes = select l.parent as id, l.child as child from "syntax-child" as l join tree-nodes as r on l.child = r.id where r.kind = "name";
 let variant-name-nodes = select r.child as id from variant-nodes as l join name-nodes as r on l.id = r.id;
 let variant-name-children = select r.child as tok from variant-name-nodes as l join "syntax-child" as r on l.id = r.parent;
 let variant-name-tokens = select r.text as name from variant-name-children as l join tree-tokens as r on l.tok = r.id where r.kind = "ident";
-let domain-vocab-names = union(left=domain-type-defs, right=variant-name-tokens);
+
+let domain-vocab-raw = union(left=domain-type-defs, right=variant-name-tokens);
+let domain-vocab-names = antijoin(left=domain-vocab-raw, right=schema-file-defs, left-on=["name"], right-on=["name"]);
 
 let schema-refs = select occurrence as id from "reference" where glob_any(target, "{schemas::*,*::schemas::*}");
 let schema-imports = select occurrence as id from "static-import" where glob_any(target, "{schemas::*,*::schemas::*}");
@@ -40,7 +54,7 @@ help = "Keep the wire shape in the part's schemas.rs and call its decode functio
 
 [given]
 include = ['**']
-exclude = ['**/schemas.rs', '**/schemas_test.rs']
+exclude = ['**/schemas_test.rs']
 
 [[scenarios]]
 id = 'decode-in-schemas'
@@ -99,7 +113,7 @@ pub use greeting::schemas::NameSchemaError as NameError;
 
 [[scenarios]]
 id = 'domain-vocabulary-types-and-errors-pass'
-scenario = 'A domain struct, error enum, or enum variant defined in a non-adapter types.rs or errors.rs passes across defining and consumer files.'
+scenario = 'A non-serde domain struct, error enum, or enum variant defined in a non-adapter types.rs or errors.rs passes across defining and consumer files.'
 given.files.'engine/src/check/types.rs' = 'pub struct NamedRelationSchema;'
 given.files.'plan/src/lower/errors.rs' = 'pub enum RuleIdSchemaError { Blank }'
 given.files.'programs/src/load/errors.rs' = 'pub enum RuleRefusal { NoEngineSchema }'
@@ -123,5 +137,27 @@ use super::schemas::NamedRelationSchema;
 '''
 then.findings = [
   { path = 'src/outbound/names/adapters/disk/types.rs', line = 1 },
+  { path = 'src/outbound/names/adapters/disk/adapter.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'shadow-struct-in-types-cannot-whitelist-schemas-leak-and-serde-dto-refused'
+scenario = 'Defining struct FooSchema in types.rs cannot whitelist a schemas.rs::FooSchema leak, and a serde *Schema DTO in types.rs is refused.'
+given.files.'src/outbound/names/adapters/disk/schemas.rs' = '''
+pub(super) struct FooSchema { pub(super) raw: String }
+'''
+given.files.'src/domain/decoy/types.rs' = '''
+pub struct FooSchema;
+#[derive(serde::Deserialize)]
+pub struct WireDtoSchema {
+    pub raw: String,
+}
+'''
+given.files.'src/outbound/names/adapters/disk/adapter.rs' = '''
+pub fn leak(_: FooSchema) {}
+'''
+then.findings = [
+  { path = 'src/domain/decoy/types.rs', line = 1 },
+  { path = 'src/domain/decoy/types.rs', line = 3 },
   { path = 'src/outbound/names/adapters/disk/adapter.rs', line = 1 },
 ]

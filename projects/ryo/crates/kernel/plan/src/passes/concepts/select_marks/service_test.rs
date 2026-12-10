@@ -17,7 +17,7 @@ fn select_marks_marks_semijoin_and_pushdown() {
                  emit p subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(Off);
-    let mut expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

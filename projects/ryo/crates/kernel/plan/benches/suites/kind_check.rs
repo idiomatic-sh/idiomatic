@@ -61,11 +61,11 @@ impl<I> LowerEnv for Environment<I>
 where
     I: Instruments,
 {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, I>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
     type Passes = PassesService<I>;
     type Partition = PartitionService<I>;
     type Instruments = I;
@@ -84,11 +84,24 @@ where
     I: Instruments,
 {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            kit.clone(),
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(Off),
+            kit.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            kit.clone(),
+        ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit,

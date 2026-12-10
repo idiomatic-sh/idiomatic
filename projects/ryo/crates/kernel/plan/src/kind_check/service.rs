@@ -33,22 +33,23 @@ enum VocabularyMatch {
 
 /// Default [`KindCheck`] implementation backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub(crate) struct KindCheckService<'a, C, M, I> {
+pub struct KindCheckService<C, M, I> {
     /// Catalog lookup for built-in relation tree readings.
-    catalog: &'a C,
+    catalog: C,
     /// Comparison binder for pattern kind checks.
-    compare: &'a M,
+    compare: M,
     /// Measuring adapter for `plan.kind_check`.
     instruments: I,
 }
 
-impl<'a, C, M, I> KindCheckService<'a, C, M, I>
+impl<C, M, I> KindCheckService<C, M, I>
 where
     C: Catalog,
     M: Compare,
 {
     /// Construct the kind check service with its collaborators and measuring adapter.
-    pub(crate) const fn new(catalog: &'a C, compare: &'a M, instruments: I) -> Self {
+    #[must_use = "Constructing KindCheckService has no effect unless the service is used."]
+    pub const fn new(catalog: C, compare: M, instruments: I) -> Self {
         Self {
             catalog,
             compare,
@@ -151,10 +152,10 @@ where
     }
 }
 
-impl<C, M, I> KindCheck for KindCheckService<'_, C, M, I>
+impl<C, M, I> KindCheck for KindCheckService<C, M, I>
 where
-    C: Catalog + Sync,
-    M: Compare + Sync,
+    C: Catalog + Send + Sync,
+    M: Compare + Send + Sync,
     I: Instruments,
 {
     fn check(

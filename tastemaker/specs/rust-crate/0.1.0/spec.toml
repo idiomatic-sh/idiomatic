@@ -6,11 +6,6 @@ templates = [
   { alias = "cargo-package", template = "idiomatic.arch/unchecked@0.1.0", file = "Cargo.toml", description = "The crate's Cargo manifest, validated structurally by `cargo-manifest-shape`." },
   { alias = "crate-readme", template = "idiomatic.arch/unchecked@0.1.0", file = "README.md", description = "The crate's README, whose top heading is validated against `Cargo.toml` by `cargo-manifest-shape`." },
   { template = "crate-root", file = "src/lib.rs", description = "The library root: the README as the crate's documentation, and the modules its specs place." },
-  { alias = "build-script", template = "idiomatic.arch/build-script@0.2.0", file = "build.rs", count = { min = 0, max = 1 }, description = "Optional Cargo build script." },
-  { alias = "compile-fail-runner", template = "idiomatic.arch/compile-fail@0.2.0", file = "tests/compile_fail.rs", count = { min = 0, max = 1 }, description = "Optional trybuild runner for compile-fail / compile-pass UI tests." },
-  { alias = "ui-fail-case", template = "idiomatic.arch/ui-case@0.1.0", file = "tests/ui/fail_{rejected}.rs", count = { min = 0 }, params = { case = "{rejected}" }, description = "Optional compile-fail UI case." },
-  { alias = "ui-fail-stderr", template = "idiomatic.arch/ui-stderr@0.1.0", file = "tests/ui/fail_{rejected}.stderr", count = { min = 0 }, params = { case = "{rejected}" }, description = "Optional compile-fail UI stderr snapshot." },
-  { alias = "ui-pass-case", template = "idiomatic.arch/ui-pass@0.1.0", file = "tests/ui/pass_{accepted}.rs", count = { min = 0 }, params = { case = "{accepted}" }, description = "Optional compile-pass UI case." },
   { alias = "public-api-listing", template = "idiomatic.arch/public-api@0.1.0", file = "api.txt", count = { min = 0, max = 1 }, description = "Optional pinned public API listing for the crate." },
   { alias = "fit-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/fit.rs", count = { min = 0, max = 1 }, description = "Optional external public-API fit integration test." },
   { alias = "check-test", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/check.rs", count = { min = 0, max = 1 }, description = "Optional package-owned check acceptance test." },
@@ -70,6 +65,9 @@ given.files.'app/Cargo.toml' = '''
 name = "demo-app"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 
 [[bench]]
@@ -109,6 +107,9 @@ given.files.'app/Cargo.toml' = '''
 name = "demo-app"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 '''
 given.files.'app/README.md' = '''

@@ -32,8 +32,11 @@ unsafe_code = "forbid"
 files.'flow/Cargo.toml' = '''
 [package]
 name = "demo-flow"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 
 [lints]
@@ -74,8 +77,11 @@ scenario = 'A workflow crate depending on an adapter package fails no-adapter-de
 given.files.'flow/Cargo.toml' = '''
 [package]
 name = "demo-flow"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 
 [dependencies]

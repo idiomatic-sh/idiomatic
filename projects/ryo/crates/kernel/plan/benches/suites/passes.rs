@@ -75,11 +75,11 @@ impl Partition for CapturePartition {
 struct CaptureEnv;
 
 impl LowerEnv for CaptureEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = CapturePasses;
     type Partition = CapturePartition;
     type Instruments = Off;
@@ -90,11 +90,15 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     let saved_pack = Arc::new(Mutex::new(None));
     let saved_rules = Arc::new(Mutex::new(Vec::new()));
     let runner = LowerService::<CaptureEnv>::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            Off,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: CapturePasses {
             saved: Arc::clone(&saved_pack),
             inner: PassesService::new(Off),

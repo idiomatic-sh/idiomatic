@@ -31,11 +31,11 @@ impl Passes for NoopPasses {
 struct NoopPassesEnv;
 
 impl LowerEnv for NoopPassesEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = NoopPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -78,11 +78,11 @@ impl Passes for InspectingPasses {
 struct InspectingEnv;
 
 impl LowerEnv for InspectingEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = InspectingPasses;
     type Partition = PartitionService<Off>;
     type Instruments = Off;
@@ -178,11 +178,11 @@ emit j subject \"file\" key(\"span\");";
     );
 
     let noop_service = LowerService::<NoopPassesEnv>::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
+        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: NoopPasses,
         partition: PartitionService::new(Off),
         instruments: Off,
@@ -224,11 +224,11 @@ emit filtered subject \"file\" key(\"span\");";
     let log = TestEventLog::default();
     let snapshot = Arc::new(Mutex::new(None));
     let service = LowerService::<InspectingEnv>::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
+        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: InspectingPasses {
             inner: PassesService::new(log.clone()),
             snapshot: Arc::clone(&snapshot),

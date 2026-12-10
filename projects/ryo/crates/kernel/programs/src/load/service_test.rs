@@ -465,11 +465,15 @@ impl BindEnv for RealPrepareEnv {
 /// Build a real [`LowerService`] with zero-cost instrumentation.
 fn real_lower() -> LowerService<TestEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            Off,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: ryo_plan::passes::service::PassesService::new(Off),
         partition: ryo_plan::partition::service::PartitionService::new(Off),
         instruments: Off,

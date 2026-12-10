@@ -23,7 +23,7 @@ fn relation_resolution_records_catalog_base_steps() {
         "let c = select id, file, span from \"comment\";\nemit c subject \"file\" key(\"span\");",
     );
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(&CatalogService, &ops, Off).expand(ExpandRequest {
+    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

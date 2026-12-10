@@ -38,11 +38,11 @@ impl Partition for AlwaysFileLocal {
 struct AlwaysFileLocalEnv;
 
 impl LowerEnv for AlwaysFileLocalEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
     type Partition = AlwaysFileLocal;
     type Instruments = Off;
@@ -52,11 +52,11 @@ impl LowerEnv for AlwaysFileLocalEnv {
 struct RecordingPartitionEnv;
 
 impl LowerEnv for RecordingPartitionEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
     type Partition = PartitionService<TestEventLog>;
     type Instruments = Off;
@@ -224,11 +224,11 @@ emit j subject \"file\" key(\"span\");";
 #[test]
 fn fixture_partition_is_carried() {
     let service = LowerService::<AlwaysFileLocalEnv>::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
+        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: AlwaysFileLocal,
         instruments: Off,
@@ -252,11 +252,11 @@ emit p subject \"tag\" key(\"group\");";
 fn cut_distinguishes_base_scope_and_records_partition_point() {
     let log = TestEventLog::default();
     let service = LowerService::<RecordingPartitionEnv>::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
+        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(log.clone()),
         instruments: Off,
@@ -320,11 +320,11 @@ impl Partition for ProvenanceCheck {
 struct ProvenanceEnv;
 
 impl LowerEnv for ProvenanceEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
     type Partition = ProvenanceCheck;
     type Instruments = Off;
@@ -347,11 +347,11 @@ fn cut_provenance_inspects_bases_and_emits() {
     }];
     let _unused_hosted_num = HostedNumber::from(0_u32);
     let service = LowerService::<ProvenanceEnv>::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
+        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: ProvenanceCheck,
         instruments: Off,

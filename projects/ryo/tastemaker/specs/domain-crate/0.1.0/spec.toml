@@ -32,8 +32,11 @@ unsafe_code = "forbid"
 files.'alpha/Cargo.toml' = '''
 [package]
 name = "demo-alpha"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 
 [[bench]]
@@ -112,8 +115,11 @@ scenario = 'A domain crate depending on an adapter package fails no-adapter-depe
 given.files.'alpha/Cargo.toml' = '''
 [package]
 name = "demo-alpha"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 autobenches = false
 
 [dependencies]

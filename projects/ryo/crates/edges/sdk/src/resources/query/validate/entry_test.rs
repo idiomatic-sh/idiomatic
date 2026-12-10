@@ -45,6 +45,8 @@ enum ValidateInput {
     InstrumentedQuery(&'static str),
     /// Check `operator_word` spelling for `OperatorName::Select`.
     OperatorWord,
+    /// Build a bundled module query through the SDK's `query_module_*` / `with_modules` helpers.
+    BundledModules,
 }
 
 /// Summary verdict compared in `CASES`.
@@ -82,6 +84,14 @@ type Failure = ValidateFailure;
 
 /// Rows proving `query::validate`, `query::validate_with`, and `query::operator_word`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(
+            "validates a query bundled via query_module_source_try_new and with_modules",
+        ),
+        word: Word::Succeeds,
+        input: || ValidateInput::BundledModules,
+        expect: Expect::Value(ValidateVerdict::Valid { steps: 2_u64 }),
+    },
     Case {
         name: CaseName("validates a well-formed filesystem.file query"),
         word: Word::Succeeds,
@@ -135,6 +145,35 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
         ValidateInput::OperatorWord => {
             let word = operator_word(OperatorName::Select);
             Ok(ValidateVerdict::WordMatches(<&str>::from(word)))
+        }
+        ValidateInput::BundledModules => {
+            let source = crate::resources::query::query_module_source_try_new(
+                "helper/items".into(),
+                "output relation<file: file, span: span>;\nlet x = select file, span from \"syntax-tree\";\nreturn x;"
+                    .into(),
+            )
+            .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
+            let catalog = crate::resources::query::query_module_catalog_try_new([source])
+                .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
+            let bundled = crate::resources::query::with_modules(
+                "root".into(),
+                "import helper from \"helper/items\";\nlet rows = helper();\nemit rows subject \"file\" key(\"span\");"
+                    .into(),
+                &catalog,
+            )
+            .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))?;
+            let validator = Validator::new(LanguageRegistrations::default());
+            validator
+                .validate(ValidateRequest {
+                    text: bundled,
+                    hosted: Vec::new(),
+                    observations: Vec::new(),
+                    named: Vec::new(),
+                })
+                .map(|report| ValidateVerdict::Valid {
+                    steps: u64::from(report.steps),
+                })
+                .map_err(|_err| ValidateFailure::Refused(RefusedKind::Invalid))
         }
         ValidateInput::Query(text) => {
             let languages = LanguageRegistrations::default();

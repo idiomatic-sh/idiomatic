@@ -139,11 +139,20 @@ where
     let check =
         CheckService::<SdkCheckEnv<I>>::new(syntax, CatalogService, operators.clone(), kit.clone());
     let lower = LowerService::<SdkLowerEnv<I>>::new(LowerParts {
-        compare: CompareService::new(kit.clone()),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
-        operators,
+        operators: operators.clone(),
+        expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(kit.clone()),
+            kit.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            kit.clone(),
+        ),
         passes: PassesService::new(kit.clone()),
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),

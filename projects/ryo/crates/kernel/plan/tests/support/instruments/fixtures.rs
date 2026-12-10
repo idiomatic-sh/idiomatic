@@ -25,11 +25,12 @@ use ryo_table::Count;
 pub(crate) struct PlanEnv;
 
 impl LowerEnv for PlanEnv {
-    type Compare = CompareService<Off>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, EventLog>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, EventLog>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, EventLog>;
     type Passes = PassesService<EventLog>;
     type Partition = PartitionService<EventLog>;
     type Instruments = EventLog;
@@ -55,11 +56,24 @@ impl CheckEnv for RyoqlCheckEnv {
 /// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
 pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
     LowerService::new(LowerParts {
-        compare: CompareService::new(Off),
         catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
         operators: OperatorCatalogService::new(Off),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(Off),
+            log.clone(),
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(Off),
+            log.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            log.clone(),
+        ),
         passes: PassesService::new(log.clone()),
         partition: PartitionService::new(log.clone()),
         instruments: log,

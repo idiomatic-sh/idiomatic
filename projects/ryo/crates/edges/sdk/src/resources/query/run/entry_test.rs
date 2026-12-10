@@ -841,11 +841,20 @@ fn check_headings_spec_parity() -> RunVerdict {
     )));
     let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<InstrumentsOff>>::new(
         LowerParts {
-            compare: CompareService::new(kit),
             catalog: CatalogService,
-            description: DescriptionService,
-            terms: TermsService,
-            operators,
+            operators: operators.clone(),
+            expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit),
+            kind_check: ryo_plan::KindCheckService::new(
+                CatalogService,
+                CompareService::new(kit),
+                kit,
+            ),
+            typing: ryo_plan::TypingService::new(
+                CatalogService,
+                DescriptionService,
+                TermsService,
+                kit,
+            ),
             passes: PassesService::new(kit),
             partition: PartitionService::new(kit),
             instruments: kit,

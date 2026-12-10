@@ -19,6 +19,7 @@ pub use compare::types::{
     RowComparison, SharedExpression, SourceAlias, WholeNumber,
 };
 pub use compare::types::{BoundComparison, PredicateOutcome};
+pub use operator_catalog::errors::{FillMessage, RenderContext, RenderReason, WithheldInput};
 pub use operator_catalog::interface::OperatorCatalog;
 pub use operator_catalog::types::{
     AntijoinArguments, AsOfArguments, AsOfBound, AxisArguments, CaptureArguments, CaptureSeparator,
@@ -35,7 +36,6 @@ pub use operator_catalog::types::{
     WordsArguments, WorklistArguments,
 };
 pub use prepare::types::{RelationInput, StepNumber, StepScope};
-pub use run::types::{FillMessage, RenderContext, RenderReason, WithheldInput};
 /// File-local reasons for an early empty result.
 pub mod stops;
 pub use prepare::interface::Prepare;
@@ -62,6 +62,7 @@ pub use kernels::service::KernelsService;
 pub use kernels::types::{KernelRun, PreparedStep, Swapped};
 pub use operator_catalog::service::OperatorCatalogService;
 pub use prepare::service::{PrepareService, emit, input, logical_program, node};
+pub use run::concepts::resources::service::{bytes, capture_path};
 pub use run::service::RunService;
 #[cfg(test)]
 use run::service_test::{

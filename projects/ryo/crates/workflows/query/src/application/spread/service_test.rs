@@ -232,30 +232,49 @@ fn make_cross_file_entry(rule: RuleOrdinal, prepared: ryo_operators::PreparedPro
 }
 
 /// Builds a two-rule project-only `Programs` so `CrossFileService` constructs >= 2 work groups.
-fn build_two_group_programs() -> Programs {
-    struct TestLowerEnv;
-    impl LowerEnv for TestLowerEnv {
-        type Compare = CompareService<Recorder>;
-        type Catalog = CatalogService;
-        type Description = DescriptionService;
-        type Operators = OperatorCatalogService<Recorder>;
-        type Terms = TermsService;
-        type Passes = PassesService<Recorder>;
-        type Partition = PartitionService<Recorder>;
-        type Instruments = Recorder;
-    }
+struct TestLowerEnv;
+impl LowerEnv for TestLowerEnv {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Recorder>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Recorder>, Recorder>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
+    type Passes = PassesService<Recorder>;
+    type Partition = PartitionService<Recorder>;
+    type Instruments = Recorder;
+}
 
-    let rec = Recorder::default();
-    let lower = LowerService::<TestLowerEnv>::new(LowerParts {
-        compare: CompareService::new(rec.clone()),
+fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
+    LowerService::<TestLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        description: DescriptionService,
         operators: OperatorCatalogService::new(rec.clone()),
-        terms: TermsService,
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(rec.clone()),
+            rec.clone(),
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(rec.clone()),
+            rec.clone(),
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            rec.clone(),
+        ),
         passes: PassesService::new(rec.clone()),
         partition: PartitionService::new(rec.clone()),
         instruments: rec.clone(),
-    });
+    })
+}
+
+fn build_two_group_programs() -> Programs {
+    let rec = Recorder::default();
+    let lower = build_test_lower(&rec);
     let prepare = PrepareService::new(
         KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
         rec,

@@ -85,11 +85,13 @@ impl CheckEnv for AllocCheckEnv {
 struct AllocLowerEnv;
 
 impl LowerEnv for AllocLowerEnv {
-    type Compare = CompareService<AllocOff>;
     type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Terms = TermsService;
     type Operators = OperatorCatalogService<AllocOff>;
+    type Expand =
+        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<AllocOff>, AllocOff>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
+    type Typing =
+        ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, AllocOff>;
     type Passes = PassesService<AllocOff>;
     type Partition = PartitionService<AllocOff>;
     type Instruments = AllocOff;
@@ -217,6 +219,32 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
     }
 }
 
+fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
+    LowerService::<AllocLowerEnv>::new(LowerParts {
+        catalog: CatalogService,
+        operators: OperatorCatalogService::new(AllocOff),
+        expand: ryo_plan::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(AllocOff),
+            AllocOff,
+        ),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(AllocOff),
+            AllocOff,
+        ),
+        typing: ryo_plan::TypingService::new(
+            CatalogService,
+            DescriptionService,
+            TermsService,
+            AllocOff,
+        ),
+        passes: PassesService::new(AllocOff),
+        partition: PartitionService::new(AllocOff),
+        instruments: AllocOff,
+    })
+}
+
 #[test]
 fn validate_allocations_scale_linearly_n_vs_4n() {
     let _profiler = dhat::Profiler::builder().testing().build();
@@ -227,16 +255,7 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         OperatorCatalogService::new(AllocOff),
         AllocOff,
     );
-    let lower_svc = LowerService::<AllocLowerEnv>::new(LowerParts {
-        compare: CompareService::new(AllocOff),
-        catalog: CatalogService,
-        description: DescriptionService,
-        terms: TermsService,
-        operators: OperatorCatalogService::new(AllocOff),
-        passes: PassesService::new(AllocOff),
-        partition: PartitionService::new(AllocOff),
-        instruments: AllocOff,
-    });
+    let lower_svc = build_alloc_lower();
     let vocab = KindVocabularies(vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),
         kinds: TEST_KINDS

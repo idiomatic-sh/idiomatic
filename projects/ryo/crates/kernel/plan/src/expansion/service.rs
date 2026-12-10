@@ -149,23 +149,25 @@ pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: 
     }
 }
 
-/// Concrete internal [`Expand`] service backed by injected collaborators and `Instruments`.
-pub(crate) struct ExpansionService<'a, C, O, I> {
+/// Concrete [`Expand`] service backed by injected collaborators and `Instruments`.
+#[derive(Debug)]
+pub struct ExpansionService<C, O, I> {
     /// Built-in relation catalog.
-    catalog: &'a C,
+    catalog: C,
     /// Operator catalog.
-    operators: &'a O,
+    operators: O,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
 
-impl<'a, C, O, I> ExpansionService<'a, C, O, I>
+impl<C, O, I> ExpansionService<C, O, I>
 where
     C: Catalog,
     O: OperatorCatalog,
 {
     /// Construct the expansion service with its collaborators and measuring adapter.
-    pub(crate) const fn new(catalog: &'a C, operators: &'a O, instruments: I) -> Self {
+    #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
+    pub const fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,
             operators,
@@ -742,10 +744,10 @@ where
     }
 }
 
-impl<C, O, I> Expand for ExpansionService<'_, C, O, I>
+impl<C, O, I> Expand for ExpansionService<C, O, I>
 where
-    C: Catalog + Sync,
-    O: OperatorCatalog + Sync,
+    C: Catalog + Send + Sync,
+    O: OperatorCatalog + Send + Sync,
     I: Instruments,
 {
     fn expand(&self, request: ExpandRequest<'_>) -> ExpandedPack {

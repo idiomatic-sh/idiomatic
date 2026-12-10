@@ -1,8 +1,6 @@
 //! Input refusal and rendering details returned by the worker.
 
-pub use crate::operator_catalog::errors::{
-    FillMessage, RenderContext, RenderReason, WithheldInput,
-};
+use crate::operator_catalog::errors::WithheldInput;
 
 /// Worker counters across operator evaluations.
 #[derive(Clone, Copy, Debug)]
