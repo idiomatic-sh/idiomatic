@@ -1,5 +1,11 @@
 # no-collaborator-params
 
+## 0.1.3
+
+Precision fixes for `*Env` associated-type qualification and service-struct field storage resolution:
+- Qualify `stored-env-assocs` by `(env_trait, assoc_name)` instead of bare `assoc_name`, requiring `E::Assoc` fields to match an `*Env` bound on `E` and `<SelfTy as Trait>::Assoc` type-anchor fields to name an `*Env` trait after `as`. This prevents non-`*Env` associated-type anchors (such as `<E::Scan as ScanWorkers>::Project`) from falsely tainting unstored `*Env` associated types with the same name (`ScanEnv::Project: ProjectTables`), and likewise qualifies `param-stored-assoc` by `env_trait`.
+- Resolve `stored-prod-tps` on production structs structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) plus transitive same-package nominal wrapper structs (`file-package` match), rather than walking all arbitrary field descendants. This prevents helper transfer structs in `service.rs` wrapping external/cross-package storage containers (`FileBuffers<S>`, `BTreeMap<K, GroupWorkerState<S>>`, `S::Table`) from falsely tainting per-call storage handle traits (`Tables`), while still catching collaborator fields stored directly, inside transparent wrappers, or transitively inside same-package `*Ports`/`*Parts`/context wrapper structs (even across `types.rs` with renamed generics), and without weakening function-bound checks against borrow-bundle smuggling.
+
 ## 0.1.2
 
 - Exclude crate-root composition entry points (`src/lib.rs`, `src/main.rs`) from checked functions alongside `factory.rs` and `composition.rs`, so crate-root adapter-graph constructors (`linked`, `register`, `compose`) taking capability traits like `Instruments` pass while still allowing struct collaborator discovery in crate roots.

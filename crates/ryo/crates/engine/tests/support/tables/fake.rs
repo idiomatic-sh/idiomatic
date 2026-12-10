@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive worker-local Tables/StoreFactory test double with column pooling, packed columns, and crossing observation.
 // Self-contained worker-local `Tables` / `StoreFactory` double with column pooling and optional crossing observation.
 
 mod builder;

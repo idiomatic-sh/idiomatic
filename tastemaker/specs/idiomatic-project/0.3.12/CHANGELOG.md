@@ -1,3 +1,7 @@
+# idiomatic-project 0.3.12
+
+- Drop `file-length-tests` so test files (`**/*_test.rs`, `**/test.rs`, `**/*_test/**`, `**/tests/**`) are exempt from `file-length` and are never artificially shredded, while keeping `file-length-source` (`max-lines = 800`, soft guideline with documented `// ignore: idiomatic.arch/file-length - <reason>` for cohesive hot kernels) for production source files.
+
 # idiomatic-project 0.3.11
 
 - Exclude `**/tests/fixtures/**` and `**/tests/frozen/**` from `no-tsv` so test fixture and frozen golden TSV datasets (such as language provider `tests/fixtures/unreachable_kinds.tsv` and `tests/frozen/*.tsv`) pass while authored `.tsv` files elsewhere remain forbidden.

@@ -1,5 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive single-entry Cucumber acceptance runner and in-memory BDD test doubles for `ryo_query` (`query` and `rows` features).
-
 //! Acceptance runner for `ryo_query` (`query` and `rows`) Cucumber features.
 
 #![expect(

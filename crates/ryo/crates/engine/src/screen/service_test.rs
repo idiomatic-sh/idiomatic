@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive unit and screen-on vs screen-off parity tests for ScreenService.
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
 
 use super::concepts::clauses::service::ClausesService;
