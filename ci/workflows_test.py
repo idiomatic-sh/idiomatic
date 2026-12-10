@@ -461,9 +461,11 @@ def changed(*paths: str, event: str = "pull_request", product: str = "") -> Chan
 
 
 def test_product_scoped_pr_selection() -> None:
-    # Ryo-only PR runs ONLY ryo.
+    # Ryo-only PR runs ONLY ryo (including Ryo-owned E2E gate tooling under tools/perf/e2e-gate/).
     ryo_plan = changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
     assert ryo_plan == ChangesPlan(products=("ryo",), skips=())
+    assert changed("tools/perf/e2e-gate/e2e-gate.py") == ChangesPlan(products=("ryo",), skips=())
+    assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(products=("ryo",), skips=())
     # README-only or skill-only PR runs ZERO products and skips check-linux.
     assert changed("README.md", "LICENSE") == ChangesPlan(products=(), skips=("check-linux",))
     assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(products=(), skips=("check-linux",))
@@ -471,9 +473,13 @@ def test_product_scoped_pr_selection() -> None:
     assert changed("projects/asymptote/cli/src/main.rs") == ChangesPlan(products=("asymptote",), skips=())
     # Tastemaker-only PR runs ONLY tastemaker.
     assert changed("projects/tastemaker/cli/src/main.rs") == ChangesPlan(products=("tastemaker",), skips=())
-    # Shared paths fan out to all products.
+    # Shared paths (including general tools/ and shared perf tooling) fan out to all products.
     assert changed(".github/workflows/check.yml") == ChangesPlan(products=PRODUCTS, skips=())
     assert changed("asymptote.toml") == ChangesPlan(products=PRODUCTS, skips=())
+    assert changed("tools/install.py") == ChangesPlan(products=PRODUCTS, skips=())
+    assert changed("tools/lints/src/lib.rs") == ChangesPlan(products=PRODUCTS, skips=())
+    assert changed("tools/perf/instrumentation/interface/src/lib.rs") == ChangesPlan(products=PRODUCTS, skips=())
+    assert changed("tools/perf/runners/replay/src/lib.rs") == ChangesPlan(products=PRODUCTS, skips=())
     # Push to main runs all products; workflow_dispatch runs its one product.
     assert changed(event="push") == ChangesPlan(products=PRODUCTS, skips=())
     assert changed(event="workflow_dispatch", product="asymptote") == ChangesPlan(products=("asymptote",), skips=())
@@ -625,6 +631,8 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert sorted(packages - filtered) == []
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
+    assert by_id["check-e2e-gate"]["target"] == "../../tools/perf/e2e-gate/**"
+    assert {"pr", "pr-test"} <= set(by_id["check-e2e-gate"]["groups"])
     # All 9 language adapters are expanded as literal tools with valid Git :(glob) targets,
     # and upstream tools (`test-manifest`, `test-kernel`, `test-language-interface`, `test-engine`, `test-workflows`, `test-sdk`)
     # run all affected downstream crates so upstream edits never skip downstream tests.

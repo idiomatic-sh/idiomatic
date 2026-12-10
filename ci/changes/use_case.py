@@ -1,9 +1,11 @@
 """The `changes` job's use case: strictly product-scoped PR selection.
 
 A pull request checks ONLY the products its diff touches (plus any product that locally builds against or targets a touched
-product). Editing `projects/ryo/...` checks ONLY `ryo`; editing `README.md`, skills, or other `ROOT_ONLY` files checks ZERO
-products (`products = ()`, `skips = ("check-linux",)`). Editing a `SHARED` path (workflows, `ci/`, `tools/`, `.cargo/`,
-`rust-toolchain.toml`, `tastemaker/`, `tastemaker.toml`, `tastemaker.lock`, `asymptote.toml`, etc.) fans out to all products.
+product). Editing `projects/ryo/...` or a product-owned path outside `projects/` (such as `tools/perf/e2e-gate/...` for `ryo`)
+checks ONLY that product; editing `README.md`, skills, or other `ROOT_ONLY` files checks ZERO products (`products = ()`,
+`skips = ("check-linux",)`). Editing a `SHARED` path (workflows, `ci/`, general `tools/` such as `tools/install.py`,
+`tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`, `.cargo/`, `rust-toolchain.toml`, `tastemaker/`,
+`tastemaker.toml`, `tastemaker.lock`, `asymptote.toml`, etc.) fans out to all products.
 A push to `main` checks every product; a `workflow_dispatch` checks the single named product.
 """
 
@@ -55,6 +57,9 @@ ROOT_ONLY = (
 
 # Root-only directories: any file nested beneath one of these routes cleanly to root-only checks without product fan-out.
 ROOT_ONLY_DIRS = (".agents",)
+# Product-owned prefixes outside `projects/<product>/`: these route strictly to their owning product instead of `SHARED`.
+# General `tools/` paths (`tools/install.py`, `tools/lints/`, `tools/perf/instrumentation/`, `tools/perf/runners/`) remain `SHARED`.
+PRODUCT_SCOPED_PREFIXES = (("tools/perf/e2e-gate/", "ryo"),)
 # Every job in check.yml decided by the changed products.
 DECIDED = ("check-linux",)
 
@@ -79,9 +84,19 @@ class Plan:
     skips: tuple[str, ...]
 
 
+def owned_product(path: str) -> str | None:
+    """The single product owning `path` outside `projects/`, or None when `path` is not product-scoped there."""
+    for prefix, product in PRODUCT_SCOPED_PREFIXES:
+        if path.startswith(prefix):
+            return product
+    return None
+
+
 def place(path: str) -> str | None:
-    """Where `path`, written from the repository's top, lies: the product whose directory holds it, or None for a path outside
-    every product's directory, shared or not (`shared` tells them apart)."""
+    """Where `path`, written from the repository's top, lies: the product whose directory or scoped prefix holds it, or None
+    for a path outside every product's scope, shared or not (`shared` tells them apart)."""
+    if owned := owned_product(path):
+        return owned
     top, _, rest = path.partition("/")
     if top == "projects":
         product = rest.partition("/")[0]
@@ -95,7 +110,7 @@ def place(path: str) -> str | None:
 
 def shared(path: str) -> bool:
     """Whether every product's check reads `path`."""
-    return path.partition("/")[0] in SHARED
+    return owned_product(path) is None and path.partition("/")[0] in SHARED
 
 
 class UseCase:
