@@ -162,12 +162,10 @@ pub(crate) fn state_word<C>(
 where
     C: ryo_table::ColumnRead,
 {
-    order
-        .lattice
-        .states
-        .get(state.0)
-        .map(|&at| bound_word(&order.bounds, at))
-        .ok_or(OperatorFault::NotALattice)
+    let Some(&at) = order.lattice.states.get(state.0) else {
+        return Err(OperatorFault::NotALattice);
+    };
+    Ok(bound_word(&order.bounds, at))
 }
 
 /// Retrieve the unique least upper bound of two known states.
@@ -176,12 +174,14 @@ pub(crate) fn join_states<C>(
     left: StateId,
     right: StateId,
 ) -> Result<StateId, OperatorFault> {
-    order
+    let Some(&joined) = order
         .lattice
         .joins
         .get(left.0 * order.lattice.states.len() + right.0)
-        .copied()
-        .ok_or(OperatorFault::NotALattice)
+    else {
+        return Err(OperatorFault::NotALattice);
+    };
+    Ok(joined)
 }
 
 /// Propagate each pivot's known successors to all states which can reach it.
@@ -342,11 +342,10 @@ pub(crate) fn state(
     traversal: &Traversal,
     from: ryo_table::CellWord,
 ) -> Result<StateId, OperatorFault> {
-    traversal
-        .held
-        .get(&from)
-        .copied()
-        .ok_or(OperatorFault::NotALattice)
+    let Some(&held) = traversal.held.get(&from) else {
+        return Err(OperatorFault::NotALattice);
+    };
+    Ok(held)
 }
 
 /// Schedule an increased state and report each physical transition at that state once.

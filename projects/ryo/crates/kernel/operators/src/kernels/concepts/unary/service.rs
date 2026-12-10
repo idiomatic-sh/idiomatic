@@ -27,11 +27,13 @@ where
         operation,
         Call::Extend(_) | Call::Replace(_) | Call::SpanBetween(_) | Call::SpanBounds(_)
     ) {
-        let prepared = state
+        let Some(prepared) = state
             .prepared
             .get(crate::prepare::concepts::demands::service::plan_index(node).0)
             .and_then(Option::as_ref)
-            .ok_or(OperatorFault::NotRun)?;
+        else {
+            return Err(OperatorFault::NotRun);
+        };
         let mut out = state.store.write_prefix(prepared, source);
         out.append(source);
         return Ok(out);
@@ -55,10 +57,9 @@ where
     S: Tables,
     R: Resources,
 {
-    let shape = node
-        .source_shapes
-        .first()
-        .ok_or(OperatorFault::MissingInput)?;
+    let Some(shape) = node.source_shapes.first() else {
+        return Err(OperatorFault::MissingInput);
+    };
     let result = {
         let mut out = open(run.buffers, run.node, &node.call, source)?;
         operators::render_syntax::item::run(args, source, shape, run.resources, &mut out)?;

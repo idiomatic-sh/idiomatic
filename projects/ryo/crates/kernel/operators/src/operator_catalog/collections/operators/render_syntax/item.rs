@@ -63,7 +63,9 @@ pub(crate) fn run(
         context: &context,
     });
     resources.renderer().render(requests, |result| {
-        let at = results.next().ok_or(OperatorFault::WrongBinding)?;
+        let Some(at) = results.next() else {
+            return Err(OperatorFault::WrongBinding);
+        };
         match result {
             RenderOutcome::NotApplicable => (),
             RenderOutcome::Rendered(id) => {

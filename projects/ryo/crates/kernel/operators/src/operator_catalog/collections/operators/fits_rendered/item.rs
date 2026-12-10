@@ -125,15 +125,19 @@ pub(crate) fn run(
         let end = usize::try_from(word & u64::from(u32::MAX))
             .map_err(|_invalid| OperatorFault::InvalidSpan)?;
         let source = <&[u8]>::from(resources.source());
-        let before = source.get(..start).ok_or(OperatorFault::InvalidSpan)?;
-        let region = source.get(start..end).ok_or(OperatorFault::InvalidSpan)?;
+        let Some(before) = source.get(..start) else {
+            return Err(OperatorFault::InvalidSpan);
+        };
+        let Some(region) = source.get(start..end) else {
+            return Err(OperatorFault::InvalidSpan);
+        };
         let _region = std::str::from_utf8(region).map_err(|_invalid| OperatorFault::InvalidSpan)?;
         let newline = before
             .iter()
             .rposition(|byte| matches!(byte, b'\r' | b'\n'));
-        let prefix = before
-            .get(newline.map_or(0, |offset| offset + 1)..)
-            .ok_or(OperatorFault::InvalidSpan)?;
+        let Some(prefix) = before.get(newline.map_or(0, |offset| offset + 1)..) else {
+            return Err(OperatorFault::InvalidSpan);
+        };
         let prefix = std::str::from_utf8(prefix).map_err(|_invalid| OperatorFault::InvalidSpan)?;
         if fits(
             rendered.chars(),

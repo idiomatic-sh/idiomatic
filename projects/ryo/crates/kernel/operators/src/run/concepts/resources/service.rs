@@ -94,11 +94,10 @@ pub(crate) fn data<T>(
     groups: &mut Groups<T>,
     ordinal: GroupIndex,
 ) -> Result<&mut T, OperatorFault> {
-    groups
-        .entries
-        .get_mut(ordinal.0)
-        .map(|record| &mut record.value)
-        .ok_or(OperatorFault::NotRun)
+    let Some(record) = groups.entries.get_mut(ordinal.0) else {
+        return Err(OperatorFault::NotRun);
+    };
+    Ok(&mut record.value)
 }
 
 /// Visit each accumulator once, without probing the keys again.

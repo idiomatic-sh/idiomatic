@@ -327,12 +327,14 @@ where
     P: PlanInputs<S>,
     R: Resources,
 {
-    let node = run
+    let Some(node) = run
         .program
         .as_ref()
         .nodes
         .get(usize::try_from(u32::from(run.node)).map_err(|_overflow| OperatorFault::NotRun)?)
-        .ok_or(OperatorFault::NotRun)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
     let RunPhase::File(file) = run.inputs.phase() else {
         return Ok(None);
     };
@@ -353,10 +355,9 @@ where
     let Some(key) = lookup(form, condition, partner, columns) else {
         return Ok(None);
     };
-    let shape = node
-        .source_shapes
-        .get(usize::from(partner))
-        .ok_or(OperatorFault::ShapeMismatch)?;
+    let Some(shape) = node.source_shapes.get(usize::from(partner)) else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
     // Text projection can intern new spellings in file order; decline keyed reads for `text`.
     // Kind and field words belong to fixed grammar vocabularies, so keyed projection is safe
     // once all present grammar kind codes are validated in-bounds.
@@ -424,12 +425,14 @@ where
     P: PlanInputs<S>,
     R: Resources,
 {
-    let node = run
+    let Some(node) = run
         .program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
-        .ok_or(OperatorFault::NotRun)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
     let RunPhase::File(file) = run.inputs.phase() else {
         return Ok(None);
     };
@@ -440,10 +443,9 @@ where
     if !matches!(extent, NativeExtent::Own | NativeExtent::Whole) {
         return Ok(None);
     }
-    let shape = node
-        .source_shapes
-        .get(usize::from(ordinal))
-        .ok_or(OperatorFault::ShapeMismatch)?;
+    let Some(shape) = node.source_shapes.get(usize::from(ordinal)) else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
     let max_bucket_rows = resolved
         .materialized_rows
         .map(|rows| ryo_table::Count::from(usize::from(rows) / 4));

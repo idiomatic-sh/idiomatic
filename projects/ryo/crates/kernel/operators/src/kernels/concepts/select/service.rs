@@ -657,11 +657,14 @@ pub(crate) fn fork_worker_binding(
     node: PlanNodeId,
 ) -> Result<Option<crate::kernels::concepts::recipe::types::BoundOperation>, OperatorFault> {
     use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope};
-    let existing = program
+    let Some(bound) = program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(node).0)
-        .ok_or(OperatorFault::NotRun)?
+    else {
+        return Err(OperatorFault::NotRun);
+    };
+    let existing = bound
         .binding
         .as_ref()
         .filter(|step| step.as_ref().as_ref().scope == RecipeScope::Worker)

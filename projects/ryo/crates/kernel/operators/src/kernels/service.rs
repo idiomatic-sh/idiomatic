@@ -917,7 +917,9 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             );
             state.anti_phase = Some(AntiPhase::Probe { owner, args });
         }
-        let left_table = run.frame_slots[0].get().ok_or(OperatorFault::NotRun)?;
+        let Some(left_table) = run.frame_slots[0].get() else {
+            return Err(OperatorFault::NotRun);
+        };
         loop {
             match state.anti_phase.take() {
                 Some(AntiPhase::Probe {
@@ -948,7 +950,9 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         } else {
                             None
                         };
-                        let frame = state.anti_stack.pop().ok_or(OperatorFault::NotRun)?;
+                        let Some(frame) = state.anti_stack.pop() else {
+                            return Err(OperatorFault::NotRun);
+                        };
                         current = Some(keyed::unwind_anti_frame(
                             run.buffers,
                             frame,

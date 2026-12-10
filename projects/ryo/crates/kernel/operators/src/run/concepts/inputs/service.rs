@@ -77,11 +77,13 @@ pub(crate) fn read_held<'t, S>(
 where
     S: Tables + 't,
 {
-    slot.set(table)
-        .map_err(|_in_use| OperatorFault::WrongBinding)?;
-    slot.get()
-        .map(|stored| store.read(stored))
-        .ok_or(OperatorFault::NotRun)
+    if slot.set(table).is_err() {
+        return Err(OperatorFault::WrongBinding);
+    }
+    let Some(stored) = slot.get() else {
+        return Err(OperatorFault::NotRun);
+    };
+    Ok(store.read(stored))
 }
 
 /// Read an already-filled relation from `inputs` and validate its physical width.
@@ -171,16 +173,17 @@ where
     P: PlanInputs<S>,
     R: Resources,
 {
-    let bound = run
+    let Some(bound) = run
         .program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::NotRun)?;
-    let source = *bound
-        .producers
-        .get(usize::from(ordinal))
-        .ok_or(OperatorFault::MissingInput)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
+    let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
+        return Err(OperatorFault::MissingInput);
+    };
     let held = |rows: HeldRows<S::Table>| match rows {
         HeldRows::Held(table) => Ok(table),
         HeldRows::Withheld(input) => Err(OperatorFault::Withheld(input)),
@@ -205,37 +208,39 @@ where
                 Some(BoundSource::Tree { form, columns, .. }),
                 RunPhase::File(file),
                 extent @ (NativeExtent::Own | NativeExtent::Whole),
-            ) if *form != TreeForm::TokenLinks => native::materialize(
-                run.buffers,
-                run.inputs,
-                run.resources,
-                native::Projection {
-                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
-                        WriterSlot::Output(owner)
-                    } else {
-                        WriterSlot::Source(SourceSlot {
-                            node: owner,
-                            input: ordinal,
-                        })
+            ) if *form != TreeForm::TokenLinks => {
+                let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                native::materialize(
+                    run.buffers,
+                    run.inputs,
+                    run.resources,
+                    native::Projection {
+                        writer: if matches!(bound.call, OperatorCall::Base(_)) {
+                            WriterSlot::Output(owner)
+                        } else {
+                            WriterSlot::Source(SourceSlot {
+                                node: owner,
+                                input: ordinal,
+                            })
+                        },
+                        shape,
+                        form: *form,
+                        columns,
                     },
-                    shape: bound
-                        .source_shapes
-                        .get(usize::from(ordinal))
-                        .ok_or(OperatorFault::MissingInput)?,
-                    form: *form,
-                    columns,
-                },
-                extent,
-                file,
-            )?,
+                    extent,
+                    file,
+                )?
+            }
             _ => {
+                let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                    return Err(OperatorFault::MissingInput);
+                };
                 return Ok(ResolvedInput::Fact(FactSource {
                     program: run.program,
                     relation: id,
-                    shape: bound
-                        .source_shapes
-                        .get(usize::from(ordinal))
-                        .ok_or(OperatorFault::MissingInput)?,
+                    shape,
                 }));
             }
         },
@@ -256,20 +261,21 @@ pub(crate) fn open_node_input<'t, D, S, P, R>(
 where
     S: Tables + 't,
 {
-    let bound = run
+    let Some(bound) = run
         .program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::NotRun)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
     let result = match stored(run.buffers, producer) {
         NodeTable::Materialized(value) => value.as_ref().clone(),
         NodeTable::Absent => return Err(OperatorFault::NotRun),
         NodeTable::Empty => {
-            let shape = bound
-                .source_shapes
-                .get(usize::from(ordinal))
-                .ok_or(OperatorFault::MissingInput)?;
+            let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                return Err(OperatorFault::MissingInput);
+            };
             crate::run::concepts::writers::service::empty_source(run.buffers, producer, shape)?
         }
     };

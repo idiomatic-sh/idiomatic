@@ -31,11 +31,9 @@ where
     S: Tables,
 {
     let index = crate::prepare::concepts::demands::service::plan_index(node_id).0;
-    let node = program
-        .as_ref()
-        .nodes
-        .get(index)
-        .ok_or(OperatorFault::NotRun)?;
+    let Some(node) = program.as_ref().nodes.get(index) else {
+        return Err(OperatorFault::NotRun);
+    };
     if step.as_ref().name != identity(&node.call) {
         return Err(OperatorFault::WrongOperation);
     }
@@ -61,16 +59,17 @@ where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let bound = run
+    let Some(bound) = run
         .program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-        .ok_or(OperatorFault::NotRun)?;
-    let source = *bound
-        .producers
-        .get(usize::from(ordinal))
-        .ok_or(OperatorFault::MissingInput)?;
+    else {
+        return Err(OperatorFault::NotRun);
+    };
+    let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
+        return Err(OperatorFault::MissingInput);
+    };
     if let Producer::Node(id) = source
         && lent_relation(run.program, id, run.buffers, &run.inputs.phase()).is_none()
         && matches!(stored(run.buffers, id), NodeTable::Absent)
@@ -264,15 +263,18 @@ pub(crate) fn next_extra_slot<'a, T, R>(
     slots: &'a [T; 3],
     extras: &[Option<R>; 3],
 ) -> Result<&'a T, OperatorFault> {
-    slots
-        .get(usize::from(extra_count(extras)))
-        .ok_or(OperatorFault::MissingInput)
+    let Some(slot) = slots.get(usize::from(extra_count(extras))) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(slot)
 }
 
 /// Append one opened extra reader into the next empty stack slot of `extras`.
 pub(crate) fn push_extra<R>(extras: &mut [Option<R>; 3], reader: R) -> Result<(), OperatorFault> {
     let idx = usize::from(extra_count(extras));
-    let slot = extras.get_mut(idx).ok_or(OperatorFault::MissingInput)?;
+    let Some(slot) = extras.get_mut(idx) else {
+        return Err(OperatorFault::MissingInput);
+    };
     *slot = Some(reader);
     Ok(())
 }
@@ -284,7 +286,10 @@ pub(crate) fn take_primary<'r, D, S, P, R>(
 where
     S: Tables,
 {
-    std::mem::take(&mut run.primary_reader).ok_or(OperatorFault::MissingInput)
+    let Some(reader) = std::mem::take(&mut run.primary_reader) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(reader)
 }
 
 /// Build the single `ROWS_OUT` instrumentation count payload for a relation fill result.
@@ -511,11 +516,12 @@ where
     P: PlanInputs<S>,
     R: Resources,
 {
-    let source = primary.ok_or(OperatorFault::MissingInput)?;
-    let shape = node
-        .source_shapes
-        .first()
-        .ok_or(OperatorFault::MissingInput)?;
+    let Some(source) = primary else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let Some(shape) = node.source_shapes.first() else {
+        return Err(OperatorFault::MissingInput);
+    };
     let result = {
         let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
         unary::execute_unary(run, &node.call, step, source, shape, &mut out)?;
@@ -552,7 +558,9 @@ where
             sets::membership(run, step, left, right, hit)
         }
         Call::SubtreeClass(args) => {
-            let input = primary.ok_or(OperatorFault::MissingInput)?;
+            let Some(input) = primary else {
+                return Err(OperatorFault::MissingInput);
+            };
             match &extras {
                 [None, None, None] => traversal::subtree_class(run, node, args, input, None),
                 [Some(edges), Some(nodes), Some(leaves)] => traversal::subtree_class(
@@ -591,7 +599,9 @@ where
             )
         }
         Call::Axis(args) => {
-            let source = primary.ok_or(OperatorFault::MissingInput)?;
+            let Some(source) = primary else {
+                return Err(OperatorFault::MissingInput);
+            };
             let [domain, edge_rows, _] = extras;
             run_axis(run, node, args, source, domain, edge_rows)
         }
@@ -645,7 +655,9 @@ where
                 if usize::from(domain.rows()) > 0 {
                     let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
                     if let NativeExtent::Filled = extent {
-                        let edge_rows = edge_rows.ok_or(OperatorFault::MissingInput)?;
+                        let Some(edge_rows) = edge_rows else {
+                            return Err(OperatorFault::MissingInput);
+                        };
                         axis_kernel::run_filled::<S, P>(
                             args,
                             &node.source_shapes,

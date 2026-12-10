@@ -21,12 +21,13 @@ pub(crate) fn bound_node(
     program: &PreparedProgram,
     node: PlanNodeId,
 ) -> Result<&BoundNode, OperatorFault> {
-    let ordinal = usize::try_from(u32::from(node)).map_err(|_cause| OperatorFault::MissingInput)?;
-    program
-        .as_ref()
-        .nodes
-        .get(ordinal)
-        .ok_or(OperatorFault::MissingInput)
+    let Ok(ordinal) = usize::try_from(u32::from(node)) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let Some(bound) = program.as_ref().nodes.get(ordinal) else {
+        return Err(OperatorFault::MissingInput);
+    };
+    Ok(bound)
 }
 
 /// Determine the storage lifetime of a bound node in the current phase.
@@ -94,7 +95,9 @@ where
     if state.steps.len() <= ordinal {
         state.steps.resize_with(ordinal + 1, || None);
     }
-    let slot = state.steps.get_mut(ordinal).ok_or(OperatorFault::NotRun)?;
+    let Some(slot) = state.steps.get_mut(ordinal) else {
+        return Err(OperatorFault::NotRun);
+    };
     let bound = Arc::new(step);
     *slot = Some(Arc::clone(&bound));
     let _prepared = crate::run::concepts::writers::service::output_shape(

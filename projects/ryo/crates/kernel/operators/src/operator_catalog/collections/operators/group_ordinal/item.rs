@@ -69,10 +69,10 @@ pub(crate) fn run(
         .collect::<Vec<_>>();
     for (index, group) in emitted {
         let value = u64::from(order.at(index)).cast_signed();
-        let rank = ranks
-            .get(group.0)
-            .ok_or(OperatorFault::NotRun)?
-            .partition_point(|other| *other < value);
+        let Some(group_ranks) = ranks.get(group.0) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let rank = group_ranks.partition_point(|other| *other < value);
         let suffix = u64::try_from(rank)
             .map_err(|_overflow| OperatorFault::ShapeMismatch)?
             .into();

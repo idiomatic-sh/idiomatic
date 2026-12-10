@@ -375,11 +375,13 @@ where
             ..
         }) => node.producers.get(1),
         Some(BoundSource::Node(id)) => {
-            let parent = program
+            let Some(parent) = program
                 .as_ref()
                 .nodes
                 .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-                .ok_or(OperatorFault::NotRun)?;
+            else {
+                return Err(OperatorFault::NotRun);
+            };
             if matches!(
                 (&parent.call, parent.sources.first()),
                 (

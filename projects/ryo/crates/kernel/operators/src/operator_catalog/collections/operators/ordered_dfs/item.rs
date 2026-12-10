@@ -293,10 +293,9 @@ pub(crate) fn run(
     bind_partitions(walk, arguments, root_shape, edge_shape)?;
     let mut root_opened = opened_columns();
     let bound_roots = bind_columns(&mut root_opened, roots, &walk.root_columns);
-    let (root, root_partitions) = bound_roots
-        .as_ref()
-        .split_last()
-        .ok_or(OperatorFault::ShapeMismatch)?;
+    let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
+        return Err(OperatorFault::ShapeMismatch);
+    };
     let edge_outputs = [
         ordinal(edge_shape, &arguments.source)?,
         ordinal(edge_shape, &arguments.destination)?,
@@ -360,10 +359,9 @@ pub(crate) fn run(
                 let _: Option<EdgeRange> = walk.stack.pop();
                 continue;
             };
-            let &current = walk
-                .ordered
-                .get(edge_index)
-                .ok_or(OperatorFault::ShapeMismatch)?;
+            let Some(&current) = walk.ordered.get(edge_index) else {
+                return Err(OperatorFault::ShapeMismatch);
+            };
             let next = destination.at(current);
             emit_visit(
                 out,
