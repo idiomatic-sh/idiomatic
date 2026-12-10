@@ -35,3 +35,12 @@ Make this an explicit step at the end of every PR or milestone — never wait to
   - **Recurring mechanical boilerplate or lint/spec collisions** (for example, a restriction lint fighting a role-file convention, or a spec rule forcing a suppression on a valid pattern) -> propose the cleanest rule or spec improvement before it spreads across more crates.
   - **Post-review rule triage (mandatory after every independent adversarial review):** triage every Blocking and Major finding into either (a) **codify** as a general `idiomatic.arch` rule, spec upgrade, or shared harness/CI check, or (b) **keep as a semantic/contract test** (when the guarantee cannot be proven statically), and report that verdict automatically alongside the fix summary.
 - Include a brief **Rule & Spec Improvement Check** section in every PR handoff/review summary (either concrete proposals for the user to approve, or an explicit note that nothing new surfaced).
+
+## Proactively surface the adversarial / pessimistic take
+
+Never wait for the user to ask "what's the pessimistic take?" or "are we confident?". At every milestone, architectural proposal, benchmark readout, or roadmap decision, proactively include a concise **Pessimistic / Adversarial Take** covering:
+
+- **Structural ceilings & architectural tensions:** where the current design could plateau (perf, memory, complexity, migration cost) and what paradigm shift would be needed to break past it.
+- **Velocity & tooling drag:** where process, ceremony, noisy lint/rule baselines, or unmerged PR stack debt are actively slowing progress.
+- **Blind spots & ungated regressions:** what is *not* yet automatically enforced or measured end-to-end and could silently regress.
+- **Concrete mitigations:** specific actions the team can take now to account for each risk rather than discovering it late.
