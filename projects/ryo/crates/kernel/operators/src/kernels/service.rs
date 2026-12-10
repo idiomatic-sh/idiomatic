@@ -462,7 +462,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let unique = select_kernel::distinct_columns(
             select,
             inputs,
-            spec.phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
+            if spec.phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean {
+                crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+            } else {
+                crate::operator_catalog::concepts::arguments::types::FileDomain::General
+            },
         )?;
         crate::run::concepts::resources::service::clear(scratch.seen);
         let projections = compile_projections(&select.values, &columns);
@@ -612,7 +616,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let phase = match run.inputs.phase() {
             crate::run::types::RunPhase::File(_) => {
                 if bound_node(run.program, run.node).is_ok_and(|bound| {
-                    bound.profile.file_domain == crate::prepare::types::FileDomain::SingleFileClean
+                    bound.profile.file_domain == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
                 }) {
                     crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
                 } else {
@@ -1010,10 +1014,16 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
             let mut non_empty = Vec::with_capacity(2);
             if usize::from(left.rows()) > 0 {
-                non_empty.push((0, left));
+                non_empty.push(operators::union::item::UnionSource {
+                    input: 0.into(),
+                    reader: left,
+                });
             }
             if usize::from(right.rows()) > 0 {
-                non_empty.push((1, right));
+                non_empty.push(operators::union::item::UnionSource {
+                    input: 1.into(),
+                    reader: right,
+                });
             }
             if non_empty.is_empty() {
                 run.output = NodeTable::Empty;
@@ -1052,7 +1062,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         for (&ord, slot) in active_ords.iter().zip(&handles) {
             let reader = self.pull_ready(run, owner, ord.into(), slot)?;
             if usize::from(reader.rows()) > 0 {
-                non_empty.push((ord, reader));
+                non_empty.push(operators::union::item::UnionSource {
+                    input: ord.into(),
+                    reader,
+                });
             }
         }
         if non_empty.is_empty() {

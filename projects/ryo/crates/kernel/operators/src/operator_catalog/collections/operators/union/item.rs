@@ -89,12 +89,21 @@ where
     Ok(store.distinct(writer.finish()))
 }
 
+/// One non-empty input paired with its authored ordinal for N-ary union execution.
+#[derive(Clone, Copy)]
+pub(crate) struct UnionSource<R> {
+    /// Authored input ordinal in the union call.
+    pub input: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    /// Reader over that input's rows.
+    pub reader: R,
+}
+
 /// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
 pub(crate) fn union_many<S>(
     store: &mut S,
     prepared: &S::Prepared,
-    width: usize,
-    sources: &[(usize, &S::Reader<'_>)],
+    width: ryo_table::Count,
+    sources: &[UnionSource<&S::Reader<'_>>],
     column_mappings: &[ryo_table::ColumnNumber],
     numbers: &mut Vec<ryo_table::RowNumber>,
 ) -> Result<S::Table, OperatorFault>
@@ -102,30 +111,32 @@ where
     S: ryo_table::Tables,
 {
     use ryo_table::{StoredRead as _, TableWrite as _};
+    let width_usize = usize::from(width);
     let mut total = 0_usize;
-    for &(_, reader) in sources {
+    for source in sources {
         total = total
-            .checked_add(usize::from(reader.rows()))
+            .checked_add(usize::from(source.reader.rows()))
             .ok_or(OperatorFault::ShapeMismatch)?;
     }
     let mut writer = store.write(prepared, total.into());
-    for &(input_idx, reader) in sources {
+    for source in sources {
+        let input_idx = usize::from(source.input);
         let cols = if input_idx == 0 {
             None
         } else {
             let start = input_idx
                 .checked_sub(1)
-                .and_then(|offset| offset.checked_mul(width))
+                .and_then(|offset| offset.checked_mul(width_usize))
                 .ok_or(OperatorFault::ShapeMismatch)?;
             let end = start
-                .checked_add(width)
+                .checked_add(width_usize)
                 .ok_or(OperatorFault::ShapeMismatch)?;
             let slice = column_mappings
                 .get(start..end)
                 .ok_or(OperatorFault::ShapeMismatch)?;
             Some(slice)
         };
-        append_aligned::<S>(&mut writer, reader, cols, numbers)?;
+        append_aligned::<S>(&mut writer, source.reader, cols, numbers)?;
     }
     Ok(store.distinct(writer.finish()))
 }

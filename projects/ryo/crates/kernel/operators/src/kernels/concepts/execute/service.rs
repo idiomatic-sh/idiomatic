@@ -172,7 +172,9 @@ where
         ),
         Call::Axis(args) if primary_nonempty => {
             let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-            if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent) {
+            if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
+                == axis_kernel::TreeDomainCoverage::Universal
+            {
                 Ok(None)
             } else {
                 missing_node(run, owner, 2.into())
@@ -332,7 +334,9 @@ where
     let count = usize::from(extra_count(extras));
     if primary_nonempty && count == 0 {
         let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-        if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent) {
+        if axis_kernel::is_universal_tree_domain(run.program, node, args, run.inputs, extent)
+            == axis_kernel::TreeDomainCoverage::Universal
+        {
             return Ok(None);
         }
         Ok(Some(pull_request(2.into(), PullKind::Standard)))
@@ -686,7 +690,8 @@ where
                     args,
                     run.inputs,
                     extent,
-                ) {
+                ) == axis_kernel::TreeDomainCoverage::Universal
+                {
                     axis_kernel::run_tree_universal::<S, P>(
                         args,
                         &node.source_shapes,

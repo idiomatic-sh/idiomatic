@@ -43,7 +43,7 @@ pub(crate) fn run(
         right,
         left_shape,
         right_shape,
-        false,
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General,
         writer,
     )
 }
@@ -56,7 +56,7 @@ pub(crate) fn run_with_elision(
     right: &impl ryo_table::TableRead,
     left_shape: &Shape,
     right_shape: &Shape,
-    single_file_clean: bool,
+    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
@@ -85,7 +85,8 @@ pub(crate) fn run_with_elision(
             (lo, ro, kind)
         })
         .collect();
-    if single_file_clean
+    if file_domain
+        == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
         && pairs.len() >= 2
         && pairs.iter().any(|(_, _, kind)| *kind != CellKind::File)
     {

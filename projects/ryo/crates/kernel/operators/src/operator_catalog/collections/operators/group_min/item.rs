@@ -34,7 +34,7 @@ pub(crate) fn run(
     shape: &Shape,
     arguments: &GroupOrderArguments,
     order_by: SortDirection,
-    single_file_clean: bool,
+    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
@@ -43,7 +43,10 @@ pub(crate) fn run(
     use ryo_table::{CellKind, ColumnRead as _};
     let key_ords = ordinals(shape, &arguments.keys)?;
     let shape_cols = ryo_table::table::service::columns(shape);
-    let non_file: Vec<ryo_table::ColumnNumber> = if single_file_clean && key_ords.len() >= 2 {
+    let non_file: Vec<ryo_table::ColumnNumber> = if file_domain
+        == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+        && key_ords.len() >= 2
+    {
         key_ords
             .iter()
             .copied()

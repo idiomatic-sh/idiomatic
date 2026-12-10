@@ -220,20 +220,40 @@ fn edge_relation_input(
     }
 }
 
+/// Direct native tree source resolved at an input ordinal of a bound node.
+struct DirectTreeInput<'p> {
+    /// Relation input identity backing the native tree.
+    relation: crate::prepare::types::RelationInput,
+    /// Native tree table form (`Elements` or `Edges`).
+    form: TreeForm,
+    /// Physical column mapping for this tree projection.
+    columns: &'p [ColumnNumber],
+}
+
+/// Whether an axis node's domain input covers every node reached over the native tree extent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TreeDomainCoverage {
+    /// Domain admits every reached node; domain materialization can be skipped.
+    Universal,
+    /// Domain may filter reached nodes; domain input must be evaluated.
+    Filtered,
+}
+
 /// Resolve a direct `Tree` or single-hop `Base(Tree)` input at `ordinal` of `node`.
 fn direct_tree_input<'p>(
     program: &'p PreparedProgram,
     node: &'p BoundNode,
-    ordinal: usize,
-) -> Option<(
-    crate::prepare::types::RelationInput,
-    TreeForm,
-    &'p [ColumnNumber],
-)> {
+    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+) -> Option<DirectTreeInput<'p>> {
     use crate::prepare::types::{Producer, StepScope};
-    match (node.sources.get(ordinal), node.producers.get(ordinal)) {
+    let idx = usize::from(ordinal);
+    match (node.sources.get(idx), node.producers.get(idx)) {
         (Some(BoundSource::Tree { form, columns, .. }), Some(Producer::Relation(rel))) => {
-            Some((*rel, *form, columns))
+            Some(DirectTreeInput {
+                relation: *rel,
+                form: *form,
+                columns,
+            })
         }
         (Some(BoundSource::Node(id)), Some(Producer::Node(prod))) if id == prod => {
             let up = program
@@ -251,7 +271,11 @@ fn direct_tree_input<'p>(
             else {
                 return None;
             };
-            Some((*rel, *form, columns))
+            Some(DirectTreeInput {
+                relation: *rel,
+                form: *form,
+                columns,
+            })
         }
         _ => None,
     }
@@ -265,7 +289,7 @@ pub(crate) fn is_universal_tree_domain<S, P>(
     args: &AxisArguments,
     inputs: &P,
     extent: NativeExtent,
-) -> bool
+) -> TreeDomainCoverage
 where
     S: Tables,
     P: PlanInputs<S>,
@@ -277,85 +301,90 @@ where
     if !matches!(extent, NativeExtent::Own | NativeExtent::Whole)
         || !matches!(inputs.phase(), RunPhase::File(_))
     {
-        return false;
+        return TreeDomainCoverage::Filtered;
     }
     let Some(edge_rel) = edge_relation_input(program, node) else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     let Some(dom_shape) = node.source_shapes.get(2) else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     if borrowed_ordinal(dom_shape, AXIS_ID).is_err() {
-        return false;
+        return TreeDomainCoverage::Filtered;
     }
     let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     let Some(dom_node) = program
         .as_ref()
         .nodes
         .get(crate::prepare::concepts::demands::service::plan_index(*dom_id).0)
     else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     if dom_node.fault.is_some() || dom_node.lifetime != StepScope::PerFile {
-        return false;
+        return TreeDomainCoverage::Filtered;
     }
     // Unwrap a single-hop unfiltered Select projecting `id` from `Edges.child` or `Elements.id`.
     let Call::Select(sel) = &dom_node.call else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     if sel.sources.len() != 1
         || !matches!(sel.condition, RowCondition::Every)
         || !matches!(sel.probe, ProbeMark::Unmarked)
     {
-        return false;
+        return TreeDomainCoverage::Filtered;
     }
     let Some(step) = dom_node.binding.as_deref() else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     let BoundOperation::Select(selection) = &step.as_ref().data else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     let Ok(id_pos) = borrowed_ordinal(&dom_node.shape, AXIS_ID) else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
         .values
         .get(usize::try_from(u32::from(id_pos)).unwrap_or(usize::MAX))
     else {
-        return false;
+        return TreeDomainCoverage::Filtered;
     };
     if usize::from(*src) != 0 {
-        return false;
+        return TreeDomainCoverage::Filtered;
     }
-    let Some((dom_rel, form, columns)) = direct_tree_input(program, dom_node, 0) else {
-        return false;
+    let Some(direct) = direct_tree_input(program, dom_node, 0.into()) else {
+        return TreeDomainCoverage::Filtered;
     };
-    let physical = if columns.is_empty() {
+    let physical = if direct.columns.is_empty() {
         *logical_col
     } else {
         let Ok(idx) = usize::try_from(u32::from(*logical_col)) else {
-            return false;
+            return TreeDomainCoverage::Filtered;
         };
-        let Some(&col) = columns.get(idx) else {
-            return false;
+        let Some(&col) = direct.columns.get(idx) else {
+            return TreeDomainCoverage::Filtered;
         };
         col
     };
-    match (form, u32::from(physical)) {
+    let covers = match (direct.form, u32::from(physical)) {
         (TreeForm::Edges, 1) => {
-            dom_rel == edge_rel
+            direct.relation == edge_rel
                 && matches!(
                     args.direction,
                     Direction::Child | Direction::Descendant | Direction::Deep
                 )
         }
         (TreeForm::Elements, 0) => matches!(
-            (inputs.native_extent(dom_rel), extent),
+            (inputs.native_extent(direct.relation), extent),
             (NativeExtent::Own, NativeExtent::Own) | (NativeExtent::Whole, NativeExtent::Whole)
         ),
         _ => false,
+    };
+    if covers {
+        TreeDomainCoverage::Universal
+    } else {
+        TreeDomainCoverage::Filtered
     }
 }
 

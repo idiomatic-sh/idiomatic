@@ -345,27 +345,47 @@ pub(crate) struct BoundGraph {
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
 }
 
-/// Whether every `CellKind::File` cell in a per-file node is guaranteed to hold the open file.
+/// Whether a subgraph includes an expensive graph or tree traversal operator.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum FileDomain {
-    /// Synthetic, hosted, or project-scoped inputs may carry foreign or absent file words.
+pub(crate) enum TraversalCost {
+    /// No heavy traversal in this node or its upstream producers.
     #[default]
-    General,
-    /// Strictly per-file tree/catalog inputs where every `File` cell equals the open file.
-    SingleFileClean,
+    Light,
+    /// Contains a traversal (`Closure`, `Axis`, `Worklist`, etc.) whose evaluation is expensive.
+    Heavy,
+}
+
+/// Whether a node outputs an unfiltered base/tree scan with high expected row count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScanSelectivity {
+    /// Filtered or selective output suitable as a short-circuit driver.
+    #[default]
+    Selective,
+    /// Unfiltered base or tree scan; poor short-circuit driver.
+    Unfiltered,
+}
+
+/// Whether evaluating this node or an upstream producer may raise a row or withheld fault.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FaultRisk {
+    /// Subgraph is statically fault-free, so input evaluation order cannot alter fault behavior.
+    #[default]
+    Clean,
+    /// Node or an upstream producer may fault; preserve written evaluation order.
+    MayFault,
 }
 
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
     /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
-    pub heavy_traversal: bool,
+    pub heavy_traversal: TraversalCost,
     /// Node outputs an unfiltered base/tree scan (high row count, poor short-circuit driver).
-    pub unfiltered_scan: bool,
+    pub unfiltered_scan: ScanSelectivity,
     /// This node or any upstream producer may raise a row/withheld fault whose order matters.
-    pub subgraph_may_fault: bool,
+    pub subgraph_may_fault: FaultRisk,
     /// Single-file cleanliness guarantee for `CellKind::File` key elision.
-    pub file_domain: FileDomain,
+    pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
 }
 
 /// Metadata for one numbered operator with resolved producer references.

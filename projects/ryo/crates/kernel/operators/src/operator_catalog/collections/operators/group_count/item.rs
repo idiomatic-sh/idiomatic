@@ -41,7 +41,7 @@ pub(crate) fn run(
     source: &impl ryo_table::TableColumns,
     shape: &Shape,
     arguments: &GroupCountArguments,
-    single_file_clean: bool,
+    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
@@ -50,7 +50,9 @@ pub(crate) fn run(
     let columns = ordinals(shape, &arguments.keys)?;
     let keys = cursors(source, &columns);
     let shape_cols = ryo_table::table::service::columns(shape);
-    let non_file_columns: Vec<ryo_table::ColumnNumber> = if single_file_clean && columns.len() >= 2
+    let non_file_columns: Vec<ryo_table::ColumnNumber> = if file_domain
+        == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+        && columns.len() >= 2
     {
         columns
             .iter()

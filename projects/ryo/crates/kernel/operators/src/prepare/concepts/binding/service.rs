@@ -76,21 +76,22 @@ fn is_unfiltered_scan(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
     graph: &PreparedProgram,
-) -> bool {
+) -> crate::prepare::types::ScanSelectivity {
     use crate::operator_catalog::concepts::arguments::types::RowCondition;
+    use crate::prepare::types::ScanSelectivity;
     let input_is_unfiltered = |input: PlanInput<'_>| match input {
         PlanInput::Tree(_) | PlanInput::Catalog { .. } | PlanInput::Relation(_) => true,
         PlanInput::Node(id) => graph
             .as_ref()
             .nodes
             .get(plan_index(id).0)
-            .is_some_and(|up| up.profile.unfiltered_scan),
+            .is_some_and(|up| up.profile.unfiltered_scan == ScanSelectivity::Unfiltered),
         PlanInput::Frontier(_)
         | PlanInput::Hosted(_)
         | PlanInput::Supplied(_)
         | PlanInput::Observation(_) => false,
     };
-    match call {
+    let unfiltered = match call {
         OperatorCall::Base(_)
         | OperatorCall::Project(_)
         | OperatorCall::Order(_)
@@ -130,6 +131,11 @@ fn is_unfiltered_scan(
         | OperatorCall::Union(_)
         | OperatorCall::Words(_)
         | OperatorCall::Worklist(_) => false,
+    };
+    if unfiltered {
+        ScanSelectivity::Unfiltered
+    } else {
+        ScanSelectivity::Selective
     }
 }
 
@@ -142,7 +148,7 @@ fn compute_node_profile(
     fails: &RowFailure,
     graph: &PreparedProgram,
 ) -> NodeProfile {
-    use crate::prepare::types::FileDomain;
+    use crate::operator_catalog::concepts::arguments::types::FileDomain;
     use ryo_relations::Catalog as _;
     let is_heavy_op = matches!(
         call,
@@ -155,11 +161,13 @@ fn compute_node_profile(
     );
     let upstream_heavy = inputs.iter().any(|input| {
         matches!(input, PlanInput::Node(id)
-            if graph
-                .as_ref()
-                .nodes
-                .get(plan_index(*id).0)
-                .is_some_and(|up| up.profile.heavy_traversal))
+        if graph
+            .as_ref()
+            .nodes
+            .get(plan_index(*id).0)
+            .is_some_and(|up| {
+                up.profile.heavy_traversal == crate::prepare::types::TraversalCost::Heavy
+            }))
     });
     let unfiltered_scan = is_unfiltered_scan(call, inputs, graph);
     let subgraph_may_fault = fault.is_some()
@@ -169,7 +177,9 @@ fn compute_node_profile(
                 .as_ref()
                 .nodes
                 .get(plan_index(*id).0)
-                .is_none_or(|up| up.profile.subgraph_may_fault),
+                .is_none_or(|up| {
+                    up.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::MayFault
+                }),
             PlanInput::Hosted(_) => true,
             PlanInput::Tree(_)
             | PlanInput::Catalog { .. }
@@ -197,9 +207,17 @@ fn compute_node_profile(
             | PlanInput::Observation(_) => false,
         });
     NodeProfile {
-        heavy_traversal: is_heavy_op || upstream_heavy,
+        heavy_traversal: if is_heavy_op || upstream_heavy {
+            crate::prepare::types::TraversalCost::Heavy
+        } else {
+            crate::prepare::types::TraversalCost::Light
+        },
         unfiltered_scan,
-        subgraph_may_fault,
+        subgraph_may_fault: if subgraph_may_fault {
+            crate::prepare::types::FaultRisk::MayFault
+        } else {
+            crate::prepare::types::FaultRisk::Clean
+        },
         file_domain: if is_clean {
             FileDomain::SingleFileClean
         } else {
@@ -361,7 +379,7 @@ pub(in crate::prepare) fn record_step_result(
         record.summary.fails = RowFailure::OnRows(InputSet(
             (0..record.producers.len()).map(InputNumber::from).collect(),
         ));
-        record.profile.subgraph_may_fault = true;
+        record.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
     }
     Ok(())
 }

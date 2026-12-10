@@ -69,16 +69,23 @@ where
     Ok(())
 }
 
-/// Report whether `run` is executing a single-file-clean node in per-file phase.
-fn is_single_file_clean<D, S, P, R>(run: &crate::kernels::types::Evaluation<'_, D, S, P, R>) -> bool
+/// Report the effective file-domain guarantee for `run` in its active phase.
+fn effective_file_domain<D, S, P, R>(
+    run: &crate::kernels::types::Evaluation<'_, D, S, P, R>,
+) -> crate::operator_catalog::concepts::arguments::types::FileDomain
 where
     S: Tables,
     P: PlanInputs<S>,
 {
-    matches!(run.inputs.phase(), RunPhase::File(_))
+    if matches!(run.inputs.phase(), RunPhase::File(_))
         && crate::run::concepts::evaluate::service::bound_node(run.program, run.node).is_ok_and(
-            |bound| bound.profile.file_domain == crate::prepare::types::FileDomain::SingleFileClean,
+            |bound| bound.profile.file_domain == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean,
         )
+    {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    } else {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General
+    }
 }
 
 /// Evaluate any single-input operation other than `RenderSyntax` into `out`.
@@ -136,7 +143,7 @@ where
             source,
             shape,
             arguments,
-            is_single_file_clean(run),
+            effective_file_domain(run),
             out,
         ),
         Call::GroupMin(arguments) | Call::GroupMax(arguments) => operators::group_min::item::run(
@@ -148,7 +155,7 @@ where
             } else {
                 SortDirection::Ascending
             },
-            is_single_file_clean(run),
+            effective_file_domain(run),
             out,
         ),
         Call::GroupOrdinal(arguments) => {

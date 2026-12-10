@@ -1,6 +1,6 @@
 //! Downstream column-use reachability and axis exists-marking pass.
 
-use crate::expansion::constants::ARG_ID;
+use crate::expansion::constants::{ARG_CHILD, ARG_ID};
 use crate::expansion::service::{calls, emitted, readers, replace, shape};
 use crate::expansion::types::Steps;
 use crate::passes::concepts::axis_marks::types::ColumnUse;
@@ -21,37 +21,54 @@ use ryo_operators::{
 use ryo_table::CellKind;
 use ryo_tree::Presence;
 
+/// Whether an axis domain step covers every child node of its edge relation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChildDomainCoverage {
+    /// Unfiltered projection of `child` as `id` from the edge relation.
+    Universal,
+    /// Filtered or unrelated domain step.
+    Narrow,
+}
+
 /// Check whether `domain` is an unfiltered projection of `child` as `id` from `relation`.
-fn is_universal_child_domain(steps: &Steps, relation: StepNumber, domain: StepNumber) -> bool {
+fn is_universal_child_domain(
+    steps: &Steps,
+    relation: StepNumber,
+    domain: StepNumber,
+) -> ChildDomainCoverage {
     let Some(OperatorCall::Select(sel)) = calls(steps).get(usize::from(domain)) else {
-        return false;
+        return ChildDomainCoverage::Narrow;
     };
     let [source] = sel.sources.as_slice() else {
-        return false;
+        return ChildDomainCoverage::Narrow;
     };
     if source.step != relation
         || !matches!(sel.condition, RowCondition::Every)
         || !matches!(sel.probe, ProbeMark::Unmarked)
     {
-        return false;
+        return ChildDomainCoverage::Narrow;
     }
     let SelectedColumns::Items(items) = &sel.columns else {
-        return false;
+        return ChildDomainCoverage::Narrow;
     };
-    select_items(items).iter().any(|item| {
+    if select_items(items).iter().any(|item| {
         item.name.as_ref() == ARG_ID
             && matches!(
                 &item.value,
-                PlanExpression::Column(col) if col.column.as_ref() == "child"
+                PlanExpression::Column(col) if col.column.as_ref() == ARG_CHILD
             )
-    })
+    }) {
+        ChildDomainCoverage::Universal
+    } else {
+        ChildDomainCoverage::Narrow
+    }
 }
 
 /// Inspect an axis step's sole consumer chain to find an earlier selective `id: Node` domain.
 fn find_narrow_axis_domain(
     steps: &Steps,
     all_calls: &[OperatorCall],
-    place: usize,
+    axis_step: StepNumber,
     axis: &ryo_operators::AxisArguments,
 ) -> Option<StepNumber> {
     if !matches!(
@@ -60,9 +77,9 @@ fn find_narrow_axis_domain(
     ) {
         return None;
     }
-    let axis_step = StepNumber::from(place);
     if emitted(steps, axis_step) == Presence::Present
-        || !is_universal_child_domain(steps, axis.relation, axis.domain)
+        || is_universal_child_domain(steps, axis.relation, axis.domain)
+            != ChildDomainCoverage::Universal
     {
         return None;
     }
@@ -100,7 +117,7 @@ fn find_narrow_axis_domain(
     } else {
         return None;
     };
-    if usize::from(other.step) >= place
+    if usize::from(other.step) >= usize::from(axis_step)
         || other.step == axis.domain
         || matches!(
             all_calls.get(usize::from(other.step)),
@@ -158,8 +175,9 @@ pub(crate) fn pushdown_axis_domains(steps: &mut Steps) -> MarkCount {
             let OperatorCall::Axis(axis) = step else {
                 return None;
             };
-            find_narrow_axis_domain(steps, all_calls, place, axis)
-                .map(|new_domain| (StepNumber::from(place), new_domain))
+            let axis_step = StepNumber::from(place);
+            find_narrow_axis_domain(steps, all_calls, axis_step, axis)
+                .map(|new_domain| (axis_step, new_domain))
         })
         .collect();
     for &(axis_step, new_domain) in &patches {

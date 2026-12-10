@@ -132,7 +132,7 @@ pub(crate) fn union_many<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
     node: &BoundNode,
     step: &StepRecipe,
-    sources: &[(usize, S::Reader<'_>)],
+    sources: &[operators::union::item::UnionSource<S::Reader<'_>>],
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -140,9 +140,14 @@ where
     let BoundOperation::Columns(columns) = &step.data else {
         return Err(OperatorFault::Unbound);
     };
-    let width = ryo_table::table::service::columns(&node.shape).len();
-    let borrowed: Vec<(usize, &S::Reader<'_>)> =
-        sources.iter().map(|(idx, reader)| (*idx, reader)).collect();
+    let width = ryo_table::Count::from(ryo_table::table::service::columns(&node.shape).len());
+    let borrowed: Vec<operators::union::item::UnionSource<&S::Reader<'_>>> = sources
+        .iter()
+        .map(|source| operators::union::item::UnionSource {
+            input: source.input,
+            reader: &source.reader,
+        })
+        .collect();
     let state = run.buffers.as_mut();
     let Some(prepared) = state
         .prepared
@@ -201,8 +206,14 @@ where
     let [left_shape, right_shape] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let single_file_clean = matches!(run.inputs.phase(), crate::run::types::RunPhase::File(_))
-        && node.profile.file_domain == crate::prepare::types::FileDomain::SingleFileClean;
+    let file_domain = if matches!(run.inputs.phase(), crate::run::types::RunPhase::File(_))
+        && node.profile.file_domain
+            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    } else {
+        crate::operator_catalog::concepts::arguments::types::FileDomain::General
+    };
     let mut out = writer(run.buffers, run.node, left.rows())?;
     let answer = operators::antijoin::item::run_with_elision(
         arguments,
@@ -210,7 +221,7 @@ where
         right,
         left_shape,
         right_shape,
-        single_file_clean,
+        file_domain,
         &mut out,
     );
     let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
