@@ -10,14 +10,18 @@ use fixtures::{
 };
 use ryo::query::cache::KeptRun as _;
 use ryo::query::{
-    ByteOffset, CaseSource, Cell, ClosedInventory, Corpus, CorpusListing, ExecutablePermission,
-    FilePath, GivenProjectInventory, InstrumentsOff, LanguageName, Line, LineColumn, Linter,
-    MemoryBudget, MemoryBytes, NamedQuery, OperatorName, Place, Port, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryBundleError, QueryError, QueryRequest, QuerySpan,
-    QueryText, RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError, RuleId,
-    RunRequest, RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot, SourceLanguage,
-    SourceText, ValidateError, ValidateRequest, WorkerCount, WorkerPool, Workers, WrittenText,
-    cache, operator_word, report, run, validate, validate_with,
+    ByteOffset, CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing,
+    ExecutablePermission, FilePath, GivenProjectInventory, HostCell, HostColumnName, HostKind,
+    HostNumber, HostRelation, HostRelationName, HostRow, HostText, HostedColumn, InstrumentsOff,
+    LanguageName, Line, LineColumn, Linter, MemoryBudget, MemoryBytes, NamedQuery,
+    ObservationBinding, ObservationName, OperatorName, PathList, Place, Port, ProducerSelection,
+    ProjectAuthorityInputs, ProjectSearchScope, QueryApplicability, QueryBundleError, QueryError,
+    QueryModuleCatalog, QueryModuleSource, QueryRequest, QuerySpan, QueryText, QueryView,
+    RefusedKind, RegistrationError, RepositorySource, RowLimit, RowsError, RuleId, RunRequest,
+    RyoQlQuery, SchedulerPort as _, SkipReason, Skipped, Slot, SourceLanguage, SourceText,
+    ValidateError, ValidateRequest, WorkerCount, WorkerPool, Workers, WrittenText, cache,
+    operator_word, query_module_catalog_try_new, query_module_source_try_new, report, run,
+    validate, validate_with, with_modules,
 };
 use ryo_language::{LanguageBuild, LanguageRegistration as _, NumberedWalk};
 use std::collections::BTreeMap;
@@ -552,11 +556,9 @@ fn b1_reused_linter_invalidates_cache_on_entry_create_delete_and_file_edit() {
         rule_id("pkg-check").expect("rule id"),
         query_of(FILE_PACKAGE_QUERY).expect("query"),
     );
-    pkg_req.corpus = Corpus::Disk(CorpusListing::Listed(
-        ryo_query::outbound::corpus::types::PathList::from(vec![FilePath::from(String::from(
-            "sample.demo",
-        ))]),
-    ));
+    pkg_req.corpus = Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+        String::from("sample.demo"),
+    )])));
 
     for use_disk_cache in [false, true] {
         assert_b1_create_delete_invalidation(dir.path(), &pkg_req, use_disk_cache)
@@ -1389,5 +1391,350 @@ fn pass_rule_policies() {
             reason: SkipReason::SyntaxError,
         }],
         "AcceptedSyntax rule must record SkipReason::SyntaxError on partial-syntax file"
+    );
+}
+
+#[test]
+fn sdk_reexports_modules_host_cell_and_path_list() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("mod_case.demo"), "fn_bad\n").expect("write demo");
+
+    let module_source: QueryModuleSource = query_module_source_try_new(
+        QueryView::from("helper/funcs"),
+        QueryView::from(
+            "output relation<file: file, span: span>;\nlet f = select file, span from \"function\";\nreturn f;",
+        ),
+    )
+    .expect("module source builds via ryo::query");
+    let catalog: QueryModuleCatalog =
+        query_module_catalog_try_new([module_source]).expect("module catalog builds");
+    let bundled = with_modules(
+        QueryView::from("rules/use-helper"),
+        QueryView::from(
+            "import helper from \"helper/funcs\";\nlet h = helper();\nlet cfg = select tag from \"host.tags\";\nlet joined = select l.file as file, l.span as span, r.tag as tag from h as l join cfg as r on l.file = l.file;\nemit joined subject \"file\" key(\"span\");",
+        ),
+        &catalog,
+    )
+    .expect("bundled query builds via ryo::query::with_modules");
+
+    let host = HostRelation {
+        name: HostRelationName::from(String::from("host.tags")),
+        columns: vec![
+            HostedColumn {
+                name: HostColumnName::from(String::from("tag")),
+                kind: HostKind::Text,
+            },
+            HostedColumn {
+                name: HostColumnName::from(String::from("weight")),
+                kind: HostKind::Number,
+            },
+            HostedColumn {
+                name: HostColumnName::from(String::from("origin")),
+                kind: HostKind::File,
+            },
+        ],
+        rows: vec![HostRow {
+            cells: vec![
+                HostCell::Text(HostText::from("active")),
+                HostCell::Number(HostNumber::from(1_i64)),
+                HostCell::File(FilePath::from(String::from("mod_case.demo"))),
+            ],
+        }],
+    };
+    let listed = PathList::from(vec![FilePath::from(String::from("mod_case.demo"))]);
+
+    let id = rule_id("sdk-reexports").expect("rule id");
+    let mut req = walked_request(dir.path(), id.clone(), bundled);
+    req.hosted = vec![host];
+    req.corpus = Corpus::Disk(CorpusListing::Listed(listed));
+
+    let linter = Linter::new(
+        demo_registrations(DemoWalk::default()).expect("demo registrations"),
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+    let answers = linter.lint(vec![req]);
+    let report = answers[0]
+        .as_ref()
+        .expect("lint with modules, HostCell, and PathList succeeds");
+    assert_eq!(report.rows.len(), 1_usize);
+    assert_eq!(report.rows[0].rule, id);
+}
+
+#[test]
+fn multi_rule_pack_project_rule_after_file_rules_avoids_missing_input() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("app.demo"), "fn_bad\n").expect("write demo");
+    let manifest_path = dir.path().join(OBSERVED_MANIFEST_PATH);
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent).expect("create manifest dir");
+    }
+    fs::write(&manifest_path, "pkg = \"app\"\n").expect("write manifest");
+
+    let mut rules = BTreeMap::new();
+    let local_id = rule_id("A001-local").expect("local id");
+    let project_id = rule_id("Z001-project").expect("project id");
+    let _old1 = rules.insert(
+        local_id.clone(),
+        NamedQuery {
+            query: query_of(FUNCTION_QUERY).expect("local query"),
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    let _old2 = rules.insert(
+        project_id.clone(),
+        NamedQuery {
+            query: query_of(FILE_PACKAGE_QUERY).expect("project query"),
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+
+    let registrations = observing_demo_registrations().expect("observing demo");
+    let linter = Linter::new(
+        registrations,
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+    let req = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: dir.path().to_path_buf(),
+        project_search_scope: ProjectSearchScope::default(),
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Walked),
+        beside: Vec::new(),
+    };
+    let answers = linter.lint(vec![req]);
+    let report = answers[0]
+        .as_ref()
+        .expect("multi-rule pack with ProjectOnly rule must succeed without MissingInput");
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .filter(|row| row.rule == local_id)
+            .count(),
+        1_usize
+    );
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .filter(|row| row.rule == project_id)
+            .count(),
+        1_usize,
+        "ProjectOnly rule reading pack-wide RelationInput(1) must emit its row"
+    );
+}
+
+#[test]
+fn observation_binding_wires_distinct_producer_output_to_consumer_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("obs.demo"), "fn_bad\n").expect("write demo");
+
+    let producer_id = rule_id("PROD001").expect("producer id");
+    let consumer_id = rule_id("RUF100").expect("consumer id");
+    let producer_query = query_of(
+        "let f = select name, file, span from \"function\";\nlet ruf100_used = select file, span, name as code from f;\nobserve ruf100_used as noqa_matches;\nemit f subject \"file\" key(\"span\");",
+    )
+    .expect("producer query");
+    let consumer_query = query_of(
+        "let hits = select file, span, code from suppression_matches;\nemit hits subject \"file\" key(\"span\");",
+    )
+    .expect("consumer query");
+
+    let mut rules = BTreeMap::new();
+    let _old1 = rules.insert(
+        producer_id.clone(),
+        NamedQuery {
+            query: producer_query,
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    let _old2 = rules.insert(
+        consumer_id.clone(),
+        NamedQuery {
+            query: consumer_query,
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: vec![ObservationBinding {
+                name: ObservationName::from(String::from("suppression_matches")),
+                output: ObservationName::from(String::from("noqa_matches")),
+                columns: vec![
+                    ColumnName::from(String::from("file")),
+                    ColumnName::from(String::from("span")),
+                    ColumnName::from(String::from("code")),
+                ],
+                producers: ProducerSelection::Named(vec![producer_id.clone()]),
+            }],
+        },
+    );
+
+    let linter = Linter::new(
+        demo_registrations(DemoWalk::default()).expect("demo registrations"),
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+    let req = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: dir.path().to_path_buf(),
+        project_search_scope: ProjectSearchScope::default(),
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Walked),
+        beside: Vec::new(),
+    };
+    let answers = linter.lint(vec![req]);
+    let report = answers[0]
+        .as_ref()
+        .expect("consumer referencing suppression_matches bound to noqa_matches must succeed");
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .filter(|row| row.rule == producer_id)
+            .count(),
+        1_usize
+    );
+    assert_eq!(
+        report
+            .rows
+            .iter()
+            .filter(|row| row.rule == consumer_id)
+            .count(),
+        1_usize,
+        "consumer must receive and emit producer's noqa_matches rows via suppression_matches"
+    );
+}
+
+#[test]
+fn filesystem_executable_rules_emit_for_both_true_and_false() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let exe_id = rule_id("EXE002-true").expect("exe true id");
+    let non_exe_id = rule_id("EXE001-false").expect("exe false id");
+
+    let q_true = query_of(
+        "let e = select path as file from \"filesystem.executable\" where executable = \"true\";\nemit e subject \"file\" key(\"file\");",
+    )
+    .expect("exe true query");
+    let q_false = query_of(
+        "let e = select path as file from \"filesystem.executable\" where executable = \"false\";\nemit e subject \"file\" key(\"file\");",
+    )
+    .expect("exe false query");
+
+    let mut rules = BTreeMap::new();
+    let _old1 = rules.insert(
+        exe_id.clone(),
+        NamedQuery {
+            query: q_true,
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    let _old2 = rules.insert(
+        non_exe_id.clone(),
+        NamedQuery {
+            query: q_false,
+            applicability: QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+
+    let sources = vec![
+        CaseSource {
+            path: FilePath::from(String::from("run.demo")),
+            text: SourceText::from(String::from("fn_bad\n")),
+            executable: ExecutablePermission::PosixExecutable,
+        },
+        CaseSource {
+            path: FilePath::from(String::from("lib.demo")),
+            text: SourceText::from(String::from("fn_bad\n")),
+            executable: ExecutablePermission::PosixNotExecutable,
+        },
+    ];
+
+    let linter = Linter::new(
+        demo_registrations(DemoWalk::default()).expect("demo registrations"),
+        WorkerPool::current_thread(InstrumentsOff),
+        cache::off(),
+    );
+    let req = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: dir.path().to_path_buf(),
+        project_search_scope: ProjectSearchScope::default(),
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Given(sources),
+        beside: Vec::new(),
+    };
+    let answers = linter.lint(vec![req]);
+    let report = answers[0]
+        .as_ref()
+        .expect("filesystem.executable rules must succeed");
+
+    let true_files: Vec<&Slot> = report
+        .rows
+        .iter()
+        .filter(|row| row.rule == exe_id)
+        .map(|row| &row.subject)
+        .collect();
+    let false_files: Vec<&Slot> = report
+        .rows
+        .iter()
+        .filter(|row| row.rule == non_exe_id)
+        .map(|row| &row.subject)
+        .collect();
+
+    assert_eq!(
+        true_files,
+        vec![&Slot::Value(Cell::File(FilePath::from(String::from(
+            "run.demo"
+        ))))],
+        "executable = true rule must emit only run.demo"
+    );
+    assert_eq!(
+        false_files,
+        vec![&Slot::Value(Cell::File(FilePath::from(String::from(
+            "lib.demo"
+        ))))],
+        "executable = false rule must emit only lib.demo"
     );
 }

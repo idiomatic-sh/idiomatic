@@ -893,12 +893,24 @@ fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry
             ("function", StepScope::PerFile)
         };
         let rel_name = RelationName::from(base_name.to_owned());
+        let base_input = planned
+            .steps
+            .iter()
+            .find_map(|call| {
+                if let OperatorCall::Base(input) = call {
+                    Some(*input)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| RelationInput::from(0_u32));
         entries.push(LoadEntry {
             rule: planned.rule,
             result: Ok(AdmittedRule {
                 plan: prepared,
                 bases: Box::new([ProgramBase {
                     name: rel_name.clone(),
+                    input: base_input,
                     node: PlanNodeId::from(0_u32),
                 }]),
                 hosted: Box::new([]),

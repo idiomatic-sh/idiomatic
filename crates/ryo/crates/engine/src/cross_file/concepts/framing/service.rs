@@ -159,6 +159,32 @@ where
     out
 }
 
+/// Seeds joined frontier populations for every split crossing into `buffers`, protects those
+/// carried nodes, and returns their `PlanNodeId` set.
+fn seed_carried_frontiers<S>(
+    cut: &RuleCut,
+    frontiers: &FxHashMap<ryo_operators::InputNumber, S::Table>,
+    buffers: &mut FileBuffers<S>,
+) -> FxHashSet<PlanNodeId>
+where
+    S: Tables,
+{
+    let mut carried_nodes = FxHashSet::default();
+    if let RuleCut::Split(split_cut) = cut {
+        for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
+            let node =
+                PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
+            let _ins = carried_nodes.insert(node);
+            if let Some(table) = frontiers.get(&ryo_operators::InputNumber::from(cross_idx)) {
+                ryo_operators::run::service::seed(buffers, node, table.clone());
+            }
+        }
+    }
+    let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
+    ryo_operators::run::service::protect(buffers, &carried_vec);
+    carried_nodes
+}
+
 /// Sub-service owning catalog, operator catalog, joined table materialization, last-reader
 /// counting, and instrumentation for work-group planning and per-entry input framing.
 #[derive(Debug)]
@@ -404,8 +430,11 @@ where
         let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
         let fs_name: &str = self.catalog.name(FilesystemFile::relation()).into();
         let bases = ryo_programs::bases(input.programs, input.rule);
-        for (base_idx, base) in bases.iter().enumerate() {
-            let rel_input = RelationInput::from(u32::try_from(base_idx).unwrap_or(u32::MAX));
+        for base in bases {
+            let rel_input = base.input;
+            if facts.contains_key(&rel_input) {
+                continue;
+            }
             if base.name.as_ref() == fs_name {
                 let inv_table = build_inventory_table(
                     input.admitted_files,
@@ -510,16 +539,7 @@ where
         let setup_start = self.instruments.enter(CrossFilePoint::EvaluateSetup.into());
         let plan = ryo_programs::program_plan(input.req.programs, input.entry.rule);
         let emit = bound_emit_for_rule(input.req.programs, input.entry.rule);
-        let mut carried_nodes = FxHashSet::default();
-        if let RuleCut::Split(split_cut) = input.cut {
-            for crossing in &split_cut.crossing {
-                let _ins = carried_nodes.insert(PlanNodeId::from(
-                    u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX),
-                ));
-            }
-        }
-        let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
-        ryo_operators::run::service::protect(&mut scratch.buffers, &carried_vec);
+        let carried_nodes = seed_carried_frontiers(input.cut, &frontiers, &mut scratch.buffers);
         self.readiness
             .validate_closed_plan(plan, emit.node, &carried_nodes, input.incomplete)?;
 

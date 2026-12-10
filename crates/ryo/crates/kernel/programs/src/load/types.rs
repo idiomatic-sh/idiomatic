@@ -2,8 +2,8 @@
 
 pub use crate::load::errors::RuleRefusal;
 use ryo_operators::{
-    HostedNumber, ParameterName, PlanConstant, PlanNodeId, PreparedProgram, RuleOrdinal,
-    StepNumber, StepScope,
+    HostedNumber, ParameterName, PlanConstant, PlanNodeId, PreparedProgram, RelationInput,
+    RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
     BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit, RuleId, RuleRole,
@@ -122,6 +122,8 @@ pub struct RefusedRule {
 pub struct ProgramBase {
     /// The relation name matched against selected inputs.
     pub name: RelationName,
+    /// The pack-wide relation input seeded in the rule's own prepared plan.
+    pub input: RelationInput,
     /// The node seeded in the rule's own prepared plan.
     pub node: PlanNodeId,
 }

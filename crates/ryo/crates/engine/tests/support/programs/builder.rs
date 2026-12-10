@@ -231,6 +231,7 @@ pub(crate) fn make_load_entry(
         .enumerate()
         .map(|(idx, rel)| ProgramBase {
             name: rel.name.clone(),
+            input: RelationInput::from(u32::try_from(idx).unwrap_or(u32::MAX)),
             node: PlanNodeId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
         })
         .collect();

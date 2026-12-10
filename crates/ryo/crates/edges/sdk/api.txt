@@ -27,6 +27,7 @@ pub use ryo::query::Glob
 pub use ryo::query::GlobRefusal
 pub use ryo::query::GlobSchema
 pub use ryo::query::Heading
+pub use ryo::query::HostCell
 pub use ryo::query::HostColumnName
 pub use ryo::query::HostKind
 pub use ryo::query::HostNumber
@@ -63,6 +64,7 @@ pub use ryo::query::ParameterTable
 pub use ryo::query::ParameterText
 pub use ryo::query::ParameterValue
 pub use ryo::query::PathGlobsError
+pub use ryo::query::PathList
 pub use ryo::query::Place
 pub use ryo::query::Port
 pub use ryo::query::PrimaryFileRole
@@ -119,6 +121,9 @@ pub use ryo::query::ValidateReport
 pub use ryo::query::ValidateRequest
 pub use ryo::query::WorkerCount
 pub use ryo::query::WrittenText
+pub use ryo::query::query_module_catalog_try_new
+pub use ryo::query::query_module_source_try_new
+pub use ryo::query::with_modules
 pub mod ryo::query::cache
 pub trait ryo::query::cache::KeptRun: ryo_query::outbound::cache::interface::CachePort
 pub fn ryo::query::cache::KeptRun::closed_workers(&self, ryo_query::outbound::scheduler::types::WorkerCount) -> ryo_query::outbound::scheduler::types::WorkerCount

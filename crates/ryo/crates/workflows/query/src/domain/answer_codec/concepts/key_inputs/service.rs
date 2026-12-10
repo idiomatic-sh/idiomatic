@@ -134,15 +134,18 @@ fn push_parameter_value(buf: &mut EncodedPayload, value: &ParameterValue) {
     }
 }
 
-/// Appends one [`ObservationBinding`] with length-prefixed name, columns, and producers to `buf`.
+/// Appends one [`ObservationBinding`] with length-prefixed name, output, columns, and producers to `buf`.
 fn push_observation_binding(buf: &mut EncodedPayload, binding: &ObservationBinding) {
     let ObservationBinding {
         name,
+        output,
         columns,
         producers,
     } = binding;
     let obs_name = String::from(name.clone());
     push_slice(buf, EncodedSlice(obs_name.as_bytes()));
+    let out_name = String::from(output.clone());
+    push_slice(buf, EncodedSlice(out_name.as_bytes()));
     push_count(buf, Count::from(columns.len()));
     for col in columns {
         push_slice(buf, EncodedSlice(col.as_ref().as_bytes()));

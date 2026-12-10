@@ -183,6 +183,7 @@ fn build_split_entry(
             plan: prepare.prepare(&log, &[], dict).unwrap_or_default(),
             bases: Box::from([ProgramBase {
                 name: ws_name,
+                input: RelationInput::from(0),
                 node: n1,
             }]),
             hosted: Box::new([]),
@@ -268,6 +269,7 @@ fn admit_local_rule(
             plan: prepared,
             bases: Box::from([ProgramBase {
                 name: rel_name,
+                input: RelationInput::from(0),
                 node: PlanNodeId::from(0),
             }]),
             hosted: Box::new([]),

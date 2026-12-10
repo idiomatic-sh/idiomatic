@@ -173,18 +173,47 @@ fn resolves_observations_and_enforces_producer_compatibility() {
     let producer = rule_spec("prod");
     let mut consumer = rule_spec("cons");
     consumer.observations.push(ObservationBinding {
-        name: ObservationName::from("obs".to_owned()),
+        name: ObservationName::from("suppression_matches".to_owned()),
+        output: ObservationName::from("noqa_matches".to_owned()),
         columns: vec![ColumnName::from("path".to_owned())],
         producers: ProducerSelection::Named(vec![rule_id("prod")]),
     });
     let rules = vec![producer, consumer];
     let ordinals = assign_rule_ordinals(&rules);
-    let resolved = resolve_observations(&rules, &ordinals);
-    assert!(resolved.is_ok(), "compatible producer must resolve");
+    let resolved =
+        resolve_observations(&rules, &ordinals).expect("compatible producer must resolve");
+    assert_eq!(
+        resolved[1][0].name,
+        ObservationName::from("suppression_matches".to_owned())
+    );
+    assert_eq!(resolved[1][0].producers.len(), 1);
+    assert_eq!(
+        resolved[1][0].producers[0].output,
+        ObservationName::from("noqa_matches".to_owned()),
+        "named producer must wire binding.output rather than consumer binding.name"
+    );
+
+    let mut all_consumer = rule_spec("cons_all");
+    all_consumer.observations.push(ObservationBinding {
+        name: ObservationName::from("suppression_matches".to_owned()),
+        output: ObservationName::from("noqa_matches".to_owned()),
+        columns: vec![ColumnName::from("path".to_owned())],
+        producers: ProducerSelection::All,
+    });
+    let all_rules = vec![rule_spec("prod"), all_consumer];
+    let all_ordinals = assign_rule_ordinals(&all_rules);
+    let all_resolved =
+        resolve_observations(&all_rules, &all_ordinals).expect("all-producers binding resolves");
+    assert_eq!(
+        all_resolved[1][0].producers[0].output,
+        ObservationName::from("noqa_matches".to_owned()),
+        "ProducerSelection::All must wire binding.output rather than consumer binding.name"
+    );
 
     let mut missing_consumer = rule_spec("cons");
     missing_consumer.observations.push(ObservationBinding {
         name: ObservationName::from("obs".to_owned()),
+        output: ObservationName::from("obs".to_owned()),
         columns: vec![ColumnName::from("path".to_owned())],
         producers: ProducerSelection::Named(vec![rule_id("absent")]),
     });

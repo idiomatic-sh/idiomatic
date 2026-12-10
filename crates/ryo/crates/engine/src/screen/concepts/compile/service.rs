@@ -391,12 +391,16 @@ where
         } else {
             WitnessFamily::Fact
         };
-        let (available, absent) = match offer {
-            Some(item) => (item.available, item.absent),
-            None if family == WitnessFamily::Fact => {
-                (FactAvailability::Unavailable, Presence::Absent)
+        let (available, absent) = if family == WitnessFamily::Row {
+            (FactAvailability::Available, Presence::Present)
+        } else {
+            match offer {
+                Some(item) => (item.available, item.absent),
+                None if family == WitnessFamily::Fact => {
+                    (FactAvailability::Unavailable, Presence::Absent)
+                }
+                None => (FactAvailability::Available, Presence::Present),
             }
-            None => (FactAvailability::Available, Presence::Present),
         };
         let form = self.exact.fact_form(relation);
         let key_column = self.exact.key_column_for(relation, form);
@@ -586,12 +590,13 @@ where
         };
         let can_attach = col_kind == Some(CellKind::File)
             || provenance == ColumnProvenance::SourceText
-            || matches!(
-                provenance,
-                ColumnProvenance::FactColumn { relation, .. }
-                    if input_witness.fact_slot.is_some()
-                        && state.fact_by_relation.get(&relation) == input_witness.fact_slot.as_ref()
-            );
+            || (col_kind == Some(CellKind::Symbol)
+                && matches!(
+                    provenance,
+                    ColumnProvenance::FactColumn { relation, .. }
+                        if input_witness.fact_slot.is_some()
+                            && state.fact_by_relation.get(&relation) == input_witness.fact_slot.as_ref()
+                ));
         if !can_attach {
             return PatternValidity::Refused;
         }

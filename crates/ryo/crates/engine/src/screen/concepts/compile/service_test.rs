@@ -417,3 +417,121 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         "B3/B4: derived glob is uncaptured and must invalidate exact provenance"
     );
 }
+
+fn build_executable_plan() -> (
+    ryo_programs::Programs,
+    PreparedProgram,
+    ryo_operators::PlanNodeId,
+) {
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: col("path"),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: col("executable"),
+            kind: CellKind::Flag,
+        },
+    ]);
+    let rel_in = PlanInput::Catalog {
+        input: RelationInput::from(0_u32),
+        relation: Relation::FilesystemExecutable,
+        slot: CatalogService.number_of(Relation::FilesystemExecutable),
+    };
+    let base_call = OperatorCall::Base(RelationInput::from(0_u32));
+    let filter_call = select_op(
+        0,
+        SelectedColumns::Items(
+            vec![SelectItem {
+                name: col("file"),
+                value: PlanExpression::Column(ExpressionColumn {
+                    column: col("path"),
+                    alias: SourceAlias::Unwritten,
+                }),
+            }]
+            .into(),
+        ),
+        RowCondition::Tested(glob_expr("executable", "true").into()),
+    );
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::input(&mut logical, rel_in, shape);
+    let base_in = [rel_in];
+    let n0 = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &base_call,
+            inputs: PlanInputList(&base_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    let from_n0 = [PlanInput::Node(n0)];
+    let n1 = ryo_operators::prepare::service::node(
+        &mut logical,
+        LogicalNode {
+            call: &filter_call,
+            inputs: PlanInputList(&from_n0),
+            scope: StepScope::PerFile,
+        },
+    );
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
+    let programs = ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::<LoadEntry>::new(),
+    );
+    (programs, plan, n1)
+}
+
+#[test]
+fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_flag_column() {
+    let (programs, plan, n1) = build_executable_plan();
+
+    let mut offers = FxHashMap::default();
+    let _old = offers.insert(
+        Relation::FilesystemExecutable,
+        super::types::TargetOffer {
+            available: FactAvailability::Unavailable,
+            expands: ryo_relations::Expansions::Excluded,
+            absent: Presence::Absent,
+        },
+    );
+    let target = CompileTarget { offers };
+    let compiler = WitnessCompiler::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        ryo_operators::OperatorCatalogService::new(Off),
+    );
+    let mut state = CompileState::with_scope(super::types::ScopeTag(2_u64));
+    let input = CompileInput {
+        loaded: &programs,
+        plan: &plan,
+        target: &target,
+    };
+
+    let witness = compiler.compile_node(&mut state, input, n1);
+    assert_ne!(
+        witness.need, NEED_EMPTY,
+        "engine-supplied filesystem.executable must never compile to NEED_EMPTY"
+    );
+    assert!(
+        !state
+            .program
+            .needs
+            .iter()
+            .any(|need| matches!(need, ScreenNeed::FactColumnMatches { .. })),
+        "Flag column filter must never attach FactColumnMatches (which probes symbol TextIds)"
+    );
+    assert!(
+        !state
+            .program
+            .domains
+            .iter()
+            .any(|dom| matches!(dom, ScreenDomain::FactMatching { .. })),
+        "Flag column filter must never attach FactMatching (which probes symbol TextIds)"
+    );
+}

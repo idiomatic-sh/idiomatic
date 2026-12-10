@@ -82,6 +82,7 @@ pub(crate) fn admit_single_rule(
             );
             rule_bases.push(ProgramBase {
                 name: relation.name.clone(),
+                input: *input,
                 node,
             });
             if let RelationSource::Hosted(number) = relation.source

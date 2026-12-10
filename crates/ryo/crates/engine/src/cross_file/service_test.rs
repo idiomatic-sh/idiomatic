@@ -34,7 +34,7 @@ use ryo_language::{
 };
 use ryo_operators::{
     CompareService, HostedNumber, KernelsService, OperatorCatalogService, PlanNodeId,
-    PreparedProgram, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+    PreparedProgram, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
     BindingSlice, Cut, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
@@ -261,6 +261,7 @@ fn make_programs(rule_count: u32) -> Programs {
                 plan: PreparedProgram::default(),
                 bases: Box::from([ProgramBase {
                     name: RelationName::from("package-dependency".to_owned()),
+                    input: RelationInput::from(0_u32),
                     node: PlanNodeId::from(0_u32),
                 }]),
                 hosted: Box::new([]),

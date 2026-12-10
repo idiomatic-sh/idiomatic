@@ -837,6 +837,7 @@ fn cache_invalidation_matrix_covers_b1_through_b3() {
         .observations
         .push(ObservationBinding {
             name: ObservationName::from("obs".to_owned()),
+            output: ObservationName::from("obs".to_owned()),
             columns: vec![ColumnName::from("v".to_owned())],
             producers: ProducerSelection::Named(vec![p1]),
         });

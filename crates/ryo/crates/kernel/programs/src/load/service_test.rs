@@ -16,8 +16,8 @@ use instrumentation::{
     Instruments, MeasurementCount, Off, OutcomeName, PointName, count_literal, outcome_literal,
 };
 use ryo_operators::{
-    AliasName, OperatorCall, PreparedProgram, RuleOrdinal, SelectArguments, SelectSource,
-    SelectedColumns, SourceAlias, StepNumber, StepScope,
+    AliasName, OperatorCall, PreparedProgram, RelationInput, RuleOrdinal, SelectArguments,
+    SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
 };
 use ryo_plan::{
     BindingNumber, BindingSlice, PlanError, PlanRelation, RelationSource, RuleCut, UnplannedRule,
@@ -391,4 +391,50 @@ fn definition_of_65_columns_loads() {
     let loaded = load_plan(plan_data, &[ord], &[]);
     assert!(loaded.refused.is_empty());
     assert_eq!(bases(&loaded.programs, ord)[0].name.as_ref(), "wide-def");
+}
+
+#[test]
+fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
+    let ord0 = RuleOrdinal::from(0_u32);
+    let ord1 = RuleOrdinal::from(1_u32);
+    let rels = vec![
+        catalog_rel(Relation::SyntaxTree),
+        catalog_rel(Relation::Reference),
+        catalog_rel(Relation::ManifestDiagnostic),
+    ];
+    let join_two = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: StepNumber::from(0_usize),
+                alias: SourceAlias::Written(AliasName::from("l".to_owned())),
+            },
+            SelectSource {
+                step: StepNumber::from(1_usize),
+                alias: SourceAlias::Written(AliasName::from("r".to_owned())),
+            },
+        ],
+        columns: SelectedColumns::All,
+        condition: ryo_operators::RowCondition::Every,
+        probe: ryo_operators::ProbeMark::Unmarked,
+        count: ryo_operators::CountMark::Unmarked,
+    });
+    let rule0 = local_rule(ord0, vec![base(0), base(1), join_two], 2);
+    let rule1 = simple_rule(ord1, 2, RuleCut::ProjectOnly);
+    let plan_data = make_plan(rels, vec![rule0, rule1], Vec::new());
+    let loaded = load_plan(plan_data, &[ord0, ord1], &[]);
+    assert!(loaded.refused.is_empty());
+
+    let bases0 = bases(&loaded.programs, ord0);
+    assert_eq!(bases0.len(), 2);
+    assert_eq!(bases0[0].input, RelationInput::from(0_u32));
+    assert_eq!(bases0[1].input, RelationInput::from(1_u32));
+
+    let bases1 = bases(&loaded.programs, ord1);
+    assert_eq!(bases1.len(), 1);
+    assert_eq!(bases1[0].name.as_ref(), "manifest-diagnostic");
+    assert_eq!(
+        bases1[0].input,
+        RelationInput::from(2_u32),
+        "ProjectOnly rule base must retain its pack-wide RelationInput(2), not local index 0"
+    );
 }

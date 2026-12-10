@@ -279,6 +279,8 @@ pub enum ProducerSelection {
 pub struct ObservationBinding {
     /// Written observation name consumed by the rule.
     pub name: ObservationName,
+    /// Producer output name read from each producing rule.
+    pub output: ObservationName,
     /// Expected column names in order.
     pub columns: Vec<ColumnName>,
     /// Producers feeding this observation.

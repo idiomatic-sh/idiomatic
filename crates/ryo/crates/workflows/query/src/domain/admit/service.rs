@@ -224,7 +224,7 @@ pub fn resolve_observations(
                         if let Some(&ordinal) = ordinals.by_id.get(producer_id) {
                             producers.push(ObservationProducer {
                                 rule: ordinal,
-                                output: binding.name.clone(),
+                                output: binding.output.clone(),
                             });
                         }
                     }
@@ -240,7 +240,7 @@ pub fn resolve_observations(
                         {
                             producers.push(ObservationProducer {
                                 rule: ordinal,
-                                output: binding.name.clone(),
+                                output: binding.output.clone(),
                             });
                         }
                     }

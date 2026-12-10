@@ -1,8 +1,8 @@
 //! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
 
 use super::service::{FramingService, number_inventory};
-use super::types::WorkEntry;
-use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
+use super::types::{FactBindInput, WorkEntry};
+use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
@@ -19,20 +19,22 @@ use ryo_language::{
     ProjectSearchScope, RootPath,
 };
 use ryo_operators::{
-    HostedNumber, OperatorCatalogService, PreparedProgram, RuleOrdinal, StepNumber,
+    HostedNumber, OperatorCatalogService, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
+    StepNumber,
 };
 use ryo_plan::{
     BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
 };
 use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
+    ProgramBase, Programs,
 };
-use ryo_relations::{CatalogService, FileId};
+use ryo_relations::{CatalogService, FileId, RelationName};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{
     CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn, TableFill, WorkerShare,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -345,4 +347,92 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
     ];
     assert_eq!(shape_of(&plan_a.groups), expected);
     assert_eq!(shape_of(&plan_b.groups), expected);
+}
+
+#[test]
+fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
+    let svc = FramingService::new(
+        Arc::new(CatalogService),
+        Arc::new(OperatorCatalogService::new(Off)),
+        Off,
+    );
+    let rule = RuleOrdinal::from(1_u32);
+    let pack_input = RelationInput::from(2_u32);
+    let mut indices = HashMap::new();
+    let _prev = indices.insert(rule, Count::from(0_usize));
+    let plan = Plan {
+        relations: Vec::new(),
+        rules: vec![PlannedRule {
+            rule,
+            steps: Vec::new(),
+            emit: RuleEmit::Written(PlanEmit {
+                step: StepNumber::from(0_usize),
+                subject: EmitSubject::from("path".to_owned()),
+                key: Vec::new(),
+                subject_column: ColumnNumber::from(0_u32),
+            }),
+            cut: RuleCut::ProjectOnly,
+            slice: RuleSlice::Unsliced,
+            scopes: Vec::new(),
+        }],
+        unplanned: Vec::new(),
+        indices,
+    };
+    let entry = LoadEntry {
+        rule,
+        result: Ok(AdmittedRule {
+            plan: PreparedProgram::default(),
+            bases: Box::from([ProgramBase {
+                name: RelationName::from("filesystem.file".to_owned()),
+                input: pack_input,
+                node: PlanNodeId::from(0_u32),
+            }]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Needed,
+                layout: LayoutUse::Unproved,
+            },
+            coverage: Vec::new(),
+        }),
+    };
+    let programs = ryo_programs::programs(
+        FrozenDictionary::default(),
+        TextId::from(0_u32),
+        vec![plan],
+        vec![entry],
+    );
+    let admitted_files = [FileId::from(0_u32)];
+    let missing_ids = BTreeSet::new();
+    let mut shard_paths = ShardPaths::default();
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let factory = TestStore::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+
+    let bound = svc
+        .bind_request_facts(
+            &FactBindInput {
+                programs: &programs,
+                rule,
+                admitted_files: &admitted_files,
+                missing_ids: &missing_ids,
+                inventory_state: InventoryPresence::NonEmpty,
+                population: None,
+            },
+            &mut shard_paths,
+            &mut words,
+            &mut buffers,
+        )
+        .expect("bind_request_facts must succeed");
+
+    assert!(
+        bound.facts.contains_key(&pack_input),
+        "facts must be keyed by base.input (RelationInput(2)), not local base index 0"
+    );
+    assert!(
+        !bound.facts.contains_key(&RelationInput::from(0_u32)),
+        "facts must not be mis-keyed under local index 0"
+    );
 }

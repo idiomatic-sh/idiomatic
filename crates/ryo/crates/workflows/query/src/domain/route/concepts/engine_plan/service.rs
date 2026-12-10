@@ -25,8 +25,8 @@ use ryo_programs::{
     hosted as program_hosted, program_cut,
 };
 use ryo_relations::{
-    Catalog as _, CatalogService, FieldWord, FileId, FixedName, KindVocabulary, KindWord,
-    RelationName,
+    Catalog as _, CatalogService, Class, Description as _, DescriptionService, FieldWord, FileId,
+    FixedName, KindVocabulary, KindWord, RelationName,
 };
 use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};
@@ -63,12 +63,16 @@ pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLang
                 .collect(),
         };
         let projections = walk.projections();
+        let project = connection.project();
         let mut supplies = Vec::new();
         let mut offers = Vec::new();
         for &relation in CatalogService.all() {
             let coverage = walk.coverage(relation);
+            let is_engine = DescriptionService.class_of(relation) == Class::Engine;
             let supply = if projections.contains(&relation) {
                 Supply::Tree
+            } else if is_engine {
+                Supply::Filled
             } else {
                 match coverage {
                     Coverage::Answers => Supply::Filled,
@@ -76,9 +80,17 @@ pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLang
                 }
             };
             supplies.push(RelationSupply { relation, supply });
-            let availability = match coverage {
-                Coverage::Answers => Availability::Available,
-                Coverage::Absent(_) | Coverage::Elsewhere => Availability::Unavailable,
+            let availability = if is_engine {
+                Availability::Available
+            } else {
+                match coverage {
+                    Coverage::Answers => Availability::Available,
+                    Coverage::Elsewhere => match project.coverage(relation) {
+                        Coverage::Answers => Availability::Available,
+                        Coverage::Absent(_) | Coverage::Elsewhere => Availability::Unavailable,
+                    },
+                    Coverage::Absent(_) => Availability::Unavailable,
+                }
             };
             offers.push(RelationOffer {
                 relation,
