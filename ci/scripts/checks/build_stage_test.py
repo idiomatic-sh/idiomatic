@@ -40,7 +40,7 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
     # lint,clippy (working-tree ratchet) and pr-test (changed-target PR tests) run on every pull request in check-linux.
     assert "--groups lint,clippy" in workflow
-    assert "pr-test --diff origin/main" in workflow
+    assert "format('pr-test --diff origin/{0}', github.base_ref || 'main')" in workflow
 
 
 def test_ci_tests_runs_the_workspace_templates_pytest_line():

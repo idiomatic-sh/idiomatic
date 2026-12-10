@@ -70,10 +70,11 @@ class Refused(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Request:
-    """What one run of the job is asked to decide: the event that started the run, and a hand run's product."""
+    """What one run of the job is asked to decide: the event that started the run, a hand run's product, and the PR's base branch."""
 
     event: str
     product: str
+    base: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -124,7 +125,7 @@ class UseCase:
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         if request.event == "pull_request":
-            paths = self.diff.paths()
+            paths = self.diff.paths(request.base)
             places = [place(path) for path in paths]
             if any(shared(path) for path in paths):
                 touched = set(PRODUCTS)

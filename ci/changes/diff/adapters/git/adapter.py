@@ -8,17 +8,25 @@ from pathlib import Path
 from ci.changes.diff.interface import Diff
 
 
+def _base_ref(base: str) -> str:
+    """The remote tracking ref for `base`, falling back to `origin/main` when empty."""
+    target = base.strip() or "main"
+    if target.startswith(("origin/", "refs/")):
+        return target
+    return f"origin/{target}"
+
+
 class GitDiff(Diff):
-    """`diff` through git: a pull request's checkout is the merge GitHub makes of it into its branch, so the paths it changes are
-    the ones that merge changes against its first parent, the branch's newest commit. Renames count twice, as the path removed
-    and the path added, so a file moved out of a product checks that product too."""
+    """`diff` through git: compares `origin/<base>...HEAD` (merge-base diff against the PR's base branch, falling back to
+    `origin/main`) so stacked PRs targeting another feature branch select only the paths introduced by that PR alone.
+    Renames count twice, as the path removed and the path added, so a file moved out of a product checks that product too."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def paths(self) -> tuple[str, ...]:
+    def paths(self, base: str = "") -> tuple[str, ...]:
         listed = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-status", "-z", "HEAD^1", "HEAD"],
+            ["git", "diff", "--no-renames", "--name-status", "-z", f"{_base_ref(base)}...HEAD"],
             cwd=self.root,
             check=True,
             capture_output=True,

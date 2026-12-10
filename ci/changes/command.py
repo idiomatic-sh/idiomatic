@@ -6,7 +6,7 @@
 
 It runs the same on a laptop and in CI: `uv run ci/changes/command.py --help`.
 
-    uv run ci/changes/command.py --event=pull_request --product=
+    uv run ci/changes/command.py --event=pull_request --product= --base=main
     uv run ci/changes/command.py --event=workflow_dispatch --product=tastemaker
 
 It prints, one per line as `<name>=<JSON>`, what the run checks: `products`, the changed products check.yml's Linux job runs;
@@ -32,12 +32,18 @@ from ci.changes.use_case import Refused, Request, UseCase  # noqa: E402
 
 
 def parse(argv: list[str]) -> Request:
-    """The request the command line asks for: the event that started the run, and a hand run's product (empty otherwise)."""
+    """The request the command line asks for: the event that started the run, a hand run's product (empty otherwise), and the PR's base branch."""
     parser = argparse.ArgumentParser(prog="ci/changes/command.py", description=__doc__.splitlines()[0])
     parser.add_argument("--event", required=True, help="the event that started the run: pull_request, push or workflow_dispatch")
     parser.add_argument("--product", default="", help="a hand run's product, a directory under projects/")
+    parser.add_argument(
+        "--base",
+        default="",
+        help="the pull request's base branch (falls back to GITHUB_BASE_REF, then main)",
+    )
     arguments = parser.parse_args(argv)
-    return Request(arguments.event, arguments.product)
+    base = arguments.base or os.environ.get("GITHUB_BASE_REF", "")
+    return Request(arguments.event, arguments.product, base)
 
 
 def run(argv: list[str], job: UseCase) -> int:

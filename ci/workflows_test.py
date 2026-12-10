@@ -38,7 +38,7 @@ HANDED = {"CARGO_REGISTRY_TOKEN", "GH_TOKEN"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
-PULL_REQUEST = {"branches": ["main"], "types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
+PULL_REQUEST = {"types": ["opened", "synchronize", "reopened", "edited", "ready_for_review"]}
 READY = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 PUSHED = {"check.yml"}
 RELEASED = {"release.yml"}
@@ -50,7 +50,7 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 
 # Check workflow constants.
 CHANGES = "changes"
-CHANGES_RUN = "uv run ci/changes/command.py --event=${{ github.event_name }} --product=${{ inputs.product }}"
+CHANGES_RUN = "uv run ci/changes/command.py --event=${{ github.event_name }} --product=${{ inputs.product }} --base=${{ github.base_ref }}"
 CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
 GATED = [CHANGES, "root", "pull-request", *DECIDED]
@@ -105,8 +105,8 @@ def trigger_problems(name: str, workflow: dict) -> list[str]:
         found.append(f"{name} starts on pull_request")
     elif "pull_request" in started:
         given = (on.get("pull_request") if isinstance(on, dict) else None) or {}
-        if given.get("branches") != ["main"]:
-            found.append(f"{name} starts on a pull request to more than main")
+        if "branches" in given:
+            found.append(f"{name} filters pull requests by branch, which skips stacked pull requests")
         elif given != PULL_REQUEST:
             found.append(f"{name} must start on {PULL_REQUEST['types']} of a pull request, an edited title and a draft turning ready among them")
     jobs = workflow["jobs"]
@@ -138,12 +138,12 @@ def problems(workflow: dict) -> list[str]:
     for name, job in jobs.items():
         positions = checks(job)
         # Asymptote 0.2.0 `--diff <rev>` reads `.asymptote/operations/*.lock` from `<rev>` alone (ignoring PR `up`/`down`),
-        # so a PR job may pair working-tree `lint,clippy` with changed-target `pr-test --diff origin/main` on the same runner.
+        # so a PR job may pair working-tree `lint,clippy` with changed-target `pr-test --diff origin/<base_ref>` on the same runner.
         is_ratchet_plus_diff_tests = (
             len(positions) == 2
             and positions[1] == positions[0] + 1
             and "--groups lint,clippy" in job["steps"][positions[0]]["run"]
-            and "pr-test --diff origin/main" in job["steps"][positions[1]]["run"]
+            and "pr-test --diff origin/" in job["steps"][positions[1]]["run"]
         )
         if len(positions) > 1 and not is_ratchet_plus_diff_tests:
             found.append(f"{name} calls asymptote check {len(positions)} times")
@@ -323,6 +323,13 @@ def test_a_pull_request_target_is_refused() -> None:
     assert trigger_problems("check.yml", yaml.safe_load("on:\n  pull_request_target:\njobs: {}\n")) == ["check.yml starts on pull_request_target"]
 
 
+def test_a_pull_request_trigger_allows_stacked_prs_and_refuses_branch_filters() -> None:
+    stacked_ok = {"on": {"pull_request": PULL_REQUEST}, "jobs": {}}
+    assert trigger_problems("check.yml", stacked_ok) == []
+    filtered = {"on": {"pull_request": PULL_REQUEST | {"branches": ["main"]}}, "jobs": {}}
+    assert trigger_problems("check.yml", filtered) == ["check.yml filters pull requests by branch, which skips stacked pull requests"]
+
+
 def test_a_push_starts_a_workflow_only_on_main() -> None:
     main = yaml.safe_load("on:\n  push:\n    branches: [main]\njobs: {}\n")
     assert trigger_problems("check.yml", main) == []
@@ -403,8 +410,12 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         runs = [step.get("run", "") for step in jobs[light]["steps"]]
         assert not any(u.startswith(("rui314/setup-mold@", "actions/setup-node@", "actions/setup-go@")) for u in uses), light
         assert not any("rustup" in r for r in runs), light
+    # changes and check-linux fetch full history so origin/${{ github.base_ref }} (including stacked PR base branches) is available.
+    for diffing in ("changes", "check-linux"):
+        checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # runs --profile pr-rust --no-build, judges lint,clippy against the working-tree lock, and runs pr-test with --diff origin/main on PRs.
+    # runs --profile pr-rust --no-build, judges lint,clippy against the working-tree lock, and runs pr-test with --diff origin/<base_ref> on PRs.
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -413,7 +424,10 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
     assert "asymptote check --root projects/${{ matrix.product }} --groups lint,clippy" in linux_runs
-    assert "asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'pr-test --diff origin/main' || 'pr-main' }}" in linux_runs
+    assert (
+        "asymptote check --root projects/${{ matrix.product }} --groups "
+        "${{ github.event_name == 'pull_request' && format('pr-test --diff origin/{0}', github.base_ref || 'main') || 'pr-main' }}"
+    ) in linux_runs
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
@@ -451,7 +465,7 @@ class Changed:
     def __init__(self, paths: tuple[str, ...]) -> None:
         self.changed = paths
 
-    def paths(self) -> tuple[str, ...]:
+    def paths(self, base: str = "") -> tuple[str, ...]:
         return self.changed
 
 
