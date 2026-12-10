@@ -485,7 +485,8 @@ fn run_bounded_cache_scenario() -> OutcomeSummary {
         if let Some(prefix) = key.get_mut(..8_usize) {
             prefix.copy_from_slice(&raw);
         }
-        session_cache_put(&cache, DigestKey(key), dummy.clone());
+        let reqs = Arc::new(ryo_engine::ScreenRequirements::for_programs(&dummy));
+        session_cache_put(&cache, DigestKey(key), dummy.clone(), reqs);
     }
     let retained = i64::try_from(usize::from(session_cache_len(&cache))).unwrap_or(i64::MAX);
     OutcomeSummary {

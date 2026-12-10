@@ -17,7 +17,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile, ScanInputs, ScanLoad,
-    ScanTarget, Selection, SyntaxGate,
+    ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::{Screen, ScreenFile};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
@@ -261,7 +261,7 @@ fn make_scan_file<'a>(
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: enabled,
         },
         naming: LanguageNaming::Detected,
@@ -313,7 +313,8 @@ fn make_test_visit_svc() -> FileVisitService<
 
 #[test]
 fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
-    let (programs, reqs) = (empty_programs(), ScreenRequirements::default());
+    let programs = empty_programs();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
@@ -428,10 +429,11 @@ fn visit_test_reader<R>(
 where
     R: TypedReader,
 {
+    let demand = FileDemand::default();
     lend_svc.visit_with_reader(
         WorkerFile {
             file,
-            demand: FileDemand::default(),
+            demand: &demand,
             scratch,
             findings,
             sink,

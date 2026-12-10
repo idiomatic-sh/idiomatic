@@ -227,7 +227,7 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
         Vec::new(),
         Vec::<BindEntry>::new(),
     );
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,
@@ -429,7 +429,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     );
     let mut dict_a = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
     let mut dict_b = ryo_symbols::intern::service::layer(ryo_programs::symbols(&programs));
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let s_a = service.prepare_screens(
         &programs,
         &reqs,
@@ -873,7 +873,7 @@ fn prepare_claimed_screens(
         },
         relations: &offers,
     };
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(programs);
     service.prepare_screens(
         programs,
         &reqs,
@@ -1419,4 +1419,20 @@ fn answered_rows_equal_evaluated_rows() {
             );
         }
     }
+}
+
+#[test]
+fn text_literal_witness_activates_literal_positions_index() {
+    let (service, programs, _bound, screens, _kind_words) = build_parity_suite();
+    let file = ParityFile::new(&programs, b"target_fn", &[(2_u16, 0, 9)]);
+    let binding = BindingNumber(Count::from(3_usize));
+    let mut scratch = ScreenScratch::default();
+    let mut verdicts = [Verdict::Run];
+    service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    assert_eq!(verdicts[0], Verdict::Run);
+    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    assert!(
+        usize::from(scratch.literal_positions()) > 0_usize,
+        "exact literal text witness must index positions via LiteralPositions"
+    );
 }

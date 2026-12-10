@@ -11,12 +11,12 @@ use crate::scan::interface::WorkerState as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, JobRules, RequestPlace, ScanBinding,
-    ScanInputs, ScanLoad, ScanTarget, Selection, SelectionNumber, SyntaxGate,
+    ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
@@ -158,7 +158,7 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         &BTreeMap::new(),
         FileLanguage::Unclaimed,
         EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &enabled,
         },
     );
@@ -168,6 +168,46 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
         demand.initial_refusals[0].refusal,
         FileRefusal::Unbound(_)
     ));
+}
+
+fn assert_interned_demand_borrows_without_cloning<S, L, H>(
+    core: &super::types::ScanScratchCore<'_, S, L, H>,
+    enabled: &[EnabledRule],
+) where
+    S: ryo_table::Tables,
+{
+    let common_rules = EnabledRules {
+        selection: SelectionNumber::from(7_u32),
+        rules: enabled,
+    };
+    let mut common_demands = FxHashMap::default();
+    let first_ptr = core::ptr::from_ref(resolve_file_demand(
+        &mut common_demands,
+        core,
+        FileLanguage::Unclaimed,
+        common_rules,
+    ));
+    assert_eq!(common_demands.len(), 1_usize);
+    let second = resolve_file_demand(
+        &mut common_demands,
+        core,
+        FileLanguage::Unclaimed,
+        common_rules,
+    );
+    assert_eq!(second.has_plan, Presence::Absent);
+    assert_eq!(second.initial_refusals.len(), 1_usize);
+    assert_eq!(core::ptr::from_ref(second), first_ptr);
+    let third = resolve_file_demand(
+        &mut common_demands,
+        core,
+        FileLanguage::Unclaimed,
+        EnabledRules {
+            selection: SelectionNumber::from(8_u32),
+            rules: enabled,
+        },
+    );
+    assert_eq!(third.initial_refusals.len(), 1_usize);
+    assert_eq!(common_demands.len(), 2_usize);
 }
 
 #[test]
@@ -180,7 +220,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
         Vec::new(),
         Vec::new(),
     );
-    let requirements = ScreenRequirements::default();
+    let requirements = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &requirements,
@@ -219,7 +259,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
         recorder.clone(),
     );
     let frozen = visit.share(inputs);
-    let mut core = visit.open_core(
+    let core = visit.open_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),
         JobRules(&target_places),
@@ -231,26 +271,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
         rows: RowKeeping::OnePerKey,
         request: RequestPlace::from(0_u32),
     }];
-    let common_rules = EnabledRules {
-        selection: Selection::Common(SelectionNumber::from(7_u32)),
-        rules: &enabled,
-    };
-    let first = resolve_file_demand(&mut core, FileLanguage::Unclaimed, common_rules);
-    assert_eq!(first.has_plan, Presence::Absent);
-    assert_eq!(first.initial_refusals.len(), 1_usize);
-    assert_eq!(core.common_demands.len(), 1_usize);
-
-    let second = resolve_file_demand(&mut core, FileLanguage::Unclaimed, common_rules);
-    assert_eq!(second.initial_refusals.len(), 1_usize);
-    assert_eq!(core.common_demands.len(), 1_usize);
-
-    let indiv_rules = EnabledRules {
-        selection: Selection::Individual,
-        rules: &enabled,
-    };
-    let third = resolve_file_demand(&mut core, FileLanguage::Unclaimed, indiv_rules);
-    assert_eq!(third.initial_refusals.len(), 1_usize);
-    assert_eq!(core.common_demands.len(), 1_usize);
+    assert_interned_demand_borrows_without_cloning(&core, &enabled);
 
     let counters = core.open_counters;
     let scratch: ScanScratch<'_, _, _, _, (), RecordingInstruments> =
@@ -305,8 +326,8 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     );
     assert_eq!(word_a, word_b, "both loads must share the same TextId");
 
-    let req_a = ScreenRequirements::default();
-    let req_b = ScreenRequirements::default();
+    let req_a = ScreenRequirements::for_programs(&prog_a);
+    let req_b = ScreenRequirements::for_programs(&prog_b);
     let loads = [
         ScanLoad {
             programs: &prog_a,

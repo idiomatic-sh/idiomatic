@@ -59,8 +59,8 @@ pub use scan::service::{ScanEnv, ScanParts, ScanService};
 pub use scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, HostSource, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RequestPlace,
-    ScanBinding, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, Selection,
-    SelectionNumber, SyntaxGate,
+    ScanBinding, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, SelectionNumber,
+    SyntaxGate,
 };
 pub use screen::concepts::clauses::interface::Clauses;
 pub use screen::concepts::clauses::service::ClausesService;

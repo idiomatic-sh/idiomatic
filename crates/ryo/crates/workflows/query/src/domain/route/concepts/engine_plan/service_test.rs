@@ -220,13 +220,22 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
         &loaded,
         ShardBudget::from(2_usize),
     );
-    assert_eq!(routed.enabled_per_file.len(), 2_usize);
-    for enabled in &routed.enabled_per_file {
+    assert_eq!(routed.selection_per_file.len(), 2_usize);
+    assert_eq!(
+        routed.selections.len(),
+        1_usize,
+        "identical per-file rule sets must deduplicate into one interned selection"
+    );
+    for &sel in &routed.selection_per_file {
+        let enabled = routed
+            .selections
+            .get(usize::try_from(u32::from(sel)).unwrap_or(usize::MAX))
+            .map_or(&[][..], Vec::as_slice);
         let bindings: Vec<BindingPlace> = enabled.iter().map(|rule| rule.binding).collect();
         assert_eq!(
             bindings,
             vec![BindingPlace(Count::from(0_usize))],
-            "enabled_per_file must contain only FileLocal bindings, never RuleCut::ProjectOnly"
+            "interned selection must contain only FileLocal bindings, never RuleCut::ProjectOnly"
         );
     }
 }
@@ -1010,4 +1019,103 @@ impl Load for FullProgramsLoad {
             refused: Vec::new(),
         }
     }
+}
+
+#[test]
+fn build_scan_targets_only_binds_present_languages_in_deterministic_order() {
+    use super::service::build_scan_targets;
+    use ryo_engine::FileLanguage;
+    use ryo_language::LanguageNumber;
+
+    let places = [BindingPlace(Count::from(0_usize))];
+
+    let empty = build_scan_targets(&[], &places);
+    assert!(empty.is_empty(), "empty slot must bind zero scan targets");
+
+    let pure_lang_one = [
+        FileLanguage::Claimed(LanguageNumber::from(1_u32)),
+        FileLanguage::Claimed(LanguageNumber::from(1_u32)),
+        FileLanguage::Claimed(LanguageNumber::from(1_u32)),
+    ];
+    let single_targets = build_scan_targets(&pure_lang_one, &places);
+    let single_langs: Vec<FileLanguage> = single_targets
+        .iter()
+        .map(|target| target.language)
+        .collect();
+    assert_eq!(
+        single_langs,
+        vec![FileLanguage::Claimed(LanguageNumber::from(1_u32))],
+        "slot with only Claimed(1) files must NOT bind absent Claimed(0) or Unclaimed targets"
+    );
+
+    let mixed = [
+        FileLanguage::Unclaimed,
+        FileLanguage::Claimed(LanguageNumber::from(2_u32)),
+        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        FileLanguage::Unclaimed,
+        FileLanguage::Claimed(LanguageNumber::from(2_u32)),
+    ];
+    let mixed_targets = build_scan_targets(&mixed, &places);
+    let mixed_langs: Vec<FileLanguage> =
+        mixed_targets.iter().map(|target| target.language).collect();
+    assert_eq!(
+        mixed_langs,
+        vec![
+            FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+            FileLanguage::Claimed(LanguageNumber::from(2_u32)),
+            FileLanguage::Unclaimed,
+        ],
+        "present targets must be deduplicated in deterministic order without absent Claimed(1)"
+    );
+}
+
+#[test]
+fn build_routed_shards_deduplicates_identical_selections_and_separates_distinct_ones() {
+    let loaded = build_mixed_cut_programs();
+    let specs = [
+        make_spec(
+            "local_lines",
+            "let rows = select * from \"filesystem.line\";\nemit rows subject file key(span);",
+        ),
+        make_spec(
+            "project_files",
+            "let rows = select path from \"filesystem.file\";\nemit rows subject path key(path);",
+        ),
+    ];
+    let selected = vec![
+        SelectedRuleFiles {
+            files: BTreeSet::from([FileIndex::from(0_usize), FileIndex::from(2_usize)]),
+        },
+        SelectedRuleFiles {
+            files: BTreeSet::from([
+                FileIndex::from(0_usize),
+                FileIndex::from(1_usize),
+                FileIndex::from(2_usize),
+            ]),
+        },
+    ];
+    let routed = build_routed_shards(
+        &[
+            RouteFileLength(ByteLength::from(10_u64)),
+            RouteFileLength(ByteLength::from(20_u64)),
+            RouteFileLength(ByteLength::from(30_u64)),
+        ],
+        &specs,
+        &selected,
+        &loaded,
+        ShardBudget::from(4_usize),
+    );
+    assert_eq!(
+        routed.selections.len(),
+        2_usize,
+        "two distinct rule sets (files 0&2 vs file 1) must intern into exactly 2 selections"
+    );
+    assert_eq!(
+        routed.selection_per_file[0], routed.selection_per_file[2],
+        "files with identical enabled rules must share the same SelectionNumber"
+    );
+    assert_ne!(
+        routed.selection_per_file[0], routed.selection_per_file[1],
+        "files with different enabled rules must get distinct SelectionNumbers"
+    );
 }

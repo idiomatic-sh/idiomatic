@@ -176,6 +176,7 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::Empty
             | ScreenDomain::HasParent
             | ScreenDomain::Kind(_)
+            | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
@@ -199,6 +200,7 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::Empty
             | ScreenDomain::HasParent
             | ScreenDomain::Kind(_)
+            | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
@@ -341,6 +343,7 @@ pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<Witness
                 | ScreenDomain::Empty
                 | ScreenDomain::HasParent
                 | ScreenDomain::Kind(_)
+                | ScreenDomain::Field(_)
                 | ScreenDomain::Text(_)
                 | ScreenDomain::TextMatching { .. }
                 | ScreenDomain::Fact { .. }
@@ -373,6 +376,7 @@ pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFla
             | ScreenDomain::Empty
             | ScreenDomain::HasParent
             | ScreenDomain::Kind(_)
+            | ScreenDomain::Field(_)
             | ScreenDomain::Text(_)
             | ScreenDomain::TextMatching { .. } => false,
         };

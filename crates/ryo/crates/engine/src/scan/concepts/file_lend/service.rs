@@ -262,7 +262,7 @@ where
         let mut consumer = VisitConsumer {
             eval: &self.eval,
             file: &file,
-            demand: &demand,
+            demand,
             scratch,
             findings,
             sink,

@@ -10,12 +10,12 @@ use super::constants::{
 };
 use super::errors::PipelineError;
 use super::types::{
-    AdmittedSlot, BatchCounters, CachedAdmission, CaseSource, CompiledSlotGlobs, Corpus,
-    CorpusQueryRequest, DiskAccess, DiskObservationLog, ExecutedSlotReport, ExtractedInventory,
-    FinishedObservations, HeldBytes, HeldFile, HeldReadFailure, ListedSlot, LoadedGroupState,
-    ObservationCompleteness, PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome,
-    QueryPoint, QueryReport, ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache,
-    ShardWorkerResult, Unread,
+    AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
+    CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DiskAccess, DiskObservationLog,
+    ExecutedSlotReport, ExtractedInventory, FinishedObservations, HeldBytes, HeldFile,
+    HeldReadFailure, ListedSlot, LoadedGroupState, ObservationCompleteness, PendingAdmission, Port,
+    PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport, ReadFailureKind,
+    RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, Unread,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
@@ -27,7 +27,8 @@ use crate::domain::admit::types::{
     SourceLanguage,
 };
 use crate::domain::answer_codec::concepts::key_inputs::service::{
-    build_scope_rules, digest_project_inputs, group_admission_key, host_relation_digest,
+    build_scope_rules_with, catalog_digest, digest_project_inputs, group_admission_key_from_rules,
+    host_relation_digest,
 };
 use crate::domain::answer_codec::concepts::key_inputs::types::{
     ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey,
@@ -36,8 +37,9 @@ use crate::domain::answer_codec::service::{
     decode_payload, derive_scope_key, digest_bytes, encode_payload,
 };
 use crate::domain::answer_codec::types::{
-    DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits,
-    ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, SeedText, UnreadRecord,
+    ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed,
+    FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed,
+    SeedText, UnreadRecord,
 };
 use crate::domain::decode::concepts::batch_decode::service::decode_slot_answers;
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
@@ -68,6 +70,7 @@ use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::interface::RefusalPort;
 use crate::outbound::refusal::types::Refusal;
 use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::types::JobCount;
 use crate::outbound::session_report::interface::SessionReportPort;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
 use core::fmt;
@@ -77,10 +80,11 @@ use instrumentation::{
 use ryo_engine::{
     AbsentWord, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileError, CrossFileRequest,
     CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission as EngineExecutable, FileAnswers,
-    FileBytes as EngineFileBytes, FileRead, Handover, Handovers, InputReadFailure, JobRules,
-    ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation, ProjectRoot,
-    RequestFile, RequestPlace, Scan, ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad,
-    ScanWorkers, ScreenRequirements, Selection, TransferVocabulary, WorkerState as _,
+    FileBytes as EngineFileBytes, FileLanguage, FileRead, Handover, Handovers, InputReadFailure,
+    JobRules, ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation,
+    ProjectRoot, RequestFile, RequestPlace, Scan, ScanCounters, ScanFile, ScanInputs, ScanLanguage,
+    ScanLoad, ScanWorkers, ScreenRequirements, SelectionNumber, TransferVocabulary,
+    WorkerState as _,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -91,10 +95,12 @@ use ryo_language::{
 use ryo_plan::RuleRole;
 use ryo_programs::{LinkedLanguage, Programs, absent_word, symbols as program_symbols};
 use ryo_relations::FileId;
+use ryo_ryoql::QueryModuleCatalog;
+use ryo_ryoql::syntax::service::identity as catalog_identity;
 use ryo_table::{Count, PackTables, WorkerShare};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
-use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Output of [`PipelineService::execute_checked`] carrying both per-slot results and the
 /// pre-publish gate check outcome.
@@ -350,8 +356,12 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     connections: &'a [LanguageConnection],
     /// Prepared language metadata.
     prepared_languages: &'a [PreparedLanguage],
-    /// Enabled rules per file ordinal.
-    enabled_per_file: &'a [Vec<EnabledRule>],
+    /// Pre-recognized language per file ordinal.
+    file_languages: &'a [FileLanguage],
+    /// Deduplicated enabled-rule selections indexed by [`SelectionNumber`].
+    selections: &'a [Vec<EnabledRule>],
+    /// Interned selection ordinal per file ordinal.
+    selection_per_file: &'a [SelectionNumber],
     /// Overlay-aware project file reader.
     overlay_project: &'a OverlayProject<'a, E::Corpus>,
     /// Single-element project population table slice.
@@ -376,24 +386,86 @@ struct CrossFileContext<'a, E: PipelineEnv> {
     root_check: ProjectRoot,
 }
 
-/// Looks up a cached [`Programs`] entry in [`SessionCache`], promoting hits to MRU.
-pub(crate) fn session_cache_get(cache: &SessionCache, key: DigestKey) -> Option<Programs> {
+/// Looks up a cached [`CachedProgramGroup`] entry in [`SessionCache`], promoting hits to MRU.
+pub(crate) fn session_cache_get(
+    cache: &SessionCache,
+    key: DigestKey,
+) -> Option<CachedProgramGroup> {
     let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
     let pos = guard.entries.iter().position(|entry| entry.key == key)?;
     let entry = guard.entries.remove(pos)?;
-    let programs = entry.programs.clone();
+    let result = CachedProgramGroup {
+        programs: entry.programs.clone(),
+        requirements: Arc::clone(&entry.requirements),
+    };
     guard.entries.push_back(entry);
-    Some(programs)
+    Some(result)
 }
 
-/// Inserts a loaded [`Programs`] into [`SessionCache`], evicting the LRU entry past cap.
-pub(crate) fn session_cache_put(cache: &SessionCache, key: DigestKey, programs: Programs) {
+/// Inserts a loaded [`Programs`] and its shared [`ScreenRequirements`] into [`SessionCache`],
+/// evicting the LRU entry past cap.
+pub(crate) fn session_cache_put(
+    cache: &SessionCache,
+    key: DigestKey,
+    programs: Programs,
+    requirements: Arc<ScreenRequirements>,
+) {
     let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
     guard.entries.retain(|entry| entry.key != key);
     if guard.entries.len() >= SESSION_CACHE {
         let _evicted = guard.entries.pop_front();
     }
-    guard.entries.push_back(CachedAdmission { key, programs });
+    guard.entries.push_back(CachedAdmission {
+        key,
+        programs,
+        requirements,
+    });
+}
+
+/// Resolves the deterministic content digest for `catalog` using [`SessionCache`]'s bounded LRU
+/// catalog-digest cache keyed by [`ryo_ryoql::CatalogIdentity`].
+pub(crate) fn session_catalog_digest(
+    cache: &SessionCache,
+    catalog: &QueryModuleCatalog,
+) -> ContentDigest {
+    let identity = catalog_identity(catalog);
+    {
+        let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pos) = guard
+            .catalog_digests
+            .iter()
+            .position(|entry| entry.identity == identity)
+            && let Some(entry) = guard.catalog_digests.remove(pos)
+        {
+            let digest = entry.digest;
+            guard.catalog_digests.push_back(entry);
+            return digest;
+        }
+    }
+    let digest = catalog_digest(catalog);
+    let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard
+        .catalog_digests
+        .iter()
+        .any(|entry| entry.identity == identity)
+    {
+        if guard.catalog_digests.len() >= SESSION_CACHE {
+            let _evicted = guard.catalog_digests.pop_front();
+        }
+        guard
+            .catalog_digests
+            .push_back(CachedCatalogDigest { identity, digest });
+    }
+    digest
+}
+
+/// Builds ordered [`ScopeRuleSeed`] entries for `specs`, resolving each distinct module catalog's
+/// digest through `session` at most once.
+fn build_cached_scope_rules(
+    session: &SessionCache,
+    specs: &[AdmittedRuleSpec],
+) -> Vec<ScopeRuleSeed> {
+    build_scope_rules_with(specs, |catalog| session_catalog_digest(session, catalog))
 }
 
 /// Returns the current number of entries held in [`SessionCache`].
@@ -528,7 +600,7 @@ fn admit_to_pipeline_error(error: AdmitError) -> PipelineError {
 /// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
 fn compute_scope_key(
     listed: &ListedSlot,
-    specs: &[AdmittedRuleSpec],
+    rule_seeds: Vec<ScopeRuleSeed>,
     prepared_languages: &[PreparedLanguage],
     file_seeds: Vec<FileKeySeed>,
 ) -> KeptKey {
@@ -572,7 +644,7 @@ fn compute_scope_key(
             SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
         },
         root: SeedText::from(listed.root.as_ref()),
-        rules: build_scope_rules(specs),
+        rules: rule_seeds,
         globs: files
             .iter()
             .map(|glob| SeedText::from(glob.as_ref()))
@@ -679,6 +751,8 @@ fn apply_round_counters(tally: &mut RoundTally, counters: &BatchCounters) {
     tally.visit_projects = counters.visit_projects;
     tally.step_runs = counters.step_runs;
     tally.nodes_made = counters.nodes_made;
+    tally.requirement_programs = counters.requirement_programs;
+    tally.requirement_bindings = counters.requirement_bindings;
     for (reason, count) in &counters.cache_reasons {
         let prev = tally.reasons.get(reason).copied().unwrap_or_default();
         let _old = tally.reasons.insert(
@@ -1329,7 +1403,9 @@ impl<E: PipelineEnv> PipelineService<E> {
             });
             files.push(held);
         }
-        let scope_key = compute_scope_key(&listed, &specs, prepared_languages, file_seeds);
+        let rule_seeds = build_cached_scope_rules(&self.session, &specs);
+        let scope_key =
+            compute_scope_key(&listed, rule_seeds.clone(), prepared_languages, file_seeds);
         self.parts.instruments.leave(
             admit_start,
             &[MeasurementCount {
@@ -1342,6 +1418,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             source_language,
             hosted,
             specs,
+            rule_seeds,
             observations,
             request_globs: compiled_globs.request,
             rule_globs: compiled_globs.rules,
@@ -1595,12 +1672,12 @@ impl<E: PipelineEnv> PipelineService<E> {
             if slot.specs.is_empty() {
                 continue;
             }
-            let key = group_admission_key(&slot.specs, &slot.hosted, &lang_seeds);
-            if let Some(cached_programs) = session_cache_get(&self.session, key) {
+            let key = group_admission_key_from_rules(&slot.rule_seeds, &slot.hosted, &lang_seeds);
+            if let Some(cached) = session_cache_get(&self.session, key) {
                 if let Some(cell) = loaded_per_pending.get_mut(pending_idx) {
                     *cell = Some(LoadedGroupState {
-                        programs: cached_programs,
-                        requirements: ScreenRequirements::default(),
+                        programs: cached.programs,
+                        requirements: cached.requirements,
                     });
                 }
             } else {
@@ -1628,15 +1705,18 @@ impl<E: PipelineEnv> PipelineService<E> {
                         let err = self.map_rule_refusal(slot, first_refusal);
                         let _prev = load_refusals.insert(admission.pending_index, err);
                     } else {
+                        let requirements =
+                            Arc::new(ScreenRequirements::for_programs(&loaded.programs));
                         session_cache_put(
                             &self.session,
                             admission.cache_key,
                             loaded.programs.clone(),
+                            Arc::clone(&requirements),
                         );
                         if let Some(cell) = loaded_per_pending.get_mut(pending_idx) {
                             *cell = Some(LoadedGroupState {
                                 programs: loaded.programs,
-                                requirements: ScreenRequirements::default(),
+                                requirements,
                             });
                         }
                     }
@@ -1858,6 +1938,17 @@ impl<E: PipelineEnv> PipelineService<E> {
                 given_inventory: &slot.listed.request.given_project_inventory,
             },
         );
+        let file_languages: Vec<FileLanguage> = slot
+            .files
+            .iter()
+            .map(|held| {
+                file_language_for(
+                    SourcePath::from(held.path.as_ref()),
+                    slot.source_language,
+                    connections,
+                )
+            })
+            .collect();
         let project_tables = [population];
         let scan_ctx = ScanRunContext {
             slot,
@@ -1865,7 +1956,9 @@ impl<E: PipelineEnv> PipelineService<E> {
             plan: &plan,
             connections,
             prepared_languages,
-            enabled_per_file: &routed.enabled_per_file,
+            file_languages: &file_languages,
+            selections: &routed.selections,
+            selection_per_file: &routed.selection_per_file,
             overlay_project: &overlay_project,
             project_tables: &project_tables,
         };
@@ -2027,7 +2120,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 screen,
             })
             .collect();
-        let targets = build_scan_targets(Count::from(ctx.connections.len()), &ctx.plan.all_places);
+        let targets = build_scan_targets(ctx.file_languages, &ctx.plan.all_places);
         let source_paths: Vec<SourcePath<'_>> = ctx
             .slot
             .files
@@ -2046,7 +2139,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             paths: source_paths.as_slice(),
             hosted: &ctx.plan.hosts,
         });
-        let worker_share = WorkerShare(Count::from(shards.len().max(1_usize)));
+        let shard_limit = JobCount::from(u32::try_from(shards.len()).unwrap_or(u32::MAX));
         let transfer_vocab: Vec<TransferVocabulary<'_>> = ctx
             .connections
             .iter()
@@ -2056,15 +2149,31 @@ impl<E: PipelineEnv> PipelineService<E> {
                 reasons: conn.walk().unknown_reasons(),
             })
             .collect();
+        let shard_queue = Mutex::new(VecDeque::from(shards));
         let spread_result = self
             .parts
             .scheduler
-            .spread(shards, |_job_num, shard| {
-                self.execute_one_shard(ctx, &shared, worker_share, &transfer_vocab, shard)
+            .spread_workers(shard_limit, |_worker_num, active_workers| {
+                let worker_share = WorkerShare(Count::from(
+                    usize::try_from(u32::from(active_workers))
+                        .unwrap_or(1_usize)
+                        .max(1_usize),
+                ));
+                self.execute_worker_batch(ctx, &shared, worker_share, &transfer_vocab, &shard_queue)
             })
             .map_err(|err| PipelineError::Execution {
                 reason: Message::from(err.to_string()),
             })?;
+        if let Some(first) = spread_result.values.first() {
+            counters.requirement_programs = Count::from(
+                usize::from(counters.requirement_programs)
+                    .saturating_add(usize::from(first.open_counters.requirement_programs)),
+            );
+            counters.requirement_bindings = Count::from(
+                usize::from(counters.requirement_bindings)
+                    .saturating_add(usize::from(first.open_counters.requirement_bindings)),
+            );
+        }
         let mut all_file_outcomes = Vec::new();
         let mut handovers = Vec::with_capacity(spread_result.values.len());
         for worker_res in spread_result.values {
@@ -2079,103 +2188,141 @@ impl<E: PipelineEnv> PipelineService<E> {
         })
     }
 
-    /// Executes one worker shard and seals its handover via `CrossFile::receive`.
-    fn execute_one_shard(
+    /// Executes one worker's stolen shard sequence reusing a single `ScanScratch` and `Handover`,
+    /// then seals the handover via `CrossFile::receive`.
+    fn execute_worker_batch(
         &self,
         ctx: &ScanRunContext<'_, E>,
         shared: &<E::Scan as ScanWorkers>::Shared<'_>,
         worker_share: WorkerShare,
         transfer_vocab: &[TransferVocabulary<'_>],
-        batch_shard: Shard,
+        shard_queue: &Mutex<VecDeque<Shard>>,
     ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
-        let job_start = self
-            .parts
-            .instruments
-            .enter(PointName::from(QueryPoint::Job));
         let mut scratch = self.parts.scan.open(
             shared,
             worker_share,
             JobRules(ctx.plan.all_places.as_slice()),
         );
+        let open_counters = scratch.open_counters();
         let mut handover: Handover<<E::CrossFile as CrossFile>::Store> = Handover::new(
             program_symbols(&ctx.loaded.programs),
             AbsentWord::Known(absent_word(&ctx.loaded.programs)),
             transfer_vocab,
         );
         let mut job_counters = ScanCounters::default();
-        let mut per_file_outcomes = Vec::with_capacity(batch_shard.files.len());
+        let mut per_file_outcomes = Vec::new();
         let mut file_answers = FileAnswers::default();
-        for file_index in batch_shard.files {
-            let file_idx = usize::from(file_index);
-            let Some(held) = ctx.slot.files.get(file_idx) else {
-                continue;
+        loop {
+            let next_shard = shard_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            let Some(batch_shard) = next_shard else {
+                break;
             };
-            let source_path = SourcePath::from(held.path.as_ref());
-            let file_lang =
-                file_language_for(source_path, ctx.slot.source_language, ctx.connections);
-            let enabled = ctx
-                .enabled_per_file
-                .get(file_idx)
-                .map_or(&[][..], Vec::as_slice);
-            let project_notes = if ctx.plan.closed_rules.is_empty() {
-                ProjectNotes::Unwanted
-            } else {
-                let role = match self.parts.language.reads_manifest(&held.path) {
-                    ManifestReading::Read => ManifestRole::Manifest,
-                    ManifestReading::NotRead => ManifestRole::NotManifest,
-                };
-                ProjectNotes::Wanted { manifest: role }
-            };
-            let scan_file = ScanFile {
-                file: FileId::from(u32::try_from(file_idx).unwrap_or(u32::MAX)),
-                path: source_path,
-                language: file_lang,
-                read: held_file_read(held),
-                rules: EnabledRules {
-                    selection: Selection::Individual,
-                    rules: enabled,
-                },
-                naming: match ctx.slot.listed.request.source_language {
-                    SourceLanguage::Recognized => LanguageNaming::Detected,
-                    SourceLanguage::Named(_) => LanguageNaming::Named,
-                },
-                observe: ctx.overlay_project,
-                project_tables: ctx.project_tables,
-                project: project_notes,
-                executable: Ok(held.executable),
-                root: &ctx.slot.listed.root,
-            };
-            file_answers.clear();
-            let mut file_handover = handover.file();
-            let scan_res = self.parts.scan.scan(
-                scan_file,
-                &mut scratch,
-                &mut file_answers,
-                &mut file_handover,
+            let job_start = self
+                .parts
+                .instruments
+                .enter(PointName::from(QueryPoint::Job));
+            let mut shard_files = 0_usize;
+            for file_index in batch_shard.files {
+                if let Some(outcome) = self.scan_shard_file(
+                    ctx,
+                    file_index,
+                    &mut scratch,
+                    &mut file_answers,
+                    &mut handover,
+                    &mut job_counters,
+                ) {
+                    per_file_outcomes.push(outcome);
+                    shard_files = shard_files.saturating_add(1_usize);
+                }
+            }
+            self.parts.instruments.leave(
+                job_start,
+                &[MeasurementCount {
+                    name: CountName::from(QueryCount::RowsIn),
+                    value: CountAmount::from(u64::try_from(shard_files).unwrap_or(u64::MAX)),
+                }],
             );
-            drop(file_handover);
-            accumulate_scan_counters(&mut job_counters, scan_res.counters);
-            per_file_outcomes.push(FileOutcomes {
-                file_index: Count::from(file_idx),
-                outcomes: core::mem::take(&mut file_answers.rules),
-            });
         }
         scratch.close();
         self.parts.cross_file.receive(&mut handover);
-        self.parts.instruments.leave(
-            job_start,
-            &[MeasurementCount {
-                name: CountName::from(QueryCount::RowsIn),
-                value: CountAmount::from(
-                    u64::try_from(per_file_outcomes.len()).unwrap_or(u64::MAX),
-                ),
-            }],
-        );
         ShardWorkerResult {
             file_outcomes: per_file_outcomes,
             handover,
             counters: job_counters,
+            open_counters,
         }
+    }
+
+    /// Scans one routed file inside an open worker batch and appends its counters.
+    fn scan_shard_file<'s>(
+        &'s self,
+        ctx: &ScanRunContext<'_, E>,
+        file_index: FileIndex,
+        scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
+        file_answers: &mut FileAnswers<<E::CrossFile as CrossFile>::Store>,
+        handover: &mut Handover<<E::CrossFile as CrossFile>::Store>,
+        job_counters: &mut ScanCounters,
+    ) -> Option<FileOutcomes<<E::CrossFile as CrossFile>::Store>> {
+        let file_idx = usize::from(file_index);
+        let held = ctx.slot.files.get(file_idx)?;
+        let source_path = SourcePath::from(held.path.as_ref());
+        let file_lang = ctx
+            .file_languages
+            .get(file_idx)
+            .copied()
+            .unwrap_or(FileLanguage::Unclaimed);
+        let selection = ctx
+            .selection_per_file
+            .get(file_idx)
+            .copied()
+            .unwrap_or_else(|| SelectionNumber::from(0_u32));
+        let enabled = ctx
+            .selections
+            .get(usize::try_from(u32::from(selection)).unwrap_or(usize::MAX))
+            .map_or(&[][..], Vec::as_slice);
+        let project_notes = if ctx.plan.closed_rules.is_empty() {
+            ProjectNotes::Unwanted
+        } else {
+            let role = match self.parts.language.reads_manifest(&held.path) {
+                ManifestReading::Read => ManifestRole::Manifest,
+                ManifestReading::NotRead => ManifestRole::NotManifest,
+            };
+            ProjectNotes::Wanted { manifest: role }
+        };
+        let scan_file = ScanFile {
+            file: FileId::from(u32::try_from(file_idx).unwrap_or(u32::MAX)),
+            path: source_path,
+            language: file_lang,
+            read: held_file_read(held),
+            rules: EnabledRules {
+                selection,
+                rules: enabled,
+            },
+            naming: match ctx.slot.listed.request.source_language {
+                SourceLanguage::Recognized => LanguageNaming::Detected,
+                SourceLanguage::Named(_) => LanguageNaming::Named,
+            },
+            observe: ctx.overlay_project,
+            project_tables: ctx.project_tables,
+            project: project_notes,
+            executable: Ok(held.executable),
+            root: &ctx.slot.listed.root,
+        };
+        file_answers.clear();
+        let mut file_handover = handover.file();
+        let scan_res = self
+            .parts
+            .scan
+            .scan(scan_file, scratch, file_answers, &mut file_handover);
+        drop(file_handover);
+        accumulate_scan_counters(job_counters, scan_res.counters);
+        Some(FileOutcomes {
+            file_index: Count::from(file_idx),
+            outcomes: core::mem::take(&mut file_answers.rules),
+        })
     }
 
     /// Evaluates cross-file rules across all worker handovers.

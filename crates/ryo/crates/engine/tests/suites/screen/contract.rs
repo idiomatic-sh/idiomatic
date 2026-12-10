@@ -92,7 +92,7 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
     ];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,
@@ -274,7 +274,7 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
     let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,
@@ -381,7 +381,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
     let offers = [available_offer(Relation::SyntaxTree)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,
@@ -454,7 +454,7 @@ fn screen_crossings_equal_the_cells_read() {
     let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,
@@ -552,7 +552,7 @@ fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
         &KIND_NAMES,
     );
     let (bound, mut owner_dict) = bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,

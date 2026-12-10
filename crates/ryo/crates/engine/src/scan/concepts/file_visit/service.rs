@@ -5,7 +5,7 @@
 
 use super::types::{
     FileDemand, FrozenScan, GroupKey, GroupWorkerState, InitialRefusal, PreparedGroup, ScanScratch,
-    ScanScratchCore, SelectionKey, WorkerLocator,
+    ScanScratchCore, ScanScratchSplit, SelectionKey, WorkerLocator,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerText, AnswerWords};
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
@@ -22,7 +22,7 @@ use crate::scan::constants::{
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
     EnabledRules, FileBytes, FileLanguage, HostSource, JobRules, ScanInputs, ScanLanguage,
-    ScanPoint, Selection,
+    ScanPoint,
 };
 use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
@@ -88,7 +88,7 @@ where
     S: Tables,
 {
     /// Constructs a new worker scratch from core state, counters, opened workers, and instruments.
-    pub(crate) const fn from_parts(
+    pub(crate) fn from_parts(
         core: Option<ScanScratchCore<'s, S, L, H>>,
         open_counters: OpenCounters,
         workers: Vec<Option<W>>,
@@ -96,9 +96,20 @@ where
     ) -> Self {
         Self {
             core,
+            common_demands: FxHashMap::default(),
             open_counters,
             workers,
             instruments,
+        }
+    }
+
+    /// Splits `self` into disjoint mutable fields so borrowed demands outlive core lending.
+    pub(crate) fn split_mut(&mut self) -> ScanScratchSplit<'_, 's, S, L, H, W> {
+        ScanScratchSplit {
+            core: &mut self.core,
+            common_demands: &mut self.common_demands,
+            workers: &mut self.workers,
+            open_counters: self.open_counters,
         }
     }
 
@@ -110,16 +121,6 @@ where
     /// Temporarily takes ownership of the core worker state.
     pub(crate) fn take_core(&mut self) -> Option<ScanScratchCore<'s, S, L, H>> {
         self.core.take()
-    }
-
-    /// Restores the core worker state after a visit or pass completes.
-    pub(crate) fn restore_core(&mut self, core: Option<ScanScratchCore<'s, S, L, H>>) {
-        self.core = core;
-    }
-
-    /// Mutably borrows the opened per-language workers.
-    pub(crate) fn workers_mut(&mut self) -> &mut [Option<W>] {
-        &mut self.workers
     }
 
     /// Returns the worker's setup counters observed after `open`.
@@ -632,7 +633,6 @@ where
             visit_symbols: ryo_language::Symbols::default(),
             file_field_words: WordSlice::default(),
             position_words: Vec::new(),
-            common_demands: FxHashMap::default(),
             last_distinct_pairs: Count::from(0_usize),
             last_literal_positions: Count::from(0_usize),
             open_counters: shared.state().open_counters,
@@ -802,33 +802,23 @@ where
     demand
 }
 
-/// Resolves per-file demand, caching [`Selection::Common`] selections across files and discarding
-/// [`Selection::Individual`] selections at file end.
-#[must_use = "Use the resolved FileDemand to drive the file visit."]
-pub(crate) fn resolve_file_demand<S, L, H>(
-    core: &mut ScanScratchCore<'_, S, L, H>,
+/// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
+/// cloning on cache hit.
+#[must_use = "Use the borrowed FileDemand to drive the file visit."]
+pub(crate) fn resolve_file_demand<'a, S, L, H>(
+    common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
+    core: &ScanScratchCore<'_, S, L, H>,
     language: FileLanguage,
     rules: EnabledRules<'_>,
-) -> FileDemand
+) -> &'a FileDemand
 where
     S: Tables,
 {
-    match rules.selection {
-        Selection::Common(selection) => {
-            let key = SelectionKey {
-                language,
-                selection,
-            };
-            if let Some(cached) = core.common_demands.get(&key) {
-                return cached.clone();
-            }
-            let built =
-                compute_file_demand::<S, H>(core.shared, &core.host_tables, language, rules);
-            let _old = core.common_demands.insert(key, built.clone());
-            built
-        }
-        Selection::Individual => {
-            compute_file_demand::<S, H>(core.shared, &core.host_tables, language, rules)
-        }
-    }
+    let key = SelectionKey {
+        language,
+        selection: rules.selection,
+    };
+    common_demands.entry(key).or_insert_with(|| {
+        compute_file_demand::<S, H>(core.shared, &core.host_tables, language, rules)
+    })
 }

@@ -31,7 +31,7 @@ use ryo_relations::{
 };
 use ryo_symbols::{FrozenDictionary, Lookup as _};
 use ryo_table::{CellKind, Count};
-use ryo_tree::{KindBits, Presence};
+use ryo_tree::{FieldCode, Presence};
 use std::collections::BTreeSet;
 
 impl WitnessProgram {
@@ -78,6 +78,7 @@ impl WitnessProgram {
                     | ScreenDomain::Empty
                     | ScreenDomain::HasParent
                     | ScreenDomain::Kind(_)
+                    | ScreenDomain::Field(_)
                     | ScreenDomain::Text(_)
                     | ScreenDomain::TextMatching { .. },
                 )
@@ -121,6 +122,7 @@ pub(crate) fn add_domain_inst(program: &mut WitnessProgram, domain: ScreenDomain
         ScreenDomain::Either { left, right } if right == DOMAIN_EMPTY => return left,
         ScreenDomain::HasParent
         | ScreenDomain::Kind(_)
+        | ScreenDomain::Field(_)
         | ScreenDomain::Text(_)
         | ScreenDomain::TextMatching { .. }
         | ScreenDomain::Fact { .. }
@@ -239,26 +241,29 @@ pub(crate) fn combine_gate_witnesses(
     }
 }
 
-/// Returns the exact literal spelling when `test` is a single wildcard-free glob.
-#[must_use = "Use the returned PatternText for a direct ScreenDomain::Text literal filter."]
-pub(crate) fn exact_literal_glob(
+/// Returns exact wildcard-free literal spellings when `test` is a plain `GlobAny` test.
+#[must_use = "Use the returned PatternText list for direct kind, field, or text literal witnesses."]
+pub(crate) fn exact_literal_globs(
     test: &StepTest,
     symbols: &FrozenDictionary,
-) -> Option<PatternText> {
-    if test.function != Function::GlobAny || test.literals.len() != 1_usize {
+) -> Option<Vec<PatternText>> {
+    if test.function != Function::GlobAny || test.literals.is_empty() {
         return None;
     }
-    let word = *test.literals.first()?;
-    let raw: &[u8] = symbols.text(word).into();
-    if raw
-        .iter()
-        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
-    {
-        return None;
+    let mut literals = Vec::with_capacity(test.literals.len());
+    for &word in &test.literals {
+        let raw: &[u8] = symbols.text(word).into();
+        if raw
+            .iter()
+            .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+        {
+            return None;
+        }
+        literals.push(PatternText(
+            String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
+        ));
     }
-    Some(PatternText(
-        String::from_utf8_lossy(raw).into_owned().into_boxed_str(),
-    ))
+    Some(literals)
 }
 
 /// Extracts a [`PatternKey`] from a static `StepTest` when it uses glob or regex matching.
@@ -571,19 +576,16 @@ where
             &input.target.offers,
         );
         let symbols = ryo_programs::symbols(input.loaded);
-        if col_kind != Some(CellKind::File)
-            && provenance == ColumnProvenance::SourceText
-            && let Some(literal) = exact_literal_glob(test, symbols)
-        {
-            let text_dom = add_domain_inst(&mut state.program, ScreenDomain::Text(literal));
-            gate.domain = add_domain_inst(
-                &mut state.program,
-                ScreenDomain::Both {
-                    left: gate.domain,
-                    right: text_dom,
-                },
-            );
-            return PatternValidity::Valid;
+        if let Some(validity) = apply_exact_literal_test(
+            &mut state.program,
+            input.target,
+            test,
+            symbols,
+            col_kind,
+            provenance,
+            gate,
+        ) {
+            return validity;
         }
         let Some(pattern_key) = build_pattern_key(test, symbols) else {
             return PatternValidity::Refused;
@@ -895,7 +897,6 @@ where
             target,
         };
         let mut state = CompileState::with_scope(scope_tag);
-        let _kind_witness = ScreenDomain::Kind(KindBits::from(0_u16));
         for &entry in admitted {
             self.compile_binding(&mut state, input, bound, entry);
         }
@@ -914,6 +915,108 @@ where
             }
         }
         asked_first.into_iter().collect()
+    }
+}
+
+/// Applies a wildcard-free kind, field, or source-text `GlobAny` test directly onto `gate.domain`.
+fn apply_exact_literal_test(
+    program: &mut WitnessProgram,
+    target: &CompileTarget,
+    test: &StepTest,
+    symbols: &FrozenDictionary,
+    col_kind: Option<CellKind>,
+    provenance: ColumnProvenance,
+    gate: &mut GateWitness,
+) -> Option<PatternValidity> {
+    match provenance {
+        ColumnProvenance::SyntaxKind => {
+            if target.kinds.is_empty() {
+                return Some(PatternValidity::Refused);
+            }
+            let Some(literals) = exact_literal_globs(test, symbols) else {
+                return Some(PatternValidity::Refused);
+            };
+            let mut kind_dom = DOMAIN_EMPTY;
+            for literal in literals {
+                if let Some(&kind_bits) = target.kinds.get(&literal) {
+                    let one = add_domain_inst(program, ScreenDomain::Kind(kind_bits));
+                    kind_dom = add_domain_inst(
+                        program,
+                        ScreenDomain::Either {
+                            left: kind_dom,
+                            right: one,
+                        },
+                    );
+                }
+            }
+            gate.domain = add_domain_inst(
+                program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: kind_dom,
+                },
+            );
+            Some(PatternValidity::Valid)
+        }
+        ColumnProvenance::ChildField => {
+            if target.fields.is_empty() {
+                return Some(PatternValidity::Refused);
+            }
+            let Some(literals) = exact_literal_globs(test, symbols) else {
+                return Some(PatternValidity::Refused);
+            };
+            if literals.iter().any(|lit| lit.0.is_empty()) {
+                return Some(PatternValidity::Refused);
+            }
+            let mut field_dom = DOMAIN_EMPTY;
+            for literal in literals {
+                if let Some(&field_code) = target.fields.get(&literal)
+                    && field_code != FieldCode::from(0_u16)
+                {
+                    let one = add_domain_inst(program, ScreenDomain::Field(field_code));
+                    field_dom = add_domain_inst(
+                        program,
+                        ScreenDomain::Either {
+                            left: field_dom,
+                            right: one,
+                        },
+                    );
+                }
+            }
+            gate.domain = add_domain_inst(
+                program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: field_dom,
+                },
+            );
+            Some(PatternValidity::Valid)
+        }
+        ColumnProvenance::SourceText if col_kind != Some(CellKind::File) => {
+            let literals = exact_literal_globs(test, symbols)?;
+            let mut text_dom = DOMAIN_EMPTY;
+            for literal in literals {
+                let one = add_domain_inst(program, ScreenDomain::Text(literal));
+                text_dom = add_domain_inst(
+                    program,
+                    ScreenDomain::Either {
+                        left: text_dom,
+                        right: one,
+                    },
+                );
+            }
+            gate.domain = add_domain_inst(
+                program,
+                ScreenDomain::Both {
+                    left: gate.domain,
+                    right: text_dom,
+                },
+            );
+            Some(PatternValidity::Valid)
+        }
+        ColumnProvenance::SourceText
+        | ColumnProvenance::FactColumn { .. }
+        | ColumnProvenance::Other => None,
     }
 }
 

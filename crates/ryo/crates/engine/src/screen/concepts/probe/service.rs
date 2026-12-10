@@ -307,6 +307,7 @@ where
         | ScreenDomain::Empty
         | ScreenDomain::HasParent
         | ScreenDomain::Kind(_)
+        | ScreenDomain::Field(_)
         | ScreenDomain::Text(_)
         | ScreenDomain::TextMatching { .. }
         | ScreenDomain::Both { .. }

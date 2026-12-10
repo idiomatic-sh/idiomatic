@@ -16,7 +16,7 @@ use crate::subject::{
     FileLanguage, FileRead, Handover, Handovers, JobRules, ProjectAuthority, ProjectInputs,
     ProjectNotes, ProjectRoot, RequestFile, RequestPlace, RowKeeping, Scan as _, ScanFile,
     ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers as _, ScreenRequirements,
-    Selection, SerialSpread, SyntaxGate, UnboundedBudget, WorkerState as _,
+    SelectionNumber, SerialSpread, SyntaxGate, UnboundedBudget, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use crate::{blocks, isolated, live_bytes};
@@ -277,7 +277,10 @@ fn scan_rows_into_handover(
     bytes: &[u8],
 ) -> Handover<Store> {
     let scan_svc = scan_service(Off);
-    let (reqs, conn) = (ScreenRequirements::default(), demo_connection("alpha"));
+    let (reqs, conn) = (
+        ScreenRequirements::for_programs(programs),
+        demo_connection("alpha"),
+    );
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
@@ -341,7 +344,7 @@ fn scan_rows_into_handover(
                         executable: ExecutablePermission::NotExecutable,
                     },
                     rules: EnabledRules {
-                        selection: Selection::Individual,
+                        selection: SelectionNumber::from(0_u32),
                         rules: &enabled,
                     },
                     naming: LanguageNaming::Detected,

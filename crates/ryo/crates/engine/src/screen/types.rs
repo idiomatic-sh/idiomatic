@@ -344,7 +344,7 @@ pub(crate) struct ProgramRequirementSlot {
 }
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ScreenRequirements {
     /// Per-program lock slots indexed by `RuleOrdinal`, synchronizing each program independently.
     pub(crate) programs: Mutex<FxHashMap<RuleOrdinal, Arc<ProgramRequirementSlot>>>,

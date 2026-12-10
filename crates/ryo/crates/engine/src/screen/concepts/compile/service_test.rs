@@ -376,6 +376,8 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     let (programs, plan, n_reordered, n_derived) = build_b3_plan();
     let target = CompileTarget {
         offers: FxHashMap::default(),
+        kinds: FxHashMap::default(),
+        fields: FxHashMap::default(),
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(Off),
@@ -499,7 +501,11 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
             absent: Presence::Absent,
         },
     );
-    let target = CompileTarget { offers };
+    let target = CompileTarget {
+        offers,
+        kinds: FxHashMap::default(),
+        fields: FxHashMap::default(),
+    };
     let compiler = WitnessCompiler::new(
         CompareService::new(Off),
         CatalogService,
@@ -533,5 +539,221 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
             .iter()
             .any(|dom| matches!(dom, ScreenDomain::FactMatching { .. })),
         "Flag column filter must never attach FactMatching (which probes symbol TextIds)"
+    );
+}
+
+struct LiteralDomainPlan {
+    programs: ryo_programs::Programs,
+    plan: PreparedProgram,
+    n_known_kinds: ryo_operators::PlanNodeId,
+    n_absent_kind: ryo_operators::PlanNodeId,
+    n_multi_text: ryo_operators::PlanNodeId,
+    n_field: ryo_operators::PlanNodeId,
+}
+
+fn syntax_edge_shape() -> Shape {
+    Shape::from(vec![
+        ShapeColumn {
+            name: col("parent"),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: col("child"),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: col("ordinal"),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: col("field"),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: col("file"),
+            kind: CellKind::File,
+        },
+    ])
+}
+
+fn glob_many_expr(column: &str, lits: &[&str]) -> PlanExpression {
+    let pattern = PlanExpression::List(
+        lits.iter()
+            .map(|&lit| {
+                PlanExpression::Literal(PlanConstant::Text(LiteralText::from(lit.to_owned())))
+            })
+            .collect(),
+    );
+    PlanExpression::Call(FunctionCall {
+        function: Function::GlobAny,
+        arguments: vec![
+            PlanExpression::Column(ExpressionColumn {
+                column: col(column),
+                alias: SourceAlias::Unwritten,
+            }),
+            pattern,
+        ],
+    })
+}
+
+fn add_per_file_node<'a>(
+    logical: &mut ryo_operators::LogicalProgram<'a>,
+    call: &'a OperatorCall,
+    inputs: &'a [PlanInput<'a>],
+) -> ryo_operators::PlanNodeId {
+    ryo_operators::prepare::service::node(
+        logical,
+        LogicalNode {
+            call,
+            inputs: PlanInputList(inputs),
+            scope: StepScope::PerFile,
+        },
+    )
+}
+
+fn build_literal_domain_plan() -> LiteralDomainPlan {
+    let cols: Vec<ColumnNumber> = (0_u32..5_u32).map(ColumnNumber::from).collect();
+    let tree_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(0_u32),
+        catalog: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+        form: TreeForm::Elements,
+        columns: &cols,
+    });
+    let edge_in = PlanInput::Tree(TreeInput {
+        relation: RelationInput::from(1_u32),
+        catalog: Relation::SyntaxChild,
+        slot: Count::from(1_usize),
+        form: TreeForm::Edges,
+        columns: &cols,
+    });
+    let (base_tree, base_edge) = (
+        OperatorCall::Base(RelationInput::from(0_u32)),
+        OperatorCall::Base(RelationInput::from(1_u32)),
+    );
+    let sel_known = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_many_expr("kind", &["fn_def", "class_def"]).into()),
+    );
+    let sel_absent = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_many_expr("kind", &["never_exists_in_vocab"]).into()),
+    );
+    let sel_text = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_many_expr("text", &["alpha", "beta"]).into()),
+    );
+    let sel_field = select_op(
+        0,
+        SelectedColumns::All,
+        RowCondition::Tested(glob_many_expr("field", &["name"]).into()),
+    );
+
+    let mut logical = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
+    ryo_operators::prepare::service::input(&mut logical, edge_in, syntax_edge_shape());
+    let (base_tree_in, base_edge_in) = ([tree_in], [edge_in]);
+    let (n_tree, n_edge) = (
+        add_per_file_node(&mut logical, &base_tree, &base_tree_in),
+        add_per_file_node(&mut logical, &base_edge, &base_edge_in),
+    );
+    let (from_tree, from_edge) = ([PlanInput::Node(n_tree)], [PlanInput::Node(n_edge)]);
+    let n_known_kinds = add_per_file_node(&mut logical, &sel_known, &from_tree);
+    let n_absent_kind = add_per_file_node(&mut logical, &sel_absent, &from_tree);
+    let n_multi_text = add_per_file_node(&mut logical, &sel_text, &from_tree);
+    let n_field = add_per_file_node(&mut logical, &sel_field, &from_edge);
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(b"".as_slice()));
+    let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
+    let programs = ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::<LoadEntry>::new(),
+    );
+    LiteralDomainPlan {
+        programs,
+        plan,
+        n_known_kinds,
+        n_absent_kind,
+        n_multi_text,
+        n_field,
+    }
+}
+
+#[test]
+fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
+    use crate::screen::concepts::patterns::types::PatternText;
+    use ryo_tree::FieldCode;
+
+    let built = build_literal_domain_plan();
+    let mut kinds = FxHashMap::default();
+    let _k1 = kinds.insert(PatternText(Box::from("fn_def")), KindBits::from(1_u16));
+    let _k2 = kinds.insert(PatternText(Box::from("class_def")), KindBits::from(2_u16));
+    let mut fields = FxHashMap::default();
+    let _f1 = fields.insert(PatternText(Box::from("name")), FieldCode::from(3_u16));
+    let target = CompileTarget {
+        offers: FxHashMap::default(),
+        kinds,
+        fields,
+    };
+    let compiler = WitnessCompiler::new(
+        CompareService::new(Off),
+        CatalogService,
+        DescriptionService,
+        ryo_operators::OperatorCatalogService::new(Off),
+    );
+    let mut state = CompileState::with_scope(super::types::ScopeTag(3_u64));
+    let input = CompileInput {
+        loaded: &built.programs,
+        plan: &built.plan,
+        target: &target,
+    };
+
+    let w_kinds = compiler.compile_node(&mut state, input, built.n_known_kinds);
+    assert_ne!(w_kinds.domain, DOMAIN_ANY);
+    assert_ne!(w_kinds.domain, DOMAIN_EMPTY);
+    assert!(
+        state
+            .program
+            .domains
+            .contains(&ScreenDomain::Kind(KindBits::from(1_u16)))
+            && state
+                .program
+                .domains
+                .contains(&ScreenDomain::Kind(KindBits::from(2_u16))),
+        "multi-literal kind predicate must emit ScreenDomain::Kind for each vocabulary kind"
+    );
+
+    let w_absent = compiler.compile_node(&mut state, input, built.n_absent_kind);
+    assert_eq!(w_absent.domain, DOMAIN_EMPTY);
+    assert_eq!(w_absent.need, NEED_EMPTY);
+
+    let w_field = compiler.compile_node(&mut state, input, built.n_field);
+    assert_ne!(w_field.domain, DOMAIN_ANY);
+    assert!(
+        state
+            .program
+            .domains
+            .contains(&ScreenDomain::Field(FieldCode::from(3_u16))),
+        "field predicate must emit ScreenDomain::Field"
+    );
+
+    let w_text = compiler.compile_node(&mut state, input, built.n_multi_text);
+    assert_ne!(w_text.domain, DOMAIN_ANY);
+    assert!(
+        state
+            .program
+            .domains
+            .contains(&ScreenDomain::Text(PatternText(Box::from("alpha"))))
+            && state
+                .program
+                .domains
+                .contains(&ScreenDomain::Text(PatternText(Box::from("beta")))),
+        "multi-literal text predicate must emit ScreenDomain::Text disjunction for LiteralPositions"
     );
 }

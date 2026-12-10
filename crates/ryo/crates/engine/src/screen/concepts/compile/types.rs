@@ -2,14 +2,14 @@
 
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
-use crate::screen::concepts::patterns::types::CompiledPattern;
+use crate::screen::concepts::patterns::types::{CompiledPattern, PatternText};
 use rustc_hash::FxHashMap;
 use ryo_operators::{InputNumber, PlanNodeId, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_relations::Relation;
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count};
-use ryo_tree::{KindBits, Presence};
+use ryo_tree::{FieldCode, KindBits, Presence};
 
 /// Scope identifier tagging a worker cache slot for one `WitnessProgram`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -127,8 +127,10 @@ pub(crate) enum ScreenDomain {
     HasParent,
     /// Nodes with a specific language kind code.
     Kind(KindBits),
+    /// Nodes attached to their parent by a specific language field code.
+    Field(FieldCode),
     /// Nodes whose projected word matches a literal spelling resolved via `ScreenFile::find`.
-    Text(crate::screen::concepts::patterns::types::PatternText),
+    Text(PatternText),
     /// Nodes whose projected word satisfies a compiled pattern.
     TextMatching {
         /// Pattern slot in `WitnessProgram`.
@@ -351,11 +353,15 @@ pub(crate) struct TargetOffer {
     pub absent: Presence,
 }
 
-/// Target relation-offer summary passed into the witness compiler.
+/// Target relation-offer and vocabulary summary passed into the witness compiler.
 #[derive(Debug)]
 pub(crate) struct CompileTarget {
     /// Offered availability, expansions, and absence per catalog relation.
     pub offers: FxHashMap<Relation, TargetOffer>,
+    /// Grammar kind names mapped to their `KindBits` codes for this target language.
+    pub kinds: FxHashMap<PatternText, KindBits>,
+    /// Grammar field names mapped to their `FieldCode`s for this target language.
+    pub fields: FxHashMap<PatternText, FieldCode>,
 }
 
 /// Intermediate exact-row provenance for one prepared node.

@@ -10,10 +10,11 @@ use crate::domain::admit::types::{
 };
 use crate::domain::route::service::{build_request_hosts, pack_shards};
 use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, ShardBudget};
+use rustc_hash::FxHashMap;
 use ryo_engine::{
     Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
     Numbering, Offered, RelationOffer, RequestPlace, RowKeeping, ScanBinding, ScanCounters,
-    ScanTarget, ScreenLanguage, SyntaxGate,
+    ScanTarget, ScreenLanguage, SelectionNumber, SyntaxGate,
 };
 use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNaming, LanguageNumber, Recognition, SourcePath,
@@ -32,7 +33,7 @@ use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
 use ryo_ryoql::{QueryText, RuleText};
 use ryo_table::{ColumnName, Count, Shape};
 use ryo_tree::Presence;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
 #[must_use = "pass prepared languages into key derivation and scan setup"]
@@ -266,10 +267,11 @@ pub fn build_slot_plan(
     }
 }
 
-/// Computes per-file enabled rules and packs files into deterministic weighted worker shards.
+/// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
+/// worker shards.
 ///
 /// Project-only rules (`RuleCut::ProjectOnly`) are evaluated in the cross-file phase and omitted
-/// from per-file `enabled_per_file` lists.
+/// from per-file selections.
 #[must_use = "dispatch the routed shards to the worker scheduler"]
 pub fn build_routed_shards(
     file_lengths: &[RouteFileLength],
@@ -280,7 +282,9 @@ pub fn build_routed_shards(
 ) -> RoutedShards {
     let file_count = file_lengths.len();
     let mut route_files = Vec::with_capacity(file_count);
-    let mut enabled_per_file: Vec<Vec<EnabledRule>> = Vec::with_capacity(file_count);
+    let mut selections: Vec<Vec<EnabledRule>> = Vec::new();
+    let mut selection_index: FxHashMap<Vec<EnabledRule>, SelectionNumber> = FxHashMap::default();
+    let mut selection_per_file: Vec<SelectionNumber> = Vec::with_capacity(file_count);
 
     for (file_idx, length) in file_lengths.iter().enumerate() {
         let file_key = FileIndex::from(file_idx);
@@ -308,12 +312,21 @@ pub fn build_routed_shards(
             length: length.0,
             distinct_bindings: BindingCount::from(enabled.len()),
         });
-        enabled_per_file.push(enabled);
+        let sel_num = if let Some(&existing) = selection_index.get(&enabled) {
+            existing
+        } else {
+            let next = SelectionNumber::from(u32::try_from(selections.len()).unwrap_or(u32::MAX));
+            let _old = selection_index.insert(enabled.clone(), next);
+            selections.push(enabled);
+            next
+        };
+        selection_per_file.push(sel_num);
     }
 
     let shards = pack_shards(&route_files, shard_budget);
     RoutedShards {
-        enabled_per_file,
+        selections,
+        selection_per_file,
         shards,
     }
 }
@@ -338,27 +351,21 @@ pub fn build_screen_languages<'a>(
         .collect()
 }
 
-/// Builds [`ScanTarget`] entries covering unclaimed files and every linked language.
+/// Builds [`ScanTarget`] entries in deterministic order ONLY for [`FileLanguage`] targets
+/// actually present among the slot's routed files.
 #[must_use = "pass scan targets into ScanInputs"]
-pub fn build_scan_targets(
-    language_count: Count,
-    all_places: &[BindingPlace],
-) -> Vec<ScanTarget<'_>> {
-    let count = usize::from(language_count);
-    let mut targets = Vec::with_capacity(count.saturating_add(1_usize));
-    targets.push(ScanTarget {
-        language: FileLanguage::Unclaimed,
-        bindings: all_places,
-    });
-    for idx in 0_usize..count {
-        targets.push(ScanTarget {
-            language: FileLanguage::Claimed(LanguageNumber::from(
-                u32::try_from(idx).unwrap_or(u32::MAX),
-            )),
+pub fn build_scan_targets<'a>(
+    present_languages: &[FileLanguage],
+    all_places: &'a [BindingPlace],
+) -> Vec<ScanTarget<'a>> {
+    let distinct: BTreeSet<FileLanguage> = present_languages.iter().copied().collect();
+    distinct
+        .into_iter()
+        .map(|language| ScanTarget {
+            language,
             bindings: all_places,
-        });
-    }
-    targets
+        })
+        .collect()
 }
 
 /// Accumulates one file's [`ScanCounters`] into a shard total.

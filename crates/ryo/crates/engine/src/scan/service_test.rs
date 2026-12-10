@@ -11,8 +11,8 @@ use crate::{
     ProjectNotes, ProjectTables, RequestPlace, RowKeeping, Scan as _, ScanBinding, ScanEnv,
     ScanError, ScanFile, ScanInputs, ScanLoad, ScanParts, ScanResult, ScanScratch, ScanService,
     ScanTarget, ScanWorkers as _, Screen, ScreenFile, ScreenRequirements, ScreenScratch,
-    ScreenTarget, ScreenedFile, ScreeningPass, Screens, Selection, SelectionNumber, SyntaxGate,
-    Verdict, WholeFileOpeners, WholeFileWorker, WitnessAvailability, WorkerFile, WorkerState as _,
+    ScreenTarget, ScreenedFile, ScreeningPass, Screens, SelectionNumber, SyntaxGate, Verdict,
+    WholeFileOpeners, WholeFileWorker, WitnessAvailability, WorkerFile, WorkerState as _,
 };
 use fake_store::{Store, TestTable};
 use instrumentation::Off;
@@ -301,7 +301,7 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
 #[test]
 fn scan_handles_no_work_manifest_and_layout_fault() {
     let (service, programs) = make_service_and_programs();
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
@@ -352,7 +352,7 @@ fn scan_handles_no_work_manifest_and_layout_fault() {
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Common(SelectionNumber::from(0_u32)),
+            selection: SelectionNumber::from(0_u32),
             rules: &[],
         },
         naming: LanguageNaming::Detected,
@@ -379,7 +379,7 @@ fn scan_handles_no_work_manifest_and_layout_fault() {
     }];
     file.project = ProjectNotes::Unwanted;
     file.rules = EnabledRules {
-        selection: Selection::Individual,
+        selection: SelectionNumber::from(1_u32),
         rules: &enabled,
     };
     file.project_tables = &failing;

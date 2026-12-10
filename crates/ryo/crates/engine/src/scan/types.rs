@@ -425,7 +425,7 @@ impl<P, O> fmt::Debug for ScanFile<'_, P, O> {
 }
 
 /// One enabled rule binding for a file visit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnabledRule {
     /// Canonical binding place in `ScanInputs.bindings`.
     pub binding: BindingPlace,
@@ -437,25 +437,16 @@ pub struct EnabledRule {
     pub request: RequestPlace,
 }
 
-/// Enabled rules for a single file visit and their demand memoization key.
+/// Enabled rules for a single file visit and their interned demand memoization key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnabledRules<'f> {
-    /// Whether this selection can be memoized across files on the worker.
-    pub selection: Selection,
+    /// Interned selection ordinal keyed per language on the worker.
+    pub selection: SelectionNumber,
     /// Enabled rules in reporting order.
     pub rules: &'f [EnabledRule],
 }
 
-/// Whether an [`EnabledRules`] list is shared across files or unique to one file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Selection {
-    /// Shared selection keyed by [`SelectionNumber`]; worker caches its demand.
-    Common(SelectionNumber),
-    /// One-off file selection; worker discards its demand at file end.
-    Individual,
-}
-
-/// Dense identifier for a [`Selection::Common`] rule selection.
+/// Dense identifier for an interned per-file rule selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SelectionNumber(u32);
 

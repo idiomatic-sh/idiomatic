@@ -9,7 +9,7 @@ use super::errors::PartialCause;
 use super::types::{
     BindingLayout, ExecutablePermission, FileBytes, FileLanguage, FileRead, HostSource,
     InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanOutcome, ScanPoint,
-    Selection, SelectionNumber, SyntaxGate,
+    SelectionNumber, SyntaxGate,
 };
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::{CountName, OutcomeName, PointName};
@@ -72,7 +72,7 @@ fn file_answers_clear_and_defaults_work() {
     };
     assert_eq!(usize::from(host_src.supplier), 0_usize);
     assert_eq!(BindingLayout::NoneNeeded, BindingLayout::NoneNeeded);
-    assert_eq!(Selection::Individual, Selection::Individual);
+    assert_eq!(SelectionNumber::from(0_u32), SelectionNumber::from(0_u32));
     assert_eq!(FileLanguage::Unclaimed, FileLanguage::Unclaimed);
     assert_eq!(SyntaxGate::AcceptedOnly, SyntaxGate::AcceptedOnly);
     assert_eq!(RowKeeping::EveryRow, RowKeeping::EveryRow);

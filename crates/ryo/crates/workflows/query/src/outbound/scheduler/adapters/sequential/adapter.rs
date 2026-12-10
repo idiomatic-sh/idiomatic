@@ -120,4 +120,15 @@ impl<I: Instruments> SchedulerPort for SchedulerSequentialAdapter<I> {
             .outcome(SchedulerPoint::OnOwner.into(), SchedulerOutcome::Ran.into());
         Ok(value)
     }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        let active = u32::from(limit).min(1_u32);
+        let share = JobCount::from(active);
+        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
+        self.spread(slots, work)
+    }
 }

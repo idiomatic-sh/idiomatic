@@ -122,13 +122,17 @@ fn empty_programs() -> ryo_programs::Programs {
 fn session_cache_enforces_lru_cap_at_session_cache_limit() {
     let cache = SessionCache::default();
     for ordinal in 0_usize..SESSION_CACHE {
-        session_cache_put(&cache, key_for(ordinal), empty_programs());
+        let progs = empty_programs();
+        let reqs = Arc::new(ryo_engine::ScreenRequirements::for_programs(&progs));
+        session_cache_put(&cache, key_for(ordinal), progs, reqs);
     }
     assert!(
         session_cache_get(&cache, key_for(0_usize)).is_some(),
         "hot key 0 must be found and promoted to MRU"
     );
-    session_cache_put(&cache, key_for(SESSION_CACHE), empty_programs());
+    let extra = empty_programs();
+    let extra_reqs = Arc::new(ryo_engine::ScreenRequirements::for_programs(&extra));
+    session_cache_put(&cache, key_for(SESSION_CACHE), extra, extra_reqs);
 
     assert_eq!(
         session_cache_len(&cache),
@@ -159,8 +163,12 @@ fn session_cache_enforces_lru_cap_at_session_cache_limit() {
 fn session_cache_replaces_existing_key_without_growing() {
     let cache = SessionCache::default();
     let key = key_for(7_usize);
-    session_cache_put(&cache, key, empty_programs());
-    session_cache_put(&cache, key, empty_programs());
+    let p1 = empty_programs();
+    let r1 = Arc::new(ryo_engine::ScreenRequirements::for_programs(&p1));
+    let p2 = empty_programs();
+    let r2 = Arc::new(ryo_engine::ScreenRequirements::for_programs(&p2));
+    session_cache_put(&cache, key, p1, r1);
+    session_cache_put(&cache, key, p2, r2);
     assert_eq!(
         session_cache_len(&cache),
         Count::from(1_usize),
@@ -1294,4 +1302,223 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
         .collect();
     names.sort();
     assert_eq!(names, vec!["fn_alpha".to_owned(), "fn_beta".to_owned()]);
+}
+
+/// Recording `SessionReportPort` handle backed by a shared `Arc<Mutex<Vec<RoundTally>>>`.
+#[derive(Clone, Default)]
+struct SharedRoundRecorder(Arc<std::sync::Mutex<Vec<crate::RoundTally>>>);
+
+impl SessionReportPort for SharedRoundRecorder {
+    fn round(&self, tally: &crate::RoundTally) {
+        self.0
+            .lock()
+            .expect("round recorder lock")
+            .push(tally.clone());
+    }
+}
+
+/// Spy wrapping any `Scan` service to record every `ScanWorkers::open` call's `WorkerShare`.
+struct RecordingScan<S> {
+    inner: S,
+    open_shares: Arc<std::sync::Mutex<Vec<usize>>>,
+}
+
+impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
+    type Locate = S::Locate;
+    type Store = S::Store;
+    type Host = S::Host;
+    type Project = S::Project;
+    type Shared<'p>
+        = S::Shared<'p>
+    where
+        Self::Host: 'p;
+    type Scratch<'s>
+        = S::Scratch<'s>
+    where
+        Self: 's;
+
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    where
+        Self::Host: 'p,
+    {
+        self.inner.share(inputs)
+    }
+
+    fn open<'s, 'p>(
+        &'s self,
+        shared: &'s Self::Shared<'p>,
+        share: WorkerShare,
+        rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        Self::Host: 'p,
+    {
+        self.open_shares
+            .lock()
+            .expect("open_shares lock")
+            .push(usize::from(share.0));
+        self.inner.open(shared, share, rules)
+    }
+}
+
+impl<S: Scan> Scan for RecordingScan<S> {
+    fn scan<'s, X, O>(
+        &'s self,
+        file: ScanFile<'_, Self::Project, O>,
+        scratch: &mut Self::Scratch<'s>,
+        findings: &mut FileAnswers<Self::Store>,
+        cross_file: &mut X,
+    ) -> ScanResult
+    where
+        X: CrossFileSink<Self::Store>,
+        O: FileProject,
+    {
+        self.inner.scan(file, scratch, findings, cross_file)
+    }
+
+    fn visit_file<O, R>(
+        &self,
+        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        reader: &mut R,
+    ) -> ScanResult
+    where
+        O: FileProject,
+        R: ryo_language::TypedReader,
+    {
+        self.inner.visit_file(file, reader)
+    }
+}
+
+struct RecordingPipelineEnv<S, Ca, Co, L, P, R, Sc, Sr> {
+    scan: core::marker::PhantomData<S>,
+    ports: core::marker::PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
+}
+
+impl<S, Ca, Co, L, P, R, Sc, Sr> PipelineEnv for RecordingPipelineEnv<S, Ca, Co, L, P, R, Sc, Sr>
+where
+    S: Scan<
+            Store = FakeStore,
+            Host = RequestHosts,
+            Project = ProjectPopulation<
+                <FakeStore as ryo_table::PackTables>::Packed,
+                instrumentation::Off,
+                SymbolTableService,
+            >,
+        >,
+    Ca: crate::outbound::cache::interface::CachePort,
+    Co: CorpusPort,
+    L: LoadPort,
+    P: PathGlobsPort,
+    R: crate::outbound::refusal::interface::RefusalPort,
+    Sc: SchedulerPort,
+    Sr: SessionReportPort,
+{
+    type CrossFile =
+        CrossFileService<crate::domain::route::concepts::engine_plan::service_test::FullCfEnv>;
+    type Scan = S;
+    type Language = crate::domain::route::concepts::engine_plan::service_test::ExtLanguagePort;
+    type Load = L;
+    type Corpus = Co;
+    type PathGlobs = P;
+    type Cache = Ca;
+    type SessionReport = Sr;
+    type Refusal = R;
+    type Scheduler = Sc;
+    type Instruments = instrumentation::Off;
+}
+
+#[test]
+fn pipeline_caches_screen_requirements_propagates_round_tally_and_reuses_worker_scratch() {
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+
+    let repo_dir = TempDir::new().expect("repo dir");
+    fs::create_dir_all(repo_dir.path().join("src")).expect("create src");
+    for idx in 0_usize..12_usize {
+        fs::write(
+            repo_dir.path().join(format!("src/file_{idx:02}.ext")),
+            format!("fn_worker_{idx:02}\n"),
+        )
+        .expect("write source file");
+    }
+
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select * from \"function\";\nemit funcs subject file key(span);",
+    ))
+    .expect("function query parses");
+
+    let open_shares = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let rounds = SharedRoundRecorder::default();
+    let svc = PipelineService::<RecordingPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
+        scan: RecordingScan {
+            inner: full_stack::build_scan_service(),
+            open_shares: Arc::clone(&open_shares),
+        },
+        cross_file: full_stack::build_cross_file_service(),
+        language: full_stack::ExtLanguagePort::new(),
+        load: crate::outbound::load::factory::programs(
+            full_stack::FullProgramsLoad,
+            instrumentation::Off,
+        ),
+        corpus: ignore_corpus(
+            RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+            Vec::new(),
+            SkippedDirectories::default(),
+            instrumentation::Off,
+        ),
+        path_globs: globset_globs(instrumentation::Off),
+        cache: CacheFake::new(),
+        session_report: rounds.clone(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        instruments: instrumentation::Off,
+    });
+
+    let first = svc
+        .execute(vec![full_disk_request(
+            repo_dir.path(),
+            "all_functions",
+            query.clone(),
+        )])
+        .remove(0_usize)
+        .expect("first run succeeds");
+    assert_eq!(first.rows.len(), 12_usize);
+    {
+        let recorded_shares = open_shares.lock().expect("shares lock");
+        assert_eq!(
+            *recorded_shares,
+            vec![2_usize, 2_usize],
+            "12 files on 2 workers must open ScanScratch exactly 2 times with WorkerShare(2)"
+        );
+    }
+
+    fs::write(repo_dir.path().join("src/file_00.ext"), "fn_edited_00\n").expect("edit file");
+    let second = svc
+        .execute(vec![full_disk_request(
+            repo_dir.path(),
+            "all_functions",
+            query,
+        )])
+        .remove(0_usize)
+        .expect("second run succeeds");
+    assert_eq!(second.rows.len(), 12_usize);
+
+    let tallies = rounds.0.lock().expect("tallies lock");
+    assert_eq!(tallies.len(), 2_usize);
+    assert!(
+        usize::from(tallies[0].requirement_programs) > 0_usize,
+        "cold run must derive and report requirement_programs > 0 in RoundTally"
+    );
+    assert!(
+        usize::from(tallies[0].requirement_bindings) > 0_usize,
+        "cold run must report requirement_bindings > 0 in RoundTally"
+    );
+    assert_eq!(
+        usize::from(tallies[1].requirement_programs),
+        0_usize,
+        "second run must reuse cached Arc<ScreenRequirements> from SessionCache (0 new derivations)"
+    );
+    assert!(
+        usize::from(tallies[1].requirement_bindings) > 0_usize,
+        "second run must still report prepared requirement_bindings > 0"
+    );
 }

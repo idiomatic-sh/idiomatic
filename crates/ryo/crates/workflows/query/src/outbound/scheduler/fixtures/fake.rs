@@ -2,7 +2,7 @@
 
 use super::super::errors::SchedulerError;
 use super::super::interface::SchedulerPort;
-use super::super::types::{JobNumber, SchedulerFailure, Spread, WorkerCount};
+use super::super::types::{JobCount, JobNumber, SchedulerFailure, Spread, WorkerCount};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 
 /// Local zero-cost `Instruments` implementation for scheduler unit tests.
@@ -61,6 +61,21 @@ impl SchedulerPort for SchedulerFake {
         }
         Ok(work())
     }
+
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
+    {
+        let workers = u32::from(self.workers);
+        if workers == 0_u32 {
+            return Err(SchedulerError::NoWorkers);
+        }
+        let active = workers.min(u32::from(limit));
+        let share = JobCount::from(active);
+        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
+        self.spread(slots, work)
+    }
 }
 
 /// Failing fake of [`SchedulerPort`] that refuses every operation with a scripted error.
@@ -95,6 +110,14 @@ impl SchedulerPort for FailingSchedulerFake {
     where
         T: Send,
         F: FnOnce() -> T + Send,
+    {
+        Err(self.error.clone())
+    }
+
+    fn spread_workers<T, F>(&self, _limit: JobCount, _work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync,
     {
         Err(self.error.clone())
     }

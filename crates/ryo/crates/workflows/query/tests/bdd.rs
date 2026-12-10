@@ -1,3 +1,5 @@
+// ignore: idiomatic.arch/file-length - Cohesive single-entry Cucumber acceptance runner and in-memory BDD test doubles for `ryo_query` (`query` and `rows` features).
+
 //! Acceptance runner for `ryo_query` (`query` and `rows`) Cucumber features.
 
 #![expect(
@@ -787,6 +789,21 @@ impl SchedulerPort for BddScheduler {
         F: FnOnce() -> T + Send,
     {
         Ok(work())
+    }
+
+    fn spread_workers<T, F>(
+        &self,
+        limit: ryo_query::JobCount,
+        work: F,
+    ) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, ryo_query::JobCount) -> T + Sync,
+    {
+        let active = u32::from(limit).min(1_u32);
+        let share = ryo_query::JobCount::from(active);
+        let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
+        self.spread(slots, work)
     }
 }
 

@@ -72,7 +72,7 @@ fn build_alloc_screens() -> (Programs, Screens) {
     let offers = [available_offer(Relation::Function)];
     let (kinds, fields) = (demo_kinds(), demo_fields());
     let screen_lang = screen_language(0_u32, &kinds, &fields, &offers);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
         &reqs,

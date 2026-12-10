@@ -31,7 +31,7 @@ pub(crate) struct GroupKey {
     pub language: FileLanguage,
 }
 
-/// Cache key for [`Selection::Common`] per-file demand memoization.
+/// Cache key for interned per-file demand memoization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SelectionKey {
     /// Target language or unclaimed marker.
@@ -214,13 +214,26 @@ where
     pub file_field_words: WordSlice,
     /// Reusable per-position token words buffer projected into run dictionary IDs.
     pub position_words: Vec<TextId>,
-    /// Cached demands for [`Selection::Common`] selections.
-    pub common_demands: FxHashMap<SelectionKey, FileDemand>,
     /// Last screening pass distinct pairs count (copied once per file into `ScanCounters`).
     pub last_distinct_pairs: Count,
     /// Last screening pass literal positions count (copied once per file into `ScanCounters`).
     pub last_literal_positions: Count,
     /// Setup counters returned by `open_counters()`.
+    pub open_counters: OpenCounters,
+}
+
+/// Disjoint mutable views into [`ScanScratch`] so demand borrows stay live across visits.
+pub(crate) struct ScanScratchSplit<'a, 's, S, L, H, W>
+where
+    S: Tables,
+{
+    /// Core worker state slot moved into pass scratch during a visit.
+    pub core: &'a mut Option<ScanScratchCore<'s, S, L, H>>,
+    /// Worker-local interned demand cache borrowed immutably during the visit.
+    pub common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
+    /// Opened per-language typed workers.
+    pub workers: &'a mut [Option<W>],
+    /// Setup counters observed after `open`.
     pub open_counters: OpenCounters,
 }
 
@@ -231,6 +244,8 @@ where
 {
     /// Core worker state borrowed during visits and screening passes (`None` only while lent out).
     pub(crate) core: Option<ScanScratchCore<'s, S, L, H>>,
+    /// Cached demands keyed by `(FileLanguage, SelectionNumber)`, borrowed without cloning.
+    pub(crate) common_demands: FxHashMap<SelectionKey, FileDemand>,
     /// Setup counters observed once after `open`.
     pub(crate) open_counters: OpenCounters,
     /// Opened per-language typed workers indexed by [`LanguageNumber`].

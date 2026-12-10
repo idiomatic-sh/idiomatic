@@ -18,7 +18,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead,
-    ProjectNotes, ScanFile, Selection,
+    ProjectNotes, ScanFile, SelectionNumber,
 };
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -304,7 +304,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &[],
         },
         naming: LanguageNaming::Detected,
@@ -417,7 +417,7 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &[],
         },
         naming: LanguageNaming::Detected,

@@ -295,7 +295,7 @@ where
     let (kinds, fields) = screen_vocab();
     let (lang, reqs) = (
         bench_screen_language(&kinds, &fields),
-        ScreenRequirements::default(),
+        ScreenRequirements::for_programs(&state.1),
     );
     let (admitted, bindings) = (
         [RuleOrdinal::from(0), RuleOrdinal::from(1)],

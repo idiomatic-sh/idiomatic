@@ -7,7 +7,7 @@ use crate::scan::concepts::outcomes::types::{FileAnswers, OpenCounters};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes, ScanFile,
-    Selection,
+    SelectionNumber,
 };
 use instrumentation::Off;
 use ryo_language::{
@@ -55,7 +55,7 @@ fn worker_file_parts_round_trip_and_debug() {
             executable: ExecutablePermission::NotExecutable,
         },
         rules: EnabledRules {
-            selection: Selection::Individual,
+            selection: SelectionNumber::from(0_u32),
             rules: &[],
         },
         naming: LanguageNaming::Detected,
@@ -65,9 +65,10 @@ fn worker_file_parts_round_trip_and_debug() {
         executable: Ok(ExecutablePermission::NotExecutable),
         root: &root,
     };
+    let demand = FileDemand::default();
     let worker_file = WorkerFile {
         file,
-        demand: FileDemand::default(),
+        demand: &demand,
         scratch: &mut scratch,
         findings: &mut findings,
         sink: &mut sink,

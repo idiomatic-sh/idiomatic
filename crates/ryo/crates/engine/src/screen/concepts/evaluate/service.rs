@@ -524,6 +524,16 @@ where
             }
             DomainMemoAnswer::exact(mask)
         }
+        ScreenDomain::Field(field) => {
+            if file.complete().fields != ProjectionCoverage::Complete {
+                return DomainMemoAnswer::Unconstrained;
+            }
+            let mut mask = WitnessBitMask::default();
+            for &pos in tree.ids_of_field(*field) {
+                mask.insert_position(pos);
+            }
+            DomainMemoAnswer::exact(mask)
+        }
         ScreenDomain::Text(spelling) => {
             if file.complete().words != ProjectionCoverage::Complete {
                 return DomainMemoAnswer::Unconstrained;

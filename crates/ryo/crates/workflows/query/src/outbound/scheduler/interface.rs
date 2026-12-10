@@ -1,7 +1,7 @@
 //! What the `scheduler` outbound port promises to the query workflow.
 
 use super::errors::SchedulerError;
-use super::types::{JobNumber, Spread};
+use super::types::{JobCount, JobNumber, Spread};
 
 /// Dispatches numbered job batches across configured workers and executes callbacks on the
 /// pool's owner thread.
@@ -30,4 +30,16 @@ pub trait SchedulerPort: Send + Sync {
     where
         T: Send,
         F: FnOnce() -> T + Send;
+
+    /// Runs `work` once per active worker slot (capped at `limit`), passing each worker's
+    /// zero-based [`JobNumber`] and the active worker count as [`JobCount`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SchedulerError::Unavailable`] if the underlying pool failed to initialize, or
+    /// [`SchedulerError::NoWorkers`] if no worker slot could execute the batch.
+    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
+    where
+        T: Send,
+        F: Fn(JobNumber, JobCount) -> T + Sync;
 }

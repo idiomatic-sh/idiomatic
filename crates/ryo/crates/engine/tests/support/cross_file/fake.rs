@@ -9,7 +9,7 @@ use crate::subject::{
     EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes, FileLanguage,
     FileRead, Handover, JobAnswers, JobRules, ProjectNotes, RequestPlace, RowKeeping, RuleBudget,
     Scan as _, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, ScanWorkers as _,
-    ScreenRequirements, Selection, ShardCount, ShardOrdinal, SyntaxGate, WorkerState as _,
+    ScreenRequirements, SelectionNumber, ShardCount, ShardOrdinal, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
 use instrumentation::Off;
@@ -68,7 +68,7 @@ pub(crate) fn scan_file_into_handover(
     bytes: &[u8],
 ) -> Handover<CrossFileStore> {
     let scan_svc = scan_service(Off);
-    let reqs = ScreenRequirements::default();
+    let reqs = ScreenRequirements::for_programs(programs);
     let conn = demo_connection("alpha");
     let linked = linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [available_offer(Relation::Function)];
@@ -132,7 +132,7 @@ pub(crate) fn scan_file_into_handover(
                         executable: ExecutablePermission::NotExecutable,
                     },
                     rules: EnabledRules {
-                        selection: Selection::Individual,
+                        selection: SelectionNumber::from(0_u32),
                         rules: &enabled,
                     },
                     naming: LanguageNaming::Detected,
