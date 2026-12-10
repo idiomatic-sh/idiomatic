@@ -82,7 +82,7 @@ impl<I: Instruments> StopsService<I> {
         let select = condition(bound);
         let known_empty = select.is_some_and(|test| {
             excludes(test, &mut |source, column, word| {
-                absent_kind(bound, inputs, source, column, word)
+                absent_kind(program, buffers, bound, inputs, source, column, word)
             }) == StopAnswer::Empty
         }) || select.is_some_and(|test| {
             crate::compare::service::file_rejection(test, file, resources).is_some()
@@ -211,13 +211,25 @@ impl<I: Instruments> StopsService<I> {
     where
         S: Tables,
     {
+        use ryo_symbols::Lookup as _;
         use ryo_table::TableRead as _;
-        if let Some(BoundSource::Tree { form, columns, .. }) =
-            probe.bound.sources.get(usize::from(probe.source))
-            && matches!(probe.bound.producers.get(usize::from(probe.source)), Some(Producer::Relation(id)) if !matches!(inputs.native_extent(*id), NativeExtent::Filled))
-        {
-            let physical = physical_column(columns, probe.column);
-            if *form != TreeForm::Edges || physical != Some(3.into()) {
+        if let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+            probe.program,
+            buffers,
+            probe.bound,
+            probe.source,
+        ) && !matches!(
+            inputs.native_extent(resolved.relation),
+            NativeExtent::Filled
+        ) {
+            let physical = physical_column(resolved.columns, probe.column);
+            if resolved.form != TreeForm::Edges || physical != Some(3.into()) {
+                return StopAnswer::Proceed;
+            }
+            if let ryo_symbols::TextLookup::Found(empty_id) =
+                resources.symbols().find([].as_slice().into())
+                && u64::from(probe.word) == u64::from(u32::from(empty_id))
+            {
                 return StopAnswer::Proceed;
             }
             return absent_field(inputs, probe.word);
@@ -570,6 +582,8 @@ fn physical_column(
 
 /// A kind absent in this source tree can end an Elements query before requesting rows.
 fn absent_kind<S>(
+    program: &PreparedProgram,
+    buffers: &FileBuffers<S>,
     bound: &crate::prepare::types::BoundNode,
     inputs: &impl PlanInputs<S>,
     source: SourceOrdinal,
@@ -580,22 +594,25 @@ where
     S: Tables,
 {
     use ryo_tree::TreeRead as _;
-    let Some(BoundSource::Tree {
-        form: TreeForm::Elements,
-        columns,
-        ..
-    }) = bound.sources.get(usize::from(source))
-    else {
+    let Some(resolved) = crate::run::concepts::native_keyed::service::resolve_tree_source(
+        program, buffers, bound, source,
+    ) else {
         return StopAnswer::Proceed;
     };
-    if physical_column(columns, column) != Some(1.into())
-        || matches!(bound.producers.get(usize::from(source)), Some(Producer::Relation(id)) if matches!(inputs.native_extent(*id), NativeExtent::Filled))
+    if resolved.form != TreeForm::Elements
+        || physical_column(resolved.columns, column) != Some(1.into())
+        || matches!(
+            inputs.native_extent(resolved.relation),
+            NativeExtent::Filled
+        )
     {
         return StopAnswer::Proceed;
     }
-    if ryo_tree::tree_read::service::kinds(inputs.tree().kinds_present())
-        .any(|code| inputs.kind_words().get(usize::from(u16::from(code))) == Some(&word))
-    {
+    let kind_words = inputs.kind_words();
+    if ryo_tree::tree_read::service::kinds(inputs.tree().kinds_present()).any(|code| {
+        let idx = usize::from(u16::from(code));
+        idx >= kind_words.len() || kind_words.get(idx) == Some(&word)
+    }) {
         StopAnswer::Proceed
     } else {
         StopAnswer::Empty

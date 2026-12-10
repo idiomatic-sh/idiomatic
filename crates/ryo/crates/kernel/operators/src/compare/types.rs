@@ -324,8 +324,10 @@ pub(crate) enum Scalar {
 pub(crate) enum Membership {
     /// Keep subjects in the collection.
     Inside,
-    /// Keep subjects outside the collection.
+    /// Keep subjects outside the collection (`not in`, admitting absent cells).
     Outside,
+    /// Keep present subjects unequal to every member (`col != a and col != b`, rejecting absent cells).
+    OutsidePresent,
 }
 
 /// One deduplicated constant word encoded from a literal scalar item.

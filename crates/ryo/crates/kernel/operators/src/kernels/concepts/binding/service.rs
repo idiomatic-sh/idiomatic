@@ -308,6 +308,8 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                             BoundColumns::Items(items) => items,
                         };
                         break Ok(BoundOperation::Select(select_kernel::build_selection(
+                            program,
+                            node,
                             inputs,
                             bound.condition,
                             values,

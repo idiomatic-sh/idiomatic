@@ -416,6 +416,18 @@ pub(crate) fn compare_cells(
     {
         (left_value.1 == right_value.1 && u64::from(left_value.1) != u64::MAX)
             == (op == Comparator::Equal)
+    } else if left_value.0 == right_value.0
+        && matches!(op, Comparator::Equal | Comparator::NotEqual)
+        && matches!(
+            left_value.0,
+            CellKind::Symbol | CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag
+        )
+    {
+        if u64::from(left_value.1) == u64::MAX || u64::from(right_value.1) == u64::MAX {
+            false
+        } else {
+            (left_value.1 == right_value.1) == (op == Comparator::Equal)
+        }
     } else {
         compare(left_value, right_value, res).is_some_and(|order| match op {
             Comparator::Equal => order.is_eq(),
@@ -436,6 +448,39 @@ pub(crate) enum MembershipHit {
     Present,
     /// Word is absent from the set.
     Absent,
+}
+
+/// Build a sparse 64-bit word bitmask set from a slice of [`super::types::LiteralWord`]s.
+pub(crate) fn build_symbol_set_literals(
+    words: &[super::types::LiteralWord],
+) -> super::types::SymbolSet {
+    let mut sorted = words
+        .iter()
+        .map(|word| word.0)
+        .filter(|&word| word != u64::MAX)
+        .collect::<Vec<_>>();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut blocks = Vec::new();
+    for group in sorted.chunk_by(|left, right| left / 64 == right / 64) {
+        if let Some(&first) = group.first() {
+            let block = super::types::BlockIndex(first / 64);
+            let bits = super::types::BitMask(
+                group
+                    .iter()
+                    .fold(0_u64, |acc, &word| acc | (1_u64 << (word % 64))),
+            );
+            blocks.push(super::types::WordBlock { block, bits });
+        }
+    }
+    let dedup_words = sorted
+        .into_iter()
+        .map(super::types::LiteralWord)
+        .collect::<Vec<_>>();
+    super::types::SymbolSet {
+        blocks: blocks.into(),
+        words: dedup_words.into(),
+    }
 }
 
 /// Build a sparse 64-bit word bitmask set from a list of homogeneous constant words.
@@ -501,9 +546,10 @@ pub(crate) fn evaluate_member_set(
     membership: super::types::Membership,
     res: &mut impl ScalarWords,
 ) -> ScalarCell {
-    let hit = if u64::from(subject.1) == u64::MAX {
-        false
-    } else if subject.0 == set_kind {
+    if u64::from(subject.1) == u64::MAX {
+        return ScalarCell::from(membership == super::types::Membership::Outside);
+    }
+    let hit = if subject.0 == set_kind {
         symbol_set_contains(set, subject.1) == MembershipHit::Present
     } else {
         set.words.iter().any(|&word| {
@@ -511,7 +557,10 @@ pub(crate) fn evaluate_member_set(
                 == Some(std::cmp::Ordering::Equal)
         })
     };
-    ScalarCell::from(hit == (membership == super::types::Membership::Inside))
+    ScalarCell::from(match membership {
+        super::types::Membership::Inside => hit,
+        super::types::Membership::Outside | super::types::Membership::OutsidePresent => !hit,
+    })
 }
 
 /// Evaluate a pre-bound predicate test against an already evaluated cell.
