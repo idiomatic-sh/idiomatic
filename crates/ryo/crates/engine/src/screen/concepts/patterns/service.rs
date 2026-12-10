@@ -53,6 +53,13 @@ where
                 }
                 Err(_) => CompiledOutcome::Refused,
             },
+            PatternKey::Bound { function, literal } => {
+                let bytes = TextBytes::from(literal.0.as_bytes());
+                match self.compare.bind(*function, bytes) {
+                    Ok(bound) => CompiledOutcome::Ready(Arc::new(CompiledMatcher::Regex(bound))),
+                    Err(_) => CompiledOutcome::Refused,
+                }
+            }
         }
     }
 

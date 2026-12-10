@@ -146,7 +146,7 @@ pub(crate) fn build_tree(
             );
         }
         writer.leave_node(Offset::from(source_len));
-        let _ = ryo_tree::tree_write::service::finished(&mut writer);
+        let _finished = ryo_tree::tree_write::service::finished(&mut writer);
     }
     tree
 }

@@ -19,8 +19,8 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::PatternMatch;
 use crate::screen::concepts::probe::service::{
-    eval_fact_column_need, eval_fact_domain, eval_syntax_matches, eval_text_matching_domain,
-    for_each_position, probe_fact_exists,
+    eval_fact_column_need, eval_fact_column_scalar, eval_fact_domain, eval_syntax_matches,
+    eval_text_matching_domain, for_each_position, probe_fact_exists,
 };
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -553,9 +553,9 @@ where
         ScreenDomain::TextMatching { pattern, polarity } => {
             eval_text_matching_domain(program, *pattern, *polarity, file, eval)
         }
-        ScreenDomain::Fact { .. } | ScreenDomain::FactMatching { .. } => {
-            eval_fact_domain(program, domain, file, eval)
-        }
+        ScreenDomain::Fact { .. }
+        | ScreenDomain::FactMatching { .. }
+        | ScreenDomain::FactScalar { .. } => eval_fact_domain(program, domain, file, eval),
         ScreenDomain::Both { left, right } => eval_both_domain(program, *left, *right, file, eval),
         ScreenDomain::Either { left, right } => {
             eval_either_domain(program, *left, *right, file, eval)
@@ -660,6 +660,9 @@ where
             pattern,
             polarity,
         } => eval_fact_column_need(program, *slot, *column, *pattern, *polarity, file, eval),
+        ScreenNeed::FactColumnScalar { slot, column, test } => {
+            eval_fact_column_scalar(program, *slot, *column, *test, file)
+        }
     };
     if let Some(entry) = eval.need_answers.get_mut(id.0) {
         *entry = answer;

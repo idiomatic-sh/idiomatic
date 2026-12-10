@@ -28,7 +28,7 @@ use ryo_relations::{
     Catalog, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
 use ryo_symbols::{FrozenDictionary, Lookup as _};
-use ryo_table::{CellKind, ColumnNumber, Count, NameText, Shape};
+use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, NameText, Shape};
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
@@ -79,6 +79,23 @@ enum IdentityPreservation {
     Preserving,
     /// May alter, drop, or combine rows.
     NonPreserving,
+}
+
+/// Resolved logical column ordinal and cell kind for one input source column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceColumnInfo {
+    /// Logical column ordinal in the input source.
+    pub column: ColumnNumber,
+    /// Declared cell kind of that column.
+    pub kind: CellKind,
+}
+
+/// Converts a `Count` column index to [`ColumnNumber`], returning `None` on overflow.
+fn col_num_from_index(idx: Count) -> Option<ColumnNumber> {
+    match u32::try_from(usize::from(idx)) {
+        Ok(val) => Some(ColumnNumber::from(val)),
+        Err(_) => None,
+    }
 }
 
 /// Sub-service owning the injected `Catalog` and `OperatorCatalog` collaborators for provenance and relation queries.
@@ -152,6 +169,79 @@ where
                 ..
             }
             | FactForm::NodeTable(_) => None,
+        }
+    }
+
+    /// Resolves a column named `name` on `source`, returning its logical column ordinal and [`CellKind`].
+    #[must_use = "Use the resolved SourceColumnInfo for Select condition witness analysis."]
+    pub(crate) fn find_source_column(
+        &self,
+        plan: &PreparedProgram,
+        source: &BoundSource,
+        name: &ColumnName,
+    ) -> Option<SourceColumnInfo> {
+        let expected = name.as_ref();
+        match source {
+            BoundSource::Node(upstream) => {
+                let cols = ryo_table::table::service::columns(
+                    ryo_operators::prepare::service::shape(plan, *upstream),
+                );
+                cols.iter().enumerate().find_map(|(idx, col)| {
+                    if col.name.as_ref() == expected {
+                        col_num_from_index(Count::from(idx)).map(|column| SourceColumnInfo {
+                            column,
+                            kind: col.kind,
+                        })
+                    } else {
+                        None
+                    }
+                })
+            }
+            BoundSource::Catalog { relation, .. } => {
+                let cols = self.catalog.columns(*relation);
+                let kinds = self.catalog.kinds(*relation);
+                cols.iter().enumerate().find_map(|(idx, &col)| {
+                    if <&str>::from(self.catalog.column_name(col)) == expected {
+                        let kind = *kinds.get(idx)?;
+                        col_num_from_index(Count::from(idx))
+                            .map(|column| SourceColumnInfo { column, kind })
+                    } else {
+                        None
+                    }
+                })
+            }
+            BoundSource::Tree {
+                relation, columns, ..
+            } => {
+                let cols = self.catalog.columns(*relation);
+                let kinds = self.catalog.kinds(*relation);
+                if columns.is_empty() {
+                    cols.iter().enumerate().find_map(|(idx, &col)| {
+                        if <&str>::from(self.catalog.column_name(col)) == expected {
+                            let kind = *kinds.get(idx)?;
+                            col_num_from_index(Count::from(idx))
+                                .map(|column| SourceColumnInfo { column, kind })
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    columns.iter().enumerate().find_map(|(logical_idx, &phys)| {
+                        let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
+                            return None;
+                        };
+                        let &col = cols.get(phys_idx)?;
+                        if <&str>::from(self.catalog.column_name(col)) == expected {
+                            let kind = *kinds.get(phys_idx)?;
+                            col_num_from_index(Count::from(logical_idx))
+                                .map(|column| SourceColumnInfo { column, kind })
+                        } else {
+                            None
+                        }
+                    })
+                }
+            }
+            BoundSource::Other => None,
         }
     }
 

@@ -260,6 +260,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
+        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };

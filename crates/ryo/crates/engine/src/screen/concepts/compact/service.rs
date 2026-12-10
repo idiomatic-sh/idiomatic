@@ -96,7 +96,8 @@ impl ReachableCompactor<'_> {
             | ScreenNeed::PathMatches { .. }
             | ScreenNeed::SyntaxMatches { .. }
             | ScreenNeed::RowExists(_)
-            | ScreenNeed::FactColumnMatches { .. } => {}
+            | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::FactColumnScalar { .. } => {}
         }
         if let Some(mapped) = self.simplify_need(old, &value) {
             if let Some(entry) = self.needs.remap.get_mut(old.0) {
@@ -149,6 +150,7 @@ impl ReachableCompactor<'_> {
             | ScreenNeed::SyntaxMatches { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::FactColumnScalar { .. }
             | ScreenNeed::InvalidPattern(_) => None,
         }
     }
@@ -180,7 +182,8 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::Text(_)
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
-            | ScreenDomain::FactMatching { .. } => {}
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. } => {}
         }
         let alias = match value {
             ScreenDomain::Any if old != DOMAIN_ANY => Some(DOMAIN_ANY),
@@ -205,6 +208,7 @@ impl ReachableCompactor<'_> {
             | ScreenDomain::TextMatching { .. }
             | ScreenDomain::Fact { .. }
             | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. }
             | ScreenDomain::Both { .. }
             | ScreenDomain::Either { .. }
             | ScreenDomain::Parents(_)
@@ -257,6 +261,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
             | ScreenNeed::SyntaxMatches { .. }
             | ScreenNeed::RowExists(_)
             | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::FactColumnScalar { .. }
             | ScreenNeed::InvalidPattern(_) => continue,
         };
         work.extend([right, left]);
@@ -348,6 +353,7 @@ pub(crate) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<Witness
                 | ScreenDomain::TextMatching { .. }
                 | ScreenDomain::Fact { .. }
                 | ScreenDomain::FactMatching { .. }
+                | ScreenDomain::FactScalar { .. }
                 | ScreenDomain::Both { .. }
                 | ScreenDomain::Either { .. },
             )
@@ -367,7 +373,9 @@ pub(crate) fn compute_syntax_only(domains: &[ScreenDomain]) -> Vec<SyntaxOnlyFla
     for (idx, domain) in domains.iter().enumerate() {
         let reads = |id: DomainId| flags.get(id.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
         let reads_facts = match domain {
-            ScreenDomain::Fact { .. } | ScreenDomain::FactMatching { .. } => true,
+            ScreenDomain::Fact { .. }
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. } => true,
             ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right } => {
                 reads(*left) || reads(*right)
             }

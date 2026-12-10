@@ -545,7 +545,10 @@ where
             field_words,
             vocab,
             reader_store: &core.reader_store,
-            hosted: &core.host_by_number,
+            hosted: core
+                .group_host_by_number
+                .get(&key)
+                .unwrap_or(&core.empty_hosts),
         };
         if let Some(worker_group) = core.groups.get_mut(&key) {
             self.run_group_contents::<S, P, O, F>(

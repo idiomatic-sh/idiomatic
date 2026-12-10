@@ -109,6 +109,12 @@ pub(crate) const NULL_WORD: u64 = u64::MAX;
 /// Empty byte slice returned when a file cell falls outside the run's path table.
 pub(crate) const EMPTY_BYTES: &[u8] = &[];
 
+/// Column name bytes for a table's primary node identity column.
+pub(crate) const NODE_COL_ID_BYTES: &[u8] = b"id";
+
+/// Column name bytes for an edge table's child node column.
+pub(crate) const NODE_COL_CHILD_BYTES: &[u8] = b"child";
+
 /// Diagnostic when a provider returns a mismatched number of named relation answers.
 pub(crate) const WRONG_NAMED_TABLE_COUNT: &str =
     "provider returned the wrong number of named tables";

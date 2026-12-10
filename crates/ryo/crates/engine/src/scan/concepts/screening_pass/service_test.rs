@@ -309,6 +309,7 @@ fn make_lazy_check_group_and_worker(
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
+        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };

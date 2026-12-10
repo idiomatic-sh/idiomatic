@@ -176,8 +176,11 @@ where
     pub empty_tree: &'a FileTree,
     /// Lightweight store handle.
     pub reader_store: &'a S,
-    /// Host tables populated at worker open.
-    pub host_by_number: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
+    /// Per-group host tables populated at worker open.
+    pub group_host_by_number:
+        &'a BTreeMap<GroupKey, FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>>,
+    /// Empty fallback host map when a group has no host tables.
+    pub empty_hosts: &'a FxHashMap<HostedNumber, Result<S::Table, FileRefusal>>,
     /// Staged carry batches keyed by group.
     pub group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
     /// Monotonic block counter across all carry batches for this file.

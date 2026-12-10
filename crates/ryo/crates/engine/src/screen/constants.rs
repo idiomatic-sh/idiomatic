@@ -62,3 +62,9 @@ pub(crate) const OUTCOME_EXACT_CANDIDATE: &[u8] = b"exact_candidate";
 
 /// Wire name for the `DeferredEmpty` per-binding verdict outcome.
 pub(crate) const OUTCOME_DEFERRED_EMPTY: &[u8] = b"deferred_empty";
+
+/// Canonical UTF-8 bytes spelling a true `CellKind::Flag` literal.
+pub(crate) const FLAG_TRUE_BYTES: &[u8] = b"true";
+
+/// Canonical UTF-8 bytes spelling a false `CellKind::Flag` literal.
+pub(crate) const FLAG_FALSE_BYTES: &[u8] = b"false";

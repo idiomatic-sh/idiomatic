@@ -13,7 +13,7 @@ use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, Wor
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
-use crate::scan::concepts::file_visit::types::{GroupWorkerState, PreparedGroup};
+use crate::scan::concepts::file_visit::types::{AskedFirstIndex, GroupWorkerState, PreparedGroup};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
@@ -53,6 +53,7 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
+        asked_first_index: AskedFirstIndex::default(),
         requirement_bindings: Count::from(1_usize),
         requirement_programs: Count::from(0_usize),
     }
@@ -468,4 +469,84 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
         run_case(Relation::FilesystemLine, Verdict::Run),
         (true, 3_u64)
     );
+}
+
+#[test]
+fn collect_upfront_relations_fills_only_asked_first_relations_of_surviving_bindings() {
+    use super::service::build_asked_first_index;
+
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let filled_rels: Vec<Relation> = CatalogService
+        .all()
+        .iter()
+        .copied()
+        .filter(|&rel| {
+            matches!(CatalogService.fact_form(rel), FactForm::Filled { .. })
+                && DescriptionService.provenance_of(rel) != Provenance::Engine
+                && CatalogService.scope_of(rel) != RowScope::Project
+        })
+        .take(2_usize)
+        .collect();
+    assert_eq!(filled_rels.len(), 2_usize);
+    let mut asked_sorted = filled_rels;
+    asked_sorted.sort_unstable();
+    let (rel_a, rel_b) = (asked_sorted[0], asked_sorted[1]);
+
+    let b0 = BindingNumber(Count::from(0_usize));
+    let b1 = BindingNumber(Count::from(1_usize));
+    let make_entry = |binding: BindingNumber, rel: Relation| BindEntry {
+        rule: RuleOrdinal::from(0_u32),
+        binding,
+        result: Ok(BoundRule {
+            emit: BoundEmit {
+                node: PlanNodeId::from(0_u32),
+                subject: ColumnNumber::from(0_u32),
+                key: Box::new([]),
+            },
+            cut: RuleCut::FileLocal,
+            reads: RuleReads {
+                filled: Box::new([FilledRead {
+                    relation: rel,
+                    demand: ryo_operators::Demand::Exists,
+                }]),
+                declared: Box::new([]),
+                tree: Box::new([]),
+                hosted: Box::new([]),
+            },
+            crossings: Box::new([]),
+        }),
+    };
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        Vec::new(),
+        vec![make_entry(b0, rel_a), make_entry(b1, rel_b)],
+    );
+    let asked_first: Box<[Relation]> = vec![rel_a, rel_b].into_boxed_slice();
+    let index = build_asked_first_index(&bound, Count::from(2_usize), &asked_first);
+    let mut group = make_group(bound, LanguageWalkSnapshot::default());
+    group.screens.asked_first = asked_first;
+    group.asked_first_index = index;
+
+    let rels = collect_upfront_relations(
+        &snapshot,
+        &group,
+        &[b0, b1],
+        &[Verdict::Skip, Verdict::Run],
+        FillCompleteness::Complete,
+    );
+    assert_eq!(
+        rels,
+        vec![rel_b],
+        "only asked_first relations read by non-Skip bindings must be filled upfront"
+    );
+
+    let all_skipped = collect_upfront_relations(
+        &snapshot,
+        &group,
+        &[b0, b1],
+        &[Verdict::Skip, Verdict::Skip],
+        FillCompleteness::Complete,
+    );
+    assert_eq!(all_skipped, []);
 }

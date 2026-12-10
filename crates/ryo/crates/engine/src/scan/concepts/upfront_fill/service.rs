@@ -16,7 +16,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, GroupTableCopy,
 };
 use crate::scan::concepts::file_visit::types::{
-    FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
+    AskedFirstIndex, AskedMaskWord, FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
 };
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::errors::FileRefusal;
@@ -32,6 +32,109 @@ use ryo_tree::{Presence, TreeRead as _};
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
+/// Stack-resident bitmask capacity in 64-bit words (covers up to 256 `asked_first` relations with zero heap allocation).
+const INLINE_ASKED_WORDS: usize = 4_usize;
+
+/// Precomputes the per-binding bitmask over `asked_first` once per group during `share`.
+#[must_use = "Store the built AskedFirstIndex on PreparedGroup for zero-allocation upfront relation collection."]
+pub(crate) fn build_asked_first_index(
+    bound: &ryo_programs::BoundPrograms,
+    binding_count: Count,
+    asked_first: &[Relation],
+) -> AskedFirstIndex {
+    let count = usize::from(binding_count);
+    if asked_first.is_empty() || count == 0_usize {
+        return AskedFirstIndex::default();
+    }
+    let words_per_binding = asked_first.len().div_ceil(64_usize);
+    let mut bits = vec![AskedMaskWord(0_u64); count.saturating_mul(words_per_binding)];
+    for dense_idx in 0_usize..count {
+        let binding_num = BindingNumber(Count::from(dense_idx));
+        let Ok(reads) = ryo_programs::reads(bound, binding_num) else {
+            continue;
+        };
+        let base = dense_idx.saturating_mul(words_per_binding);
+        for filled in &reads.filled {
+            if let Ok(pos) = asked_first.binary_search(&filled.relation)
+                && let Some(slot) = bits.get_mut(base.saturating_add(pos / 64_usize))
+            {
+                slot.0 |= 1_u64 << (pos % 64_usize);
+            }
+        }
+    }
+    AskedFirstIndex {
+        words_per_binding: Count::from(words_per_binding),
+        bits: bits.into_boxed_slice(),
+    }
+}
+
+/// Emits every `asked_first` relation whose bit is set in `words` into `upfront` and `seen`.
+fn emit_asked_first_bits(
+    asked_first: &[Relation],
+    words: &[AskedMaskWord],
+    seen: &mut FxHashSet<Relation>,
+    upfront: &mut Vec<Relation>,
+) {
+    for (word_idx, &initial_word) in words.iter().enumerate() {
+        let mut word = initial_word.0;
+        while word != 0_u64 {
+            let bit = usize::try_from(word.trailing_zeros()).unwrap_or(0_usize);
+            let rel_idx = word_idx.saturating_mul(64_usize).saturating_add(bit);
+            if let Some(&rel) = asked_first.get(rel_idx)
+                && seen.insert(rel)
+            {
+                upfront.push(rel);
+            }
+            word &= word.wrapping_sub(1_u64);
+        }
+    }
+}
+
+/// Fallback collection when a manually constructed group has no precomputed [`AskedFirstIndex`].
+fn collect_unindexed_asked_first(
+    group: &PreparedGroup,
+    asked_first: &[Relation],
+    binding_nums: &[BindingNumber],
+    verdicts: &[Verdict],
+    seen: &mut FxHashSet<Relation>,
+    upfront: &mut Vec<Relation>,
+) {
+    for (&verdict, &binding_num) in verdicts.iter().zip(binding_nums.iter()) {
+        if verdict == Verdict::Skip {
+            continue;
+        }
+        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
+            continue;
+        };
+        for filled in &reads.filled {
+            if asked_first.contains(&filled.relation) && seen.insert(filled.relation) {
+                upfront.push(filled.relation);
+            }
+        }
+    }
+}
+
+/// Unions the precomputed `asked_first` bitmasks for all non-`Skip` bindings into `target`.
+fn union_asked_first_masks(
+    index: &AskedFirstIndex,
+    binding_nums: &[BindingNumber],
+    verdicts: &[Verdict],
+    target: &mut [AskedMaskWord],
+) {
+    let wpb = usize::from(index.words_per_binding);
+    for (&verdict, &binding_num) in verdicts.iter().zip(binding_nums.iter()) {
+        if verdict == Verdict::Skip {
+            continue;
+        }
+        let start = usize::from(binding_num.0).saturating_mul(wpb);
+        if let Some(row) = index.bits.get(start..start.saturating_add(wpb)) {
+            for (dst, &src) in target.iter_mut().zip(row.iter()) {
+                dst.0 |= src.0;
+            }
+        }
+    }
+}
+
 /// Collects catalog relations that must be filled before the checks pass runs.
 #[must_use = "Fill every returned catalog relation before invoking Screen::checks."]
 pub(crate) fn collect_upfront_relations(
@@ -43,13 +146,29 @@ pub(crate) fn collect_upfront_relations(
 ) -> Vec<Relation> {
     let mut upfront = Vec::new();
     let mut seen: FxHashSet<Relation> = FxHashSet::default();
-    if fills_complete == FillCompleteness::Complete
-        && verdicts.iter().any(|&verdict| verdict != Verdict::Skip)
-    {
-        for &rel in group.screens.asked_first() {
-            if seen.insert(rel) {
-                upfront.push(rel);
+    let asked_first = group.screens.asked_first();
+    if fills_complete == FillCompleteness::Complete && !asked_first.is_empty() {
+        let index = &group.asked_first_index;
+        let wpb = usize::from(index.words_per_binding);
+        if wpb > 0_usize && wpb <= INLINE_ASKED_WORDS {
+            let mut union = [AskedMaskWord(0_u64); INLINE_ASKED_WORDS];
+            if let Some(active) = union.get_mut(..wpb) {
+                union_asked_first_masks(index, binding_nums, verdicts, active);
+                emit_asked_first_bits(asked_first, active, &mut seen, &mut upfront);
             }
+        } else if wpb > INLINE_ASKED_WORDS {
+            let mut union = vec![AskedMaskWord(0_u64); wpb];
+            union_asked_first_masks(index, binding_nums, verdicts, &mut union);
+            emit_asked_first_bits(asked_first, &union, &mut seen, &mut upfront);
+        } else {
+            collect_unindexed_asked_first(
+                group,
+                asked_first,
+                binding_nums,
+                verdicts,
+                &mut seen,
+                &mut upfront,
+            );
         }
     }
     for (&verdict, &binding_num) in verdicts.iter().zip(binding_nums.iter()) {
