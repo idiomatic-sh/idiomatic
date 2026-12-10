@@ -1,0 +1,101 @@
+description = "Composite spec for a pure in-memory Ryo domain-adapter crate (`store`, `engine`, `languages/interface`): combines zero-mirror `rust-crate`, `domain-adapter@0.3.0`, `domain-benchmarks`, `service-takes-instruments`, and `native-module-declarations`."
+why = "All three Ryo domain-adapter crates share identical crate, domain-adapter, benchmark, instrument, and suite-index invariants. Composing them once lets `projects/ryo/tastemaker.toml` declare them concisely without repetition."
+specs = [
+  { spec = "idiomatic.arch/rust-crate@0.1.0", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and flat domain unit layout." },
+  { spec = "idiomatic.arch/domain-adapter@0.3.0", include = ["."], params = { adapter-packages = { param = "adapter-packages" } }, description = "Pure in-memory domain-adapter concept structure and adapter exclusion." },
+  { spec = "idiomatic.ryo/domain-benchmarks@0.3.2", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
+]
+rules = [
+  { rule = "idiomatic.ryo/native-module-declarations@0.1.0", include = ["benches/suites.rs", "tests/suites/contracts.rs", "tests/suites/allocations.rs", "tests/suites/*/contracts_suite.rs", "tests/suites/*/allocations_suite.rs", "tests/support.rs", "tests/support/*.rs"], description = "Native suite and support index files contain only external module declarations." },
+]
+
+[params]
+adapter-packages = { type = "set<string>", description = "Exact internal package identities whose own role is a concrete adapter implementation." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/domain-adapter-crate", include = ["store"], params = { adapter-packages = ["other-adapter"] } },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["store"]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+'''
+files.'store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+edition = "2024"
+autobenches = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
+'''
+files.'store/benches/performance.rs' = '''
+mod suites;
+fn main() {}
+'''
+files.'store/benches/suites.rs' = '''
+pub mod pool;
+'''
+files.'store/README.md' = '''
+# demo-store
+
+In-memory store.
+'''
+files.'store/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod pool;
+'''
+files.'store/src/pool.rs' = '''
+pub mod types;
+pub mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'store/src/pool/types.rs' = '''
+//! Pool types.
+pub struct Pool {
+    slots: usize,
+}
+'''
+files.'store/src/pool/service.rs' = '''
+//! Pool service.
+use super::types::Pool;
+pub fn open(_pool: &Pool) -> usize { 0 }
+'''
+files.'store/src/pool/service_test.rs' = '''
+//! Pool test.
+#[test]
+fn opens() {}
+'''
+files.'store/benches/suites/pool.rs' = '''
+impl ReplayCase for PoolReplay {}
+'''
+
+[[scenarios]]
+id = 'clean-domain-adapter-crate-passes'
+scenario = 'A clean domain-adapter crate with opaque handle and replay passes.'
+
+[[scenarios]]
+id = 'hex-folder-in-domain-adapter-fails'
+scenario = 'Introducing a hex folder under src/ fails no-hex-folders.'
+given.files.'store/src/inbound/x.rs' = 'pub fn bad() {}'
+then.only = ['idiomatic.arch/domain-adapter/no-hex-folders']
+then.findings = [
+  { rule = 'idiomatic.arch/domain-adapter/no-hex-folders', path = 'store/src/inbound/x.rs' },
+]

@@ -1,0 +1,73 @@
+description = "A resource's module: one module per function a user calls on it."
+why = "Declares a resource's functions, so `<resource>::<entry>` resolves the same way for every resource of the SDK. The functions are the entry parts the product places beneath the resource, so a function that exists is declared, and none that does not. Public vocabulary re-exports are governed structurally by `reexport-boundary`."
+content = '''
+//! `{{ resource }}`: one module per entry.
+{% for part in instances.entry | default([]) %}
+{%- if part.resource == resource %}
+mod {{ part.name }};
+{%- endif %}
+{%- endfor %}
+{%- if present["resource-types"] | default(false) %}
+
+mod types;
+{%- endif %}
+{%- if present["resource-macros"] | default(false) %}
+
+mod macros;
+{%- endif %}
+{%- if present.contract | default(false) %}
+
+#[cfg(test)]
+pub(crate) mod contract;
+{%- endif %}
+'''
+match = "declarations"
+
+[params]
+resource = { type = "identifier", description = "The resource, captured from its path." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'sdk/src/resources/greeting.rs'
+given.params = { resource = 'greeting' }
+given.files.'sdk/src/resources/greeting.rs' = '''
+//! `greeting`: one module per entry.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may not carry extra module declarations beyond its template.'
+given.file = 'sdk/src/resources/greeting.rs'
+given.params = { resource = 'greeting' }
+given.files.'sdk/src/resources/greeting.rs' = '''
+//! `greeting`: one module per entry.
+
+pub mod show;
+
+// More.
+'''
+then.findings = [
+  { rule = 'resource#template', path = 'sdk/src/resources/greeting.rs' },
+]
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'sdk/src/resources/greeting.rs'
+given.params = { resource = 'greeting' }
+then.findings = [
+  { rule = 'resource#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'resource-with-pub-use-passes-template'
+scenario = 'A resource module with public re-exports satisfies the declaration template.'
+given.file = 'sdk/src/resources/greeting.rs'
+given.params = { resource = 'greeting' }
+given.files.'sdk/src/resources/greeting.rs' = '''
+//! `greeting`: one module per entry.
+
+pub use demo_core::GreetRequest;
+pub use demo_core::GreetUseCase as Greet;
+'''

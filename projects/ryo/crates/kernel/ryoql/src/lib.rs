@@ -11,7 +11,10 @@ pub use syntax::errors::QueryBundleError;
 pub use syntax::{
     errors::SyntaxError,
     interface::Syntax,
-    service::{SyntaxEnv, SyntaxService},
+    service::{
+        SyntaxEnv, SyntaxService, query_module_catalog_try_new, query_module_source_try_new,
+        with_modules,
+    },
     types::*,
 };
 pub mod parse;

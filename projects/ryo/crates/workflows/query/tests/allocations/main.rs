@@ -23,14 +23,14 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
-use ryo_plan::lower::service::{LowerEnv, LowerParts};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleSlice, WorkerRule,
     WrittenText,
 };
+use ryo_plan::{LowerEnv, LowerParts};
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
     LoadRequest, LoadedRules, RuleCoverage, programs,
@@ -345,7 +345,7 @@ impl Load for AllocProgramsLoad {
             KernelsService::new(CompareService::new(AllocOff), AllocOff),
             AllocOff,
         );
-        let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut dictionary = ryo_symbols::layer(&FrozenDictionary::default());
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
         let absent = dictionary.reserve(TextBytes::from(&[][..]));
         let mut planned_rules = Vec::new();
@@ -421,7 +421,7 @@ impl Load for AllocProgramsLoad {
                 }),
             });
         }
-        let frozen = ryo_symbols::intern::service::freeze(dictionary);
+        let frozen = ryo_symbols::freeze(dictionary);
         LoadedRules {
             programs: programs(frozen, absent, vec![plan], entries),
             refused: Vec::new(),

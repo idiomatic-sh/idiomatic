@@ -16,9 +16,9 @@ use ryo_language::connection::concepts::language_port::types::{
 };
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_plan::LowerEnv;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,

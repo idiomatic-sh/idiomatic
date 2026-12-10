@@ -1,0 +1,61 @@
+description = "Composite spec for the Ryo SDK crate: combines zero-mirror `rust-crate`, structural `sdk@0.3.0`, and `the-sdk-picks-nothing-below`."
+why = "Bundles the crate, SDK public-boundary, and non-selection invariants into a single spec entry for `crates/edges/sdk`."
+specs = [
+  { spec = "idiomatic.arch/rust-crate@0.1.0", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/sdk@0.3.0", include = ["."], description = "SDK resource structure and structural re-export boundary." },
+]
+rules = [
+  { rule = "idiomatic.ryo/the-sdk-picks-nothing-below@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs"], description = "The SDK passes caller choices down without silently picking defaults from below." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/sdk-crate", include = ["sdk"] },
+]
+'''
+files.'sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version = "0.1.0"
+edition = "2024"
+autobenches = false
+
+[lints]
+workspace = true
+'''
+files.'sdk/README.md' = '''
+# demo-sdk
+
+SDK crate.
+'''
+files.'sdk/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod resources;
+'''
+files.'sdk/src/resources.rs' = '''
+pub mod query;
+'''
+files.'sdk/src/resources/query.rs' = '''
+pub use ryo_query::QueryRequest;
+'''
+
+[[scenarios]]
+id = 'clean-sdk-reexport-passes'
+scenario = 'An SDK crate re-exporting a crate-root vocabulary type passes reexport-boundary and cargo-manifest-shape.'
+then.only = ['idiomatic.arch/rust-crate/cargo-manifest-shape', 'idiomatic.arch/sdk/reexport-boundary']
+
+[[scenarios]]
+id = 'sdk-reexporting-adapter-fails'
+scenario = 'An SDK resource re-exporting an adapter type fails sdk/reexport-boundary.'
+given.files.'sdk/src/resources/query.rs' = '''
+pub use ryo_query::outbound::store::adapters::memory::MemoryAdapter;
+'''
+then.only = ['idiomatic.arch/sdk/reexport-boundary']
+then.findings = [
+  { rule = 'idiomatic.arch/sdk/reexport-boundary', path = 'sdk/src/resources/query.rs', line = 1 },
+]

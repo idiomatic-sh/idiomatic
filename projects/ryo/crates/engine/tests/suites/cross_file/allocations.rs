@@ -57,8 +57,8 @@ where
     <C::Store as PackTables>::Packed: core::fmt::Debug,
 {
     let mut handover = Handover::<C::Store>::new(
-        ryo_programs::load::service::symbols(programs),
-        AbsentWord::Known(ryo_programs::load::service::absent_word(programs)),
+        ryo_programs::symbols(programs),
+        AbsentWord::Known(ryo_programs::absent_word(programs)),
         &[],
     );
     let before = blocks();
@@ -217,17 +217,17 @@ fn build_split_select_programs() -> Programs {
         scopes,
     };
     let relations = [catalog_plan_relation(Relation::Function)];
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(&b""[..]));
     let kind_words = intern_kind_words(&mut dict, &KIND_NAMES);
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let mut logical = ryo_operators::logical_program();
     let frontier = PlanInput::Frontier(FrontierPlace {
         rule: RuleOrdinal::from(0_u32),
         input: InputNumber::from(0_usize),
     });
-    ryo_operators::prepare::service::input(&mut logical, frontier, fn_shape);
+    ryo_operators::input(&mut logical, frontier, fn_shape);
     let base_in = [frontier];
-    let _n0 = ryo_operators::prepare::service::node(
+    let _n0 = ryo_operators::node(
         &mut logical,
         LogicalNode {
             call: &steps[0],
@@ -236,7 +236,7 @@ fn build_split_select_programs() -> Programs {
         },
     );
     let sel_in = [frontier];
-    let n1 = ryo_operators::prepare::service::node(
+    let n1 = ryo_operators::node(
         &mut logical,
         LogicalNode {
             call: &steps[1],
@@ -244,7 +244,7 @@ fn build_split_select_programs() -> Programs {
             scope: StepScope::CrossFile,
         },
     );
-    ryo_operators::prepare::service::emit(
+    ryo_operators::emit(
         &mut logical,
         RuleOrdinal::from(0_u32),
         PlanNodeId::from(u32::from(n1)),
@@ -267,8 +267,8 @@ fn build_split_select_programs() -> Programs {
         &relations,
         StepScope::CrossFile,
     );
-    let frozen = ryo_symbols::intern::service::freeze(dict);
-    ryo_programs::load::service::programs(frozen, absent, vec![plan], vec![entry])
+    let frozen = ryo_symbols::freeze(dict);
+    ryo_programs::programs(frozen, absent, vec![plan], vec![entry])
 }
 
 fn scan_rows_into_handover(
@@ -319,9 +319,9 @@ fn scan_rows_into_handover(
     let root = RootPath::from("/repo".to_owned());
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
-    let absent = ryo_programs::load::service::absent_word(programs);
+    let absent = ryo_programs::absent_word(programs);
     let mut handover = Handover::<Store>::new(
-        ryo_programs::load::service::symbols(programs),
+        ryo_programs::symbols(programs),
         AbsentWord::Known(absent),
         &[],
     );

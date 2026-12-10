@@ -16,7 +16,7 @@ mod typing;
 
 pub use crate::lower::errors::{PlanError, RuleIdSchemaError};
 pub use crate::lower::interface::Lower;
-pub use crate::lower::service::{LowerParts, LowerService};
+pub use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 pub use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, ContextEntry, ContextObservation, ContextTable,
     ContextValue, DeclaredShape, EmitSubject, GivenBase, JudgedQuery, LowerRequest,
@@ -24,7 +24,9 @@ pub use crate::lower::types::{
     PlanRelation, PlannedRule, RelationSource, RuleContext, RuleEmit, RuleId, RuleRole, StepNodes,
     UnknownKind, UnplannedLine, UnplannedPack, UnplannedRule, WorkerRule, WrittenText,
 };
+pub use crate::partition::service::PartitionService;
 pub use crate::partition::types::{
     BaseUse, Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut,
     RuleSlice,
 };
+pub use crate::passes::service::PassesService;

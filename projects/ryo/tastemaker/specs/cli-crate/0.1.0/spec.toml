@@ -1,0 +1,55 @@
+description = "Composite spec for the Ryo CLI crate: combines zero-mirror `rust-crate` and `idiomatic.arch/cli@0.15.0`."
+why = "Bundles the crate manifest/layout and CLI architectural invariants into a single spec entry for `crates/edges/cli`."
+specs = [
+  { spec = "idiomatic.arch/rust-crate@0.1.0", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, optional build.rs, and standard test/bench layout." },
+  { spec = "idiomatic.arch/cli@0.15.0", include = ["."], params = { library = "ryo_cli", markdown = "offered", product = "ryo", writes = [], probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked" }, description = "Ryo CLI command tree, outcome, output, and smoke/contract tests." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/cli-crate", include = ["cli"] },
+]
+'''
+files.'cli/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo"
+version = "0.1.0"
+edition = "2024"
+autobenches = false
+
+[lints]
+workspace = true
+'''
+files.'cli/README.md' = '''
+# idiomatic-sh-ryo
+
+CLI crate.
+'''
+files.'cli/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod resources;
+'''
+files.'cli/src/resources.rs' = '''
+pub fn run() {}
+'''
+
+[[scenarios]]
+id = 'clean-cli-manifest-passes'
+scenario = 'A CLI crate with valid Cargo.toml and README heading passes cargo-manifest-shape and no-root-composition.'
+then.only = ['idiomatic.arch/rust-crate/cargo-manifest-shape', 'idiomatic.arch/cli/no-root-composition']
+
+[[scenarios]]
+id = 'root-composition-in-cli-fails'
+scenario = 'Adding a shared src/composition.rs to the CLI fails cli/no-root-composition.'
+given.files.'cli/src/composition.rs' = '''
+pub fn wire() {}
+'''
+then.only = ['idiomatic.arch/cli/no-root-composition']
+then.findings = [
+  { rule = 'idiomatic.arch/cli/no-root-composition', path = 'cli/src/composition.rs' },
+]

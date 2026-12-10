@@ -23,11 +23,11 @@ use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::LowerEnv;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{Lower as _, LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{

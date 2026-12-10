@@ -1,0 +1,337 @@
+description = "A crate's integration test (`tests/**/*.rs`, and a colocated `acceptance.rs` that `tests/bdd.rs` runs) names its own crate, other crates' `fixtures` modules, items exported at another workspace crate's root (`src/lib.rs`), and whatever public surfaces `allowed` lists — never deep internal modules (`service`, `adapters`, `use_case`, `concepts`) or non-exported submodules of another crate."
+why = "A scenario that reaches into another crate's internal implementation modules tests that crate from the wrong place: it belongs in the crate that owns the behaviour. A crate of the repository is one whose manifest declares a `[lib]` name; std and external crates are none, so they are always allowed. Allowed for another workspace crate: any path through a `fixtures` module, the public surface globs in `allowed` (`types`, `errors`, `interface`, `factory`, etc.), and items explicitly exported at that crate's root (`src/lib.rs` plain `pub use`, plain `pub` non-module declarations, `#[macro_export]`, or PascalCase types via `pub use ...::{types,errors,interface}::*`). Any path naming internal implementation segments (`service`, `adapters`, `use_case`, `concepts`), non-exported submodules, `pub(crate)` re-exports, or a whole-crate alias (`use other as alias`) is refused."
+
+query = '''
+param allowed: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let documents = select * from tree-nodes where kind = "toml";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded"]);
+let lib-keys = select * from entries where key = "lib";
+let lib-roots = select l."occurrence" as "entry", l."file" as "manifest" from lib-keys as l join documents as r on l."owner" = r."id";
+let lib-tables = select l."manifest" as "manifest", r."id" as "table" from lib-roots as l join "mapping" as r on l."entry" = r."owner";
+let names = select * from entries where key = "name";
+let libs = select l."manifest" as "manifest", r."decoded" as "lib" from lib-tables as l join names as r on l."table" = r."owner";
+let package_keys = select * from entries where key = "package";
+let package_roots = select l.occurrence as entry, l.file as manifest from package_keys as l join documents as r on l.owner = r.id;
+let package_tables = select l.manifest as manifest, r.id as table from package_roots as l join "mapping" as r on l.entry = r.owner;
+let package_names = select l.manifest as manifest, r.decoded as package from package_tables as l join names as r on l.table = r.owner;
+
+let imports = project(from="static-import", columns=["file", "span", "target"]);
+let references = project(from="reference", columns=["file", "span", "target"]);
+let mentions = union(left=imports, right=references);
+let qualified = capture(from=mentions, path="target", pattern="{head}::{*rest}", captures=["head", "rest"]);
+let root_names = capture(from=mentions, path="target", pattern="{head}", captures=["head"]);
+let roots = extend(from=root_names, values={rest: ""});
+let headed = union(left=qualified, right=roots);
+let packaged = select l.file as file, l.span as span, l.target as target, l.head as head, l.rest as rest, r.package as manifest from headed as l join "file-package" as r on l.file = r.path;
+let direct = select l.file as file, l.span as span, l.target as target, l.head as head, l.rest as rest, l.manifest as manifest, r.lib as canonical from packaged as l join libs as r on l.head = r.lib;
+let dependencies = select l.file as file, l.span as span, l.target as target, l.head as head, l.rest as rest, l.manifest as manifest, r.package as package from packaged as l join "package-dependency" as r on l.manifest = r.source and l.head = r.binding;
+let targets = select l.file as file, l.span as span, l.target as target, l.head as head, l.rest as rest, l.manifest as manifest, r.manifest as dependency from dependencies as l join package_names as r on l.package = r.package;
+let aliases = select l.file as file, l.span as span, l.target as target, l.head as head, l.rest as rest, l.manifest as manifest, r.lib as canonical from targets as l join libs as r on l.dependency = r.manifest;
+let repository = union(left=direct, right=aliases);
+let owned = select l.file as file, l.span as span, l.target as target, l.head as head, l.rest as rest, l.canonical as canonical, r.lib as own from repository as l join libs as r on l.manifest = r.manifest;
+let others = select * from owned where canonical != own;
+let unfixtured = select * from others where not glob_any(target, "{*::fixtures,*::fixtures::*}");
+let unallowed = select * from unfixtured where not glob_any(target, $allowed);
+
+let root_files = select l.path as file, r.lib as canonical from "file-package" as l join libs as r on l.package = r.manifest where glob_any(l.path, "{src/lib.rs,**/src/lib.rs}");
+let visibilities = select * from tree-nodes where kind = "visibility";
+let restrictions = select * from tree-nodes where kind = "visibility-inner";
+let restricted = select l."parent" as "id" from "syntax-child" as l join restrictions as r on l."child" = r."id";
+let public = antijoin(left=visibilities, right=restricted, left-on=["id"], right-on=["id"]);
+let public-owners = select l."parent" as "item" from "syntax-child" as l join public as r on l."child" = r."id";
+
+let root_uses = select l."id" as "id", r."canonical" as "canonical" from tree-nodes as l join root_files as r on l."file" = r."file" where l."kind" = "use";
+let root_pub_uses = select l."id" as "id", l."canonical" as "canonical" from root_uses as l join public-owners as r on l."id" = r."item";
+let import_leaves = select l."occurrence" as "id", l."target" as "target", l."binding" as "binding" from "static-import" as l;
+let root_use_leaves = axis(from=root_pub_uses, relation="syntax-child", direction=descendant, domain=import_leaves);
+let root_leaf_info = select l."canonical" as "canonical", r."target" as "target", r."binding" as "binding" from root_use_leaves as l join import_leaves as r on l."related" = r."id";
+let root_exact_reexports = select l."canonical" as "canonical", l."binding" as "item" from root_leaf_info as l where l."binding" != "" and l."binding" != "*" and not glob_any(l."target", "*::\*");
+let root_glob_vocab_crates = select l."canonical" as "canonical" from root_leaf_info as l where glob_any(l."target", "{*::types::\*,*::errors::\*,*::interface::\*,types::\*,errors::\*,interface::\*}");
+
+let root_source_files = select l."id" as "id", r."canonical" as "canonical" from tree-nodes as l join root_files as r on l."file" = r."file" where l."kind" = "source-file";
+let root_top_children = select l."canonical" as "canonical", r."child" as "child" from root_source_files as l join "syntax-child" as r on l."id" = r."parent";
+let root_top_items = select l."canonical" as "canonical", r."id" as "id", r."kind" as "kind" from root_top_children as l join tree-nodes as r on l."child" = r."id" where glob_any(r."kind", "{fn,struct,enum,trait,const,static,type-alias,union}");
+let root_pub_items = select l."canonical" as "canonical", l."id" as "id" from root_top_items as l join public-owners as r on l."id" = r."item";
+let src_files = select l.path as file, r.lib as canonical from "file-package" as l join libs as r on l.package = r.manifest where glob_any(l.path, "{src/**/*.rs,**/src/**/*.rs}") and not glob_any(l.path, "{**/*_test.rs,*_test.rs,**/fixtures/**,**/fixtures.rs}");
+let src_macro_items = select r."canonical" as "canonical", l."id" as "id" from tree-nodes as l join src_files as r on l."file" = r."file" where l."kind" = "macro-rules";
+let exported_macros = select l."canonical" as "canonical", l."id" as "id" from src_macro_items as l join "decorates" as r on l."id" = r."declaration" where r."target" = "macro_export";
+let root_declared_nodes = union(left=root_pub_items, right=exported_macros);
+let root_decl_children = select l."canonical" as "canonical", r."child" as "child" from root_declared_nodes as l join "syntax-child" as r on l."id" = r."parent";
+let name_nodes = select * from tree-nodes where kind = "name";
+let root_decl_names = select l."canonical" as "canonical", r."id" as "name_node" from root_decl_children as l join name_nodes as r on l."child" = r."id";
+let root_name_tokens = select l."canonical" as "canonical", r."child" as "token" from root_decl_names as l join "syntax-child" as r on l."name_node" = r."parent";
+let root_declared_exports = select l."canonical" as "canonical", r."text" as "item" from root_name_tokens as l join tree-tokens as r on l."token" = r."id";
+let root_exports = union(left=root_exact_reexports, right=root_declared_exports);
+
+let non_internal = select * from unallowed where rest != "" and not glob_any(rest, "{service,service::*,*::service,*::service::*,adapters,adapters::*,*::adapters,*::adapters::*,use_case,use_case::*,*::use_case,*::use_case::*,concepts,concepts::*,*::concepts,*::concepts::*,composition,composition::*,*::composition,*::composition::*}");
+let multi_seg = capture(from=non_internal, path="rest", pattern="{first}::{*tail}", captures=["first", "tail"]);
+let single_seg = select file, span, target, head, rest, canonical, rest as first from non_internal where not glob_any(rest, "*::*");
+let multi_proj = project(from=multi_seg, columns=["file", "span", "target", "head", "rest", "canonical", "first"]);
+let with_first = union(left=multi_proj, right=single_seg);
+
+let matched_exact = select l.file as file, l.span as span, l.target as target, l.canonical as canonical, l.rest as rest from with_first as l join root_exports as r on l.canonical = r.canonical and l.first = r.item;
+let matched_glob = select l.file as file, l.span as span, l.target as target, l.canonical as canonical, l.rest as rest from with_first as l join root_glob_vocab_crates as r on l.canonical = r.canonical where glob_any(l.first, "[A-Z]*") and not glob_any(l.rest, "{domain,domain::*,*::domain,*::domain::*,application,application::*,*::application,*::application::*,inbound,inbound::*,*::inbound,*::inbound::*,outbound,outbound::*,*::outbound,*::outbound::*}");
+let matched = union(left=matched_exact, right=matched_glob);
+
+let refused = antijoin(left=unallowed, right=matched, left-on=["file", "span", "target", "canonical", "rest"], right-on=["file", "span", "target", "canonical", "rest"]);
+let rows = project(from=refused, columns=["file", "span", "head"]);
+let tests = select * from rows where glob_any(file, "{**/tests/**/*.rs,**/acceptance.rs}");
+emit tests subject "file" key("span");
+'''
+
+[params.allowed]
+type = "set<string>"
+description = "Paths of another crate a test may name besides its fixtures and crate-root exports, each a glob as written in code (`*::types::*`); `[]` allows only the crate's own paths, fixtures, and crate-root exports."
+
+[diagnostic]
+primary = "span"
+message = "this test names `{head}`, another crate of the repository, outside its public root or fixtures"
+help = "Import from `{head}`'s public crate root (`src/lib.rs`), its public `types`/`errors`/`interface`/`factory` modules, or its `fixtures` module — never deep internal modules (`service`, `adapters`, `use_case`, `concepts`)."
+
+[given]
+include = ['**']
+params = { allowed = [] }
+files.'Cargo.toml' = '''
+[workspace]
+members = ["app", "store"]
+resolver = "3"
+'''
+files.'app/Cargo.toml' = '''
+[package]
+name = "demo-app"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "app"
+path = "src/lib.rs"
+
+[dev-dependencies]
+store = { package = "demo-store", path = "../store" }
+'''
+files.'app/src/lib.rs' = '''
+//! The app.
+
+/// Runs.
+pub fn run() {}
+'''
+files.'store/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "store"
+path = "src/lib.rs"
+'''
+
+[[scenarios]]
+id = 'test-names-another-crates-logic'
+scenario = "A crate's test names another crate's non-exported submodule logic: it is refused, its own crate and the other's fixtures pass."
+given.files.'app/tests/end_to_end.rs' = '''
+//! The app end to end.
+
+use app::run;
+use store::domain::compare;
+use store::fixtures::rows;
+
+#[test]
+fn runs() {
+    run();
+    compare();
+    rows();
+}
+'''
+given.files.'store/src/lib.rs' = '''
+//! The store.
+
+pub mod domain {
+    /// Compares.
+    pub fn compare() {}
+}
+
+pub mod fixtures {
+    /// Rows.
+    pub fn rows() {}
+}
+'''
+then.findings = [
+  { path = 'app/tests/end_to_end.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'test-names-own-crate-and-fixtures'
+scenario = "A crate's test names its own crate, std and another crate's fixtures: it passes."
+given.files.'app/tests/end_to_end.rs' = '''
+//! The app end to end.
+
+use std::path::Path;
+use app::run;
+use store::fixtures::rows;
+
+#[test]
+fn runs() {
+    run();
+    rows();
+    let _ = Path::new(".");
+}
+'''
+given.files.'store/src/lib.rs' = '''
+//! The store.
+
+pub mod fixtures {
+    /// Rows.
+    pub fn rows() {}
+}
+'''
+
+[[scenarios]]
+id = 'crate-root-exports-pass'
+scenario = "Items exported at another crate's root (pub use, pub item, #[macro_export], and renamed dependency binding) pass."
+given.files.'app/Cargo.toml' = '''
+[package]
+name = "demo-app"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "app"
+path = "src/lib.rs"
+
+[dev-dependencies]
+renamed_store = { package = "demo-store", path = "../store" }
+'''
+given.files.'store/src/lib.rs' = '''
+pub mod catalog {
+    pub struct Row;
+    impl Row { pub fn default() -> Self { Self } }
+}
+pub use catalog::Row;
+pub const LIMIT: usize = 1;
+#[macro_export]
+macro_rules! each_item { ($name:ident) => {}; }
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+use renamed_store::{Row, LIMIT};
+fn check() {
+    let _ = renamed_store::Row::default();
+    let _ = LIMIT;
+    let _ = Row;
+    renamed_store::each_item!(rows);
+}
+'''
+
+[[scenarios]]
+id = 'crate-root-glob-types-allows-pascal-not-submodule'
+scenario = "A crate root with `pub use catalog::types::*;` allows PascalCase root types while still refusing direct submodule logic calls."
+given.files.'store/src/lib.rs' = '''
+pub mod catalog {
+    pub mod types { pub struct Schema; }
+    pub fn calculate() {}
+}
+pub use catalog::types::*;
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+use store::Schema;
+use store::catalog::calculate;
+'''
+then.findings = [
+  { path = 'app/tests/end_to_end.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'restricted-reexport-not-public-root'
+scenario = "A `pub(crate) use` in another crate's lib.rs is not a public root export and is refused."
+given.files.'store/src/lib.rs' = '''
+mod inner { pub struct Secret; }
+pub(crate) use inner::Secret;
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+use store::Secret;
+'''
+then.findings = [
+  { path = 'app/tests/end_to_end.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'deep-internal-paths-always-banned'
+scenario = "Deep internal module paths (service, adapters, use_case, concepts) are always refused even if re-exported at root or nested."
+given.files.'store/src/lib.rs' = '''
+pub mod foo {
+    pub mod service { pub fn helper() {} }
+    pub mod adapters { pub struct Disk; }
+    pub mod use_case { pub struct Impl; }
+    pub mod concepts { pub mod inner { pub struct Hidden; } }
+}
+pub use foo::service;
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+use store::foo::service::helper;
+use store::foo::adapters::Disk;
+use store::foo::use_case::Impl;
+use store::foo::concepts::inner::Hidden;
+use store::service::helper as sneaky;
+'''
+then.findings = [
+  { path = 'app/tests/end_to_end.rs', line = 1 },
+  { path = 'app/tests/end_to_end.rs', line = 2 },
+  { path = 'app/tests/end_to_end.rs', line = 3 },
+  { path = 'app/tests/end_to_end.rs', line = 4 },
+  { path = 'app/tests/end_to_end.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'whole-crate-alias-refused'
+scenario = "Aliasing another crate as a whole is refused."
+given.files.'store/src/lib.rs' = '''
+pub mod catalog {
+    pub fn calculate() {}
+}
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+use store as hidden;
+fn invokes() { hidden::catalog::calculate(); }
+'''
+then.findings = [
+  { path = 'app/tests/end_to_end.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'standard-permitted-surfaces-remain-permitted'
+scenario = "The preexisting types, errors, interface, factory and linked surfaces remain permitted via `allowed`."
+given.params = { allowed = ['*::types', '*::types::*', '*::errors', '*::errors::*', '*::interface', '*::interface::*', '*::factory', '*::factory::*', '*::linked', '*::linked::*'] }
+given.files.'store/src/lib.rs' = '''
+pub mod types { pub struct Value; }
+pub mod errors { pub struct Error; }
+pub mod interface { pub trait Port {} }
+pub mod factory { pub fn build() {} }
+pub mod linked { pub struct Linked; }
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+use store::{types, errors, interface, factory, linked};
+use store::types::Value;
+use store::errors::Error;
+use store::interface::Port;
+use store::factory::build;
+use store::linked::Linked;
+'''
+
+[[scenarios]]
+id = 'macro-export-from-submodule-allowed-unexported-refused'
+scenario = 'A #[macro_export] macro defined in a submodule of another crate is allowed at crate root, while an unexported macro is refused.'
+given.include = ['**/tests/**/*.rs', '**/src/**/*.rs', '**/Cargo.toml']
+given.files.'store/src/walk/service.rs' = '''
+#[macro_export]
+macro_rules! fills { () => {}; }
+macro_rules! internal_only { () => {}; }
+'''
+given.files.'app/tests/end_to_end.rs' = '''
+store::fills!();
+store::internal_only!();
+'''
+then.findings = [
+  { path = 'app/tests/end_to_end.rs', line = 2 },
+]

@@ -1,0 +1,137 @@
+description = "A crate's `Cargo.toml` inherits workspace metadata and lints (`autobenches = false`, `[lints] workspace = true`), declares `[[bench]] name = \"performance\"` when `benches/performance.rs` exists and `[[test]] name = \"bdd\"` when `tests/bdd.rs` exists, and its `README.md` top heading matches `[package] name`."
+why = "Verifies package metadata, workspace inheritance, bench/bdd target registration, and README title consistency directly from each crate's own `Cargo.toml` without mirroring `package`, `library`, `binary`, or `distribution` parameters in `tastemaker.toml`."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let manifests = select path as file from files where glob_any(path, "{Cargo.toml,**/Cargo.toml}");
+let docs = select id, file from "syntax-tree" where kind = "toml" and text = "";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+
+let pkg-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "package";
+let pkg-tables = select l.file as file, r.id as table from pkg-keys as l join "mapping" as r on l.occurrence = r.owner;
+let pkg-names = select l.file as file, r.decoded as name from pkg-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded != "";
+let missing-name = antijoin(left=manifests, right=pkg-names, left-on=["file"], right-on=["file"]);
+let missing-name-f = extend(from=missing-name, values={"problem": "is missing `[package] name`"});
+
+let pkg-autobenches = select l.file as file from pkg-tables as l join entries as r on l.table = r.owner where r.key = "autobenches" and r.text = "false";
+let missing-autobenches = antijoin(left=manifests, right=pkg-autobenches, left-on=["file"], right-on=["file"]);
+let missing-autobenches-f = extend(from=missing-autobenches, values={"problem": "must set `autobenches = false` under `[package]`"});
+
+let lints-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "lints";
+let lints-tables = select l.file as file, r.id as table from lints-keys as l join "mapping" as r on l.occurrence = r.owner;
+let lints-ws = select l.file as file from lints-tables as l join entries as r on l.table = r.owner where r.key = "workspace" and r.text = "true";
+let missing-lints = antijoin(left=manifests, right=lints-ws, left-on=["file"], right-on=["file"]);
+let missing-lints-f = extend(from=missing-lints, values={"problem": "must inherit `[lints] workspace = true`"});
+
+let manifest-nested = capture(from=manifests, path="file", pattern="{*dir}/Cargo.toml", captures=["dir"]);
+let manifest-root-raw = select file from manifests where file = "Cargo.toml";
+let manifest-root = extend(from=manifest-root-raw, values={"dir": "."});
+let manifest-dirs = union(left=manifest-nested, right=manifest-root);
+
+let bench-files-nested = capture(from=files, path="path", pattern="{*dir}/benches/performance.rs", captures=["dir"]);
+let bench-files-root-raw = select path from files where path = "benches/performance.rs";
+let bench-files-root = extend(from=bench-files-root-raw, values={"dir": "."});
+let bench-dirs = union(left=bench-files-nested, right=bench-files-root);
+let needs-bench = select l.file as file from manifest-dirs as l join bench-dirs as r on l.dir = r.dir;
+
+let bench-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "bench";
+let bench-elems = select l.file as file, r.occurrence as elem from bench-keys as l join "sequence-element" as r on l.occurrence = r.owner;
+let bench-tables = select l.file as file, r.id as table from bench-elems as l join "mapping" as r on l.elem = r.owner;
+let bench-perf = select l.file as file, l.table as table from bench-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded = "performance";
+let bench-noharness = select l.file as file from bench-perf as l join entries as r on l.table = r.owner where r.key = "harness" and r.text = "false";
+let missing-bench = antijoin(left=needs-bench, right=bench-noharness, left-on=["file"], right-on=["file"]);
+let missing-bench-f = extend(from=missing-bench, values={"problem": "has `benches/performance.rs` without `[[bench]]` `name = performance` and `harness = false`"});
+
+let bdd-files-nested = capture(from=files, path="path", pattern="{*dir}/tests/bdd.rs", captures=["dir"]);
+let bdd-files-root-raw = select path from files where path = "tests/bdd.rs";
+let bdd-files-root = extend(from=bdd-files-root-raw, values={"dir": "."});
+let bdd-dirs = union(left=bdd-files-nested, right=bdd-files-root);
+let needs-bdd = select l.file as file from manifest-dirs as l join bdd-dirs as r on l.dir = r.dir;
+
+let test-keys = select l.file as file, l.occurrence as occurrence from entries as l join docs as r on l.owner = r.id where l.key = "test";
+let test-elems = select l.file as file, r.occurrence as elem from test-keys as l join "sequence-element" as r on l.occurrence = r.owner;
+let test-tables = select l.file as file, r.id as table from test-elems as l join "mapping" as r on l.elem = r.owner;
+let test-bdd = select l.file as file, l.table as table from test-tables as l join entries as r on l.table = r.owner where r.key = "name" and r.decoded = "bdd";
+let test-noharness = select l.file as file from test-bdd as l join entries as r on l.table = r.owner where r.key = "harness" and r.text = "false";
+let missing-bdd = antijoin(left=needs-bdd, right=test-noharness, left-on=["file"], right-on=["file"]);
+let missing-bdd-f = extend(from=missing-bdd, values={"problem": "has `tests/bdd.rs` without `[[test]]` `name = bdd` and `harness = false`"});
+
+let readme-files = select path as file from files where glob_any(path, "{README.md,**/README.md}");
+let readme-nested = capture(from=readme-files, path="file", pattern="{*dir}/README.md", captures=["dir"]);
+let readme-root-raw = select file from readme-files where file = "README.md";
+let readme-root = extend(from=readme-root-raw, values={"dir": "."});
+let readme-dirs = union(left=readme-nested, right=readme-root);
+let pkg-named-dirs = select l.dir as dir, r.name as name from manifest-dirs as l join pkg-names as r on l.file = r.file;
+let readme-expected = select l.file as file, r.name as heading from readme-dirs as l join pkg-named-dirs as r on l.dir = r.dir;
+let md-headings = select file, name from "defines" where glob_any(file, "{README.md,**/README.md}");
+let readme-ok = select l.file as file from readme-expected as l join md-headings as r on l.file = r.file and l.heading = r.name;
+let readme-bad = antijoin(left=readme-expected, right=readme-ok, left-on=["file"], right-on=["file"]);
+let readme-bad-rows = project(from=readme-bad, columns=["file"]);
+let readme-bad-f = extend(from=readme-bad-rows, values={"problem": "first line must be `# <package name>` matching `Cargo.toml`"});
+
+let f1 = union(left=missing-name-f, right=missing-autobenches-f);
+let f2 = union(left=f1, right=missing-lints-f);
+let f3 = union(left=f2, right=missing-bench-f);
+let f4 = union(left=f3, right=missing-bdd-f);
+let findings = union(left=f4, right=readme-bad-f);
+emit findings subject "file" key("file", "problem");
+'''
+
+[diagnostic]
+primary = "file"
+message = "`{file}` {problem}"
+help = "Keep `[package] name`, `autobenches = false`, `[lints] workspace = true`, bench/bdd target entries, and `README.md` top heading consistent with the crate's own `Cargo.toml`."
+
+[given]
+include = ['Cargo.toml', 'README.md', 'benches/performance.rs', 'tests/bdd.rs']
+
+[[scenarios]]
+id = 'consistent-manifest-and-readme-pass'
+scenario = 'A crate with workspace lints, autobenches = false, matching bench/bdd targets, and matching README heading passes.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version.workspace = true
+edition.workspace = true
+autobenches = false
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
+'''
+given.files.'README.md' = '''
+# demo-app
+
+Demo app.
+'''
+given.files.'benches/performance.rs' = 'fn main() {}'
+given.files.'tests/bdd.rs' = 'fn main() {}'
+
+[[scenarios]]
+id = 'missing-lints-autobenches-bench-and-mismatched-readme-fail'
+scenario = 'Missing workspace lints, missing autobenches = false, missing performance bench target, and mismatched README heading are all reported.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "demo-app"
+version = "0.1.0"
+'''
+given.files.'README.md' = '''
+# wrong-name
+
+Demo app.
+'''
+given.files.'benches/performance.rs' = 'fn main() {}'
+then.findings = [
+  { path = 'Cargo.toml' },
+  { path = 'Cargo.toml' },
+  { path = 'Cargo.toml' },
+  { path = 'README.md' },
+]

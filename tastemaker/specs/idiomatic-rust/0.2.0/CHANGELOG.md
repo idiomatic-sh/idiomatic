@@ -1,0 +1,9 @@
+# idiomatic-rust 0.2.0
+
+- Upgrade to `test-imports@0.2.0` (structural crate-root exports, adding `**/src/lib.rs` to `include`), `no-reexports@0.7.0` (structural concept barrel forwarding), `no-path-attribute@0.3.0` and `module-declares@0.3.0` (structural same-crate test/bench `#[path]`), `parallel-members@0.3.0` (structural concept role directories), and `schema-confined@0.3.0` (structural domain vocabulary recognition).
+- Make embedded `no-sync-in-public-api` and `no-bare-text` structural for opaque sibling `Arc<Path>` transfer wrappers and imported `winnow::stream::LocatingSlice<&str>` streams.
+- Bake canonical `allowed-paths` (using `{cli}/src/**` and `{cli}/build.rs`) into the spec and strip all 14 obsolete/dead allowlist parameters (`test-contracts`, `signed-forwarders`, `native-suite-modules`, `concept-roles`, `domain-shapes`, `stream-parameters`, `immutable-path-files`, `immutable-path-inputs`, `allowed-paths`, `migration-peers`, `original-sources`, `replacement-sources`, `internal-crates`, `heap-accounting-owners`).
+
+# idiomatic-rust 0.1.33
+
+Pin `fixtures-only-in-tests@0.4.1`, `test-imports@0.1.0`, `no-reexports@0.6.1`, `no-path-attribute@0.2.0`, `module-declares@0.2.1`, `parallel-members@0.2.2`, `schema-confined@0.2.0`.

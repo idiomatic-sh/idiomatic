@@ -6,6 +6,7 @@ pub mod intern;
 pub mod lookup;
 
 pub use intern::interface::Intern;
+pub use intern::service::{freeze, layer};
 pub use intern::types::Dictionary;
 pub use lookup::interface::Lookup;
 pub use lookup::types::{BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};

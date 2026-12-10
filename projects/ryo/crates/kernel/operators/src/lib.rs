@@ -61,7 +61,7 @@ pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;
 pub use kernels::types::{KernelRun, PreparedStep, Swapped};
 pub use operator_catalog::service::OperatorCatalogService;
-pub use prepare::service::PrepareService;
+pub use prepare::service::{PrepareService, emit, input, logical_program, node};
 pub use run::service::RunService;
 #[cfg(test)]
 use run::service_test::{

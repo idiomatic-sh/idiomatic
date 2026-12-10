@@ -1,10 +1,6 @@
 //! Ordered postings, structural reads and index invalidation.
 use super::service::{presence_of, with_indexes};
-use crate::{
-    tree_write::service::{finished, writer},
-    tree_write::service_test::small,
-    *,
-};
+use crate::{tree_write::service_test::small, *};
 use instrumentation::recording::Recorder;
 use ryo_table::{ByteSpan, IndexBuilder, NO_SPAN};
 

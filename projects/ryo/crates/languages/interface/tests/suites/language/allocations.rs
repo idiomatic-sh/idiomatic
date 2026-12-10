@@ -178,7 +178,7 @@ fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_>) {
 
 impl WalkUseCase for AllocatingLanguage {
     type Scratch = ();
-    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(5_usize.to_le_bytes());
+    const KIND_COUNT: Count = ryo_table::count_from_le_bytes(5_usize.to_le_bytes());
 
     compact_methods! {
         fn capabilities(&self) -> &'static [OptionalCapability] { &[] }
@@ -192,7 +192,7 @@ impl WalkUseCase for AllocatingLanguage {
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
         fn walk(&self, request: WalkRequest<'_>, _needs: RelationNeeds<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
             library_parse(request.source, tree);
-            let finished = ryo_tree::tree_write::service::finished(tree);
+            let finished = ryo_tree::finished(tree);
             let mut state = AllocatingFile { tree: finished, file: request.file, greedy: self.greedy_reader };
             let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
             visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
@@ -277,9 +277,9 @@ fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
 
 /// Runs the parser-only baseline over `source` into `tree`.
 fn run_baseline(tree: &mut FileTree, source: ByteSlice<'_>) -> bool {
-    let mut writer = ryo_tree::tree_write::service::writer(tree, AllocatingLanguage::KIND_COUNT);
+    let mut writer = ryo_tree::writer(tree, AllocatingLanguage::KIND_COUNT);
     library_parse(source, &mut writer);
-    let finished = ryo_tree::tree_write::service::finished(&mut writer);
+    let finished = ryo_tree::finished(&mut writer);
     let accepted = finished.acceptance_of();
     assert_eq!(accepted, SyntaxAcceptance::Accepted, "baseline acceptance");
     true

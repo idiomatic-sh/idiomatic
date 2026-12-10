@@ -18,11 +18,11 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
 use ryo_operators::run::types::StepCount;
 use ryo_operators::{CompareService, LogicalProgram, OperatorCatalogService};
+use ryo_plan::LowerEnv;
+use ryo_plan::PartitionService;
+use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
