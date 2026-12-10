@@ -1,0 +1,70 @@
+//! Unit tests for the `file_view` domain service.
+
+use super::interface::FileView as _;
+use super::service::FileViewService;
+use super::types::{FileParts, RustFile, VisitScope};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model::types::ReadIndexes;
+use crate::domain::relations::collections::relations::fixtures::contract::check;
+use crate::domain::relations::collections::relations::function::item::FunctionItem;
+use crate::fixtures::reading::reading;
+use crate::outbound::syntax::fixtures::script::table_of;
+use crate::outbound::syntax::fixtures::trees::tree_of;
+use ryo_language::{ByteSlice, FileId};
+
+/// Scenarios exercising `FileViewService`.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Splits a `RustFile` and counts visited own elements.
+    SplitAndVisit,
+}
+
+/// Case table for `file_view`.
+/// Case input type.
+type Input = Scenario;
+/// Case value type.
+type Value = &'static str;
+/// Case failure type.
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("splits_file_and_visits_own_elements"),
+    word: Word::Succeeds,
+    input: || Scenario::SplitAndVisit,
+    expect: Expect::Value("nonempty"),
+}];
+
+/// Runs one `file_view` test scenario.
+fn subject(scenario: Scenario) -> &'static str {
+    match scenario {
+        Scenario::SplitAndVisit => {
+            let piece =
+                tree_of("fn f() {}").unwrap_or_else(|| panic!("scripted tree missing for fn f()"));
+            let (mut elements, mut symbols, text) = table_of(&piece);
+            let mut model = ReadIndexes::default();
+            let mut file = RustFile {
+                elements: &mut elements,
+                source: ByteSlice::from(text.as_bytes()),
+                file: FileId::from(0_u32),
+                symbols: &mut symbols,
+                model: &mut model,
+            };
+            let FileParts { tree, .. } = FileViewService.split(&mut file);
+            let count = FileViewService
+                .visited(tree.elements, VisitScope::OwnOnly)
+                .count();
+            check::<FunctionItem>();
+            let answer = reading::<FunctionItem>("fn f() {}");
+            if count > 0 && matches!(answer, ryo_language::FactAnswer::Answered(_)) {
+                "nonempty"
+            } else {
+                "empty"
+            }
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

@@ -1,0 +1,139 @@
+//! Crate-level smoke tests for `ryo_rust::linked`, `ryo_rust::register`, and `RustPoint`.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::{RustPoint, linked, register};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
+    PointName, ProjectEngine,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `RustPoint` variant into its exact `PointName`.
+    Points,
+    /// Builds the crate's typed fixtures set.
+    Fixtures,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("rust"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("rust"),
+    },
+    Case {
+        name: CaseName("rust_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value(
+            "rust.walk.syntax,rust.walk.finished,rust.walk.tree,rust.project.spread",
+        ),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_25_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("25"),
+    },
+];
+
+/// Runs one crate-boundary scenario.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(Box::leak(
+                connection.name().as_ref().to_owned().into_boxed_str(),
+            ))
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(Box::leak(name.as_ref().to_owned().into_boxed_str()))
+        }
+        Scenario::Points => {
+            let names: Vec<&str> = [
+                RustPoint::WalkSyntax,
+                RustPoint::WalkFinished,
+                RustPoint::WalkTree,
+                RustPoint::ProjectSpread,
+            ]
+            .into_iter()
+            .map(|point| <&str>::from(PointName::from(point)))
+            .collect();
+            Ok(Box::leak(names.join(",").into_boxed_str()))
+        }
+        Scenario::Fixtures => {
+            let fixtures = crate::fixtures::expected();
+            let shape_ok = match fixtures.shape {
+                Some(crate::fixtures::contract::Shape::Walk(walk)) => {
+                    !walk("fn f() {}").children.is_empty()
+                }
+                None => false,
+            };
+            let oracle_ok = fixtures.oracle.is_some_and(|oracle| {
+                !oracle(
+                    "fn f() {}",
+                    &crate::fixtures::contract::OracleRows(Vec::new()),
+                )
+                .is_empty()
+            });
+            assert!(shape_ok, "library walk shape fixture must parse fn f()");
+            assert!(oracle_ok, "oracle fixture must find fn f()");
+            assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
+            assert!(
+                !fixtures.manifests.is_empty(),
+                "manifest fixtures must be present"
+            );
+            assert!(
+                !fixtures.unfilled.is_empty(),
+                "unfilled explanations must be present"
+            );
+            Ok(Box::leak(
+                fixtures.relations.len().to_string().into_boxed_str(),
+            ))
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

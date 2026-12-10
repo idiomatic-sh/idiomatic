@@ -1,0 +1,173 @@
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+pub use types::RustPoint;
+
+use crate::domain::file_view::types::RustWalk;
+use crate::domain::syntax::constants::OPAQUE_MACROS;
+use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::conditions::factory::cargo_platform;
+use crate::outbound::conditions::interface::ConditionsPort;
+use crate::outbound::job_scheduling::factory::rayon as job_scheduler;
+use crate::outbound::job_scheduling::interface::JobSchedulingPort;
+use crate::outbound::manifest::factory::toml;
+use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::pattern_matching::factory::globset;
+use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::repository::factory::native;
+use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::syntax::factory::ra_ap_syntax;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::OpaqueMacros;
+use ryo_language::{
+    FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
+};
+
+/// Production project environment wiring all Rust outbound adapters and the injected kit.
+#[derive(Debug)]
+struct RustProjectPorts<M, P, S, C, N, I> {
+    /// Cargo manifest parser.
+    manifest: M,
+    /// Workspace glob matcher.
+    matching: P,
+    /// Parallel job scheduler running on the caller's worker pool.
+    scheduler: S,
+    /// Cargo platform `cfg(...)` evaluator.
+    conditions: C,
+    /// Per-file note codec.
+    notes: N,
+    /// Measuring kit handed in at link time.
+    instruments: I,
+}
+
+impl<M, P, S, C, N, I> ProjectPorts for RustProjectPorts<M, P, S, C, N, I>
+where
+    M: ManifestPort,
+    P: PatternMatchingPort,
+    S: JobSchedulingPort,
+    C: ConditionsPort,
+    N: NotesPort,
+    I: Instruments,
+{
+    type Manifest = M;
+    type Matching = P;
+    type Scheduler = S;
+    type Conditions = C;
+    type Notes = N;
+    type Kit = I;
+
+    fn manifest(&self) -> &Self::Manifest {
+        &self.manifest
+    }
+
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
+        native(root.clone())
+    }
+
+    fn matching(&self) -> &Self::Matching {
+        &self.matching
+    }
+
+    fn scheduler(&self) -> &Self::Scheduler {
+        &self.scheduler
+    }
+
+    fn conditions(&self) -> &Self::Conditions {
+        &self.conditions
+    }
+
+    fn notes(&self) -> &Self::Notes {
+        &self.notes
+    }
+
+    fn instruments(&self) -> &Self::Kit {
+        &self.instruments
+    }
+}
+
+/// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
+fn build_walk<I>(instruments: I) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+where
+    I: Instruments,
+{
+    RustWalk {
+        ports: WalkPorts {
+            syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS)),
+            notes: postcard(),
+            instruments,
+        },
+    }
+}
+
+/// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.
+fn build_project<I>(instruments: I) -> ProjectContract<impl ProjectPorts>
+where
+    I: Instruments,
+{
+    ProjectContract::new(RustProjectPorts {
+        manifest: toml(),
+        matching: globset(),
+        scheduler: job_scheduler(),
+        conditions: cargo_platform(),
+        notes: postcard(),
+        instruments,
+    })
+}
+
+/// The Rust language, composed over its ports: what an edge links to read Rust.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+where
+    I: Instruments,
+{
+    let walk = build_walk(instruments.clone());
+    let project = build_project(instruments.clone());
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers the Rust language's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration,
+{
+    let walk = build_walk(instruments.clone());
+    let project = build_project(instruments.clone());
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+mod lib_test;

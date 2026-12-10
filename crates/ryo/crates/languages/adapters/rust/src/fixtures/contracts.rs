@@ -1,0 +1,108 @@
+//! The contracts of the language over its own ports, for this crate's unit tests.
+
+use crate::domain::file_view::types::RustWalk;
+use crate::domain::syntax::constants::OPAQUE_MACROS;
+use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::conditions::factory::cargo_platform;
+use crate::outbound::conditions::interface::ConditionsPort;
+use crate::outbound::job_scheduling::factory::rayon as job_scheduler;
+use crate::outbound::job_scheduling::interface::JobSchedulingPort;
+use crate::outbound::manifest::factory::toml;
+use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::pattern_matching::factory::globset;
+use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::repository::factory::native;
+use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::syntax::factory::ra_ap_syntax;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::OpaqueMacros;
+use ryo_language::RootPath;
+
+/// Test project environment backed by real outbound adapters and `QuietKit`.
+struct NativeProjectPorts<M, P, S, C, N> {
+    /// Cargo manifest parser.
+    manifest: M,
+    /// Workspace glob matcher.
+    matching: P,
+    /// Parallel job scheduler.
+    scheduler: S,
+    /// Platform `cfg(...)` evaluator.
+    conditions: C,
+    /// Per-file note codec.
+    notes: N,
+    /// Quiet measuring kit.
+    instruments: QuietKit,
+}
+
+impl<M, P, S, C, N> ProjectPorts for NativeProjectPorts<M, P, S, C, N>
+where
+    M: ManifestPort,
+    P: PatternMatchingPort,
+    S: JobSchedulingPort,
+    C: ConditionsPort,
+    N: NotesPort,
+{
+    type Manifest = M;
+    type Matching = P;
+    type Scheduler = S;
+    type Conditions = C;
+    type Notes = N;
+    type Kit = QuietKit;
+
+    fn manifest(&self) -> &Self::Manifest {
+        &self.manifest
+    }
+
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
+        native(root.clone())
+    }
+
+    fn matching(&self) -> &Self::Matching {
+        &self.matching
+    }
+
+    fn scheduler(&self) -> &Self::Scheduler {
+        &self.scheduler
+    }
+
+    fn conditions(&self) -> &Self::Conditions {
+        &self.conditions
+    }
+
+    fn notes(&self) -> &Self::Notes {
+        &self.notes
+    }
+
+    fn instruments(&self) -> &Self::Kit {
+        &self.instruments
+    }
+}
+
+/// The `walk` use case over the language's real syntax and notes adapters.
+#[must_use = "builds the concrete Rust walk for crate unit tests"]
+pub(crate) fn walk() -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
+    RustWalk {
+        ports: WalkPorts {
+            syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS)),
+            notes: postcard(),
+            instruments: QuietKit,
+        },
+    }
+}
+
+/// The `project` use case over the language's real outbound adapters.
+#[must_use = "builds the concrete Rust project reader for crate unit tests"]
+pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
+    ProjectContract::new(NativeProjectPorts {
+        manifest: toml(),
+        matching: globset(),
+        scheduler: job_scheduler(),
+        conditions: cargo_platform(),
+        notes: postcard(),
+        instruments: QuietKit,
+    })
+}

@@ -1,0 +1,83 @@
+//! Implementation of `FileView`: splitting a walked Rust file view, iterating positions, and converting cells.
+
+use super::interface::FileView;
+use super::types::{FileCell, FileParts, RustFile, VisitScope};
+use ryo_language::{
+    ByteSlice, ByteSpan, DeclarationKind, Dictionary, ElementReads as _, ElementReadsService,
+    Elements, FileId, Flag, Integer, Intern as _, NodeId, ParameterKind, Position, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
+};
+
+/// Stateless service implementing `FileView`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FileViewService;
+
+impl FileView for FileViewService {
+    fn split<'a>(&self, file: &'a mut RustFile<'_>) -> FileParts<'a> {
+        FileParts {
+            tree: Tree {
+                elements: &*file.elements,
+                source: file.source,
+                file: file.file,
+            },
+            symbols: &mut *file.symbols,
+            model: &mut *file.model,
+        }
+    }
+
+    fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
+        let own =
+            u32::try_from(ElementReadsService.positions(elements).count()).unwrap_or(u32::MAX);
+        let end = match scope {
+            VisitScope::WithExpansions => u32::from(ElementReadsService.end_of(elements)),
+            VisitScope::OwnOnly => own,
+        };
+        (0_u32..end).map(Position::from)
+    }
+
+    fn cell<T>(
+        &self,
+        value: T,
+        symbols: &Symbols,
+        source: ByteSlice<'_>,
+        words: &mut Dictionary,
+    ) -> T
+    where
+        T: FileCell,
+    {
+        value.cell(symbols, source, words)
+    }
+}
+
+impl FileCell for Symbol {
+    fn cell(self, symbols: &Symbols, source: ByteSlice<'_>, words: &mut Dictionary) -> Self {
+        match SymbolTableService.text_of(symbols, source, self) {
+            SymbolText::Text(text) => {
+                let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+                Symbol::from(u32::from(id))
+            }
+            SymbolText::NoBytes | SymbolText::NotUtf8 => self,
+        }
+    }
+}
+
+/// Implements `FileCell` as an identity conversion for non-symbol column types.
+macro_rules! plain_cells {
+    ($($kind:ty),* $(,)?) => {$(
+        impl FileCell for $kind {
+            fn cell(self, _symbols: &Symbols, _source: ByteSlice<'_>, _words: &mut Dictionary) -> Self {
+                self
+            }
+        }
+    )*};
+}
+
+plain_cells!(
+    NodeId,
+    ByteSpan,
+    FileId,
+    Flag,
+    Integer,
+    ParameterKind,
+    DeclarationKind
+);
