@@ -8,7 +8,7 @@
 [defaults]
 workers = 10
 fast_targets = ["ripgrep", "fastapi"]
-full_targets = ["ripgrep", "fastapi", "django", "pandas", "dagster", "ruff-mixed"]
+full_targets = ["ripgrep", "fastapi", "django", "pandas", "dagster", "ruff-mixed", "tastemaker-on-ryo", "ryo-clippy"]
 
 [targets.ripgrep]
 lang = "Rust (Clippy 70)"
@@ -122,3 +122,37 @@ max_warm_10w_wall_s = 0.60
 max_warm_10w_rss_mb = 190.0
 max_cold_1w_wall_s = 33.90
 max_cold_1w_rss_mb = 870.0
+
+[targets.tastemaker-on-ryo]
+lang = "Tastemaker 9-lang (366)"
+mode = "tastemaker"
+repo_rel = "tastemaker-on-ryo/repo"
+tastemaker_pack_rel = "tastemaker-on-ryo/pack/request.json"
+oracle_rel = "tastemaker-on-ryo/pack/oracle-placed.canonical.jsonl"
+subset = "placed"
+expected_rules = 366
+expected_findings = 121
+require_exact_oracle = true
+max_unknowns = 54
+# Initial provisional budgets before C0a/C0b tightening
+max_cold_10w_wall_s = 40.00
+max_cold_10w_rss_mb = 2800.0
+max_warm_10w_wall_s = 2.00
+max_warm_10w_rss_mb = 400.0
+max_cold_1w_wall_s = 180.00
+max_cold_1w_rss_mb = 2200.0
+
+[targets.ryo-clippy]
+lang = "Rust (Clippy 70)"
+mode = "rust"
+repo_rel = "tastemaker-on-ryo/repo"
+use_rust_pack = true
+expected_rules = 70
+require_exact_oracle = false
+# Initial provisional budgets before C0 tightening
+max_cold_10w_wall_s = 5.00
+max_cold_10w_rss_mb = 1800.0
+max_warm_10w_wall_s = 0.80
+max_warm_10w_rss_mb = 250.0
+max_cold_1w_wall_s = 20.00
+max_cold_1w_rss_mb = 900.0

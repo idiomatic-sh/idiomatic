@@ -9,8 +9,15 @@ resolver = "3"
 
 [dependencies]
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
-ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/adapters/rust" }
+ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
+ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/adapters/go" }
+ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../../../projects/ryo/crates/languages/adapters/html" }
+ryo_json = { package = "idiomatic-sh-ryo-json", path = "../../../../projects/ryo/crates/languages/adapters/json" }
+ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../../../../projects/ryo/crates/languages/adapters/markdown" }
 ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../../../projects/ryo/crates/languages/adapters/python" }
+ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/adapters/rust" }
+ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../../../projects/ryo/crates/languages/adapters/toml" }
+ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../../../projects/ryo/crates/languages/adapters/typescript" }
 ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../../../projects/ryo/crates/kernel/ryoql" }
 ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../../../projects/ryo/crates/workflows/query" }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
