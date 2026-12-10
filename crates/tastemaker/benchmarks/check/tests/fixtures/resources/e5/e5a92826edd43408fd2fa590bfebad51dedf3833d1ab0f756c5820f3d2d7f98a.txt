@@ -1,3 +1,0 @@
-//! The list.
-
-pub mod greet;

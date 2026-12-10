@@ -1,3 +1,0 @@
-pub fn run(name: &str) -> bool {
-    !name.is_empty()
-}

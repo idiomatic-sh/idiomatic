@@ -1,3 +1,0 @@
-use crate::first::First;
-
-pub struct Second(pub Option<Box<First>>);

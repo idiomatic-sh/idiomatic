@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 
-SCRIPT = Path(__file__).resolve().parents[3] / "crates/ryo/scripts/compare-domain-growth.sh"
+SCRIPT = Path(__file__).resolve().parents[3] / "projects/ryo/scripts/compare-domain-growth.sh"
 
 
 @pytest.mark.parametrize(("allowed", "isolated", "expected"), [

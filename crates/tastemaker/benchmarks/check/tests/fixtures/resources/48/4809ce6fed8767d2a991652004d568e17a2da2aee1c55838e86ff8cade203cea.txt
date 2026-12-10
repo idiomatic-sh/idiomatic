@@ -1,3 +1,0 @@
-pub trait StorageInterface {
-    fn load(&self) -> String;
-}

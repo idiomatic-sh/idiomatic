@@ -1,1 +1,0 @@
-pub trait DerivedPort { fn build(&self); fn prepare(&self); }

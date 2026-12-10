@@ -1,3 +1,0 @@
-//! What every relation answers.
-
-pub trait RelationsItem {}

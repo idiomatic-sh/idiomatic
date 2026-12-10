@@ -1,3 +1,0 @@
-//! The verb.
-
-pub fn run() {}

@@ -1,3 +1,0 @@
-//! The engine's domain.
-
-pub mod operator;

@@ -1,1 +1,0 @@
-// The domain's types, still to come.

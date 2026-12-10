@@ -1,3 +1,0 @@
-//! The `function` item.
-
-pub(crate) struct FunctionItem;

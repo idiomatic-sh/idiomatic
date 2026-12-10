@@ -19,7 +19,7 @@ class PypiSmoke(Smoke):
         self.root = root
 
     def smoke(self, product: Product, artifacts: list[Artifact], into: Path) -> None:
-        crate = self.root / "crates" / product.name
+        crate = self.root / "projects" / product.name
         pyproject = crate / "distribution" / "pypi" / "pyproject.toml"
         module = tomllib.loads(pyproject.read_text())["tool"]["maturin"]["module-name"]
         for artifact in artifacts:

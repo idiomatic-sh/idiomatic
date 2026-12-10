@@ -1,2 +1,0 @@
-//! The `demo` domain's `greeting` concept.
-mod service;

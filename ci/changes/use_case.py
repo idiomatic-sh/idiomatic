@@ -1,12 +1,13 @@
 """The `changes` job's use case: the order of its steps over their ports, and nothing else.
 
-A pull request checks every product whose checks read a path it changes. Each path is a product's (`crates/<product>/...`),
+A pull request checks every product whose checks read a path it changes. Each path is a product's (`projects/<product>/...`),
 shared (`SHARED`: the workflows, the CI helpers, the tools, the toolchain and cargo configuration, the root's Tastemaker package
 and its definitions), or outside every product beside those (`ROOT_ONLY`: the root's documents and the configuration of its own
 checks). A change to a product's directory checks it and every product that reads it, closed over who reads whom: a product
 reads another whose tree it builds against (`builds`, its `[patch.crates-io]`), whose directory an input of its tools names
 (`manifest`, its asymptote.toml), or whose directory its tests read at run time (`RUN_TIME_READS`). A shared path checks every
-product. Every change checks the products whose tests read the whole tree (`RUN_TIME_READS`' `""`), wherever its paths lie: a
+product. Contributor skill documents under `.agents/skills/<name>/SKILL.md` use the repository gate alone. Other changes check
+the products whose tests read the whole tree (`RUN_TIME_READS`' `""`), wherever their paths lie: a
 product's directory (asymptote's tastemaker.lock, which Tastemaker's replay tests copy) or outside every product's, which the
 `root` job, run by every pull request, reads too. A path no list names is refused, not guessed, so a new top-level file is
 classified before any pull request skips a product for it. A push to main checks every product, and a hand run the one it names.
@@ -26,6 +27,7 @@ the gate lets skip because they have nothing to run (`skips`); each product job'
 from __future__ import annotations
 
 import dataclasses
+import re
 import typing
 
 from ci.tag.use_case import PRODUCTS
@@ -39,21 +41,21 @@ if typing.TYPE_CHECKING:
 # What a workspace's tests read at run time beyond the packages cargo builds, each from the repository's top, swept by hand: a
 # test that reads a file no path dependency reaches is invisible to cargo metadata, so it is named here, with the code that reads it.
 RUN_TIME_READS = {
-    "crates/ryo": [
+    "projects/ryo": [
         # cli/tests/replay/rule_fixtures.rs:40,49 reads the root's Tastemaker package.
         "tastemaker",
     ],
     # cli/tests/replay/check.rs:325-356 checks a `git archive` of the repository's HEAD, and benchmark_fixture.rs:35-46 copies
     # every tastemaker.lock of the repository: tastemaker's tests read the whole tree.
-    "crates/tastemaker": [""],
+    "projects/tastemaker": [""],
     # cli/tests/replay reads the root's Tastemaker packages and the repository's tree through its fixtures: the whole tree.
-    "crates/asymptote": [""],
+    "projects/asymptote": [""],
     "tools/lints": [],
 }
 # The products whose tests read the whole tree at run time: every change, wherever its paths lie, checks them.
-WHOLE_TREE = tuple(product for product in PRODUCTS if "" in RUN_TIME_READS.get(f"crates/{product}", []))
+WHOLE_TREE = tuple(product for product in PRODUCTS if "" in RUN_TIME_READS.get(f"projects/{product}", []))
 
-# What every product's check reads outside `crates/`, each a top-level file or directory: a change to one checks every product.
+# What every product's check reads outside `projects/`, each a top-level file or directory: a change to one checks every product.
 # The workflows and CI helpers (`.github`, `ci`; ci/scripts/checks runs inside the products' clippy and api tools), the tools
 # the checks install and the dylint library (`tools`), the toolchain and cargo configuration (`rust-toolchain.toml`, `.cargo`,
 # `clippy.toml`, `rustfmt.toml`), the root's Tastemaker package, read by every product's tests (`tastemaker`), the root's
@@ -77,7 +79,7 @@ SHARED = (
     ".gitattributes",
     ".gitignore",
 )
-# What no product's tools name, each a top-level file: the root's documents and the configuration of its repository checks
+# What no product's tools name: the root's skill directory, documents and the configuration of its repository checks
 # (typos, taplo, yamllint, editorconfig, gitleaks) and of the pull request title's (commitizen). Every pull request runs the
 # `root` and `pull-request` jobs, which read them; a change to one also checks the products whose tests read the whole tree.
 ROOT_ONLY = (
@@ -142,7 +144,7 @@ def place(path: str) -> str | None:
     """Where `path`, written from the repository's top, lies: the product whose directory holds it, or None for a path outside
     every product's directory, shared or not (`shared` tells them apart)."""
     top, _, rest = path.partition("/")
-    if top == "crates":
+    if top == "projects":
         product = rest.partition("/")[0]
         if product in PRODUCTS and "/" in rest:
             return product
@@ -159,8 +161,8 @@ def shared(path: str) -> bool:
 
 def run_time_named(product: str) -> frozenset[str]:
     """The other products whose directory, or a path inside it, `product`'s tests read at run time (`RUN_TIME_READS`)."""
-    named = RUN_TIME_READS.get(f"crates/{product}", [])
-    return frozenset(other for other in PRODUCTS if other != product and any(each.split("/")[:2] == ["crates", other] for each in named))
+    named = RUN_TIME_READS.get(f"projects/{product}", [])
+    return frozenset(other for other in PRODUCTS if other != product and any(each.split("/")[:2] == ["projects", other] for each in named))
 
 
 class UseCase:
@@ -175,7 +177,8 @@ class UseCase:
     def run(self, request: Request) -> Plan:
         """What the run `request` describes checks."""
         if request.event == "pull_request":
-            paths = self.diff.paths()
+            # The root Tastemaker checks contributor skills. Other paths keep their existing product readers.
+            paths = tuple(path for path in self.diff.paths() if not re.fullmatch(r"\.agents/skills/[^/]+/SKILL\.md", path))
             places = [place(path) for path in paths]
             if any(shared(path) for path in paths):
                 touched = set(PRODUCTS)

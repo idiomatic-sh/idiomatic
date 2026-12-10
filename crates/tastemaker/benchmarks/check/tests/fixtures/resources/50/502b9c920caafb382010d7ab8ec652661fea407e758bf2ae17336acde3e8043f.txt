@@ -1,3 +1,0 @@
-//! The engine's operator concept.
-
-pub mod contract;

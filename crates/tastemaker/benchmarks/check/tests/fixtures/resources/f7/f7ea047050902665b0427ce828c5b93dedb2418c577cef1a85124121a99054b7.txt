@@ -1,3 +1,0 @@
-//! app's workloads.
-
-fn main() {}

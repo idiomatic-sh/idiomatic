@@ -1,3 +1,0 @@
-//! The operation kinds.
-
-pub mod kinds;

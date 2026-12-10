@@ -10,7 +10,7 @@ fixtures. During preparation, the case binds the suite’s recorder to an `Index
 Run the span verification from the repository root:
 
 ```sh
-cargo bench --locked --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-replay \
+cargo bench --locked --manifest-path projects/ryo/Cargo.toml -p idiomatic-sh-ryo-replay \
     --bench instrumentation -- --samples 3
 ```
 

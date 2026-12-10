@@ -1,1 +1,0 @@
-//! The greeting values.

@@ -1,3 +1,0 @@
-# cli
-
-What cli is for, in one line.

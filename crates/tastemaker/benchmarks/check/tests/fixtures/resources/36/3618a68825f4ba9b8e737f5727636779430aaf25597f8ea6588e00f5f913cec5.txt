@@ -1,4 +1,0 @@
-//! Demo.
-
-#[cfg(any(test, feature = "fixtures"))]
-pub mod fixtures;

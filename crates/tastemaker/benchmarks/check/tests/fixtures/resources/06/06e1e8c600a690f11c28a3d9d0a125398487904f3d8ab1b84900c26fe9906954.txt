@@ -1,5 +1,0 @@
-//! Cell.
-
-pub struct Row {
-    pub v: String,
-}

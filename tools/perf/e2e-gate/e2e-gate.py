@@ -22,7 +22,29 @@ import tomllib
 
 GATE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = GATE_DIR.parents[2]
+RUNNER_MANIFEST = GATE_DIR / "runner" / "Cargo.toml"
 DEFAULT_BUDGETS = GATE_DIR / "budgets.toml"
+
+
+def build_runner() -> Path:
+    runner_lock = RUNNER_MANIFEST.parent / "Cargo.lock"
+    ryo_lock = REPO_ROOT / "projects" / "ryo" / "Cargo.lock"
+    if not runner_lock.is_file() and ryo_lock.is_file():
+        shutil.copy2(ryo_lock, runner_lock)
+    cmd = [
+        "cargo",
+        "build",
+        "--manifest-path",
+        str(RUNNER_MANIFEST),
+        "--release",
+        "--features",
+        "jemalloc",
+        "--bin",
+        "e2e-shootout",
+    ]
+    subprocess.run(cmd, cwd=REPO_ROOT, check=True)
+    target_dir = Path(os.environ["CARGO_TARGET_DIR"]).expanduser().resolve() if os.environ.get("CARGO_TARGET_DIR") else RUNNER_MANIFEST.parent / "target"
+    return target_dir / "release" / "e2e-shootout"
 
 
 def discover_binary(cli_value: str | None) -> Path:
@@ -31,16 +53,20 @@ def discover_binary(cli_value: str | None) -> Path:
     env_value = os.environ.get("RYO_E2E_BINARY")
     if env_value:
         return Path(env_value).expanduser().resolve()
-    candidates = [
+    candidates: list[Path] = []
+    if os.environ.get("CARGO_TARGET_DIR"):
+        candidates.append(Path(os.environ["CARGO_TARGET_DIR"]).expanduser().resolve() / "release" / "e2e-shootout")
+    candidates.extend([
+        RUNNER_MANIFEST.parent / "target" / "release" / "e2e-shootout",
         REPO_ROOT.parent / "target-shootout-v2" / "release" / "e2e-shootout",
         REPO_ROOT.parent / "target-sdk" / "release" / "e2e-shootout",
         REPO_ROOT / "target" / "release" / "e2e-shootout",
-    ]
+    ])
     for candidate in candidates:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "e2e-shootout binary not found; pass --binary <path> or set RYO_E2E_BINARY"
+        "e2e-shootout binary not found; pass --build, pass --binary <path>, or set RYO_E2E_BINARY"
     )
 
 
@@ -466,6 +492,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to budgets.toml table.",
     )
     parser.add_argument(
+        "--build",
+        action="store_true",
+        help="Build tools/perf/e2e-gate/runner/Cargo.toml (--release --features jemalloc) before running.",
+    )
+    parser.add_argument(
         "--binary",
         default=None,
         help="Path to release e2e-shootout binary (or RYO_E2E_BINARY).",
@@ -485,12 +516,12 @@ def main(argv: list[str] | None = None) -> int:
     with args.budgets.open("rb") as f:
         config = tomllib.load(f)
 
-    binary = discover_binary(args.binary)
+    binary = build_runner() if args.build else discover_binary(args.binary)
     evidence_root = discover_evidence_root(args.evidence_root)
     targets_cache = discover_targets_cache(args.targets_cache)
 
-    py_pack = REPO_ROOT / "crates" / "ryo" / "crates" / "languages" / "adapters" / "python" / "benchmarks" / "linters" / "ruff"
-    rs_pack = REPO_ROOT / "crates" / "ryo" / "crates" / "languages" / "adapters" / "rust" / "benchmarks" / "linters" / "clippy"
+    py_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "python" / "benchmarks" / "linters" / "ruff"
+    rs_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "rust" / "benchmarks" / "linters" / "clippy"
     if not py_pack.is_dir() or not rs_pack.is_dir():
         print(f"ERROR: linter packs missing ({py_pack}, {rs_pack})", file=sys.stderr)
         return 2

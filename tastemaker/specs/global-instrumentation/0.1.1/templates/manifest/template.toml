@@ -3,7 +3,6 @@ why = "Its own workspace and neutral package and library identity keep it indepe
 content = '''
 [package]
 name = "idiomatic-instrumentation"
-publish = false
 [workspace]
 resolver = "3"
 [lib]
@@ -16,7 +15,7 @@ file = "Cargo.toml"
 [[scenarios]]
 id = "independent"
 scenario = "The neutral package owns its workspace and leaves all features off."
-given.files.'Cargo.toml' = "[package]\nname = \"idiomatic-instrumentation\"\npublish = false\n[workspace]\nresolver = \"3\"\n[lib]\nname = \"instrumentation\"\n[features]\ndefault = []"
+given.files.'Cargo.toml' = "[package]\nname = \"idiomatic-instrumentation\"\n[workspace]\nresolver = \"3\"\n[lib]\nname = \"instrumentation\"\n[features]\ndefault = []"
 [[scenarios]]
 id = "missing"
 scenario = "The independent manifest is required."

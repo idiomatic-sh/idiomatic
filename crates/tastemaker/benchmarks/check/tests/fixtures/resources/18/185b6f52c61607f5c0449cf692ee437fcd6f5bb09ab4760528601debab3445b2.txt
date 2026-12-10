@@ -1,3 +1,0 @@
-//! `greeting show`'s bench.
-
-mod bench;

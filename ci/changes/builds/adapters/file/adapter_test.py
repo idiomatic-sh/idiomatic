@@ -13,7 +13,7 @@ def test_the_file_adapter_implements_the_port() -> None:
 
 
 def test_a_product_builds_on_the_products_its_patches_point_into(tmp_path) -> None:
-    manifest = tmp_path / "crates" / "tastemaker" / "Cargo.toml"
+    manifest = tmp_path / "projects" / "tastemaker" / "Cargo.toml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text(
         '[workspace]\nmembers = ["cli"]\n\n[patch.crates-io]\n'
@@ -27,7 +27,7 @@ def test_a_product_builds_on_the_products_its_patches_point_into(tmp_path) -> No
 
 
 def test_a_product_without_patches_builds_on_none(tmp_path) -> None:
-    manifest = tmp_path / "crates" / "ryo" / "Cargo.toml"
+    manifest = tmp_path / "projects" / "ryo" / "Cargo.toml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text('[workspace]\nmembers = ["cli"]\n')
     assert FileBuilds(tmp_path).built_on("ryo") == frozenset()

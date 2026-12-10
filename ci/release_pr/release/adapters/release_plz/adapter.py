@@ -19,7 +19,7 @@ class ReleasePlzRelease(Release):
         self.root = root
 
     def open(self, product: str) -> Opened | None:
-        workspace = f"crates/{product}"
+        workspace = f"projects/{product}"
         printed = subprocess.run(
             ["release-plz", "release-pr", "--manifest-path", f"{workspace}/Cargo.toml", "--config", f"{workspace}/release-plz.toml", "--output", "json"],
             cwd=self.root,

@@ -1,2 +1,0 @@
-let rows = select * from "prose";
-emit rows subject "file" key("id");

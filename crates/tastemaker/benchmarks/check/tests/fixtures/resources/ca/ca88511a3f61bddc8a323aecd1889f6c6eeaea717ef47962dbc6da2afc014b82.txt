@@ -1,3 +1,0 @@
-[workspace]
-members = ["engine", "core"]
-resolver = "3"

@@ -10,7 +10,7 @@ use std::{
 };
 
 /// The candidate crate that provides the current file tree.
-const PACKAGE: &str = "crates/ryo/crates/kernel/tree";
+const PACKAGE: &str = "projects/ryo/crates/kernel/tree";
 
 /// Read an exact revision or tracked working-tree change from Git.
 fn git(path: &Path, args: &[&str]) -> io::Result<String> {
@@ -45,7 +45,7 @@ fn build(current: &Path, fork: &Path, cache: &Path, scratch: &Path, arm: &str) -
         dir.join("src/main.rs"),
     )?;
     let (features, deps) = if arm == "original" {
-        let crates = fork.join("crates/ryo/crates");
+        let crates = fork.join("projects/ryo/crates");
         (
             "[\"historical\"]",
             [
@@ -104,7 +104,7 @@ pub(super) fn compare(current: &Path, fork: &Path, cpu: &OsStr, cache: &Path) ->
             "--porcelain",
             "--",
             PACKAGE,
-            "crates/ryo/Cargo.lock",
+            "projects/ryo/Cargo.lock",
         ],
     )?;
     writeln!(

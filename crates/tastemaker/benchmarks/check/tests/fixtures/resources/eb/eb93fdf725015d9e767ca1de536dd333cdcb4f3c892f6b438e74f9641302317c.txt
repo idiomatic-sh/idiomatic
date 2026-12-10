@@ -1,3 +1,0 @@
-fn main() {
-    divan::Divan::default().config_with_args().main();
-}

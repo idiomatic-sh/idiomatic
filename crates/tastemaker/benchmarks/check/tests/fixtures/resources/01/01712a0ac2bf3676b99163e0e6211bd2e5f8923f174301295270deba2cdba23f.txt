@@ -1,3 +1,0 @@
-pub fn json(answer: &impl serde::Serialize, to: &mut dyn std::io::Write) -> std::io::Result<()> {
-    serde_json::to_writer(to, answer).map_err(std::io::Error::from)
-}

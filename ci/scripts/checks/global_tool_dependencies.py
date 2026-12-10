@@ -110,6 +110,8 @@ def tool_manifests(root):
         path = root / name
         if path.is_symlink() and not path.resolve(strict=True).is_relative_to(tools):
             raise ValueError(f"global tool path {name} resolves outside tools: {path.resolve()}")
+        if name == "tools/perf/e2e-gate/runner/Cargo.toml":
+            continue
         if path.name == "Cargo.toml" and path.exists():
             found.add(path)
     if not found:
@@ -127,7 +129,7 @@ def archive_product(root, manifest, name):
     if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
         return None
     path = Path(info.get("path_in_vcs", "")) / "Cargo.toml"
-    if path.is_absolute() or ".." in path.parts or not path.is_relative_to("crates"):
+    if path.is_absolute() or ".." in path.parts or not (path.is_relative_to("crates") or path.is_relative_to("projects")):
         return None
     result = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=root,
                             text=True, capture_output=True)

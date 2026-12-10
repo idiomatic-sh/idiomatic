@@ -15,11 +15,11 @@ Where a version is declared:
   product's workspace version, so a change that bumps a product still installs the release before it. A tool whose declared version
   is the version its own crate has in this tree and that crates.io does not hold yet (the change that bumps a product and pins it) is
   built from that crate (`cargo install --locked --path`), on every run, as its sources may change while its version does not.
-- a Rust tool only one product runs, in that product's `[workspace.metadata.bin]` (its `crates/*/Cargo.toml`):
+- a Rust tool only one product runs, in that product's `[workspace.metadata.bin]` (its `projects/*/Cargo.toml`):
   `name = { version = "x.y.z", locked = true, bins = [...] }`. A tool is
   declared in one place: one `ROOT_CRATES` holds, or another product's manifest declares, is an error.
 - `cargo-dylint` and `dylint-link`, in `tools/lints/Cargo.toml` (`dylint_linting`): a library loads only into the dylint of its own version.
-- the nightly toolchain, in `crates/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
+- the nightly toolchain, in `projects/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
 - everything that is not Rust, in `TOOLS` below: it has no manifest here; the package managers ryo's tests compare against, which npm
   installs, in `NODE_TOOLS`.
 - the `gh` extensions, in `GH_EXTENSIONS` below: `gh extension install <repository> --pin <tag>`.
@@ -42,12 +42,10 @@ import io
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import tomllib
 import urllib.error
 import urllib.request
@@ -97,7 +95,6 @@ ROOT_CRATES = [
     Crate("idiomatic-sh-tastemaker", pinned("tastemaker"), bins=("tm",)),
     Crate("idiomatic-sh-asymptote", pinned("asymptote"), bins=("asymptote",)),
     Crate("idiomatic-sh-ryo", "0.1.1", bins=("ryo",)),
-    Crate("idiomatic-sh-benchmark", "0.2.0", bins=("benchmark-collector",)),
     Crate("cargo-deny", "0.20.2"),
     Crate("cargo-nextest", "0.9.146"),
     Crate("cargo-machete", "0.9.2"),
@@ -116,7 +113,6 @@ ROOT_CRATES = [
     # `release-msrv` runs on Linux x64.
     Crate("cargo-msrv", "0.19.6", unavailable={"aarch64-unknown-linux-gnu": "no aarch64 Linux archive in its release"}),
     Crate("hyperfine", "1.20.0"),
-    Crate("samply", "0.13.1"),
     # Reclaims stale build directories; it works across workspaces.
     Crate("cargo-sweep", "0.8.0"),
     # Opens a product's release pull request (ci/release_pr/).
@@ -133,14 +129,12 @@ TOOLS = {
     "cz": {"package": "commitizen", "version": "4.17.0"},
     "pytest": {"package": "pytest", "version": "9.1.1", "python": "3.12", "with": ["pyyaml==6.0.3"]},
     "ruff": {"package": "ruff", "version": "0.16.5"},
-    # Prose rules for every Markdown file (.vale.ini, .vale/styles).
-    "vale": {"package": "vale", "version": "3.28.1.0"},
     # The release job builds wheels with maturin.
     "maturin": {"package": "maturin", "version": "1.15.0"},
 }
 
 # The package managers ryo's replay tests ask what a JavaScript workspace resolves to, installed by npm: command -> version.
-NODE_TOOLS = {"markdownlint-cli2": "0.24.1", "pnpm": "11.25.0", "bun": "1.4.4"}
+NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
 # The gh extensions, by repository, each at the release tag it is pinned to: gh-stack opens the stacked pull requests.
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
 
@@ -149,7 +143,7 @@ def declared_crates(root: Path = ROOT, shared: list[Crate] = ROOT_CRATES) -> lis
     """Every tool a product declares in `[workspace.metadata.bin]`; one `shared` holds or another product declares is an error."""
     found: dict[str, Crate] = {}
     declared_once = {crate.name for crate in shared}
-    for manifest in sorted(root.glob("crates/*/Cargo.toml")):
+    for manifest in sorted(root.glob("projects/*/Cargo.toml")):
         bins = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {}).get("metadata", {}).get("bin", {})
         for name, entry in bins.items():
             entry = {"version": entry} if isinstance(entry, str) else entry
@@ -177,7 +171,7 @@ def dylint_version(root: Path = ROOT) -> str:
 
 def nightly(root: Path = ROOT) -> str:
     """The nightly toolchain that writes rustdoc's JSON for the `sdk-api` tool and runs the doctests of `test-doc`."""
-    return tomllib.loads((root / "crates/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
+    return tomllib.loads((root / "projects/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
 
 
 def run(argv: list[str], check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
@@ -186,16 +180,11 @@ def run(argv: list[str], check: bool = True, capture: bool = False) -> subproces
 
 
 def installed_node(command: str) -> str:
-    """Read the installed command’s version without running its checks."""
+    """The version `command --version` answers; empty where there is none."""
     found = shutil.which(command)
     if found is None:
         return ""
-    option = "--help" if command == "markdownlint-cli2" else "--version"
-    answered = run([found, option], check=False, capture=True)
-    if command == "markdownlint-cli2":
-        # Its usage banner includes the version and exits 2.
-        version = re.match(r"markdownlint-cli2 v([\d.]+) ", answered.stdout)
-        return version.group(1) if version else ""
+    answered = run([found, "--version"], check=False, capture=True)
     return answered.stdout.strip() if answered.returncode == 0 else ""
 
 
@@ -317,9 +306,9 @@ def published(name: str) -> set[str]:
 
 
 def tree_crates(root: Path = ROOT) -> dict[str, tuple[Path, str]]:
-    """Every package of a product's workspace in this tree (`crates/*/Cargo.toml`'s members): name -> (its directory, its version)."""
+    """Every package of a product's workspace in this tree (`projects/*/Cargo.toml`'s members): name -> (its directory, its version)."""
     found = {}
-    for workspace in sorted(root.glob("crates/*/Cargo.toml")):
+    for workspace in sorted(root.glob("projects/*/Cargo.toml")):
         manifest = tomllib.loads(workspace.read_text(encoding="utf-8"))["workspace"]
         version = manifest.get("package", {}).get("version")
         for member in manifest.get("members", []):
@@ -405,7 +394,7 @@ ARCHIVES = {
             "aarch64-pc-windows-msvc": ("windows_arm64.zip", "b95f5e4f5c425cedca7ee203d9afd29597e692c4924a12ed42f970537c72cc0f"),
         },
     },
-    # The TypeScript benchmark's reference linter (crates/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint). Its release ships the
+    # The TypeScript benchmark's reference linter (projects/ryo/languages/typescript/benchmarks/linters/oxlint). Its release ships the
     # standalone executable in a tar.gz (a zip on Windows) as `oxlint-<target>`, the `member`; each SHA-256 is the one GitHub records for
     # the asset. The npm package of the same version is a Node script, so it is not the one installed.
     "oxlint": {
@@ -420,57 +409,6 @@ ARCHIVES = {
             "x86_64-pc-windows-msvc": ("x86_64-pc-windows-msvc.zip", "d5d694934a8410f5afca813dfdab5ead910ecb0ed0fac53c01f228c59e7dfed3"),
             "aarch64-pc-windows-msvc": ("aarch64-pc-windows-msvc.zip", "142ffc86915bb5248240ae89a2ef9b1b48c98a927af7667cc047378bef5626fb"),
         },
-    },
-}
-
-
-# Debian's prebuilt profiling tools. Each package is pinned by the SHA-256 from
-# the distribution archive. These tools use the host's libc and system libraries.
-_DEBIAN = "https://deb.debian.org/debian/"
-_PROFILE_UNAVAILABLE = {
-    "aarch64-apple-darwin": "the profiling packages are for Debian Linux",
-    "x86_64-apple-darwin": "the profiling packages are for Debian Linux",
-    "x86_64-pc-windows-msvc": "the profiling packages are for Debian Linux",
-    "aarch64-pc-windows-msvc": "the profiling packages are for Debian Linux",
-}
-ARCHIVES["heaptrack"] = {
-    "version": "1.6.80",
-    "unavailable": _PROFILE_UNAVAILABLE,
-    "commands": ("heaptrack", "heaptrack_print"),
-    "packages": {
-        "aarch64-unknown-linux-gnu": (
-            ("pool/main/h/heaptrack/heaptrack_1.5.0+dfsg1+git20260219.f16e8d3-2+b2_arm64.deb", "7e4d6ac07ff482b5286c4b5b469270f0c5655ba30eb60c18e5b064741645ce21"),
-            ("pool/main/h/heaptrack/libheaptrack_1.5.0+dfsg1+git20260219.f16e8d3-2+b2_arm64.deb", "137b06d5fe5a0abd5543a31b44a96f1fe08c3b0f4845d576862f0e0dbb4e1754"),
-            ("pool/main/b/boost1.92/libboost-filesystem1.92.0_1.92.0-4+b1_arm64.deb", "509620d18b22820fe26fc804a1cccc8dcebefeeba0568b5a54e43c6029d7f84f"),
-            ("pool/main/b/boost1.92/libboost-iostreams1.92.0_1.92.0-4+b1_arm64.deb", "fa1e5e2275cd8c7db263c78a8a298d235d4190dea3a112eca442294895af306a"),
-            ("pool/main/b/boost1.92/libboost-program-options1.92.0_1.92.0-4+b1_arm64.deb", "3a9dd7242ecbbf39aa531760598d3c9a49ae9b699f7cb25931b5379b03e00a89"),
-        ),
-        "x86_64-unknown-linux-gnu": (
-            ("pool/main/h/heaptrack/heaptrack_1.5.0+dfsg1+git20260219.f16e8d3-2+b2_amd64.deb", "d66892cfe1341ecdeac04449f1dc61086b251418f6e2dce73bddbd48d854c6e8"),
-            ("pool/main/h/heaptrack/libheaptrack_1.5.0+dfsg1+git20260219.f16e8d3-2+b2_amd64.deb", "66939a84c18e12cac9d55e57619cfd829c6d30128a85f5daf7b8c2ea12a27c4f"),
-            ("pool/main/b/boost1.92/libboost-filesystem1.92.0_1.92.0-4+b1_amd64.deb", "5b5d50b009b4af62014991e34293885d1fc17bb0c7c5709c196dcbcb1e3ed358"),
-            ("pool/main/b/boost1.92/libboost-iostreams1.92.0_1.92.0-4+b1_amd64.deb", "392b3fc6f6b6d96c41ecdda27816be6da44a0d315c7b911eb118dcd8aa9b46f3"),
-            ("pool/main/b/boost1.92/libboost-program-options1.92.0_1.92.0-4+b1_amd64.deb", "c8ae3cd394f2d71e4df0bd04398d59ef24b35523d7d84a81accd424aec44b767"),
-        ),
-    },
-}
-ARCHIVES["valgrind"] = {
-    "version": "3.24.0",
-    "unavailable": _PROFILE_UNAVAILABLE,
-    "commands": ("valgrind", "cg_annotate", "callgrind_annotate"),
-    "packages": {
-        "aarch64-unknown-linux-gnu": (
-            (
-                "pool/main/v/valgrind/valgrind_3.24.0-3_arm64.deb",
-                "77c79eb0fa410c2faf9feae46d603aa0915b8c9b7a48d16e872c635d2082db0c",
-            ),
-        ),
-        "x86_64-unknown-linux-gnu": (
-            (
-                "pool/main/v/valgrind/valgrind_3.24.0-3_amd64.deb",
-                "0359e30820ccee7ee5c8d4c951ca276e3978b18f157d71bd77981de05b344907",
-            ),
-        ),
     },
 }
 
@@ -505,10 +443,6 @@ def install_archive(command: str, host: str, bin_dir: Path) -> str:
     """Puts `command`'s release executable for `host` in `bin_dir` unless the one there answers its version: the archive's `member`
     (`{target}` is `host`), or the member named `command` where the tool names none."""
     tool = ARCHIVES[command]
-    if host in tool.get("unavailable", {}):
-        return f"unavailable on {host}: {tool['unavailable'][host]}"
-    if "packages" in tool:
-        return install_distribution_archive(command, host, bin_dir, tool)
     name = command + (".exe" if os.name == "nt" else "")
     found = shutil.which(name, path=str(bin_dir))
     if found and tool["version"] in run([found, "--version"], check=False, capture=True).stdout.split():
@@ -522,52 +456,6 @@ def install_archive(command: str, host: str, bin_dir: Path) -> str:
     (bin_dir / name).write_bytes(data)
     (bin_dir / name).chmod(0o755)
     return "prebuilt archive"
-
-
-def install_distribution_archive(
-    command: str, host: str, bin_dir: Path, tool: dict
-) -> str:
-    """Extract a checksummed binary package and keep its relative runtime files together."""
-    packages = tool["packages"].get(host)
-    if not packages:
-        sys.exit(f"{command} {tool['version']} has no archive recorded for {host}")
-    if shutil.which("dpkg-deb") is None:
-        sys.exit(f"{command} requires dpkg-deb to extract its prebuilt packages")
-    cache = bin_dir.parent / "archives"
-    cache.mkdir(parents=True, exist_ok=True)
-    package_set = hashlib.sha256("".join(checksum for _, checksum in packages).encode()).hexdigest()
-    image = cache / f"{command}-{package_set[:12]}"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    was_installed = image.is_dir()
-    if not was_installed:
-        with tempfile.TemporaryDirectory(dir=cache) as temp:
-            staged = Path(temp) / "image"
-            for asset, sha256 in packages:
-                package = Path(temp) / Path(asset).name
-                package.write_bytes(fetched(_DEBIAN + asset, sha256))
-                run(["dpkg-deb", "-x", str(package), str(staged)])
-            try:
-                staged.rename(image)
-            except OSError:
-                if not image.is_dir():
-                    raise
-    for executable in tool["commands"]:
-        binary = shlex.quote(str(image / "usr/bin" / executable))
-        environment = ""
-        if command == "valgrind":
-            environment = f"export VALGRIND_LIB={shlex.quote(str(image / 'usr/libexec/valgrind'))}\n"
-        elif command == "heaptrack":
-            library = shlex.quote(
-                str(image / "usr/lib" / host.replace("-unknown-", "-"))
-            )
-            environment = f"export LD_LIBRARY_PATH={library}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}\n"
-        launcher = bin_dir / executable
-        with tempfile.TemporaryDirectory(dir=bin_dir) as temp:
-            script = Path(temp) / executable
-            script.write_text(f'#!/bin/sh\n{environment}exec {binary} "$@"\n', encoding="utf-8")
-            script.chmod(0o755)
-            script.replace(launcher)
-    return "installed" if was_installed else "prebuilt archive"
 
 
 def host_target() -> str:

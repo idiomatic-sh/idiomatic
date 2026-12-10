@@ -46,10 +46,9 @@ mod outbound;
 
 mod domain;
 {%- endif %}
-{#- The test support a crate of the one test shape keeps (the `cases` entry): compiled for its tests . #}
+{#- The test support a crate of the one test shape keeps (the `cases` entry): compiled for its tests. #}
 {%- if present.cases | default(false) %}
 
-#[cfg(test)]
 mod cases;
 {%- endif %}
 {%- if present["language-fixtures"] | default(false) %}

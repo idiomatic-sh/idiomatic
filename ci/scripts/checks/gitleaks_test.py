@@ -15,7 +15,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[3]
 # A 64-hex value with a secret's entropy, as a SHA-256 has.
 DIGEST = hashlib.sha256(b"planted").hexdigest()
-RECORD = "crates/ryo/languages/python/benchmarks/linters/ruff/results/run/summary.json"
+RECORD = "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/results/run/summary.json"
 # The leak review's five planted keys: a secret's own name with a dot or a slash, each holding 64 hex digits.
 PLANTED = [
     "jwt.secret",

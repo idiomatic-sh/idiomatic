@@ -1,1 +1,0 @@
-pub fn dispatch() {} use super::super::runtime::service::KernelInvocation; pub struct KernelSession; impl KernelInvocation for KernelSession {}

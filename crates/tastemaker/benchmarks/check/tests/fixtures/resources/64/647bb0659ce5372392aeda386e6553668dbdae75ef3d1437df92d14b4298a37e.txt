@@ -1,3 +1,0 @@
-//! `greeting list`'s bench.
-
-mod bench;

@@ -1,3 +1,0 @@
-//! The collections.
-
-pub mod relations;

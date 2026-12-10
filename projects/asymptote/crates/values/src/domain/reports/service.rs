@@ -1,0 +1,204 @@
+//! The `reports` service: whether a kept report or run still holds, with no IO and no ports.
+
+use super::constants::{ABSENT, RACY};
+use super::types::{
+    Digest, FileDigest, FileRecord, FileState, Keeping, Observed, Recorded, Report, Scanned,
+    Stamped, Stats,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::domain::judgement::types::{Failure, Inventory, Run, Status};
+use crate::domain::operations::types::PerfKey;
+use crate::domain::perf::types::{Measured, Measurement};
+use crate::domain::violations::types::{RepoPath, ToolId, Violation};
+
+/// The files whose digest now differs from the one `kept` recorded.
+#[must_use]
+pub fn moved(kept: &Recorded, now: &[FileDigest]) -> Vec<RepoPath> {
+    now.iter()
+        .filter(|now| {
+            kept.files
+                .get(&now.path)
+                .is_none_or(|record| record.digest.0 != now.digest.0)
+        })
+        .map(|now| now.path.clone())
+        .collect()
+}
+
+/// The files of `stats` whose digest `known` cannot vouch for, which must be read: a present file with no record, one
+/// of another size or modification time, or one recorded so soon after its modification that a write in the same tick
+/// could hide.
+#[must_use]
+pub fn unread(known: &Recorded, stats: &Stats) -> Vec<RepoPath> {
+    stats
+        .files
+        .iter()
+        .filter(|stat| match stat.state {
+            FileState::Absent => false,
+            FileState::Present { size, modified } => {
+                known.files.get(&stat.path).is_none_or(|record| {
+                    record.size != size
+                        || record.modified != modified
+                        || modified.0.saturating_add(RACY.0) >= known.taken.0
+                })
+            }
+        })
+        .map(|stat| stat.path.clone())
+        .collect()
+}
+
+/// The record of every file of `stats`, taken when they were looked at: an absent file's is the absent digest, a file
+/// just read takes its digest from `read`, and any other keeps the digest `known` recorded for it.
+#[must_use]
+pub fn recorded(known: &Recorded, stats: &Stats, read: &[FileDigest]) -> Recorded {
+    let read: BTreeMap<&RepoPath, &Digest> =
+        read.iter().map(|file| (&file.path, &file.digest)).collect();
+    let files = stats
+        .files
+        .iter()
+        .map(|stat| {
+            let record = match stat.state {
+                FileState::Absent => FileRecord {
+                    digest: Digest(ABSENT.into()),
+                    ..FileRecord::default()
+                },
+                FileState::Present { size, modified } => FileRecord {
+                    size,
+                    modified,
+                    digest: read
+                        .get(&stat.path)
+                        .map(|digest| (*digest).clone())
+                        .or_else(|| {
+                            known
+                                .files
+                                .get(&stat.path)
+                                .map(|record| record.digest.clone())
+                        })
+                        .unwrap_or_else(|| Digest(ABSENT.into())),
+                },
+            };
+            (stat.path.clone(), record)
+        })
+        .collect();
+    Recorded {
+        files,
+        taken: stats.taken,
+    }
+}
+
+/// The runs of a report that failed.
+#[must_use]
+pub fn failures(report: &Report) -> Vec<&Run> {
+    report
+        .scanned
+        .iter()
+        .filter(|scanned| scanned.keeping == Keeping::Current)
+        .map(|scanned| &scanned.run)
+        .filter(|run| run.status != Status::Completed)
+        .collect()
+}
+
+/// Every violation a report's runs reported, and every run.
+#[must_use]
+pub fn observed(report: &Report) -> Observed {
+    Observed {
+        violations: report
+            .scanned
+            .iter()
+            .filter(|scanned| scanned.keeping == Keeping::Current)
+            .flat_map(|scanned| scanned.violations.iter().cloned())
+            .collect(),
+        runs: report
+            .scanned
+            .iter()
+            .filter(|scanned| scanned.keeping == Keeping::Current)
+            .map(|scanned| scanned.run.clone())
+            .collect(),
+    }
+}
+
+/// The run of `tool` that failed: what it would have reported is unknown, and it is never reused.
+#[must_use]
+pub fn failed(tool: &ToolId, failure: Failure) -> Scanned {
+    Scanned {
+        failure_output: crate::domain::reports::types::FailureOutput::Unavailable,
+        run: Run {
+            tool: tool.clone(),
+            status: Status::Failed(failure),
+            inventory: Inventory::Undeclared,
+            reported: BTreeSet::new(),
+        },
+        violations: Vec::new(),
+        stamp: Stamped::Unstamped,
+        inputs: Vec::new(),
+        measurements: Vec::new(),
+        keeping: Keeping::Current,
+    }
+}
+
+/// The completed run of `tool`, under `stamp`: the rules it reported are those of its violations.
+#[must_use]
+pub fn completed(
+    tool: &ToolId,
+    violations: Vec<Violation>,
+    inventory: Inventory,
+    measurements: Vec<Measurement>,
+) -> Scanned {
+    Scanned {
+        failure_output: crate::domain::reports::types::FailureOutput::Unavailable,
+        run: Run {
+            tool: tool.clone(),
+            status: Status::Completed,
+            inventory,
+            reported: violations
+                .iter()
+                .map(|violation| violation.rule.clone())
+                .collect(),
+        },
+        violations,
+        stamp: Stamped::Unstamped,
+        inputs: Vec::new(),
+        measurements,
+        keeping: Keeping::Current,
+    }
+}
+
+/// Every measurement `scanned` runs made, with the tool that made it.
+#[must_use]
+pub fn measured(scanned: &[Scanned]) -> Vec<Measured> {
+    scanned
+        .iter()
+        .filter(|scanned| scanned.keeping == Keeping::Current)
+        .flat_map(|scanned| {
+            scanned.measurements.iter().map(|measurement| Measured {
+                key: PerfKey {
+                    tool: scanned.run.tool.clone(),
+                    benchmark: measurement.benchmark.clone(),
+                    measure: measurement.measure.clone(),
+                },
+                value: measurement.value,
+                lower: measurement.lower,
+                upper: measurement.upper,
+            })
+        })
+        .collect()
+}
+
+/// The runs of the check that kept `previous` that the next one keeps beside its own: a completed run of a
+/// tool in `configured` that is not in `selected`, so a check of some groups forgets nothing of the others.
+#[must_use]
+pub fn retained(previous: &[Scanned], configured: &[ToolId], selected: &[ToolId]) -> Vec<Scanned> {
+    previous
+        .iter()
+        .filter(|scanned| {
+            let tool = &scanned.run.tool;
+            configured.contains(tool)
+                && !selected.contains(tool)
+                && scanned.run.status == Status::Completed
+        })
+        .map(|scanned| Scanned {
+            keeping: Keeping::Retained,
+            ..scanned.clone()
+        })
+        .collect()
+}

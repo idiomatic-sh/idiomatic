@@ -18,4 +18,7 @@ class CargoBuild(Build):
     def build(self, product: Product, scope: str, into: Path) -> list[Artifact]:
         if scope != SHARED:
             return []
-        return [Artifact("cargo", self.root / "crates" / product.name / "cli", SHARED)]
+        cli_dir = self.root / "projects" / product.name / "cli"
+        if not (cli_dir / "Cargo.toml").is_file() and (self.root / "projects" / product.name / "crates" / "edges" / "cli" / "Cargo.toml").is_file():
+            cli_dir = self.root / "projects" / product.name / "crates" / "edges" / "cli"
+        return [Artifact("cargo", cli_dir, SHARED)]

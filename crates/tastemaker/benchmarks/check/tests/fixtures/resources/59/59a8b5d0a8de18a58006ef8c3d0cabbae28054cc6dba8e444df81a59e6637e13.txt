@@ -1,2 +1,0 @@
-[cache]
-directory = "/home/someone/.cache/fixture"

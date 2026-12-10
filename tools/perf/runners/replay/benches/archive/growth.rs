@@ -82,7 +82,7 @@ fn historical(root: &Path, dest: &Path, owner: Owner) -> io::Result<()> {
     let client = dest.join("client");
     fs::create_dir_all(&client)?;
     let source = root
-        .join("crates/ryo/crates/kernel")
+        .join("projects/ryo/crates/kernel")
         .join(folder)
         .join("benches/archive/sources");
     if let Owner::Ryoql = owner {
@@ -103,7 +103,7 @@ fn historical(root: &Path, dest: &Path, owner: Owner) -> io::Result<()> {
         }
         copy_fixtures(
             &root
-                .join("crates/ryo/crates/kernel")
+                .join("projects/ryo/crates/kernel")
                 .join(folder)
                 .join("tests/fixtures/check/django"),
             &client.join("django"),

@@ -1,3 +1,0 @@
-pub fn print() {
-    let _ = rusqlite::Connection::open_in_memory();
-}

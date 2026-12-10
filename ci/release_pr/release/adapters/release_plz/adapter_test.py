@@ -37,7 +37,7 @@ def test_the_pull_request_is_opened_over_the_product_s_workspace_and_configurati
     )
     assert calls == [
         (
-            ["release-plz", "release-pr", "--manifest-path", "crates/ryo/Cargo.toml", "--config", "crates/ryo/release-plz.toml", "--output", "json"],
+            ["release-plz", "release-pr", "--manifest-path", "projects/ryo/Cargo.toml", "--config", "projects/ryo/release-plz.toml", "--output", "json"],
             Path("/repo"),
             "token",
         )

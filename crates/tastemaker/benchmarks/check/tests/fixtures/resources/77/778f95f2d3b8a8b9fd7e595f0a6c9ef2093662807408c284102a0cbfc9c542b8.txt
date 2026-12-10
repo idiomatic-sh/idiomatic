@@ -1,1 +1,0 @@
-pub struct Permit; pub trait Inputs {}

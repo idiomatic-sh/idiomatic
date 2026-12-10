@@ -20,7 +20,7 @@ class GithubPlacement(Placement):
     def contents(self, product: str, branch: str) -> dict:
         """The contents API's answer for the product's `tastemaker.toml` on `branch`: its text, base64, and its blob."""
         shown = subprocess.run(
-            ["gh", "api", f"repos/{{owner}}/{{repo}}/contents/crates/{product}/tastemaker.toml?ref={branch}"],
+            ["gh", "api", f"repos/{{owner}}/{{repo}}/contents/projects/{product}/tastemaker.toml?ref={branch}"],
             cwd=self.root,
             check=True,
             capture_output=True,
@@ -36,7 +36,7 @@ class GithubPlacement(Placement):
         blob = self.contents(product, branch)["sha"]
         subprocess.run(
             [
-                "gh", "api", "--method", "PUT", f"repos/{{owner}}/{{repo}}/contents/crates/{product}/tastemaker.toml",
+                "gh", "api", "--method", "PUT", f"repos/{{owner}}/{{repo}}/contents/projects/{product}/tastemaker.toml",
                 "-f", f"message={message}",
                 "-f", f"content={base64.b64encode(text.encode('utf-8')).decode('ascii')}",
                 "-f", f"sha={blob}",

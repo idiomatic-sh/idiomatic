@@ -1,5 +1,0 @@
-use std::cell::RefCell;
-
-thread_local! {
-    static COUNT: RefCell<u8> = const { RefCell::new(0) };
-}

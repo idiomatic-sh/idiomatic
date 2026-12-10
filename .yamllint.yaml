@@ -9,5 +9,5 @@ ignore: |
   .venv/
   snapshots/
   resources/
-  /crates/ryo/crates/languages/adapters/*/tests/fixtures/suite/
-  /crates/ryo/crates/languages/adapters/*/tests/fixtures/corpus/
+  /projects/ryo/crates/languages/adapters/*/tests/fixtures/suite/
+  /projects/ryo/crates/languages/adapters/*/tests/fixtures/corpus/

@@ -1,2 +1,0 @@
-#[path = "greet/acceptance.rs"]
-mod hidden;

@@ -1,3 +1,0 @@
-//! The rows of the operation.
-
-pub mod types;

@@ -1,1 +1,0 @@
-pub struct Entry(pub u8);

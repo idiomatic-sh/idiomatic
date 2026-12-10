@@ -1,0 +1,50 @@
+asymptote
+  --dry-run -n
+  --format <FORMAT>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+  --timings <TIMINGS>
+asymptote check
+  --diff <working-tree|staged|REV>
+  --dry-run -n
+  --fix
+  --format <FORMAT>
+  --groups <GROUP>
+  --hook <HOOK>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+  --timings <TIMINGS>
+  <PATH_OR_GLOB>
+asymptote up
+  --at <PATH:LINE>
+  --dry-run -n
+  --format <FORMAT>
+  --json
+  --no-color
+  --path <GLOB>
+  --quiet -q
+  --reason <REASON>
+  --root <ROOT>
+  --rule <RULE>
+  --timings <TIMINGS>
+  --tool <TOOL>
+asymptote down
+  --dry-run -n
+  --format <FORMAT>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+  --timings <TIMINGS>
+asymptote init
+  --dry-run -n
+  --format <FORMAT>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+  --timings <TIMINGS>

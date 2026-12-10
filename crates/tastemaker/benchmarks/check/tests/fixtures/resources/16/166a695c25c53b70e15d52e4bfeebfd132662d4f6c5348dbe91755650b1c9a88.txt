@@ -1,2 +1,0 @@
-fn memory() {}
-fn disk() {}

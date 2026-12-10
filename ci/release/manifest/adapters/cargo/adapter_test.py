@@ -49,10 +49,10 @@ def platforms(product, targets) -> None:
 
 
 def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_path, monkeypatch) -> None:
-    platforms(tmp_path / "crates/demo", ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
-    (tmp_path / "crates/demo" / SHIPPED).parent.mkdir(parents=True)
-    (tmp_path / "crates/demo" / SHIPPED).write_text("")
-    (tmp_path / "crates/other").mkdir()
+    platforms(tmp_path / "projects/demo", ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
+    (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
+    (tmp_path / "projects/demo" / SHIPPED).write_text("")
+    (tmp_path / "projects/other").mkdir()
 
     def fake(argv, **_):
         assert argv[:2] == ["cargo", "metadata"]
@@ -69,19 +69,19 @@ def test_a_product_reads_from_cargo_metadata_and_npm_s_platform_packages(tmp_pat
 
 def test_a_product_that_ships_to_crates_io_alone_plans_the_targets_the_other_products_npm_platforms_name(tmp_path, monkeypatch) -> None:
     """Its GitHub Release archives the release's targets, the one set every product's npm platforms name (the `distribution` spec)."""
-    (tmp_path / "crates/demo" / SHIPPED).parent.mkdir(parents=True)
-    (tmp_path / "crates/demo" / SHIPPED).write_text("")
+    (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
+    (tmp_path / "projects/demo" / SHIPPED).write_text("")
     for other in ("first", "second"):
-        platforms(tmp_path / "crates" / other, ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
+        platforms(tmp_path / "projects" / other, ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(METADATA), ""))
     assert CargoManifest(tmp_path).read("demo").targets == ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
 
 
 def test_npm_platforms_that_disagree_on_the_targets_are_refused(tmp_path, monkeypatch) -> None:
-    (tmp_path / "crates/demo" / SHIPPED).parent.mkdir(parents=True)
-    (tmp_path / "crates/demo" / SHIPPED).write_text("")
+    (tmp_path / "projects/demo" / SHIPPED).parent.mkdir(parents=True)
+    (tmp_path / "projects/demo" / SHIPPED).write_text("")
     for other, target in (("first", "x86_64-unknown-linux-gnu"), ("second", "aarch64-apple-darwin")):
-        platforms(tmp_path / "crates" / other, [target])
+        platforms(tmp_path / "projects" / other, [target])
     monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0, json.dumps(METADATA), ""))
     with pytest.raises(ValueError, match="disagree"):
         CargoManifest(tmp_path).read("demo")

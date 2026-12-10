@@ -1,0 +1,185 @@
+//! Project request, manifest reader, and support types.
+
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{
+    Bytes, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ProjectDependency,
+    ProjectSearchScope, Repository, RootPath, ToolMessage,
+};
+use crate::connection::concepts::declared::types::Manifest;
+use core::fmt;
+use core::marker::PhantomData;
+use ryo_relations::{AbsenceCause, CatalogMembership, Relation, RelationsItem, Rows};
+
+/// Owned text of a repository manifest file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ManifestText(String);
+
+impl AsRef<str> for ManifestText {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for ManifestText {
+    #[inline]
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl From<ManifestText> for String {
+    #[inline]
+    fn from(text: ManifestText) -> Self {
+        text.0
+    }
+}
+
+/// One manifest file belonging to a repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestFile {
+    /// Repository-relative path to the manifest file.
+    pub path: FilePath,
+    /// UTF-8 contents of the manifest file.
+    pub text: ManifestText,
+}
+
+/// Inputs passed to a language's project reader for a repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectRequest {
+    /// Repository root directory where language tools run.
+    pub root: RootPath,
+    /// Whether repository files live on disk or in a host-supplied snapshot.
+    pub repository: Repository,
+    /// Declared search roots in resolution order.
+    pub search_scope: ProjectSearchScope,
+    /// Host-supplied inventory for an in-memory repository request.
+    pub given_inventory: GivenProjectInventory,
+    /// Candidate observations collected once by the engine.
+    pub observed_entries: ObservedEntries,
+    /// Manifest files supplied to the project reader.
+    pub manifests: Vec<ManifestFile>,
+    /// Files listed in the run in file-id order.
+    pub files: Vec<FilePath>,
+    /// Per-file notes written by this language, in `files` order.
+    pub notes: Vec<Bytes>,
+    /// Project relations requested by the run.
+    pub wanted: Vec<Relation>,
+}
+
+/// A manifest that a language's project tools could not parse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    /// Repository-relative path to the refused manifest.
+    pub path: FilePath,
+    /// Diagnostic sentence reported by the language tool.
+    pub reason: ToolMessage,
+}
+
+/// Result of resolving a project's manifests for one language.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resolved<D = ()> {
+    /// Manifests refused by the language's tools.
+    pub refused: Vec<Refused>,
+    /// Manifests referenced by rows that were not listed in `ProjectRequest::files`.
+    pub unlisted: Vec<FilePath>,
+    /// Additional files consulted during project resolution and their digests.
+    pub consulted: Vec<ProjectDependency>,
+    /// Observation receipt echoing the engine's observed entry batch.
+    pub observed_entries: Vec<EntryObservation>,
+    /// Language-specific derived data handed to manifest readers for this run.
+    pub derived: D,
+}
+
+/// Borrowed inputs handed to a manifest relation reader.
+pub struct ManifestInput<'a, D = ()> {
+    /// Project request for the current run.
+    pub request: &'a ProjectRequest,
+    /// Derived state computed by `ProjectUseCase::resolve`.
+    pub derived: &'a D,
+}
+
+impl<D> Clone for ManifestInput<'_, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D> Copy for ManifestInput<'_, D> {}
+
+impl<D> fmt::Debug for ManifestInput<'_, D> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(ManifestInput))
+            .field(stringify!(request), &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Function pointer reader for one manifest relation `R` with derived state `D`.
+pub struct ManifestReader<R, D = ()>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+{
+    /// Emits rows of relation `R` and interns names into `Symbols`.
+    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
+    pub read: fn(&ManifestInput<'_, D>, &mut Symbols, &mut dyn Rows<<R as RelationsItem>::Row>),
+    /// Phantom marker tying this reader to catalog relation `R`.
+    pub relation: PhantomData<fn() -> R>,
+}
+
+impl<R, D> Clone for ManifestReader<R, D>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+{
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R, D> Copy for ManifestReader<R, D>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+{
+}
+
+impl<R, D> fmt::Debug for ManifestReader<R, D>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(ManifestReader))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Internal representation of whether a language supports a manifest reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SupportAnswer<T> {
+    /// Supported through the wrapped reader.
+    Reads(T),
+    /// Not supported by this language, with the static cause.
+    NotInThisLanguage(AbsenceCause),
+}
+
+/// Opaque support verdict returned by manifest relation methods on `ProjectUseCase`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Support<T>(pub(super) SupportAnswer<T>);
+
+/// Collection-member item implemented by `reads!` for a manifest relation.
+pub trait ManifestItem: Manifest
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Catalog relation filled from manifests by this item.
+    type Relation: RelationsItem;
+
+    /// Derived project state produced by `ProjectUseCase::resolve`.
+    type Derived: Send + Sync + 'static;
+
+    /// Static reader binding `Self::Derived` to `Self::Relation`.
+    const READER: ManifestReader<Self::Relation, Self::Derived>;
+}

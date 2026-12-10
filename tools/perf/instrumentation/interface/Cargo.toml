@@ -6,7 +6,7 @@ rust-version = "1.97"
 license = "MIT"
 repository = "https://github.com/idiomatic-sh/idiomatic"
 description = "A caller-defined interface for measuring operations"
-publish = false
+publish = true
 
 [workspace]
 resolver = "3"

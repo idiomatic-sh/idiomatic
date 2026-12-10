@@ -1,3 +1,0 @@
-# demo-app
-
-What demo-app is for, in one line.

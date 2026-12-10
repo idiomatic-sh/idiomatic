@@ -1,3 +1,0 @@
-[workspace]
-members = ["contract", "languages/*"]
-resolver = "3"

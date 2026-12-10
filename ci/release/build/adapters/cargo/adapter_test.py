@@ -15,5 +15,5 @@ def test_the_cargo_adapter_implements_the_port() -> None:
 
 def test_the_crate_is_one_package_every_target_shares(tmp_path) -> None:
     product = Product("demo", "demo-cli", "0.1.0", "MIT", "", False, "demo", ("x86_64-unknown-linux-gnu",))
-    assert CargoBuild(tmp_path).build(product, SHARED, tmp_path / "out") == [Artifact("cargo", tmp_path / "crates/demo/cli", SHARED)]
+    assert CargoBuild(tmp_path).build(product, SHARED, tmp_path / "out") == [Artifact("cargo", tmp_path / "projects/demo/cli", SHARED)]
     assert CargoBuild(tmp_path).build(product, "x86_64-unknown-linux-gnu", tmp_path / "out") == []

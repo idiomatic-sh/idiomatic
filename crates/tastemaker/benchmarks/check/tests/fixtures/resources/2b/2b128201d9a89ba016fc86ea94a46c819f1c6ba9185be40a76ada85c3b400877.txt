@@ -1,1 +1,0 @@
-pub trait DerivedViewsItem { fn build(&self); }

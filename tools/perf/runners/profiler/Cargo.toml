@@ -1,5 +1,5 @@
 [package]
-workspace = "../../../../crates/ryo"
+workspace = "../../../../projects/ryo"
 name = "idiomatic-sh-ryo-profiler"
 version.workspace = true
 edition.workspace = true

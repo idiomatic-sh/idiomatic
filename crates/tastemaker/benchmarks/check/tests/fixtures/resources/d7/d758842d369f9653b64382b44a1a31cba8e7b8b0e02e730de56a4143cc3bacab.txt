@@ -1,3 +1,0 @@
-# demo-app
-
-Holds the demo's one app.
