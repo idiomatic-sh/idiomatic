@@ -31,17 +31,23 @@ let owned = select l."path" as "path", r."workspace" as "workspace" from analyze
 let declared = select l."type" as "type", l."name" as "name", l."file" as "file", l."span" as "span", r."workspace" as "workspace" from candidate as l join owned as r on l."file" = r."path";
 let declarations = group-count(from=declared, keys=["workspace", "name"], distinct="type", count="declared");
 let repeated = select * from declarations where declared > 1;
-let provided-here = capture(from=declared, path="file", pattern="languages/{provider}/{*rest}", captures=["provider"]);
-let provided-below = capture(from=declared, path="file", pattern="{*root}/languages/{provider}/{*rest}", captures=["provider"]);
-let unprovided-here = antijoin(left=declared, right=provided-here, left-on=["type"], right-on=["type"]);
-let unprovided = antijoin(left=unprovided-here, right=provided-below, left-on=["type"], right-on=["type"]);
-let per-provider-here = group-count(from=provided-here, keys=["workspace", "name", "provider"], distinct="type", count="within");
-let per-provider-below = group-count(from=provided-below, keys=["workspace", "name", "provider"], distinct="type", count="within");
-let twice-here = select * from per-provider-here where within > 1;
-let twice-below = select * from per-provider-below where within > 1;
-let twice-here-names = project(from=twice-here, columns=["workspace", "name"]);
-let twice-below-names = project(from=twice-below, columns=["workspace", "name"]);
-let twice-names = union(left=twice-here-names, right=twice-below-names);
+let provided-adapters-here = capture(from=declared, path="file", pattern="languages/adapters/{provider}/{*rest}", captures=["provider"]);
+let provided-adapters-below = capture(from=declared, path="file", pattern="{*root}/languages/adapters/{provider}/{*rest}", captures=["provider"]);
+let provided-direct-here = capture(from=declared, path="file", pattern="languages/{provider}/{*rest}", captures=["provider"]);
+let provided-direct-below = capture(from=declared, path="file", pattern="{*root}/languages/{provider}/{*rest}", captures=["provider"]);
+let provided-legacy-here = select * from provided-direct-here where provider != "adapters" and provider != "interface";
+let provided-legacy-below = select * from provided-direct-below where provider != "adapters" and provider != "interface";
+let p1 = project(from=provided-adapters-here, columns=["type", "workspace", "name", "provider"]);
+let p2 = project(from=provided-adapters-below, columns=["type", "workspace", "name", "provider"]);
+let p3 = project(from=provided-legacy-here, columns=["type", "workspace", "name", "provider"]);
+let p4 = project(from=provided-legacy-below, columns=["type", "workspace", "name", "provider"]);
+let p12 = union(left=p1, right=p2);
+let p34 = union(left=p3, right=p4);
+let provided = union(left=p12, right=p34);
+let unprovided = antijoin(left=declared, right=provided, left-on=["type"], right-on=["type"]);
+let per-provider = group-count(from=provided, keys=["workspace", "name", "provider"], distinct="type", count="within");
+let twice = select * from per-provider where within > 1;
+let twice-names = project(from=twice, columns=["workspace", "name"]);
 let outside = select l."workspace" as "workspace", l."name" as "name" from unprovided as l join repeated as r on l."name" = r."name" and l."workspace" = r."workspace";
 let outside-names = project(from=outside, columns=["workspace", "name"]);
 let flagged = union(left=twice-names, right=outside-names);
@@ -641,3 +647,31 @@ then.findings = [
   { path = 'symbols/src/records.rs', line = 1 },
   { path = 'tables/src/records.rs', line = 1 },
 ]
+
+[[scenarios]]
+id = 'two-adapter-providers-separate'
+scenario = "Two language adapters beneath `crates/languages/adapters/{rust,python}` may each declare their own `SyntaxSource` without colliding."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/languages/adapters/rust", "crates/languages/adapters/python"]
+resolver = "3"
+'''
+given.files.'crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "ryo-rust"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/adapters/rust/src/lib.rs' = '''
+pub(crate) struct SyntaxSource;
+'''
+given.files.'crates/languages/adapters/python/Cargo.toml' = '''
+[package]
+name = "ryo-python"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/languages/adapters/python/src/lib.rs' = '''
+pub(crate) struct SyntaxSource;
+'''
+then.findings = []
