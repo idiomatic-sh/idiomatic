@@ -234,8 +234,10 @@ impl LayoutFacts for LayoutFactsService {
         &self,
         file: &SyntaxFile<'_>,
         regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness {
         regions.clear();
+        open.clear();
         if file.completeness.lexical == SyntaxCompleteness::Incomplete {
             return SyntaxCompleteness::Incomplete;
         }
@@ -251,7 +253,6 @@ impl LayoutFacts for LayoutFactsService {
             },
             indentation_end: Offset::from(0_u32),
         });
-        let mut open: Vec<IndentationRegion> = Vec::new();
         for TokenAt { id, token } in self.tokens(file) {
             let span = file.table.span_of(id);
             if token == Token::Indent {

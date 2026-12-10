@@ -29,6 +29,5 @@ pub(super) const IDENTITY_PY314: ParseConfigurationIdentity<'static> =
 /// Configuration identity for Python 3.15.
 pub(super) const IDENTITY_PY315: ParseConfigurationIdentity<'static> =
     ParseConfigurationIdentity::literal(b"python-target=3.15");
-/// Configuration identity for the parser's latest target version.
-pub(super) const IDENTITY_LATEST: ParseConfigurationIdentity<'static> =
-    ParseConfigurationIdentity::literal(b"python-target=latest");
+/// Configuration identity for the parser's latest target version (tied to Ruff's `PythonVersion::PY315`).
+pub(super) const IDENTITY_LATEST: ParseConfigurationIdentity<'static> = IDENTITY_PY315;

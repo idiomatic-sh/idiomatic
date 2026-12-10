@@ -1,6 +1,6 @@
 // The rows `relations/syntax_child/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, SyntaxChildExpectedRow, expected_rows, file, name, node, number,
 };
 

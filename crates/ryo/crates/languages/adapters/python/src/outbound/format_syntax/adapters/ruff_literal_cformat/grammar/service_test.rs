@@ -24,7 +24,7 @@ fn parsed(source: &str) -> ParsedFormat {
 
 fn escaped_percent_is_a_valid_zero_field_format() {
     let result = parsed("100%%");
-    assert!(result.fields.is_empty());
+    assert_eq!(result.fields.len(), 0_usize);
     assert_eq!(result.summary, FormatSummary::default());
 }
 
@@ -143,7 +143,7 @@ fn flags_are_preserved_without_reordering_the_grammar_or_applying_precedence() {
     let zero = parsed("%0s");
     assert_eq!(FormatSyntaxService.flag_text(zero.fields[0].flags).0, "0");
     assert_eq!(zero.fields[0].width, FormatQuantityMode::None);
-    assert!(parsed("%%").fields.is_empty());
+    assert_eq!(parsed("%%").fields.len(), 0_usize);
 }
 
 /// Which of the file's cases a row runs.

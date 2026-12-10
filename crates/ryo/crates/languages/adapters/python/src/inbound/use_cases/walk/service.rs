@@ -132,7 +132,7 @@ macro_rules! each_absent {
 
 /// Static coverage answer for every catalog relation.
 /// Shared coverage declaration for `PythonWalk`.
-pub(super) fn coverage_of(relation: Relation) -> Coverage {
+pub(super) const fn coverage_of(relation: Relation) -> Coverage {
     match relation {
         Relation::AnalyzedSource
         | Relation::FilePackage
@@ -221,6 +221,25 @@ pub(super) fn coverage_of(relation: Relation) -> Coverage {
         | Relation::SyntaxError
         | Relation::SyntaxTree
         | Relation::TokenLink => Coverage::Answers,
+    }
+}
+
+/// Coverage for portless `PythonWalk<()>`, where the 8 port-backed relations fill `NotYetRead`.
+const fn coverage_without_ports(relation: Relation) -> Coverage {
+    if matches!(
+        relation,
+        Relation::BraceFormatField
+            | Relation::BraceFormatParse
+            | Relation::FormatField
+            | Relation::FormatParse
+            | Relation::FormatSpecification
+            | Relation::LiteralExpressionParse
+            | Relation::RawFormatField
+            | Relation::RawFormatSegment
+    ) {
+        Coverage::Absent(AbsenceCause::NotYetRead)
+    } else {
+        coverage_of(relation)
     }
 }
 
@@ -391,7 +410,7 @@ impl Fillers for PythonWalk<()> {
     }
 
     fn coverage(relation: Relation) -> Coverage {
-        coverage_of(relation)
+        coverage_without_ports(relation)
     }
 
     fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
@@ -405,9 +424,13 @@ impl Fillers for PythonWalk<()> {
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         let mut results = Vec::with_capacity(request.relations.len());
-        for (relation, sink) in request.relations.iter().zip(out.iter_mut()) {
-            if relation.name == INDENT_REGION.name {
-                results.push(Ok(IndentRegionService.fill(file, request.words, *sink)));
+        for (idx, relation) in request.relations.iter().enumerate() {
+            if **relation == INDENT_REGION {
+                if let Some(sink) = out.get_mut(idx) {
+                    results.push(Ok(IndentRegionService.fill(file, request.words, *sink)));
+                } else {
+                    results.push(Err(WalkError::Unsupported));
+                }
             } else {
                 results.push(Err(WalkError::Unsupported));
             }
@@ -578,13 +601,17 @@ where
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         let mut results = Vec::with_capacity(request.relations.len());
-        for (relation, sink) in request.relations.iter().zip(out.iter_mut()) {
-            if relation.name == INDENT_REGION.name {
-                results.push(Ok(IndentRegionService.fill(
-                    &mut file.file,
-                    request.words,
-                    *sink,
-                )));
+        for (idx, relation) in request.relations.iter().enumerate() {
+            if **relation == INDENT_REGION {
+                if let Some(sink) = out.get_mut(idx) {
+                    results.push(Ok(IndentRegionService.fill(
+                        &mut file.file,
+                        request.words,
+                        *sink,
+                    )));
+                } else {
+                    results.push(Err(WalkError::Unsupported));
+                }
             } else {
                 results.push(Err(WalkError::Unsupported));
             }

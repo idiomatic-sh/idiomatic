@@ -3,7 +3,7 @@
 // comprehension (element in its own scope, first iterable in the enclosing one); a type parameter (seen by an annotation and
 // the body, not by a decorator or a default). Rows recorded from a run (`conformance --bless`) and checked against the clauses.
 
-use ryo::languages::contract::{Expected, LookupScopeExpectedRow, expected_rows, file, name, node, number, span};
+use super::super::contract::{Expected, LookupScopeExpectedRow, expected_rows, file, name, node, number, span};
 
 /// The rows, in the order the language gives them.
 const ROWS: &[LookupScopeExpectedRow] = &[

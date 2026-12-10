@@ -151,6 +151,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Ask::Scenario(Scenario::FileReadAlone),
         expect: Expect::Value(Answer::Observed("matched")),
     },
+    Case {
+        name: CaseName("project_entries_prunes_absent_parent_children_while_preserving_membership"),
+        word: Word::Succeeds,
+        input: || Ask::Scenario(Scenario::PrunedEntries),
+        expect: Expect::Value(Answer::Observed("0|true|0|true")),
+    },
 ];
 
 /// Runs the contract over the row's files, or the scenario the row names.
@@ -212,6 +218,8 @@ enum Scenario {
     BatchObservations,
     /// Per-file `file_rows` matching the whole-project resolution.
     FileReadAlone,
+    /// REQ-LANGUAGES-8 end-to-end probe pruning across Disk and Given repositories.
+    PrunedEntries,
 }
 
 /// Runs the scenario the row names: what it observed, each check in order, joined by `|`.
@@ -224,6 +232,9 @@ fn scenario(given: Scenario) -> &'static str {
         Scenario::LinksExamined => fixtures::links_and_receipts::python_files_examined_for_links(),
         Scenario::BatchObservations => fixtures::links_and_receipts::batch_observations_match_receipt(),
         Scenario::FileReadAlone => fixtures::links_and_receipts::file_read_alone_matches_whole(),
+        Scenario::PrunedEntries => {
+            fixtures::links_and_receipts::project_entries_prunes_absent_parent_children()
+        }
     };
     Box::leak(observed.into_boxed_str())
 }

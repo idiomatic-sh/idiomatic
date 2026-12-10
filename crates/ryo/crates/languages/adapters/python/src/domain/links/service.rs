@@ -15,8 +15,8 @@ use super::constants::{
     DOT, MODULE, PACKAGE, ROOT, SEPARATOR, SOURCE_LAYOUT, STUB, UNRESOLVED_CAUSE,
 };
 use super::types::{
-    Dotted, FileIndex, FilePlace, Found, ImportOutcome, Link, Linked, Listing, UnlinkedImport,
-    WrittenImport,
+    Dotted, FilePlace, Found, ImportOutcome, Link, Linked, Listing, PythonFileIndex,
+    UnlinkedImport, WrittenImport,
 };
 use crate::domain::fact_notes::types::{ImportForm, ImportNote, Note};
 use crate::domain::language::service::reads;
@@ -61,7 +61,7 @@ fn listed(listing: Listing<'_>, path: FilePlace<'_>) -> Option<FileId> {
         .files
         .binary_search_by(|each| (*each.as_ref()).cmp(path.0))
     {
-        Ok(place) => Some(LinksService.file_id(FileIndex(place))),
+        Ok(place) => Some(LinksService.file_id(PythonFileIndex(place))),
         // The search answers where the path would go: the run does not list it.
         Err(_) => None,
     }
@@ -95,7 +95,7 @@ fn written_import(import: &ImportNote) -> WrittenImport {
 pub(crate) struct LinksService;
 
 impl Links for LinksService {
-    fn file_id(&self, place: FileIndex) -> FileId {
+    fn file_id(&self, place: PythonFileIndex) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
 
@@ -257,7 +257,7 @@ impl Links for LinksService {
             let Some(note) = note else {
                 continue;
             };
-            let source = LinksService.file_id(FileIndex(place));
+            let source = LinksService.file_id(PythonFileIndex(place));
             found.analyzed.push(source);
             let roots =
                 LinksService.roots_for(listing, &directories_of_packages, FilePlace(file.as_ref()));

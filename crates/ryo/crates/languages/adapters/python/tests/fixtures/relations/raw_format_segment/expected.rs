@@ -1,6 +1,6 @@
 // Empty and escaped tokens retain separate identities; later mapping/star and malformed tokens retain their summaries.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, RawFormatSegmentExpectedRow, expected_rows, file, name, node, number, span,
 };
 

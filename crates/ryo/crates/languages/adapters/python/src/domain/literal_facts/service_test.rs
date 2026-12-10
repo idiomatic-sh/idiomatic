@@ -68,7 +68,7 @@ fn subject(source: Input) -> &'static str {
                 shown.push(format!("hex {}", buffer.0));
             }
             pieces.clear();
-            LiteralFactsService.fragments(node, &mut pieces);
+            LiteralFactsService.fragments(node, |piece| pieces.push(piece));
             shown.extend(
                 pieces
                     .iter()

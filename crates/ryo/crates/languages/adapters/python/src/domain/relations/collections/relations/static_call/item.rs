@@ -5,11 +5,11 @@ use crate::domain::model_view::interface::ModelView as _;
 use crate::domain::model_view::service::ModelViewService;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
-use crate::domain::names::types::Unresolved;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::nodes::types::Node;
 
@@ -18,7 +18,7 @@ use crate::domain::syntax::types::Kind;
 
 use crate::domain::model_view::types::ModelPart;
 
-use crate::domain::names::types::Dottedness;
+use crate::domain::unresolved_names::types::Dottedness;
 
 use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
@@ -45,7 +45,7 @@ ryo_language::fills! {
             let target = if NameFactsService.dotted(&call.func, names) == Dottedness::Dotted {
                 NodeService.word(words, ryo_language::NameText::from(names.0.as_ref()))
             } else {
-                NamesService.unknown(Unresolved::DynamicCallee)
+                UnresolvedNamesService.unknown(Unresolved::DynamicCallee)
             };
             rows.write(Row {
                 occurrence: NodeService.node_cell(&file.syntax, id),

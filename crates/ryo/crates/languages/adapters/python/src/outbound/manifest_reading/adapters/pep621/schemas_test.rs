@@ -195,12 +195,13 @@ fn invalid_dependency_shape_never_publishes_a_fabricated_requirement() {
         result.declaration.expect("projection requested"),
         Err(ManifestReadingError::Unreadable { .. })
     ));
-    assert!(
-        !result
+    assert_ne!(
+        result
             .validation
             .expect("requested validation")
             .diagnostics
-            .is_empty()
+            .len(),
+        0_usize
     );
 }
 

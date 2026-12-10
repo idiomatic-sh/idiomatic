@@ -3,7 +3,7 @@
 //! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
 
 use super::fixtures::{absent, fixed, growth, keys, render_named};
-use super::use_case::PythonWalkScratch;
+use super::use_case::{PythonWalkScratch, is_identifier, source_kind};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
@@ -59,6 +59,10 @@ enum Given {
     GrowthSizes,
     /// Keyed-fill equivalence against whole fill.
     KeyCheck(keys::KeyCheck),
+    /// XID identifier classification counterexamples.
+    XidIdentifiers,
+    /// `source_kind` edge cases (`pkg/.pyi`, `mod.pyi`, `mod.PYI`).
+    SourceKindEdgeCases,
 }
 
 type Input = Given;
@@ -120,6 +124,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("ordered_named_results_keep_partial_and_words_separate"),
         word: Word::Succeeds,
         input: || Given::OrderedNamed,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("xid_identifier_predicate_matches_python_rules"),
+        word: Word::Succeeds,
+        input: || Given::XidIdentifiers,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("source_kind_distinguishes_dotfiles_and_case"),
+        word: Word::Succeeds,
+        input: || Given::SourceKindEdgeCases,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -556,6 +572,50 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         Given::GrowthCoverage => growth::check_coverage(),
         Given::GrowthSizes => growth::check_sizes(),
         Given::KeyCheck(check) => keys::check_keys(check),
+        Given::XidIdentifiers => {
+            let mut mismatches = Vec::new();
+            let valid = [
+                "_",
+                "x",
+                "e\u{0301}",
+                "\u{2118}",
+                "a\u{00b7}b",
+                "a\u{203f}b",
+            ];
+            let invalid = ["", "1x", "a\u{00b2}", "x\u{2460}", "\u{24b6}", "\u{0345}a"];
+            for sample in valid {
+                if is_identifier(ryo_language::NameText::from(sample)) != ryo_language::Flag::Raised
+                {
+                    mismatches.push(format!("expected valid identifier: {sample:?}"));
+                }
+            }
+            for sample in invalid {
+                if is_identifier(ryo_language::NameText::from(sample))
+                    != ryo_language::Flag::Lowered
+                {
+                    mismatches.push(format!("expected invalid identifier: {sample:?}"));
+                }
+            }
+            Ok(mismatches.join("\n"))
+        }
+        Given::SourceKindEdgeCases => {
+            use crate::outbound::syntax::types::PythonSourceKind;
+            let mut mismatches = Vec::new();
+            let cases = [
+                ("pkg/mod.pyi", PythonSourceKind::Stub),
+                ("pkg/.pyi", PythonSourceKind::Python),
+                (".pyi", PythonSourceKind::Python),
+                ("pkg/mod.PYI", PythonSourceKind::Python),
+                ("pkg/mod.py", PythonSourceKind::Python),
+            ];
+            for (path, want) in cases {
+                let got = source_kind(SourcePath::from(path));
+                if got != want {
+                    mismatches.push(format!("{path}: got {got:?}, want {want:?}"));
+                }
+            }
+            Ok(mismatches.join("\n"))
+        }
         Given::Path(path) => {
             let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
             let mut visits = VisitCounter(0_u32);

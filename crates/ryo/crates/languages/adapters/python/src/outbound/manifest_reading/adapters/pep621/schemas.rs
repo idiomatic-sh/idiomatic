@@ -162,6 +162,7 @@ pub(super) fn read(text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
                     })
                 }),
                 validation,
+                consulted: Vec::new(),
             };
         }
     };
@@ -191,6 +192,7 @@ pub(super) fn read(text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
     ManifestRead {
         declaration,
         validation,
+        consulted: Vec::new(),
     }
 }
 

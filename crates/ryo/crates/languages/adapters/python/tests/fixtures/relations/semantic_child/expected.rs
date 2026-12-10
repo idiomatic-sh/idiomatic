@@ -1,7 +1,7 @@
 // Native projection reuses independently specified native syntax rows.
 // The rows `relations/semantic_child/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, SemanticChildExpectedRow, expected_rows, file, name, node, number,
 };
 

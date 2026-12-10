@@ -1,10 +1,11 @@
 //! Disk package marker observations fed to the pure module context policy.
 use super::constants::{
     KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES, MODULE_MARKER_CANNOT_BE_EXPRESSED_FROM_RUN_ROOT,
-    MODULE_MARKER_PATH_IS_NOT_UTF_8, PYTHON_EXTENSION, STUB_EXTENSION,
+    MODULE_MARKER_PATH_IS_NOT_UTF_8, PATH_SEPARATOR, PYTHON_EXTENSION, STUB_EXTENSION,
     UNRESOLVED_MODULE_CONTEXT_OBSERVATION,
 };
 use crate::domain::module_context::{
+    constants as module_constants,
     interface::ModuleContext as _,
     service::ModuleContextService,
     types::{
@@ -12,15 +13,31 @@ use crate::domain::module_context::{
         PartialContext,
     },
 };
+use crate::domain::project_namespace::types::EntryPresence;
 use crate::outbound::module_context::interface::ModuleContextPort;
 use ryo_language::{
-    DependencyFingerprint, FileId, FilePath, ProjectDependency, ProjectDependencyState,
-    ProjectError, ProjectRequest, Repository, ToolMessage,
+    ByteSlice, DependencyFingerprint, FileId, FilePath, ProjectDependency, ProjectDependencyState,
+    ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository, ToolMessage,
 };
 use std::{
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
 };
+
+/// 128-bit FNV-1a offset basis for consulted dependency fingerprints.
+const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+/// 128-bit FNV-1a prime for consulted dependency fingerprints.
+const FNV1A_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+/// Computes a deterministic 128-bit FNV-1a fingerprint over `bytes`.
+fn fingerprint_bytes(bytes: ByteSlice<'_>) -> DependencyFingerprint {
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for byte in <&[u8]>::from(bytes) {
+        hash ^= u128::from(*byte);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    DependencyFingerprint::from(hash)
+}
 
 /// Filesystem-backed package context; Given requests use only their inventory.
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,7 +48,7 @@ fn failed(reason: ToolMessage) -> ProjectError {
     ProjectError::Context { reason }
 }
 
-/// Normalize an absolute path without accessing filesystem contents.
+/// Normalize an absolute path without accessing filesystem contents, never popping past root.
 fn absolute(path: &Path) -> Result<PathBuf, ProjectError> {
     let path =
         std::path::absolute(path).map_err(|error| failed(ToolMessage::from(error.to_string())))?;
@@ -40,7 +57,12 @@ fn absolute(path: &Path) -> Result<PathBuf, ProjectError> {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                let _removed = normalized.pop();
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) {
+                    let _removed = normalized.pop();
+                }
             }
             other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
                 normalized.push(other.as_os_str());
@@ -50,7 +72,7 @@ fn absolute(path: &Path) -> Result<PathBuf, ProjectError> {
     Ok(normalized)
 }
 
-/// Resolves one disk file's module decision by probing `__init__.py` markers under `root`.
+/// Resolves one disk file's module decision by probing `__init__.py` markers bounded at `root`.
 fn resolve_disk_file(
     root: &Path,
     file_path: &Path,
@@ -59,11 +81,23 @@ fn resolve_disk_file(
 ) -> Result<ModuleDecision, ProjectError> {
     let full = absolute(&root.join(file_path))?;
     loop {
-        match ModuleContextService.disk(&full, markers) {
+        match ModuleContextService.disk(root, &full, markers) {
             ModuleDecision::Need(marker) => {
-                let present = match std::fs::metadata(&marker) {
-                    Ok(metadata) => metadata.is_file(),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                let (present, fingerprint) = match std::fs::metadata(&marker) {
+                    Ok(metadata) if metadata.is_file() => {
+                        let bytes = std::fs::read(&marker).map_err(|error| {
+                            failed(ToolMessage::from(format!(
+                                "cannot read {}: {error}",
+                                marker.display()
+                            )))
+                        })?;
+                        (
+                            true,
+                            Some(fingerprint_bytes(ByteSlice::from(bytes.as_slice()))),
+                        )
+                    }
+                    Ok(_) => (false, None),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
                     Err(error) => {
                         return Err(failed(ToolMessage::from(format!(
                             "cannot inspect {}: {error}",
@@ -84,10 +118,9 @@ fn resolve_disk_file(
                         MODULE_MARKER_PATH_IS_NOT_UTF_8.to_owned(),
                     ))
                 })?;
-                let state = if present {
-                    ProjectDependencyState::Present(DependencyFingerprint::from(0_u128))
-                } else {
-                    ProjectDependencyState::Missing
+                let state = match fingerprint {
+                    Some(digest) => ProjectDependencyState::Present(digest),
+                    None => ProjectDependencyState::Missing,
                 };
                 consulted.push(ProjectDependency {
                     path: FilePath::from(relative_text.to_owned()),
@@ -98,6 +131,49 @@ fn resolve_disk_file(
             complete @ (ModuleDecision::Known(_) | ModuleDecision::Unknown) => {
                 return Ok(complete);
             }
+        }
+    }
+}
+
+/// Records every `__init__.py` marker consulted when resolving `file_path` in Given mode.
+fn record_given_consulted(
+    file_path: &Path,
+    inventory: &BTreeSet<PathBuf>,
+    completeness: ProjectInventoryCompleteness,
+    consulted: &mut Vec<ProjectDependency>,
+) {
+    let Some(mut directory) = file_path.parent() else {
+        return;
+    };
+    loop {
+        let marker = directory.join(module_constants::INIT_FILE);
+        let marker_str = marker
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(PATH_SEPARATOR);
+        if inventory.contains(&marker) {
+            consulted.push(ProjectDependency {
+                path: FilePath::from(marker_str.clone()),
+                state: ProjectDependencyState::Present(fingerprint_bytes(ByteSlice::from(
+                    marker_str.as_bytes(),
+                ))),
+            });
+            if directory.as_os_str().is_empty() {
+                break;
+            }
+            let Some(parent) = directory.parent() else {
+                break;
+            };
+            directory = parent;
+        } else {
+            if completeness == ProjectInventoryCompleteness::CompleteWithinDeclaredScope {
+                consulted.push(ProjectDependency {
+                    path: FilePath::from(marker_str),
+                    state: ProjectDependencyState::Missing,
+                });
+            }
+            break;
         }
     }
 }
@@ -142,7 +218,9 @@ impl ModuleContextPort for ModuleContextFilesystemAdapter {
             let decision = if let Some(root) = &root {
                 resolve_disk_file(root, file_path, &mut markers, &mut result.consulted)?
             } else {
-                ModuleContextService.given(file_path, &inventory)
+                let completeness = request.given_inventory.completeness;
+                record_given_consulted(file_path, &inventory, completeness, &mut result.consulted);
+                ModuleContextService.given(file_path, &inventory, completeness)
             };
             match decision {
                 ModuleDecision::Known(Some(module)) => {
@@ -177,5 +255,27 @@ impl ModuleContextPort for ModuleContextFilesystemAdapter {
             .sort_by(|left, right| left.path.cmp(&right.path));
         result.consulted.dedup();
         Ok(result)
+    }
+
+    fn directory_presence(
+        &self,
+        request: &ProjectRequest,
+        path: &FilePath,
+    ) -> Option<EntryPresence> {
+        if request.repository != Repository::Disk || request.root.as_ref().is_empty() {
+            return None;
+        }
+        let root = Path::new(request.root.as_ref());
+        if !root.is_dir() {
+            return None;
+        }
+        match std::fs::metadata(root.join(path.as_ref())) {
+            Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
+            Ok(_) => Some(EntryPresence::Absent),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Some(EntryPresence::Absent)
+            }
+            Err(_) => None,
+        }
     }
 }

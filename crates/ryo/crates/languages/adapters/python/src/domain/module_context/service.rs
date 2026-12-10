@@ -4,7 +4,7 @@ use super::interface::ModuleContext;
 use super::types::{
     Basenames, Markers, ModuleDecision, ModuleDottedPath, PackageModule, PackageRootName,
 };
-use ryo_language::NameText;
+use ryo_language::{NameText, ProjectInventoryCompleteness};
 use std::{
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
@@ -61,17 +61,28 @@ impl ModuleContext for ModuleContextService {
         })
     }
 
-    fn disk(&self, file: &Path, markers: &Markers) -> ModuleDecision {
+    fn disk(&self, root: &Path, file: &Path, markers: &Markers) -> ModuleDecision {
         let Some(mut directory) = file.parent() else {
             return ModuleDecision::Unknown;
         };
+        if !directory.starts_with(root) {
+            return ModuleDecision::Unknown;
+        }
         let mut package = None;
         loop {
             let marker = directory.join(constants::INIT_FILE);
             match markers.0.get(&marker) {
                 None => return ModuleDecision::Need(marker),
                 Some(false) => return module_path(file, package),
-                Some(true) => package = Some(directory),
+                Some(true) => {
+                    if directory == root {
+                        return ModuleDecision::Unknown;
+                    }
+                    package = Some(directory);
+                }
+            }
+            if directory == root {
+                return ModuleDecision::Unknown;
             }
             let Some(parent) = directory.parent() else {
                 return ModuleDecision::Unknown;
@@ -80,14 +91,24 @@ impl ModuleContext for ModuleContextService {
         }
     }
 
-    fn given(&self, file: &Path, files: &BTreeSet<PathBuf>) -> ModuleDecision {
+    fn given(
+        &self,
+        file: &Path,
+        files: &BTreeSet<PathBuf>,
+        completeness: ProjectInventoryCompleteness,
+    ) -> ModuleDecision {
         let Some(mut directory) = file.parent() else {
             return ModuleDecision::Unknown;
         };
         let mut package = None;
         loop {
             if !files.contains(&directory.join(constants::INIT_FILE)) {
-                return module_path(file, package);
+                return match completeness {
+                    ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
+                        module_path(file, package)
+                    }
+                    ProjectInventoryCompleteness::Partial => ModuleDecision::Unknown,
+                };
             }
             if directory.as_os_str().is_empty() {
                 return ModuleDecision::Unknown;

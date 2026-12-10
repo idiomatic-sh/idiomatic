@@ -1,6 +1,6 @@
 // An integer expression has a known atomic type; no declaration is required.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, ExpressionTypeExpectedRow, expected_rows, file, name, node, span,
 };
 

@@ -1,7 +1,8 @@
 // Exact IDs/spans reuse the independently frozen syntax_tree/input.py fixture.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, TokenLinkExpectedRow, expected_rows, file, name, node, span,
 };
+/// Expected `TokenLink` rows for these inputs.
 const ROWS: &[TokenLinkExpectedRow] = &[
     TokenLinkExpectedRow {
         source: node(2),
@@ -116,6 +117,7 @@ const ROWS: &[TokenLinkExpectedRow] = &[
         span: span((1, 7), (1, 8)),
     },
 ];
+/// Expected rows for `token_link`.
 pub(super) fn expected() -> Expected {
     expected_rows(ROWS)
 }

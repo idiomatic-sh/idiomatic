@@ -2,7 +2,7 @@
 //! file writes when the parse reads it, for the project to read; the port `notes` writes them as bytes and reads them back.
 
 use super::interface::FactNotes;
-use super::types::{DottedPath, ImportForm, ImportNote, Level, Note, Spelling};
+use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
@@ -14,7 +14,7 @@ use ruff_text_size::Ranged as _;
 use ryo_language::{ByteSlice, FileTree, Offset, TreeRead as _};
 
 /// Extracts whitespace-stripped source spelling for one byte range.
-fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> Spelling {
+fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> ImportSpelling {
     let text = <&[u8]>::from(source)
         .get(
             usize::try_from(u32::from(start)).unwrap_or(usize::MAX)
@@ -22,7 +22,7 @@ fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> Spellin
         )
         .map(String::from_utf8_lossy)
         .unwrap_or_default();
-    Spelling(text.split_whitespace().collect::<String>().into())
+    ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
 /// Extracts the source slice for a Ruff identifier.

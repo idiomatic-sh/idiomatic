@@ -1,7 +1,8 @@
 // One brace selector is parsed and linked to its original string occurrence.
-use ryo::languages::contract::{
+use super::super::contract::{
     BraceFormatParseExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
+/// Expected `BraceFormatParse` rows for these inputs.
 const ROWS: &[BraceFormatParseExpectedRow] = &[
     BraceFormatParseExpectedRow {
         id: node(2),
@@ -40,6 +41,7 @@ const ROWS: &[BraceFormatParseExpectedRow] = &[
         span: span((1, 1), (1, 43)),
     },
 ];
+/// Expected rows for `brace_format_parse`.
 pub(super) fn expected() -> Expected {
     expected_rows(ROWS)
 }

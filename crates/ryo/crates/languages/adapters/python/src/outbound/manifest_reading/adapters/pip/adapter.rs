@@ -5,7 +5,7 @@
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::{DIRECTORY, NAMES, PREFIX, SUFFIX};
-use super::schemas::declared;
+use super::schemas::read_manifest;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
@@ -47,19 +47,14 @@ impl ManifestReadingPort for ManifestReadingPipAdapter {
     }
 
     fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead {
+        let mut reading = read_manifest(
+            &ManifestPath(manifest.path.as_ref().into()),
+            ryo_language::NameText::from(manifest.text.as_ref()),
+            &self.available,
+        );
         if demand == MetadataDemand::Diagnostics {
-            return ManifestRead {
-                declaration: None,
-                validation: None,
-            };
+            reading.declaration = None;
         }
-        ManifestRead {
-            declaration: Some(declared(
-                &ManifestPath(manifest.path.as_ref().into()),
-                ryo_language::NameText::from(manifest.text.as_ref()),
-                &self.available,
-            )),
-            validation: None,
-        }
+        reading
     }
 }

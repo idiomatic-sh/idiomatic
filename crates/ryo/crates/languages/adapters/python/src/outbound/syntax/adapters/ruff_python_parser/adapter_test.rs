@@ -102,5 +102,10 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    assert_eq!(
+        ruff_python_ast::PythonVersion::latest(),
+        ruff_python_ast::PythonVersion::PY315,
+        "PythonTargetVersion::Latest cache identity (IDENTITY_LATEST) must match ruff's latest()"
+    );
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

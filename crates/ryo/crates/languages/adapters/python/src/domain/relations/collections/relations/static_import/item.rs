@@ -7,14 +7,14 @@ use crate::domain::model_view::service::ModelViewService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::model_view::types::ModelPart;
 
-use crate::domain::names::types::Unresolved;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
@@ -40,7 +40,7 @@ ryo_language::fills! {
                     owner: NodeService.node_cell(&file.syntax, owned.get(usize::from(NodeService.index_of(id))).copied().unwrap_or(ryo_language::Position::from(0))),
                     binding: found
                         .binding
-                        .map_or(NamesService.unknown(Unresolved::WildcardImport), |name| NodeService.word(words, name)),
+                        .map_or(UnresolvedNamesService.unknown(Unresolved::WildcardImport), |name| NodeService.word(words, name)),
                     target: NodeService.word(words, found.target),
                     file: file.syntax.file,
                     span: NodeService.span_at(&file.syntax, id),

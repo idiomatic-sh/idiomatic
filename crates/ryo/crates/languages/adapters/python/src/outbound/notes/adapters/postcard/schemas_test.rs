@@ -5,7 +5,9 @@ use super::{
     FormSchema, ImportSchema, LevelSchema, NoteSchema, NoteViewSchema, OffsetSchema, TextSchema,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::types::{DottedPath, ImportForm, ImportNote, Level, Note, Spelling};
+use crate::domain::fact_notes::types::{
+    DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
+};
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort as _;
 use ryo_language::Offset;
@@ -34,7 +36,7 @@ fn note() -> Note {
             path: DottedPath("a.b".into()),
             start: Offset::from(3),
             end: Offset::from(9),
-            text: Spelling("b".into()),
+            text: ImportSpelling("b".into()),
         }],
     }
 }

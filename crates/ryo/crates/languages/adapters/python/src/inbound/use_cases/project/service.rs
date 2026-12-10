@@ -5,7 +5,9 @@ use crate::domain::merging::interface::Merging as _;
 use crate::domain::merging::service::MergingService;
 use crate::domain::packages::types::{FileValidation, ManifestValidations, MetadataDemand};
 
-use crate::domain::packages::types::{ManifestPath, Package, PackageSet, Reason as Said, Refusal};
+use crate::domain::packages::types::{
+    ManifestPath, Package, PackageSet, PythonManifestRefusal, Reason as Said,
+};
 use crate::outbound::manifest_reading::types::ManifestRead;
 use ryo_language::{FileId, FilePath, ManifestFile, ManifestName, Relation};
 
@@ -87,7 +89,7 @@ pub(crate) fn record_reading(
     manifest: &ManifestFile,
     reading: ManifestRead,
     found: &mut Vec<Package>,
-    refused: &mut Vec<Refusal>,
+    refused: &mut Vec<PythonManifestRefusal>,
     validation: &mut ManifestValidations,
 ) {
     if let Some(result) = reading.validation
@@ -114,7 +116,7 @@ pub(crate) fn record_reading(
                 .iter()
                 .any(|each| each.manifest.0.as_ref() == manifest.path.as_ref()) =>
         {
-            refused.push(Refusal {
+            refused.push(PythonManifestRefusal {
                 manifest: ManifestPath(manifest.path.as_ref().into()),
                 reason: Said(error.to_string().into()),
             });
@@ -150,7 +152,7 @@ pub(crate) fn check_missing_pyprojects(files: &[FilePath], validation: &mut Mani
 #[must_use = "returns the merged packages and manifest validations"]
 pub(crate) fn finalize_packages(
     found: Vec<Package>,
-    mut refused: Vec<Refusal>,
+    mut refused: Vec<PythonManifestRefusal>,
     validation: ManifestValidations,
 ) -> Linked {
     refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));

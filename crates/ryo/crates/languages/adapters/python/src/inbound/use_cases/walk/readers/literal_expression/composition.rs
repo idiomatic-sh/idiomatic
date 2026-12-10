@@ -97,7 +97,8 @@ where
         let syntax = file.syntax;
         let memo = &mut file.model.words.get_mut().fixed;
         let carrier = &mut file.buffers.text;
-        let mut tokens = Vec::new();
+        let tokens = &mut file.buffers.positions;
+        tokens.clear();
         let mut whole =
             if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
                 ryo_language::SyntaxCompleteness::Incomplete
@@ -110,7 +111,7 @@ where
             if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
                 continue;
             }
-            let outcome = self.parsed_as_annotation(&syntax, node, &mut tokens, carrier);
+            let outcome = self.parsed_as_annotation(&syntax, node, tokens, carrier);
             if outcome == LiteralParseOutcome::Unavailable {
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }

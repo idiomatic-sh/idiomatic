@@ -4,7 +4,7 @@ use super::interface::StringAnnotations as _;
 use super::service::StringAnnotationsService;
 use super::types::{FormImports, FormSource};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::lexical_facts::types::QualifiedPath;
+use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;

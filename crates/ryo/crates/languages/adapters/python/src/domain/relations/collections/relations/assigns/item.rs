@@ -31,9 +31,11 @@ ryo_language::fills! {
         ModelViewService.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let scope_of = &file.model.lexical.scope_of;
         let joined = &mut file.buffers.text;
+        let expressions = &mut file.buffers.positions;
         for kind in [Node::Assign, Node::AnnAssign, Node::NamedExpr] {
             for Numbered { id, .. } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
-                let expressions: Vec<_> = NodeService.expressions_of(&file.syntax, id).collect();
+                expressions.clear();
+                expressions.extend(NodeService.expressions_of(&file.syntax, id));
                 let count = expressions.len();
                 let (targets, value) = if kind == Node::Assign {
                     (count.saturating_sub(1), count.saturating_sub(1))

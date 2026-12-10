@@ -1,6 +1,6 @@
 // The rows `relations/parameter/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, ParameterExpectedRow, expected_rows, file, name, node, number, span,
 };
 

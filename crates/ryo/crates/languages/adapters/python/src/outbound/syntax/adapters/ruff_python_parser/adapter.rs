@@ -1,5 +1,6 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
 
+use crate::domain::node::types::WalkBuffers;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
 use crate::settings::parser_settings::value::PythonParserSettings;
@@ -22,9 +23,9 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
         source_kind: PythonSourceKind,
         reported: ReportedSyntax,
         builder: &mut FileTreeWriter<'_>,
-        names: crate::domain::model_lexical::types::WalkNames,
-        on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>) -> Vec<Position>,
-    ) {
+        buffers: WalkBuffers,
+        on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>, &mut Vec<Position>),
+    ) -> WalkBuffers {
         #[cfg(test)]
         let _previous = self
             .file_parses
@@ -35,8 +36,8 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
             source_kind,
             reported,
             builder,
-            names,
+            buffers,
             on_walked,
-        );
+        )
     }
 }

@@ -32,6 +32,7 @@ impl ManifestReadingPort for ManifestReadingFake {
             return ManifestRead {
                 declaration: None,
                 validation: None,
+                consulted: Vec::new(),
             };
         }
         ManifestRead {
@@ -61,6 +62,7 @@ impl ManifestReadingPort for ManifestReadingFake {
                 })
             })()),
             validation: None,
+            consulted: Vec::new(),
         }
     }
 }

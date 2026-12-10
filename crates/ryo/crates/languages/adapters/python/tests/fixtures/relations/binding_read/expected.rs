@@ -1,6 +1,6 @@
 // A builtin read has availability but no invented declaration.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     BindingReadExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

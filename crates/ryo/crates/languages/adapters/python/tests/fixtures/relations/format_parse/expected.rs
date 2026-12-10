@@ -1,6 +1,6 @@
 // Mapping/star arguments, malformed Unicode text and escaped percent have distinct complete summaries.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, FormatParseExpectedRow, expected_rows, file, name, node, number, span,
 };
 

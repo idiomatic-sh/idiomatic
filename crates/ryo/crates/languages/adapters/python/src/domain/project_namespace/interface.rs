@@ -15,12 +15,14 @@ pub(crate) trait ProjectNamespace {
     #[must_use = "returns a value that should be used by the caller"]
     fn imported_roots_of(&self, number: FileId, note: &Note) -> BTreeSet<ImportedRoot>;
 
-    /// Immediate entries needed to classify only the imported roots demanded by the query.
+    /// Immediate entries needed to classify only the imported roots demanded by the query, pruning
+    /// child probes under any search root whose parent directory is provably `Absent` (REQ-LANGUAGES-8).
     #[must_use = "returns a value that should be used by the caller"]
     fn candidates(
         &self,
         search_roots: Option<&[FilePath]>,
         roots: &[ImportedRoot],
+        known_directory: impl Fn(&FilePath) -> Option<EntryPresence>,
     ) -> Vec<FilePath>;
 
     /// Interpret only the supplied observations. Missing observations remain Unknown, never Absent.

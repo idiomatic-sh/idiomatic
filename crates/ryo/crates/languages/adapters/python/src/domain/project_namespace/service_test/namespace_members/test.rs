@@ -1,7 +1,8 @@
 //! Project namespace membership controls independent of successful dependency resolution.
 
 use super::fixtures::{
-    absent_parent_skips_child_probes,
+    absent_in_one_root_preserves_present_in_another_root, absent_parent_skips_child_probes,
+    candidates_prunes_child_probes_under_absent_parent,
     dotted_child_add_delete_type_change_and_partial_observation_change_its_kind,
     imported_root_membership_requires_complete_scope_or_positive_observation,
     missing_or_conflicting_entry_cannot_prove_absence,
@@ -34,6 +35,10 @@ enum Given {
     PositiveEntriesKeepUncertaintyFromAnUnobservedSearchRoot,
     /// The `absent_parent_skips_child_probes` REQ-LANGUAGES-8 scenario.
     AbsentParentSkipsChildProbes,
+    /// `Absent` in root A + `Present` in root B preserves membership while skipping root A probes.
+    AbsentInOneRootPreservesPresentInAnotherRoot,
+    /// `candidates()` prunes child probes under `Absent` parents with skip-on == skip-off parity.
+    CandidatesPrunesChildProbesUnderAbsentParent,
 }
 /// What a row is given.
 type Input = Given;
@@ -112,6 +117,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::AbsentParentSkipsChildProbes,
         expect: Expect::Value("0|5|true"),
     },
+    Case {
+        name: CaseName("absent_in_one_root_preserves_present_in_another_root"),
+        word: Word::Succeeds,
+        input: || Given::AbsentInOneRootPreservesPresentInAnotherRoot,
+        expect: Expect::Value("0|0|Some((Present, Package))|Some((Present, Module))"),
+    },
+    Case {
+        name: CaseName("candidates_prunes_child_probes_under_absent_parent"),
+        word: Word::Succeeds,
+        input: || Given::CandidatesPrunesChildProbesUnderAbsentParent,
+        expect: Expect::Value("0|true|true|true"),
+    },
 ];
 
 /// Runs the scenario the row names.
@@ -142,6 +159,12 @@ fn subject(given: Input) -> &'static str {
             positive_entries_keep_uncertainty_from_an_unobserved_search_root()
         }
         Given::AbsentParentSkipsChildProbes => absent_parent_skips_child_probes(),
+        Given::AbsentInOneRootPreservesPresentInAnotherRoot => {
+            absent_in_one_root_preserves_present_in_another_root()
+        }
+        Given::CandidatesPrunesChildProbesUnderAbsentParent => {
+            candidates_prunes_child_probes_under_absent_parent()
+        }
     };
     Box::leak(observed.into_boxed_str())
 }

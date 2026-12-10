@@ -1,5 +1,5 @@
 // Independently stated versioned builtin and unresolved lexical source.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, QualifiedNameExpectedRow, expected_rows, file, name, node, number, span, unknown,
 };
 /// Independently specified relation rows for the fixture.

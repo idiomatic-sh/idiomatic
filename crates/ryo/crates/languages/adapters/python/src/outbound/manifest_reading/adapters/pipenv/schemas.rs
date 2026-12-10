@@ -73,15 +73,35 @@ fn requirements(
     packages: BTreeMap<PipenvKeySchema, toml::Value>,
     kind: DependencyKind,
     directory: Directory<'_>,
-) -> impl Iterator<Item = Requirement> {
-    packages.into_iter().map(move |(name, package)| {
-        let table: PackageTableSchema = if let toml::Value::String(version) = package {
-            PackageTableSchema {
+) -> Result<Vec<Requirement>, ManifestReadingError> {
+    let mut out = Vec::with_capacity(packages.len());
+    for (name, package) in packages {
+        let table: PackageTableSchema = match package {
+            toml::Value::String(version) => PackageTableSchema {
                 version: Some(PipenvTextSchema(version)),
                 ..PackageTableSchema::default()
+            },
+            toml::Value::Table(table) => table.try_into().map_err(|error: toml::de::Error| {
+                ManifestReadingError::Unreadable {
+                    reason: ToolMessage::from(format!(
+                        "invalid Pipfile package {:?}: {}",
+                        name.0,
+                        error.message()
+                    )),
+                }
+            })?,
+            toml::Value::Integer(_)
+            | toml::Value::Float(_)
+            | toml::Value::Boolean(_)
+            | toml::Value::Datetime(_)
+            | toml::Value::Array(_) => {
+                return Err(ManifestReadingError::Unreadable {
+                    reason: ToolMessage::from(format!(
+                        "Pipfile package {:?} must be a version string or table",
+                        name.0
+                    )),
+                });
             }
-        } else {
-            package.try_into().unwrap_or_default()
         };
         let origin = if table.path.is_some() {
             DependencyOrigin::Path
@@ -100,7 +120,7 @@ fn requirements(
             None => name.0,
         };
         let specifier = Specifier(table.version.map_or_else(String::new, |ver| ver.0).into());
-        Requirement {
+        out.push(Requirement {
             exact: DependenciesService.pep440_exactness(&specifier),
             specifier,
             written: Written(written.into()),
@@ -115,28 +135,30 @@ fn requirements(
             reference: table.path.map_or(Reference::Named, |path| {
                 PackagesService.locating(directory, PatternPart(path.0.as_str()))
             }),
-        }
-    })
+        });
+    }
+    Ok(out)
 }
 
-impl From<ManifestSchema> for Declared {
-    fn from(schema: ManifestSchema) -> Self {
+impl TryFrom<ManifestSchema> for Declared {
+    type Error = ManifestReadingError;
+
+    fn try_from(schema: ManifestSchema) -> Result<Self, Self::Error> {
         let directory = Directory(&schema.directory.0);
-        let mut all: Vec<Requirement> =
-            requirements(schema.pipfile.packages, DependencyKind::Normal, directory).collect();
+        let mut all = requirements(schema.pipfile.packages, DependencyKind::Normal, directory)?;
         all.extend(requirements(
             schema.pipfile.dev_packages,
             DependencyKind::Dev,
             directory,
-        ));
-        Self {
+        )?);
+        Ok(Self {
             name: Naming::Unnamed,
             members: Vec::new(),
             excludes: Vec::new(),
             requirements: all,
             sources: Vec::new(),
             overrides: Vec::new(),
-        }
+        })
     }
 }
 
@@ -144,7 +166,7 @@ impl From<ManifestSchema> for Declared {
 ///
 /// # Errors
 ///
-/// `Unreadable` when the text is not TOML.
+/// `Unreadable` when the text is not TOML or a package entry is malformed.
 pub(super) fn declared(
     manifest: &ManifestPath,
     text: NameText<'_>,
@@ -154,11 +176,10 @@ pub(super) fn declared(
             reason: ToolMessage::from(error.message().to_owned()),
         }
     })?;
-    Ok(ManifestSchema {
+    Declared::try_from(ManifestSchema {
         directory: PipenvDirectorySchema(PackagesService.directory_of(manifest).0.into()),
         pipfile,
-    }
-    .into())
+    })
 }
 
 #[cfg(test)]

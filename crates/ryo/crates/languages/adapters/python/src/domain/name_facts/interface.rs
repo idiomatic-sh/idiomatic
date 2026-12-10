@@ -3,8 +3,8 @@
 use super::types::{Decoration, ImportedName};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::name_facts::types::ParameterPlace;
-use crate::domain::names::types::{Dottedness, Unresolved};
 use crate::domain::node::types::SyntaxFile;
+use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 use ruff_python_ast::Expr;
 use ryo_language::{Integer, NameText, Position};
 

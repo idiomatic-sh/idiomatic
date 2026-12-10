@@ -1,6 +1,6 @@
 // The rows `relations/call_argument/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     CallArgumentExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

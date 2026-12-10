@@ -80,7 +80,7 @@ pub(super) fn namespace_directory_and_missing_child_have_distinct_memberships() 
     checks.push(format!(
         "{:?}",
         ProjectNamespaceService
-            .candidates(Some(&search), &imported)
+            .candidates(Some(&search), &imported, |_| None)
             .len()
     ));
     let rows = ProjectNamespaceService
@@ -111,7 +111,7 @@ pub(super) fn namespace_root_stays_present_while_dotted_children_are_observed_se
     let mut checks: Vec<String> = Vec::new();
     let imported = [dotted(0, "acme.storage"), dotted(0, "acme.billing")];
     let search = [path("src")];
-    let planned = ProjectNamespaceService.candidates(Some(&search), &imported);
+    let planned = ProjectNamespaceService.candidates(Some(&search), &imported, |_| None);
     checks.push(format!("{}", planned.contains(&path("src/acme/storage"))));
     checks.push(format!(
         "{}",
@@ -366,4 +366,134 @@ pub(super) fn absent_parent_skips_child_probes() -> String {
                 && row.kind == EntryKind::Unknown
         });
     format!("{absent_child_probes}|{unknown_child_probes}|{rows_ok}")
+}
+
+/// REQ-LANGUAGES-8: `Absent` in root A plus `Present` in root B resolves to `Present` and skips
+/// child probes only under root A; skip-on and skip-off produce identical membership rows.
+pub(super) fn absent_in_one_root_preserves_present_in_another_root() -> String {
+    use std::cell::RefCell;
+
+    let search = [
+        FilePath::from("root_absent".to_owned()),
+        FilePath::from("root_present".to_owned()),
+    ];
+    let roots = [ImportedRoot {
+        file: FileId::from(0_u32),
+        root: "pkg".into(),
+        path: "pkg.sub".into(),
+    }];
+    let probed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let result =
+        ProjectNamespaceService.memberships(
+            Some(&search),
+            &roots,
+            Vec::new(),
+            |candidate, shape| {
+                let path = candidate.as_ref().to_owned();
+                probed.borrow_mut().push(path.clone());
+                match (path.as_str(), shape) {
+                    ("root_present/pkg", EntryShape::Directory)
+                    | (
+                        "root_present/pkg/__init__.py" | "root_present/pkg/sub.py",
+                        EntryShape::File,
+                    ) => Some(EntryPresence::Present),
+                    _ => Some(EntryPresence::Absent),
+                }
+            },
+        );
+    let calls = probed.into_inner();
+    let absent_child_probes = calls
+        .iter()
+        .filter(|path| path.starts_with("root_absent/pkg/sub"))
+        .count();
+    let absent_init_probes = calls
+        .iter()
+        .filter(|path| path.starts_with("root_absent/pkg/__init__"))
+        .count();
+    let present_sub = result
+        .rows
+        .iter()
+        .find(|row| &*row.path == "pkg.sub")
+        .map(|row| (row.state, row.kind));
+    let present_pkg = result
+        .rows
+        .iter()
+        .find(|row| &*row.path == "pkg")
+        .map(|row| (row.state, row.kind));
+    format!("{absent_child_probes}|{absent_init_probes}|{present_pkg:?}|{present_sub:?}")
+}
+
+/// REQ-LANGUAGES-8: `candidates()` omits all child probes (and `__init__`) under provably `Absent`
+/// parents while retaining probes under `Present` and `Unknown` roots, and skip-on vs skip-off
+/// membership rows are identical.
+pub(super) fn candidates_prunes_child_probes_under_absent_parent() -> String {
+    let search = [
+        FilePath::from("root_absent".to_owned()),
+        FilePath::from("root_present".to_owned()),
+        FilePath::from("root_unknown".to_owned()),
+    ];
+    let roots = [ImportedRoot {
+        file: FileId::from(0_u32),
+        root: "pkg".into(),
+        path: "pkg.sub.leaf".into(),
+    }];
+    let pruned =
+        ProjectNamespaceService.candidates(Some(&search), &roots, |dir| match dir.as_ref() {
+            "root_present/pkg" | "root_present/pkg/sub" => Some(EntryPresence::Present),
+            "root_absent/pkg" | "root_present/pkg/sub/leaf" => Some(EntryPresence::Absent),
+            _ => None,
+        });
+    let unpruned = ProjectNamespaceService.candidates(Some(&search), &roots, |_| None);
+    let absent_children = pruned
+        .iter()
+        .filter(|path| {
+            path.as_ref().starts_with("root_absent/pkg/__init__")
+                || path.as_ref().starts_with("root_absent/pkg/sub")
+        })
+        .count();
+    let present_leaf = pruned
+        .iter()
+        .any(|path| path.as_ref() == "root_present/pkg/sub/leaf.py");
+    let unknown_leaf = pruned
+        .iter()
+        .any(|path| path.as_ref() == "root_unknown/pkg/sub/leaf.py");
+
+    let truth = |path: &FilePath, shape: EntryShape| -> Option<EntryPresence> {
+        if path.as_ref().starts_with("root_unknown/") {
+            return None;
+        }
+        match (path.as_ref(), shape) {
+            ("root_present/pkg" | "root_present/pkg/sub", EntryShape::Directory)
+            | (
+                "root_present/pkg/__init__.py"
+                | "root_present/pkg/sub/__init__.py"
+                | "root_present/pkg/sub/leaf.py",
+                EntryShape::File,
+            ) => Some(EntryPresence::Present),
+            _ => Some(EntryPresence::Absent),
+        }
+    };
+    let pruned_set: std::collections::BTreeSet<&str> = pruned.iter().map(AsRef::as_ref).collect();
+    let unpruned_set: std::collections::BTreeSet<&str> =
+        unpruned.iter().map(AsRef::as_ref).collect();
+    let rows_pruned = ProjectNamespaceService
+        .memberships(Some(&search), &roots, Vec::new(), |path, shape| {
+            if pruned_set.contains(path.as_ref()) {
+                truth(path, shape)
+            } else {
+                None
+            }
+        })
+        .rows;
+    let rows_unpruned = ProjectNamespaceService
+        .memberships(Some(&search), &roots, Vec::new(), |path, shape| {
+            if unpruned_set.contains(path.as_ref()) {
+                truth(path, shape)
+            } else {
+                None
+            }
+        })
+        .rows;
+    let equivalent = rows_pruned == rows_unpruned;
+    format!("{absent_children}|{present_leaf}|{unknown_leaf}|{equivalent}")
 }

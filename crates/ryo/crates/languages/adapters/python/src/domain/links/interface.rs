@@ -1,7 +1,7 @@
 //! The `links` concept's interface.
 
 use super::types::{
-    Dotted, FileIndex, FilePlace, Found, ImportOutcome, Link, Linked, Listing, UnlinkedImport,
+    Dotted, FilePlace, Found, ImportOutcome, Link, Linked, Listing, PythonFileIndex, UnlinkedImport,
 };
 use crate::domain::fact_notes::types::{ImportNote, Note};
 use crate::domain::packages::types::{Cause, PackageLocation, PackageSet};
@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 pub(crate) trait Links {
     /// The number of the file at `place` among the files of the run.
     #[must_use = "returns a value that should be used by the caller"]
-    fn file_id(&self, place: FileIndex) -> FileId;
+    fn file_id(&self, place: PythonFileIndex) -> FileId;
 
     /// Where the import of a link is written.
     #[must_use = "returns a value that should be used by the caller"]

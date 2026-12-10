@@ -17,7 +17,7 @@ use crate::domain::model_resolution::service::ModelResolutionService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
-use crate::domain::lexical_facts::types::QualifiedPath;
+use crate::domain::model_view::types::QualifiedPath;
 
 use crate::domain::model_names::types::DottedText;
 

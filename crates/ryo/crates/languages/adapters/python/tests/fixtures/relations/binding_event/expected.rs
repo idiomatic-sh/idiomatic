@@ -1,6 +1,6 @@
 // Assignment binds x before its next-line read; the integer is not a name event.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     BindingEventExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

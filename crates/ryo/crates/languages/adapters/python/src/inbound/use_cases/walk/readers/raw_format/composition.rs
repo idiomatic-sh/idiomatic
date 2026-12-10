@@ -68,9 +68,9 @@ struct SegmentRead<'m> {
     /// Fixed names written so far.
     memo: &'m mut FixedWords,
     /// String tokens in source order.
-    tokens: Vec<ryo_language::Position>,
+    tokens: &'m mut Vec<ryo_language::Position>,
     /// Percent-format parse result per token body.
-    parses: Vec<Option<FormatParseResult>>,
+    parses: &'m mut Vec<Option<FormatParseResult>>,
 }
 
 impl<F> RawFormatReader<'_, F>
@@ -113,8 +113,8 @@ where
         if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
             return SyntaxCompleteness::Complete;
         }
-        self.raw_segments(syntax, node, &mut read.tokens, &mut read.parses);
-        for (ordinal, (token, parsed)) in read.tokens.iter().zip(&read.parses).enumerate() {
+        self.raw_segments(syntax, node, read.tokens, read.parses);
+        for (ordinal, (token, parsed)) in read.tokens.iter().zip(read.parses.iter()).enumerate() {
             let summary = summary_of(parsed.as_ref(), DynamicInput::NotObserved);
             let errors = error_parts(parsed.as_ref());
             let mut buffer = [0_u8; 4];
@@ -147,7 +147,7 @@ where
                 span: NodeService.span_at(syntax, *token),
             });
         }
-        segments_whole(&read.parses)
+        segments_whole(read.parses)
     }
 
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
@@ -176,10 +176,12 @@ where
                         .map(|node| Numbered { id, node })
                 });
                 if let Some(numbered) = found {
+                    file.buffers.positions.clear();
+                    file.buffers.format_parses.clear();
                     let mut read = SegmentRead {
                         memo: &mut file.model.words.get_mut().fixed,
-                        tokens: Vec::new(),
-                        parses: Vec::new(),
+                        tokens: &mut file.buffers.positions,
+                        parses: &mut file.buffers.format_parses,
                     };
                     if self.segment_rows(&syntax, words, &mut read, numbered, rows)
                         == SyntaxCompleteness::Incomplete
@@ -193,10 +195,12 @@ where
                 return Fill::Written(FillExtent::Asked);
             }
         }
+        file.buffers.positions.clear();
+        file.buffers.format_parses.clear();
         let mut read = SegmentRead {
             memo: &mut file.model.words.get_mut().fixed,
-            tokens: Vec::new(),
-            parses: Vec::new(),
+            tokens: &mut file.buffers.positions,
+            parses: &mut file.buffers.format_parses,
         };
         for numbered in NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant)) {
             if self.segment_rows(&syntax, words, &mut read, numbered, rows)
@@ -222,15 +226,18 @@ where
         let syntax = file.syntax;
         let source = source_whole(&syntax);
         let mut whole = source;
-        let (mut tokens, mut parses) = (Vec::new(), Vec::new());
+        let tokens = &mut file.buffers.positions;
+        let parses = &mut file.buffers.format_parses;
+        tokens.clear();
+        parses.clear();
         for Numbered { id, node } in
             NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
         {
             if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
                 continue;
             }
-            self.raw_segments(&syntax, node, &mut tokens, &mut parses);
-            if segments_whole(&parses) == SyntaxCompleteness::Incomplete {
+            self.raw_segments(&syntax, node, tokens, parses);
+            if segments_whole(parses) == SyntaxCompleteness::Incomplete {
                 whole = SyntaxCompleteness::Incomplete;
                 continue;
             }
@@ -238,7 +245,9 @@ where
                 continue;
             }
             let mut first_field = 0_usize;
-            for (segment_index, (token, parse_result)) in tokens.iter().zip(&parses).enumerate() {
+            for (segment_index, (token, parse_result)) in
+                tokens.iter().zip(parses.iter()).enumerate()
+            {
                 let Some(FormatParseResult::Parsed(segment_format)) = parse_result else {
                     continue;
                 };

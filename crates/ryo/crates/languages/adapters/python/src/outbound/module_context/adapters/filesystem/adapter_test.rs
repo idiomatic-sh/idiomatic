@@ -4,7 +4,10 @@ use super::adapter::ModuleContextFilesystemAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::module_context::fixtures::contract::{check, request};
 use crate::outbound::module_context::interface::ModuleContextPort as _;
-use ryo_language::{ProjectError, Repository};
+use ryo_language::{
+    DependencyFingerprint, GivenProjectInventory, ProjectDependencyState, ProjectError,
+    ProjectInventoryCompleteness, Repository, RootPath,
+};
 
 /// Which Given repository a row looks up.
 #[derive(Clone, Copy, Debug)]
@@ -13,6 +16,10 @@ enum Given {
     DottedNames,
     /// A package below a namespace directory that is not part of the package.
     NamespacePrefix,
+    /// Disk mode with `<root>/__init__.py` present stays within the repository root.
+    DiskRootInitPy,
+    /// Given mode with `Partial` inventory marks unlisted markers as partial (`Unknown`).
+    PartialInventory,
 }
 
 /// The rows the lookup answers.
@@ -33,6 +40,18 @@ const CASES: &[Case<Given, Value, Failure>] = &[
         input: || Given::NamespacePrefix,
         expect: Expect::Value(4),
     },
+    Case {
+        name: CaseName("disk_mode_never_walks_above_repo_root_when_root_init_py_exists"),
+        word: Word::Succeeds,
+        input: || Given::DiskRootInitPy,
+        expect: Expect::Value(0),
+    },
+    Case {
+        name: CaseName("given_partial_inventory_marks_unlisted_marker_as_partial"),
+        word: Word::Succeeds,
+        input: || Given::PartialInventory,
+        expect: Expect::Value(0),
+    },
 ];
 
 /// The rows the adapter answers for a Given repository of these files.
@@ -42,6 +61,63 @@ fn rows(
     let contexts = ModuleContextFilesystemAdapter.resolve(&request(Repository::Given, files))?;
     assert!(!contexts.partial.0);
     Ok(contexts.rows)
+}
+
+fn disk_root_init_py() -> Result<Value, Failure> {
+    let temp = tempfile::tempdir().map_err(|err| ProjectError::Context {
+        reason: ryo_language::ToolMessage::from(err.to_string()),
+    })?;
+    let outer = temp.path();
+    let repo = outer.join("repo");
+    let pkg = repo.join("pkg");
+    std::fs::create_dir_all(&pkg).map_err(|err| ProjectError::Context {
+        reason: ryo_language::ToolMessage::from(err.to_string()),
+    })?;
+    for (file, body) in [
+        (outer.join("__init__.py"), "# outside repo\n"),
+        (repo.join("__init__.py"), "# root init\n"),
+        (pkg.join("__init__.py"), "# pkg init\n"),
+        (pkg.join("mod.py"), "x = 1\n"),
+    ] {
+        std::fs::write(file, body).map_err(|err| ProjectError::Context {
+            reason: ryo_language::ToolMessage::from(err.to_string()),
+        })?;
+    }
+    let mut req = request(Repository::Disk, &["pkg/mod.py"]);
+    req.root = RootPath::from(repo.to_string_lossy().into_owned());
+    let contexts = ModuleContextFilesystemAdapter.resolve(&req)?;
+    assert!(
+        contexts.partial.0,
+        "root __init__.py yields partial/Unknown"
+    );
+    assert!(
+        contexts
+            .consulted
+            .iter()
+            .all(|dep| !dep.path.as_ref().starts_with("..")),
+        "Disk mode must never consult markers above repository root: {:?}",
+        contexts.consulted
+    );
+    assert!(
+        contexts.consulted.iter().any(|dep| matches!(
+            dep.state,
+            ProjectDependencyState::Present(fp) if fp != DependencyFingerprint::from(0_u128)
+        )),
+        "consulted present markers must carry non-zero content fingerprints"
+    );
+    assert_eq!(
+        ModuleContextFilesystemAdapter
+            .directory_presence(&req, &ryo_language::FilePath::from("pkg".to_owned())),
+        Some(crate::domain::project_namespace::types::EntryPresence::Present),
+        "existing directory on disk must report Present"
+    );
+    assert_eq!(
+        ModuleContextFilesystemAdapter
+            .directory_presence(&req, &ryo_language::FilePath::from("absent_dir".to_owned())),
+        Some(crate::domain::project_namespace::types::EntryPresence::Absent),
+        "missing directory on disk must report Absent for REQ-LANGUAGES-8 child probe pruning"
+    );
+    Ok(contexts.rows.len())
 }
 
 fn subject(given: Given) -> Result<Value, Failure> {
@@ -96,6 +172,20 @@ fn subject(given: Given) -> Result<Value, Failure> {
             assert_eq!(rows[2].package_name.0, "child.name");
             assert_eq!(rows[2].module_name.0, "__main__");
             Ok(rows.len())
+        }
+        Given::DiskRootInitPy => disk_root_init_py(),
+        Given::PartialInventory => {
+            let mut req = request(Repository::Given, &["pkg/mod.py"]);
+            req.given_inventory = GivenProjectInventory {
+                entries: Vec::new(),
+                completeness: ProjectInventoryCompleteness::Partial,
+            };
+            let contexts = ModuleContextFilesystemAdapter.resolve(&req)?;
+            assert!(
+                contexts.partial.0,
+                "Partial Given inventory must treat unlisted __init__.py as Unknown"
+            );
+            Ok(contexts.rows.len())
         }
     }
 }

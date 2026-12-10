@@ -4,7 +4,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::module_context::interface::ModuleContextPort;
 use crate::selects;
 use ryo_language::{
-    FilePath, GivenProjectInventory, ObservedEntries, ProjectError, ProjectRequest,
+    DependencyFingerprint, FilePath, GivenProjectInventory, ObservedEntries,
+    ProjectDependencyState, ProjectError, ProjectInventoryCompleteness, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath,
 };
 
@@ -67,7 +68,9 @@ pub(crate) const CASES: &[Case<Ask, Settled, ProjectError>] = &[
         name: CaseName("a_disk_lookup_that_cannot_inspect_a_marker_is_a_context_error"),
         word: Word::Refuses,
         input: || Ask::UnusableDiskRoot,
-        expect: Expect::Refusal(|error| selects!(error, ProjectError::Context { .. })),
+        expect: Expect::PythonManifestRefusal(|error| {
+            selects!(error, ProjectError::Context { .. })
+        }),
     },
 ];
 
@@ -75,7 +78,10 @@ pub(crate) const CASES: &[Case<Ask, Settled, ProjectError>] = &[
 pub(crate) fn request(repository: Repository, files: &[&str]) -> ProjectRequest {
     ProjectRequest {
         search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
+        given_inventory: GivenProjectInventory {
+            entries: Vec::new(),
+            completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+        },
         observed_entries: ObservedEntries::default(),
         root: RootPath::from(String::from(UNUSABLE_ROOT)),
         repository,
@@ -103,9 +109,13 @@ pub(crate) fn check(adapter: &impl ModuleContextPort) {
             Ask::UnusableDiskRoot => (Repository::Disk, &["mod.py"]),
         };
         let contexts = adapter.resolve(&request(repository, files))?;
-        let silent = contexts.consulted.is_empty();
+        let has_consulted = !contexts.consulted.is_empty()
+            && contexts.consulted.iter().all(|dep| match dep.state {
+                ProjectDependencyState::Present(fp) => fp != DependencyFingerprint::from(0_u128),
+                ProjectDependencyState::Missing => true,
+            });
         Ok(
-            match (contexts.rows.is_empty(), contexts.partial.0, silent) {
+            match (contexts.rows.is_empty(), contexts.partial.0, has_consulted) {
                 (true, false, true) => Settled::Standalone,
                 (true, true, true) => Settled::UnknownRoot,
                 (false, false, true) => {
@@ -118,4 +128,10 @@ pub(crate) fn check(adapter: &impl ModuleContextPort) {
     };
     run(CASES, Word::Succeeds, subject);
     run(CASES, Word::Refuses, subject);
+    let unreadable = request(Repository::Disk, &["mod.py"]);
+    assert_eq!(
+        adapter.directory_presence(&unreadable, &FilePath::from("pkg".to_owned())),
+        None,
+        "directory_presence must return None when the root is not an existing directory"
+    );
 }

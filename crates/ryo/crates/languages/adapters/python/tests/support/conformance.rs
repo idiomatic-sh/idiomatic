@@ -1,51 +1,70 @@
 //! Conformance contract verification for `ryo_python`:
-//! - Every relation Python answers (`Coverage::Answers`) has a fixture directory under
-//!   `tests/fixtures/relations/<snake_case>` with input file(s) and produces rows without error.
-//! - Python's named relation `indent-region` is declared in `named_declarations()` and emits exact
-//!   rows matching `tests/fixtures/relations/indent_region/input.py`.
+//! - Every relation Python answers (`Coverage::Answers`, all 52 catalog relations) is decoded and
+//!   compared cell-for-cell against `tests/fixtures/relations/<snake_case>/expected.rs`.
+//! - Python's named relation `indent-region` is declared in `named_declarations()` and compared
+//!   cell-for-cell against `tests/fixtures/relations/indent_region/expected.rs`.
 //! - All 8 project/manifest relations (`AnalyzedSource`, `FilePackage`, `ManifestDiagnostic`,
 //!   `ModuleIdentity`, `PackageDependency`, `ProjectNamespaceMembership`, `SourceDependency`,
-//!   `WorkspaceMember`) emit rows from `tests/fixtures/manifests/{workspace,invalid-project}`.
+//!   `WorkspaceMember`) are decoded and verified against `tests/fixtures/manifests/{workspace,invalid-project}`
+//!   plus a two-root `ProjectNamespaceMembership` fixture preserving membership across roots.
 //! - `linked_with_settings` / `register` / `register_with_settings` accept every `PythonTargetVersion`
-//!   and change `configuration_identity()` cleanly.
+//!   and tie `Latest` to Ruff's resolved version (`python-target=3.15`).
 
-use ryo_language::{
-    ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, Cells as _, CellsService,
-    ColumnNumber, ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
-    FilePath, FileProject, FileRelation, FileRows, FileTree, GivenProjectInventory, Instruments,
-    LanguageNaming, LanguageRegistration, Lookup as _, ManifestFile, ManifestText,
-    MeasurementCount, Missing, NamedRequest, NoteRequest, NumberedWalk, ObservedEntries,
-    ObservedEntryState, OutcomeName, PointName, ProjectEntries, ProjectRequest, ProjectSearchScope,
-    ProjectUse, Recognition, Relation, RelationNeeds, ReportText, Repository, RootPath, Rows,
-    SourcePath, Symbols, TableFill, TextId, TreeRead as _, Value, VisitRequest, WalkRequest,
-    name_ref_literal,
+use super::contract::{
+    Cell, TreeRelation, TreeView, decode_columns, dfs_order_map, project_tree_relation, remap_nodes,
 };
-
+use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
+use ryo_language::{
+    AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
+    ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
+    FilePackageRow, FilePath, FileProject, FileRelation, FileRows, FileTree, GivenProjectInventory,
+    Instruments, LanguageNaming, LanguageRegistration, ManifestDiagnosticRow, ManifestFile,
+    ManifestText, MeasurementCount, Missing, ModuleIdentityRow, NamedRequest, NoteRequest,
+    NumberedWalk, ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow,
+    PointName, ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow,
+    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds,
+    ReportText, Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableFill, VisitRequest,
+    WalkRequest, WorkspaceMemberRow, name_ref_literal,
+};
 use ryo_python::settings::parser_settings::value::PythonParserSettings;
 use ryo_python::settings::types::PythonTargetVersion;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Counts rows emitted per catalog relation by `ProjectEngine::project`.
+/// Captures decoded manifest rows across all 8 project relations Python answers.
 #[derive(Default)]
-struct CountingRowWriter {
-    /// Row count per catalog relation.
-    counts: BTreeMap<Relation, usize>,
+struct CapturingManifestWriter {
+    /// `AnalyzedSource` file IDs.
+    analyzed: Vec<FileId>,
+    /// `FilePackage` `(path, package)` pairs.
+    file_packages: Vec<(FileId, FileId)>,
+    /// `ManifestDiagnostic` `(file, phase, message)` rows.
+    diagnostics: Vec<(FileId, Symbol, Symbol)>,
+    /// `ModuleIdentity` `(file, path, module, package, root)` rows.
+    modules: Vec<(FileId, Symbol, Symbol, Symbol, Symbol)>,
+    /// `PackageDependency` `(source, binding, package, requirement)` rows.
+    package_deps: Vec<(FileId, Symbol, Symbol, Symbol)>,
+    /// `ProjectNamespaceMembership` `(file, root, path, membership, kind)` rows.
+    namespaces: Vec<(FileId, Symbol, Symbol, Symbol, Symbol)>,
+    /// `SourceDependency` `(source, target, written)` rows.
+    source_deps: Vec<(FileId, FileId, Symbol)>,
+    /// `WorkspaceMember` `(workspace, package)` rows.
+    workspace_members: Vec<(FileId, FileId)>,
 }
 
-/// Implements `Rows<Row>` for every admitted catalog relation on `CountingRowWriter`.
-macro_rules! impl_counting_rows {
+/// Implements no-op `Rows<Row>` for non-manifest relations on `CapturingManifestWriter`.
+macro_rules! impl_unused_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $(
-            impl Rows<ryo_language::$row> for CountingRowWriter {
-                fn write(&mut self, _row: ryo_language::$row) {
-                    let entry = self.counts.entry(Relation::$variant).or_insert(0_usize);
-                    *entry = entry.saturating_add(1_usize);
-                }
-
+        $( impl_unused_rows!(@group $group { $( $variant $row ; )* }); )*
+    };
+    (@group manifest { $( $variant:ident $row:ident ; )* }) => {};
+    (@group $other:ident { $( $variant:ident $row:ident ; )* }) => {
+        $(
+            impl Rows<ryo_language::$row> for CapturingManifestWriter {
+                fn write(&mut self, _row: ryo_language::$row) {}
                 fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
-
                 fn partial_at(
                     &mut self,
                     _file: FileId,
@@ -54,11 +73,99 @@ macro_rules! impl_counting_rows {
                 ) {
                 }
             }
-        )* )*
+        )*
     };
 }
 
-ryo_language::each_relation!(impl_counting_rows);
+ryo_language::each_relation!(impl_unused_rows);
+
+impl Rows<AnalyzedSourceRow> for CapturingManifestWriter {
+    fn write(&mut self, row: AnalyzedSourceRow) {
+        self.analyzed.push(row.path);
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<FilePackageRow> for CapturingManifestWriter {
+    fn write(&mut self, row: FilePackageRow) {
+        self.file_packages.push((row.path, row.package));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<ManifestDiagnosticRow> for CapturingManifestWriter {
+    fn write(&mut self, row: ManifestDiagnosticRow) {
+        self.diagnostics.push((row.file, row.phase, row.message));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<ModuleIdentityRow> for CapturingManifestWriter {
+    fn write(&mut self, row: ModuleIdentityRow) {
+        self.modules.push((
+            row.file,
+            row.path,
+            row.module_name,
+            row.package_name,
+            row.package_root_name,
+        ));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<PackageDependencyRow> for CapturingManifestWriter {
+    fn write(&mut self, row: PackageDependencyRow) {
+        self.package_deps
+            .push((row.source, row.binding, row.package, row.requirement));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<ProjectNamespaceMembershipRow> for CapturingManifestWriter {
+    fn write(&mut self, row: ProjectNamespaceMembershipRow) {
+        self.namespaces
+            .push((row.file, row.root, row.path, row.membership, row.kind));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<SourceDependencyRow> for CapturingManifestWriter {
+    fn write(&mut self, row: SourceDependencyRow) {
+        self.source_deps.push((row.source, row.target, row.written));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+impl Rows<WorkspaceMemberRow> for CapturingManifestWriter {
+    fn write(&mut self, row: WorkspaceMemberRow) {
+        self.workspace_members.push((row.workspace, row.package));
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {}
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {}
+}
+
+/// Decodes a derived symbol from `symbols` into an owned `String`.
+fn sym_text(symbols: &Symbols, sym: Symbol) -> String {
+    match SymbolTableService.text_of(symbols, ByteSlice::from(&[][..]), sym) {
+        SymbolText::Text(text) => <&str>::from(text).to_owned(),
+        SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
+    }
+}
+
+/// Looks up a file path string by `FileId`.
+fn file_text(files: &[FilePath], id: FileId) -> String {
+    let idx = usize::try_from(u32::from(id)).unwrap_or(usize::MAX);
+    files
+        .get(idx)
+        .map_or_else(String::new, |path| path.as_ref().to_owned())
+}
 
 /// Silent `Instruments` kit for conformance tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -123,19 +230,15 @@ impl LanguageRegistration for CapturingRegistrar {
     }
 }
 
-/// Converts a catalog `Relation` debug variant name (`PascalCase`) to fixture `snake_case` folder name.
-fn relation_folder(relation: Relation) -> String {
-    let pascal = format!("{relation:?}");
-    let mut out = String::with_capacity(pascal.len() + 4_usize);
-    for (idx, ch) in pascal.chars().enumerate() {
-        if ch.is_uppercase() && idx > 0_usize {
-            out.push('_');
-        }
-        for lower in ch.to_lowercase() {
-            out.push(lower);
-        }
+/// Normalizes fixture filename `input.<stem>.<ext>` to `<stem>.<ext>` (matching `expected.rs`).
+fn logical_fixture_path(folder_name: &str, file_name: &str) -> String {
+    if let Some(rest) = file_name.strip_prefix("input.")
+        && rest.contains('.')
+    {
+        format!("{folder_name}/{rest}")
+    } else {
+        format!("{folder_name}/{file_name}")
     }
-    out
 }
 
 /// Lists every `input.*` file in `folder`, sorted.
@@ -228,174 +331,203 @@ fn collect_files(root: &Path, current: &Path, out: &mut Vec<(String, Vec<u8>)>) 
     }
 }
 
-/// Verifies every catalog relation Python answers has a passing fixture.
+/// Canonicalizes an equivalence-class representative column (`ExpressionShape` / `ConstantKey`) so
+/// each equivalence class is represented by the minimum `Cell::Node` id in that class.
+fn canonicalize_representative_column(rows: &mut [Vec<Cell>], rep_col: usize) {
+    let mut min_for_rep: BTreeMap<u32, u32> = BTreeMap::new();
+    for row in rows.iter() {
+        if let (Some(Cell::Node(id)), Some(Cell::Node(rep))) = (row.first(), row.get(rep_col)) {
+            let entry = min_for_rep.entry(*rep).or_insert(*id);
+            if *id < *entry {
+                *entry = *id;
+            }
+        }
+    }
+    for row in rows.iter_mut() {
+        if let Some(Cell::Node(rep)) = row.get_mut(rep_col)
+            && let Some(&canonical) = min_for_rep.get(rep)
+        {
+            *rep = canonical;
+        }
+    }
+    rows.sort();
+}
+
+/// Maps one catalog relation to its native `TreeRelation` projection when tree-backed.
+fn tree_relation_of(relation: Relation) -> Option<TreeRelation> {
+    if relation == Relation::SyntaxTree {
+        Some(TreeRelation::SyntaxTree)
+    } else if relation == Relation::SyntaxChild {
+        Some(TreeRelation::SyntaxChild)
+    } else if relation == Relation::SemanticSyntax {
+        Some(TreeRelation::SemanticSyntax)
+    } else if relation == Relation::SemanticChild {
+        Some(TreeRelation::SemanticChild)
+    } else {
+        None
+    }
+}
+
+/// Builds a full-column `Demand::Columns` for `relation`.
+fn all_columns_demand(relation: Relation) -> Demand {
+    let col_kinds = CatalogService.kinds(relation);
+    let cols: Box<[ColumnNumber]> = (0..col_kinds.len())
+        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .collect();
+    Demand::Columns(ColumnSet(cols))
+}
+
+/// Walks all inputs for a single catalog relation fixture and checks decoded rows cell-for-cell.
+fn check_one_catalog_relation(
+    language: &ryo_language::LanguageConnection,
+    reader: &mut dyn ryo_language::NumberedReader,
+    tree: &mut FileTree,
+    symbols: &mut Symbols,
+    relations_dir: &Path,
+    item: super::relations::RelationFixture,
+) {
+    let walk = language.walk();
+    let vocabulary = walk.vocabulary();
+    let unknowns = walk.unknown_reasons();
+    let all = CatalogService.all();
+    let project = EmptyProject::default();
+    let relation = item.relation;
+    let folder_name = item.expected.relation;
+    let folder = relations_dir.join(folder_name);
+    let inputs = inputs_in(&folder);
+    assert!(
+        !inputs.is_empty(),
+        "answered relation {relation:?} is missing input.* fixture(s) in {}",
+        folder.display()
+    );
+    let tree_rel = tree_relation_of(relation);
+    let col_kinds = CatalogService.kinds(relation);
+    let demand = all_columns_demand(relation);
+    let mut actual_raw: Vec<Vec<Cell>> = Vec::new();
+    let mut actual_dfs: Vec<Vec<Cell>> = Vec::new();
+    for input_path in &inputs {
+        let bytes = std::fs::read(input_path);
+        assert!(bytes.is_ok(), "failed to read {}", input_path.display());
+        let Ok(bytes) = bytes else {
+            continue;
+        };
+        let file_name = input_path.file_name().map_or_else(
+            || "input.py".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let shown = logical_fixture_path(folder_name, &file_name);
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(shown.as_str()),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(bytes.as_slice()),
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                fields: FieldRequest::Wanted,
+            },
+            needs: RelationNeeds(all),
+            named: &[],
+            project: &project,
+        };
+        let visited = reader.visit(request, tree, symbols, &mut |file, visit_syms| {
+            let dfs_map = dfs_order_map(file.tree);
+            if let Some(native) = tree_rel {
+                let view = TreeView {
+                    tree: file.tree,
+                    words: file.words,
+                    symbols: visit_syms,
+                    kinds: &vocabulary.kinds.0,
+                    fields: &file.fields.0,
+                    source: bytes.as_slice(),
+                    shown: &shown,
+                    dfs_map: &dfs_map,
+                };
+                actual_dfs.extend(project_tree_relation(native, &view));
+                return;
+            }
+            let mut sink = ColumnSink::default();
+            let answer = file
+                .facts
+                .fill(relation, &demand, file.fact_words, &mut sink);
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "answered relation {relation:?} did not answer fixture {shown}: {answer:?}"
+            );
+            assert_eq!(sink.puts, sink.columns.len(), "every put column stored");
+            let lookup = ryo_language::share(file.fact_words);
+            let decoded = decode_columns(&sink, col_kinds, &lookup, &bytes, &shown, unknowns);
+            actual_raw.extend(decoded.clone());
+            actual_dfs.extend(remap_nodes(decoded, &dfs_map));
+        });
+        assert!(
+            visited.is_ok(),
+            "walk failed for {relation:?} ({shown}): {visited:?}"
+        );
+    }
+    actual_raw.sort();
+    actual_dfs.sort();
+    let mut expected_rows = item.expected.rows;
+    if matches!(relation, Relation::ExpressionShape | Relation::ConstantKey) {
+        canonicalize_representative_column(&mut actual_raw, 1_usize);
+        canonicalize_representative_column(&mut actual_dfs, 1_usize);
+        canonicalize_representative_column(&mut expected_rows, 1_usize);
+    }
+    let actual = if relation == Relation::AnnotationEvaluation {
+        actual_raw
+    } else {
+        actual_dfs
+    };
+    assert_eq!(
+        actual, expected_rows,
+        "conformance mismatch for {relation:?} ({folder_name})"
+    );
+}
+
+/// Verifies every catalog relation Python answers cell-for-cell against its `expected.rs`.
 fn check_catalog_relation_fixtures(
     language: &ryo_language::LanguageConnection,
     relations_dir: &Path,
 ) {
     let walk = language.walk();
     let all = CatalogService.all();
-    let project = EmptyProject::default();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
 
-    let mut checked_catalog = 0_usize;
-    for &relation in all {
-        if walk.coverage(relation) != Coverage::Answers {
-            continue;
-        }
-        let folder_name = relation_folder(relation);
-        let folder = relations_dir.join(&folder_name);
-        let inputs = inputs_in(&folder);
-        assert!(
-            !inputs.is_empty(),
-            "answered relation {relation:?} is missing input.* fixture(s) in {}",
-            folder.display()
-        );
-        assert!(
-            folder.join("expected.rs").is_file(),
-            "answered relation {relation:?} is missing expected.rs in {}",
-            folder.display()
-        );
-
-        let is_tree_backed = matches!(relation, Relation::SyntaxTree | Relation::SyntaxChild)
-            || walk.projections().contains(&relation);
-        let col_kinds = CatalogService.kinds(relation);
-        let cols: Box<[ColumnNumber]> = (0..col_kinds.len())
-            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-            .collect();
-        let demand = Demand::Columns(ColumnSet(cols));
-
-        let mut total_rows = 0_usize;
-        for input_path in &inputs {
-            let bytes = std::fs::read(input_path);
-            assert!(bytes.is_ok(), "failed to read {}", input_path.display());
-            let Ok(bytes) = bytes else {
-                continue;
-            };
-            let file_name = input_path.file_name().map_or_else(
-                || "input.py".to_owned(),
-                |name| name.to_string_lossy().into_owned(),
-            );
-            let rel_path = format!("{folder_name}/{file_name}");
-            let request = VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(rel_path.as_str()),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
-                    fields: FieldRequest::Wanted,
-                },
-                needs: RelationNeeds(all),
-                named: &[],
-                project: &project,
-            };
-            let visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
-                if is_tree_backed {
-                    total_rows = total_rows.saturating_add(usize::from(file.tree.element_count()));
-                } else {
-                    let mut sink = ColumnSink::default();
-                    let answer = file
-                        .facts
-                        .fill(relation, &demand, file.fact_words, &mut sink);
-                    assert!(
-                        !matches!(answer, FactAnswer::Refused(_)),
-                        "answered relation {relation:?} refused fixture {rel_path}: {answer:?}"
-                    );
-                    let rows = sink.columns.first().map_or(0_usize, Vec::len);
-                    assert_eq!(
-                        sink.puts,
-                        sink.columns.len(),
-                        "every put column should be stored"
-                    );
-                    assert!(
-                        sink.takes >= sink.puts,
-                        "columns should be taken before or with puts"
-                    );
-                    sink.recycle();
-                    total_rows = total_rows.saturating_add(rows);
-                }
-            });
-            assert!(
-                visited.is_ok(),
-                "walk failed for {relation:?} fixture {rel_path}: {visited:?}"
-            );
-        }
-        assert!(
-            total_rows > 0_usize,
-            "answered relation {relation:?} produced zero rows on its fixture(s)"
-        );
-        checked_catalog = checked_catalog.saturating_add(1_usize);
-    }
+    let fixtures = catalog_fixtures();
+    let answered_set: BTreeSet<Relation> = all
+        .iter()
+        .copied()
+        .filter(|&rel| walk.coverage(rel) == Coverage::Answers)
+        .collect();
+    let fixture_set: BTreeSet<Relation> = fixtures.iter().map(|item| item.relation).collect();
     assert_eq!(
-        checked_catalog, 52_usize,
-        "expected 52 answered catalog relations (48 filled + 4 tree-backed), got {checked_catalog}"
+        answered_set, fixture_set,
+        "catalog_fixtures() must match the exact 52 relations Python answers"
     );
-}
+    assert_eq!(
+        fixtures.len(),
+        52_usize,
+        "expected 52 answered catalog relations (48 filled + 4 tree-backed), got {}",
+        fixtures.len()
+    );
 
-/// Decodes `(indent_text, start, end)` rows from an `indent-region` column sink.
-fn decode_indent_rows(
-    sink: &ColumnSink,
-    words: &ryo_language::Dictionary,
-    out: &mut Vec<(String, i64, i64)>,
-) {
-    let count = sink.columns.first().map_or(0_usize, Vec::len);
-    for row in 0..count {
-        let sym_word = sink
-            .columns
-            .get(2_usize)
-            .and_then(|col| col.get(row))
-            .copied();
-        let start_word = sink
-            .columns
-            .get(3_usize)
-            .and_then(|col| col.get(row))
-            .copied();
-        let end_word = sink
-            .columns
-            .get(4_usize)
-            .and_then(|col| col.get(row))
-            .copied();
-        assert!(
-            sym_word.is_some() && start_word.is_some() && end_word.is_some(),
-            "indent-region columns 2..5 must be populated for row {row}"
+    for item in fixtures {
+        check_one_catalog_relation(
+            language,
+            &mut *reader,
+            &mut tree,
+            &mut symbols,
+            relations_dir,
+            item,
         );
-        let (Some(sym_word), Some(start_word), Some(end_word)) = (sym_word, start_word, end_word)
-        else {
-            continue;
-        };
-        let sym_val = CellsService.decode(CellKind::Symbol, sym_word);
-        let start_val = CellsService.decode(CellKind::Number, start_word);
-        let end_val = CellsService.decode(CellKind::Number, end_word);
-        assert!(
-            matches!(sym_val, Value::Symbol(_)),
-            "expected Symbol in indent-region column 2"
-        );
-        assert!(
-            matches!(start_val, Value::Number(_)),
-            "expected Number in indent-region column 3"
-        );
-        assert!(
-            matches!(end_val, Value::Number(_)),
-            "expected Number in indent-region column 4"
-        );
-        if let (Value::Symbol(sym), Value::Number(start), Value::Number(end)) =
-            (sym_val, start_val, end_val)
-        {
-            let text_bytes = words.text(TextId::from(u32::from(sym)));
-            let text = std::str::from_utf8(<&[u8]>::from(text_bytes))
-                .unwrap_or_default()
-                .to_owned();
-            out.push((text, i64::from(start), i64::from(end)));
-        }
     }
 }
 
-/// Verifies Python's named relation `indent-region` against `tests/fixtures/relations/indent_region/input.py`.
+/// Verifies Python's named relation `indent-region` cell-for-cell against `indent_region/expected.rs`.
 fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, relations_dir: &Path) {
     let walk = language.walk();
+    let unknowns = walk.unknown_reasons();
     let project = EmptyProject::default();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
@@ -415,6 +547,7 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
         name_ref_literal(b"indent-region"),
         "python's named relation must be `indent-region`"
     );
+    let col_kinds: Vec<CellKind> = indent_decl.columns.iter().map(|col| col.kind).collect();
     let indent_bytes = std::fs::read(relations_dir.join("indent_region/input.py"));
     assert!(
         indent_bytes.is_ok(),
@@ -424,8 +557,9 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
     let Ok(indent_bytes) = indent_bytes else {
         return;
     };
+    let shown = "indent_region/input.py";
     let walk_req = WalkRequest {
-        path: SourcePath::from("indent_region/input.py"),
+        path: SourcePath::from(shown),
         file: FileId::from(0_u32),
         source: ByteSlice::from(indent_bytes.as_slice()),
         naming: LanguageNaming::Detected,
@@ -438,12 +572,13 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
         named: &[indent_decl],
         project: &project,
     };
-    let mut indent_rows: Vec<(String, i64, i64)> = Vec::new();
+    let mut actual_rows: Vec<Vec<Cell>> = Vec::new();
     let visited = reader.visit(
         request,
         &mut tree,
         &mut symbols,
         &mut |file, visit_symbols| {
+            let dfs_map = dfs_order_map(file.tree);
             let mut sink = ColumnSink::default();
             let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
             let req = NamedRequest {
@@ -460,17 +595,24 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
                 matches!(results.first(), Some(Ok(FileRows::Complete))),
                 "indent-region named fill must complete: {results:?}"
             );
-            decode_indent_rows(&sink, file.named_words, &mut indent_rows);
+            let lookup = ryo_language::share(file.named_words);
+            let decoded = decode_columns(
+                &sink,
+                &col_kinds,
+                &lookup,
+                indent_bytes.as_slice(),
+                shown,
+                unknowns,
+            );
+            actual_rows = remap_nodes(decoded, &dfs_map);
         },
     );
     assert!(visited.is_ok(), "indent_region walk failed: {visited:?}");
+    actual_rows.sort();
+    let expected = indent_region_expected();
     assert_eq!(
-        indent_rows,
-        vec![
-            (String::new(), 0_i64, 15_i64),
-            ("    ".to_owned(), 6_i64, 15_i64),
-        ],
-        "indent-region rows must match tests/fixtures/relations/indent_region/expected.rs"
+        actual_rows, expected.rows,
+        "indent-region rows must match tests/fixtures/relations/indent_region/expected.rs cell-for-cell"
     );
 }
 
@@ -505,7 +647,194 @@ fn observe_workspace_entries(
     ObservedEntries::new(observed)
 }
 
-/// Verifies `tests/fixtures/manifests/workspace` emits all 7 non-diagnostic project relations.
+/// Verifies decoded workspace package and module-identity rows.
+fn assert_workspace_package_and_module_rows(
+    files: &[FilePath],
+    project_symbols: &Symbols,
+    out: &CapturingManifestWriter,
+) {
+    let mut analyzed: Vec<String> = out
+        .analyzed
+        .iter()
+        .map(|&id| file_text(files, id))
+        .collect();
+    analyzed.sort();
+    assert_eq!(
+        analyzed,
+        vec![
+            "app.py".to_owned(),
+            "packages/lib_one/src/lib_one/__init__.py".to_owned(),
+            "packages/lib_one/src/lib_one/workers.py".to_owned(),
+        ],
+        "AnalyzedSource rows mismatch"
+    );
+
+    let mut workspace_members: Vec<(String, String)> = out
+        .workspace_members
+        .iter()
+        .map(|&(ws, pkg)| (file_text(files, ws), file_text(files, pkg)))
+        .collect();
+    workspace_members.sort();
+    assert_eq!(
+        workspace_members,
+        vec![
+            (
+                "pyproject.toml".to_owned(),
+                "packages/lib.two/pyproject.toml".to_owned()
+            ),
+            (
+                "pyproject.toml".to_owned(),
+                "packages/lib_one/pyproject.toml".to_owned()
+            ),
+        ],
+        "WorkspaceMember rows mismatch"
+    );
+
+    let mut file_packages: Vec<(String, String)> = out
+        .file_packages
+        .iter()
+        .map(|&(src, pkg)| (file_text(files, src), file_text(files, pkg)))
+        .collect();
+    file_packages.sort();
+    assert!(
+        file_packages.contains(&("app.py".to_owned(), "pyproject.toml".to_owned()))
+            && file_packages.contains(&(
+                "packages/lib_one/src/lib_one/workers.py".to_owned(),
+                "packages/lib_one/pyproject.toml".to_owned()
+            )),
+        "FilePackage rows missing expected mappings: {file_packages:?}"
+    );
+
+    let mut modules: Vec<(String, String, String, String, String)> = out
+        .modules
+        .iter()
+        .map(|&(file, path, module, pkg, root)| {
+            (
+                file_text(files, file),
+                sym_text(project_symbols, path),
+                sym_text(project_symbols, module),
+                sym_text(project_symbols, pkg),
+                sym_text(project_symbols, root),
+            )
+        })
+        .collect();
+    modules.sort();
+    assert_eq!(
+        modules,
+        vec![
+            (
+                "packages/lib_one/src/lib_one/__init__.py".to_owned(),
+                "lib_one.__init__".to_owned(),
+                "__init__".to_owned(),
+                "lib_one".to_owned(),
+                "lib_one".to_owned(),
+            ),
+            (
+                "packages/lib_one/src/lib_one/workers.py".to_owned(),
+                "lib_one.workers".to_owned(),
+                "workers".to_owned(),
+                "lib_one".to_owned(),
+                "lib_one".to_owned(),
+            ),
+        ],
+        "ModuleIdentity rows mismatch"
+    );
+}
+
+/// Verifies decoded workspace dependency and two-root namespace membership rows.
+fn assert_workspace_dependency_and_namespace_rows(
+    files: &[FilePath],
+    project_symbols: &Symbols,
+    out: &CapturingManifestWriter,
+) {
+    let pkg_deps: Vec<(String, String, String)> = out
+        .package_deps
+        .iter()
+        .map(|&(src, _, pkg, req)| {
+            (
+                file_text(files, src),
+                sym_text(project_symbols, pkg),
+                sym_text(project_symbols, req),
+            )
+        })
+        .collect();
+    assert!(
+        !pkg_deps.is_empty(),
+        "PackageDependency must emit decoded rows"
+    );
+
+    let mut source_deps: Vec<(String, String, String)> = out
+        .source_deps
+        .iter()
+        .map(|&(src, tgt, written)| {
+            (
+                file_text(files, src),
+                file_text(files, tgt),
+                sym_text(project_symbols, written),
+            )
+        })
+        .collect();
+    source_deps.sort();
+    assert_eq!(
+        source_deps,
+        vec![
+            (
+                "app.py".to_owned(),
+                "packages/lib_one/src/lib_one/__init__.py".to_owned(),
+                "lib_one".to_owned(),
+            ),
+            (
+                "app.py".to_owned(),
+                "packages/lib_one/src/lib_one/workers.py".to_owned(),
+                "workers".to_owned(),
+            ),
+            (
+                "packages/lib_one/src/lib_one/__init__.py".to_owned(),
+                "packages/lib_one/src/lib_one/workers.py".to_owned(),
+                "workers".to_owned(),
+            ),
+        ],
+        "SourceDependency rows mismatch"
+    );
+
+    let mut namespaces: Vec<(String, String, String, String, String)> = out
+        .namespaces
+        .iter()
+        .map(|&(file, root, path, membership, kind)| {
+            (
+                file_text(files, file),
+                sym_text(project_symbols, root),
+                sym_text(project_symbols, path),
+                sym_text(project_symbols, membership),
+                sym_text(project_symbols, kind),
+            )
+        })
+        .collect();
+    namespaces.sort();
+    assert!(
+        namespaces.contains(&(
+            "app.py".to_owned(),
+            "lib_one".to_owned(),
+            "lib_one".to_owned(),
+            "present".to_owned(),
+            "package".to_owned(),
+        )),
+        "two-root ProjectNamespaceMembership must preserve lib_one Package across roots: {namespaces:?}"
+    );
+    assert!(
+        namespaces.contains(&(
+            "app.py".to_owned(),
+            "lib_one".to_owned(),
+            "lib_one.workers".to_owned(),
+            "present".to_owned(),
+            "module".to_owned(),
+        )),
+        "two-root ProjectNamespaceMembership must preserve lib_one.workers Module across roots: {namespaces:?}"
+    );
+}
+
+/// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
+/// project relations.
 fn check_workspace_manifest_fixture(
     language: &ryo_language::LanguageConnection,
     fixtures: &Path,
@@ -571,46 +900,32 @@ fn check_workspace_manifest_fixture(
     let mut base_request = ProjectRequest {
         root: RootPath::from(workspace_dir.to_string_lossy().into_owned()),
         repository: Repository::Disk,
-        files,
+        files: files.clone(),
         manifests,
         notes,
         wanted: manifest_relations.to_vec(),
         observed_entries: ObservedEntries::new(Vec::new()),
         given_inventory: GivenProjectInventory::default(),
-        search_scope: ProjectSearchScope::default(),
+        search_scope: ProjectSearchScope::Declared(vec![
+            FilePath::from(String::new()),
+            FilePath::from("packages/lib_one/src".to_owned()),
+        ]),
     };
     base_request.observed_entries =
         observe_workspace_entries(project_engine, &base_request, &workspace_dir);
 
     let mut project_symbols = Symbols::default();
-    let mut workspace_out = CountingRowWriter::default();
-    let resolved = project_engine.project(&base_request, &mut project_symbols, &mut workspace_out);
+    let mut out = CapturingManifestWriter::default();
+    let resolved = project_engine.project(&base_request, &mut project_symbols, &mut out);
     assert!(
         resolved.is_ok(),
         "workspace project resolve failed: {resolved:?}"
     );
-    let emitted_workspace: BTreeSet<Relation> = workspace_out
-        .counts
-        .iter()
-        .filter_map(|(&rel, &count)| (count > 0_usize).then_some(rel))
-        .collect();
-    for expected_rel in [
-        Relation::AnalyzedSource,
-        Relation::FilePackage,
-        Relation::ModuleIdentity,
-        Relation::PackageDependency,
-        Relation::ProjectNamespaceMembership,
-        Relation::SourceDependency,
-        Relation::WorkspaceMember,
-    ] {
-        assert!(
-            emitted_workspace.contains(&expected_rel),
-            "workspace manifest fixture must emit {expected_rel:?}, emitted={emitted_workspace:?}"
-        );
-    }
+    assert_workspace_package_and_module_rows(&files, &project_symbols, &out);
+    assert_workspace_dependency_and_namespace_rows(&files, &project_symbols, &out);
 }
 
-/// Verifies `tests/fixtures/manifests/invalid-project` emits `ManifestDiagnostic` rows.
+/// Verifies `tests/fixtures/manifests/invalid-project` emits exact decoded `ManifestDiagnostic` rows.
 fn check_invalid_manifest_fixture(language: &ryo_language::LanguageConnection, fixtures: &Path) {
     let project_engine = language.project();
     let invalid_dir = fixtures.join("manifests/invalid-project");
@@ -623,10 +938,11 @@ fn check_invalid_manifest_fixture(language: &ryo_language::LanguageConnection, f
     let Ok(invalid_text) = invalid_text else {
         return;
     };
+    let files = vec![FilePath::from("pyproject.toml".to_owned())];
     let invalid_request = ProjectRequest {
         root: RootPath::from(invalid_dir.to_string_lossy().into_owned()),
         repository: Repository::Given,
-        files: vec![FilePath::from("pyproject.toml".to_owned())],
+        files: files.clone(),
         manifests: vec![ManifestFile {
             path: FilePath::from("pyproject.toml".to_owned()),
             text: ManifestText::from(invalid_text),
@@ -634,25 +950,38 @@ fn check_invalid_manifest_fixture(language: &ryo_language::LanguageConnection, f
         notes: vec![Bytes::default()],
         wanted: vec![Relation::ManifestDiagnostic],
         observed_entries: ObservedEntries::new(Vec::new()),
-        given_inventory: GivenProjectInventory::default(),
+        given_inventory: GivenProjectInventory {
+            entries: Vec::new(),
+            completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+        },
         search_scope: ProjectSearchScope::default(),
     };
     let mut invalid_symbols = Symbols::default();
-    let mut invalid_out = CountingRowWriter::default();
+    let mut invalid_out = CapturingManifestWriter::default();
     let invalid_resolved =
         project_engine.project(&invalid_request, &mut invalid_symbols, &mut invalid_out);
     assert!(
         invalid_resolved.is_ok(),
         "invalid-project resolve should emit diagnostics, not hard fail: {invalid_resolved:?}"
     );
+    let diags: Vec<(String, String, String)> = invalid_out
+        .diagnostics
+        .iter()
+        .map(|&(file, phase, msg)| {
+            (
+                file_text(&files, file),
+                sym_text(&invalid_symbols, phase),
+                sym_text(&invalid_symbols, msg),
+            )
+        })
+        .collect();
     assert!(
-        invalid_out
-            .counts
-            .get(&Relation::ManifestDiagnostic)
-            .copied()
-            .unwrap_or(0_usize)
-            > 0_usize,
-        "invalid-project fixture must emit ManifestDiagnostic rows"
+        diags
+            .iter()
+            .any(|(file, phase, msg)| file == "pyproject.toml"
+                && !phase.is_empty()
+                && !msg.is_empty()),
+        "invalid-project fixture must emit decoded ManifestDiagnostic rows with file, phase, and message: {diags:?}"
     );
 }
 
@@ -699,8 +1028,8 @@ fn check_public_api_and_settings() {
     );
     assert_eq!(
         <&str>::from(default_lang.walk().configuration_identity()),
-        "python-target=latest",
-        "default target identity must be python-target=latest"
+        "python-target=3.15",
+        "default target identity must tie Latest to python-target=3.15"
     );
 
     let versions = [
@@ -713,7 +1042,7 @@ fn check_public_api_and_settings() {
         (PythonTargetVersion::Py313, "python-target=3.13"),
         (PythonTargetVersion::Py314, "python-target=3.14"),
         (PythonTargetVersion::Py315, "python-target=3.15"),
-        (PythonTargetVersion::Latest, "python-target=latest"),
+        (PythonTargetVersion::Latest, "python-target=3.15"),
     ];
     for (version, expected_identity) in versions {
         let settings = PythonParserSettings::new(version);

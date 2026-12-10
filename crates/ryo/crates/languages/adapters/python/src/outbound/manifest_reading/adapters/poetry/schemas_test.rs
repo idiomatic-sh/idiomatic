@@ -124,7 +124,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_tool_that_is_not_a_table_is_a_malformed_manifest_the_reader_refuses"),
         word: Word::Refuses,
         input: || &[("pyproject.toml", "tool = 1\n")],
-        expect: Expect::Refusal(names_the_tool_shape),
+        expect: Expect::PythonManifestRefusal(names_the_tool_shape),
     },
     Case {
         name: CaseName(
@@ -132,9 +132,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ),
         word: Word::Refuses,
         input: || &[("pyproject.toml", "[tool]\npoetry = 1\n")],
-        expect: Expect::Refusal(names_the_poetry_shape),
+        expect: Expect::PythonManifestRefusal(names_the_poetry_shape),
+    },
+    Case {
+        name: CaseName("a_malformed_dependency_table_is_refused_rather_than_defaulted"),
+        word: Word::Refuses,
+        input: || {
+            &[(
+                "pyproject.toml",
+                "[tool.poetry.dependencies]\nfoo = { git = 1 }\n",
+            )]
+        },
+        expect: Expect::PythonManifestRefusal(names_malformed_dependency),
     },
 ];
+
+/// Whether the refusal reports a malformed Poetry dependency value.
+fn names_malformed_dependency(failure: &Failure) -> Selection {
+    match failure {
+        ManifestReadingError::Unreadable { reason } if reason.as_ref().contains("foo") => {
+            Selection::Matches
+        }
+        ManifestReadingError::Unreadable { .. } => Selection::Differs,
+    }
+}
 
 /// Whether the refusal is the typed `Unreadable` that names the shape of `[tool]` the manifest broke.
 fn names_the_tool_shape(failure: &Failure) -> Selection {

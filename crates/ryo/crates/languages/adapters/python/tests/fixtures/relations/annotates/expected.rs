@@ -1,6 +1,6 @@
 // The rows `relations/annotates/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     AnnotatesExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

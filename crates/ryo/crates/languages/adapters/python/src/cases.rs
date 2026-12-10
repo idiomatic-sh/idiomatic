@@ -47,7 +47,7 @@ pub(crate) enum Expect<V, E> {
     /// The error the subject fails with, picked by a selector that names its variant, for an error
     /// that cannot be written in a constant (it holds an allocation); a non-capturing closure
     /// coerces to the `fn` pointer in a `const`.
-    Refusal(fn(&E) -> Selection),
+    PythonManifestRefusal(fn(&E) -> Selection),
 }
 
 /// What a case shows, in the product's nouns.
@@ -94,7 +94,7 @@ where
             (Word::Succeeds, Expect::Value(_))
                 | (
                     Word::Refuses | Word::Fails | Word::Rejects,
-                    Expect::Error(_) | Expect::Refusal(_)
+                    Expect::Error(_) | Expect::PythonManifestRefusal(_)
                 )
         );
         if !kind_matches {
@@ -112,7 +112,9 @@ where
         };
         let met = match (&case.expect, &answer) {
             (Expect::Value(expected), Ok(actual)) => expected == actual,
-            (Expect::Refusal(select), Err(actual)) => select(actual) == Selection::Matches,
+            (Expect::PythonManifestRefusal(select), Err(actual)) => {
+                select(actual) == Selection::Matches
+            }
             (Expect::Error(expected), Err(actual)) => expected == actual,
             _ => false,
         };
@@ -121,7 +123,7 @@ where
         let expected: &dyn Debug = match &case.expect {
             Expect::Value(value) => value,
             Expect::Error(error) => error,
-            Expect::Refusal(_) => &case.word,
+            Expect::PythonManifestRefusal(_) => &case.word,
         };
         if !met {
             failed.push(format!(

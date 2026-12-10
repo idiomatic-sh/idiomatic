@@ -20,3 +20,6 @@ pub(super) const KNOWN_MODULE_LACKS_SOURCE_PACKAGE_BASENAMES: &str =
 /// The text `unresolved module context observation`.
 pub(super) const UNRESOLVED_MODULE_CONTEXT_OBSERVATION: &str =
     "unresolved module context observation";
+
+/// Slash separator for canonical relative dependency paths.
+pub(super) const PATH_SEPARATOR: &str = "/";

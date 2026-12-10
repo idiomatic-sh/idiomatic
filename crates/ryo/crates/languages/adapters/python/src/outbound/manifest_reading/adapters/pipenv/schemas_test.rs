@@ -4,6 +4,7 @@ use super::declared;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
+use crate::selects;
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -60,6 +61,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             " |  |  |  | a Normal Required <*>, b Normal Required @libs/b Path, c Normal Required Git rev=v3, d Normal Required Url",
         ),
     },
+    Case {
+        name: CaseName("a_malformed_package_table_is_refused_rather_than_defaulted"),
+        word: Word::Refuses,
+        input: || &[("Pipfile", "[packages]\nfoo = { git = 1 }\n")],
+        expect: Expect::PythonManifestRefusal(
+            |error| selects!(error, ManifestReadingError::Unreadable { reason } if reason.as_ref().contains("foo")),
+        ),
+    },
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
@@ -70,4 +79,9 @@ fn subject(files: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
 }

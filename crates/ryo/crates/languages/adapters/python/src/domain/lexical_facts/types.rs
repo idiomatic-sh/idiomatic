@@ -3,10 +3,6 @@
 use crate::domain::qualification::types::Version;
 use ryo_language::Symbol;
 
-/// The text of a dotted or qualified name being written.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct QualifiedPath(pub String);
-
 /// Where a name or attribute expression that is read comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NameProvenance {

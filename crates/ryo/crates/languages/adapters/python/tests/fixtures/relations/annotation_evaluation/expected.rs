@@ -10,11 +10,10 @@
 //   `inner: list[int]`  root 19 (Subscript), elements 19, 20 and token 67 (`list`), `[` 68, 21 and token 69 (`int`), `]` 70
 //   `count: int`        root 29 (Name), elements 29 and its token 94
 
-use ryo::languages::contract::{AnnotationEvaluationExpectedRow, Expected, expected_rows, file, name, node};
+use super::super::contract::{AnnotationEvaluationExpectedRow, Expected, expected_rows, file, name, node};
 
-/// The rows the fixture's input must give, as the relations contract compares them.
-pub(super) fn expected() -> Expected {
-    expected_rows(&[
+/// Expected `AnnotationEvaluation` rows for `annotation_evaluation/input.py`.
+const ROWS: &[AnnotationEvaluationExpectedRow] = &[
         AnnotationEvaluationExpectedRow {
             id: node(11),
             root: node(11),
@@ -127,5 +126,9 @@ pub(super) fn expected() -> Expected {
             mode: name("lazy"),
             file: file("annotation_evaluation/input.py"),
         },
-    ])
+];
+
+/// The rows the fixture's input must give, as the relations contract compares them.
+pub(super) fn expected() -> Expected {
+    expected_rows(ROWS)
 }

@@ -5,12 +5,12 @@ use super::interface::ModelNames;
 use super::types::{
     FactWords, FixedWords, NameCode, NameEntry, NameHash, NameSlot, NameTable, NameWords, TextPlace,
 };
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::qualification::interface::Qualification as _;
 use crate::domain::qualification::service::QualificationService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
-use crate::domain::names::types::Unresolved;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::qualification::types::Version;
 use ryo_language::{
@@ -157,7 +157,7 @@ impl ModelNames for ModelNamesService {
         code: NameCode,
     ) -> Symbol {
         let Some(text) = ModelNamesService.text_of(names, code) else {
-            return NamesService.unknown(Unresolved::WildcardImport);
+            return UnresolvedNamesService.unknown(Unresolved::WildcardImport);
         };
         if let Some(Some(found)) = known.0.get(usize::from(code))
             && <&[u8]>::from(words.text(TextId::from(u32::from(*found))))

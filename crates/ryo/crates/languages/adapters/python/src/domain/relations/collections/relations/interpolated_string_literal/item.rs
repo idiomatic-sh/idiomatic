@@ -18,11 +18,8 @@ ryo_language::fills! {
     InterpolatedStringLiteralItem => ryo_language::InterpolatedStringLiteral, walk(PythonWalk) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::InterpolatedStringLiteral as ryo_language::RelationsItem>::Row;
-        let mut pieces = Vec::new();
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, TypedKind::Node(TypedNode::JoinedStr)) {
-            pieces.clear();
-            LiteralFactsService.fragments(node, &mut pieces);
-            for piece in &pieces {
+            LiteralFactsService.fragments(node, |piece| {
                 rows.write(Row {
                     id: NodeService.node_cell(&file.syntax, piece.id),
                     owner: NodeService.node_cell(&file.syntax, id),
@@ -30,7 +27,7 @@ ryo_language::fills! {
                     file: file.syntax.file,
                     span: NodeService.span_at(&file.syntax, piece.id),
                 });
-            }
+            });
         }
     }
 }

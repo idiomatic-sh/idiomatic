@@ -1,6 +1,6 @@
 // Native preorder identities: module0, assignment1, target2/name3, colon4,
 // whitespace5, constant6/string-part7/token8, newline9; appended name10/token11.
-use ryo::languages::contract::{
+use super::super::contract::{
     EmbeddedExpressionExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 /// The parsed name retains the quoted carrier and precise inner source span.

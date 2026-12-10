@@ -48,6 +48,7 @@ pub(crate) trait LayoutFacts {
         &self,
         file: &SyntaxFile<'_>,
         regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
     ) -> SyntaxCompleteness;
 
     /// Where each line of the file starts, into `lines`.

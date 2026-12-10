@@ -24,7 +24,7 @@ pub(crate) struct DottedPath(pub Box<str>);
 
 /// An import as the file writes it from where it starts to where it ends, its whitespace left out: `workers`, `a.b as c`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Spelling(pub Box<str>);
+pub(crate) struct ImportSpelling(pub Box<str>);
 
 /// One name an import brings in, as the `static_import` relation reads it: one for each alias of an `import` or a `from ... import`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,7 +40,7 @@ pub(crate) struct ImportNote {
     /// Where it ends, in bytes.
     pub end: Offset,
     /// The alias as the file writes it from `start` to `end`, its whitespace left out.
-    pub text: Spelling,
+    pub text: ImportSpelling,
 }
 
 /// The notes of a file: the imports it writes, in source order.

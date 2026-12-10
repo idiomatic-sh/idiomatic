@@ -1,5 +1,5 @@
 // The original carrier, including its quotes, retains its native identity.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, LiteralExpressionParseExpectedRow, expected_rows, file, name, node, span,
 };
 /// One complete syntactic outcome for the original string occurrence.

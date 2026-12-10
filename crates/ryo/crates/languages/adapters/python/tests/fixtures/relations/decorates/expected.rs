@@ -1,6 +1,6 @@
 // The rows `relations/decorates/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     DecoratesExpectedRow, Expected, expected_rows, file, name, node, number, span, unknown,
 };
 

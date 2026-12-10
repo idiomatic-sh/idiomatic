@@ -39,6 +39,7 @@ impl ManifestReadingPort for ManifestReadingPoetryAdapter {
             return ManifestRead {
                 declaration: None,
                 validation: None,
+                consulted: Vec::new(),
             };
         }
         ManifestRead {
@@ -47,6 +48,7 @@ impl ManifestReadingPort for ManifestReadingPoetryAdapter {
                 ryo_language::NameText::from(manifest.text.as_ref()),
             )),
             validation: None,
+            consulted: Vec::new(),
         }
     }
 }

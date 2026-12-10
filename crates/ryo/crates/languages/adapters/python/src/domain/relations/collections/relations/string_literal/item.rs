@@ -7,16 +7,16 @@ use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_view::interface::ModelView as _;
 use crate::domain::model_view::service::ModelViewService;
 use crate::domain::model_view::types::PythonWalk;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::literal_facts::types::StringValue;
 
 use crate::domain::model_view::types::ModelPart;
 
-use crate::domain::names::types::Unresolved;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
@@ -40,7 +40,7 @@ ryo_language::fills! {
             for Numbered { id, node } in NodeService.semantic_nodes_of_kind(&file.syntax, Kind::Node(kind)) {
                 let value = match LiteralFactsService.string_value(node, joined) {
                     Some(StringValue::Known(text)) => NodeService.word(words, text),
-                    Some(StringValue::Interpolated) => NamesService.unknown(Unresolved::InterpolatedString),
+                    Some(StringValue::Interpolated) => UnresolvedNamesService.unknown(Unresolved::InterpolatedString),
                     None => continue,
                 };
                 rows.write(Row {

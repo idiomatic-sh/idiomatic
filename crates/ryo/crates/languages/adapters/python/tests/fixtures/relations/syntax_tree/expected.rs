@@ -1,6 +1,6 @@
 // The rows `relations/syntax_tree/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, SyntaxTreeExpectedRow, expected_rows, file, name, node, span,
 };
 

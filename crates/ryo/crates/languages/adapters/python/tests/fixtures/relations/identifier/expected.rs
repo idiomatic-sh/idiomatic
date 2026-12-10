@@ -1,5 +1,5 @@
 // Unicode source spelling and canonical lexical identity are independently specified.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, IdentifierExpectedRow, expected_rows, file, name, node, span,
 };
 /// Independently specified relation rows for the fixture.

@@ -4,7 +4,8 @@
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments, LanguageNaming,
     MeasurementCount, NoteRequest, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
-    ProjectSearchScope, RelationNeeds, SourcePath, Symbols, VisitRequest, WalkRequest,
+    ProjectSearchScope, RelationNeeds, SourcePath, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest,
 };
 use std::path::Path;
 
@@ -59,10 +60,12 @@ pub(crate) fn run() {
     let mut symbols = Symbols::default();
     let project = EmptyProject::default();
     let mut lent = 0_usize;
+    let mut observed_elements = 0_usize;
+    let mut observed_syntax = None;
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("a.py"),
-            file: FileId::from(0_u32),
+            file: FileId::from(7_u32),
             source: ByteSlice::from(&b"x = 1\n"[..]),
             naming: LanguageNaming::Detected,
             notes: NoteRequest::Unwanted,
@@ -72,12 +75,23 @@ pub(crate) fn run() {
         named: &[],
         project: &project,
     };
-    let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |_file, _symbols| {
+    let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         lent = lent.saturating_add(1_usize);
+        observed_elements = usize::from(file.tree.element_count());
+        observed_syntax = Some(file.completeness.syntax);
     });
     assert!(
         outcome.is_ok(),
         "a Python file is lent numbered: {outcome:?}"
     );
     assert_eq!(lent, 1_usize, "the visit lends the file once");
+    assert!(
+        observed_elements >= 5_usize,
+        "numbered tree for `x = 1\\n` must contain module, statement, target, value, and tokens (got {observed_elements})"
+    );
+    assert_eq!(
+        observed_syntax,
+        Some(ryo_language::SyntaxCompleteness::Complete),
+        "clean Python file should have Complete syntax completeness"
+    );
 }

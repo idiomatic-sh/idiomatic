@@ -56,5 +56,5 @@ pub(crate) trait LiteralFacts {
 
     /// The literal pieces of the f-string `node`, in the order they are written: its plain string parts and the literal text between
     /// the interpolations of its f-string parts (a format spec's pieces are its interpolation's, not the string's).
-    fn fragments<'n>(&self, node: AnyNodeRef<'n>, out: &mut Vec<LiteralPiece<'n>>);
+    fn fragments<'n>(&self, node: AnyNodeRef<'n>, on_piece: impl FnMut(LiteralPiece<'n>));
 }

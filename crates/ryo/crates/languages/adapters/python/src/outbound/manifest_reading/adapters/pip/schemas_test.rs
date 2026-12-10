@@ -1,10 +1,12 @@
 //! The requirements file's cases: names, markers, comments, includes, constraints, paths and URLs.
 
-use super::declared;
+use super::{declared, read_manifest};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::packages::types::ManifestPath;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
 use crate::selects;
+use ryo_language::{DependencyFingerprint, NameText, ProjectDependencyState};
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -69,7 +71,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("an_include_of_a_file_the_repository_did_not_hand_over_is_refused"),
         word: Word::Refuses,
         input: || &[("requirements.txt", "-r base.txt\n")],
-        expect: Expect::Refusal(
+        expect: Expect::PythonManifestRefusal(
             |error| selects!(error, ManifestReadingError::Unreadable { reason } if reason.as_ref().contains("base.txt")),
         ),
     },
@@ -125,6 +127,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             " |  |  |  | a==1 Normal Required <==1>!,  ; sys_platform == 'win32' Normal Required @libs/b Path, c Normal Required Git rev=main, d @ git+ssh://git@example.com/d.git@v2.0 Normal Required Git rev=v2.0",
         ),
     },
+    Case {
+        name: CaseName("trailing_backslash_on_final_line_and_comment_backslash_do_not_drop_rows"),
+        word: Word::Succeeds,
+        input: || {
+            &[(
+                "requirements.txt",
+                "# comment ending with \\\nflask>=3\nrequests>=2 \\",
+            )]
+        },
+        expect: Expect::Value(
+            " |  |  |  | flask>=3 Normal Required <>=3>, requests>=2 Normal Required <>=2>",
+        ),
+    },
+    Case {
+        name: CaseName("unresolvable_include_beside_valid_requirements_keeps_other_rows"),
+        word: Word::Succeeds,
+        input: || {
+            &[(
+                "requirements.txt",
+                "requests>=2\n-r missing.txt\n-r /abs/nope.txt\n-r https://example.com/req.txt\nflask>=3\n",
+            )]
+        },
+        expect: Expect::Value(
+            " |  |  |  | requests>=2 Normal Required <>=2>, flask>=3 Normal Required <>=3>",
+        ),
+    },
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
@@ -134,6 +162,34 @@ fn subject(files: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    let reading = read_manifest(
+        &ManifestPath("requirements.txt".into()),
+        NameText::from("requests>=2\n-r base.txt\n-r missing.txt\n"),
+        &[ryo_language::ManifestFile {
+            path: ryo_language::FilePath::from("base.txt".to_owned()),
+            text: ryo_language::ManifestText::from("click>=8\n".to_owned()),
+        }],
+    );
+    assert!(
+        reading
+            .validation
+            .as_ref()
+            .is_some_and(|validation| !validation.diagnostics.is_empty()),
+        "unresolvable -r include must emit a diagnostic"
+    );
+    assert!(
+        reading.consulted.iter().any(|dep| {
+            dep.path.as_ref() == "base.txt"
+                && matches!(dep.state, ProjectDependencyState::Present(fp) if fp != DependencyFingerprint::from(0_u128))
+        }),
+        "present -r include must be recorded in consulted with non-zero fingerprint"
+    );
+    assert!(
+        reading.consulted.iter().any(|dep| {
+            dep.path.as_ref() == "missing.txt" && dep.state == ProjectDependencyState::Missing
+        }),
+        "missing -r include must be recorded in consulted as Missing"
+    );
 }
 
 #[test]

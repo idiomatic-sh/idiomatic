@@ -14,13 +14,31 @@ use crate::domain::dependencies::service::DependenciesService;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{
-    Checkout, Declared, Interpreter, ManifestPath, Naming, Reference, Requirement, Written,
+    Checkout, Declared, Interpreter, Location, ManifestDiagnostic, ManifestPath, Naming, Phase,
+    Reason, Reference, Requirement, Validation, Written,
 };
 use crate::domain::patterns::types::{Directory, PatternPart};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRead;
 use ryo_language::{
-    DependencyKind, DependencyOrigin, ManifestFile, NameText, Optionality, ToolMessage,
+    ByteSlice, DependencyFingerprint, DependencyKind, DependencyOrigin, FilePath, ManifestFile,
+    NameText, Optionality, ProjectDependency, ProjectDependencyState, ToolMessage,
 };
+
+/// 128-bit FNV-1a offset basis for consulted include fingerprints.
+const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+/// 128-bit FNV-1a prime for consulted include fingerprints.
+const FNV1A_PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+/// Computes a deterministic 128-bit FNV-1a fingerprint over included manifest bytes.
+fn fingerprint_bytes(bytes: ByteSlice<'_>) -> DependencyFingerprint {
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for byte in <&[u8]>::from(bytes) {
+        hash ^= u128::from(*byte);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    DependencyFingerprint::from(hash)
+}
 
 /// What opens a comment, after the whitespace that sets it off.
 const COMMENT: char = '#';
@@ -50,30 +68,43 @@ fn kind_of(path: &ManifestPath) -> DependencyKind {
     }
 }
 
+/// Strips an inline `# ...` comment (preceded by start-of-line or whitespace) and pushes the trimmed
+/// line into `lines` when non-empty.
+fn flush_logical(whole: NameText<'_>, lines: &mut Vec<LogicalLineSchema>) {
+    let whole = <&str>::from(whole);
+    let cut = whole
+        .char_indices()
+        .find(|(place, each)| {
+            *each == COMMENT
+                && whole.get(..*place).is_some_and(|before| {
+                    before.chars().next_back().is_none_or(char::is_whitespace)
+                })
+        })
+        .map_or(whole.len(), |(place, _)| place);
+    let kept = whole.get(..cut).unwrap_or(whole).trim();
+    if !kept.is_empty() {
+        lines.push(LogicalLineSchema(kept.to_owned()));
+    }
+}
+
 /// The lines of the text, each with its continuation joined and its comment cut, those left empty not among them.
 fn logical(text: NameText<'_>) -> Vec<LogicalLineSchema> {
     let mut lines = Vec::new();
     let mut carried = String::new();
     for line in <&str>::from(text).lines() {
+        if carried.is_empty() && line.trim_start().starts_with(COMMENT) {
+            continue;
+        }
         let joined = line.strip_suffix(CONTINUED);
         carried.push_str(joined.unwrap_or(line));
         if joined.is_some() {
             continue;
         }
         let whole = std::mem::take(&mut carried);
-        let cut = whole
-            .char_indices()
-            .find(|(place, each)| {
-                *each == COMMENT
-                    && whole.get(..*place).is_some_and(|before| {
-                        before.chars().next_back().is_none_or(char::is_whitespace)
-                    })
-            })
-            .map_or(whole.len(), |(place, _)| place);
-        let kept = whole.get(..cut).unwrap_or(&whole).trim();
-        if !kept.is_empty() {
-            lines.push(LogicalLineSchema(kept.to_owned()));
-        }
+        flush_logical(NameText::from(whole.as_str()), &mut lines);
+    }
+    if !carried.is_empty() {
+        flush_logical(NameText::from(carried.as_str()), &mut lines);
     }
     lines
 }
@@ -205,18 +236,69 @@ fn requirement(text: NameText<'_>, directory: Directory<'_>, kind: DependencyKin
     }
 }
 
-/// The requirements of the file at `path` with `text`, and of the files it includes, added to `all`; `seen` holds the files being read.
+/// Wire shape accumulated while walking a requirements file and its `-r` includes.
+#[derive(Default)]
+struct PipRequirementsSchema {
+    /// Files already visited to break cyclic includes.
+    seen: Vec<ManifestPath>,
+    /// Collected requirements in encounter order.
+    all: Vec<Requirement>,
+    /// Consulted include dependencies (present with fingerprint, or missing).
+    consulted: Vec<ProjectDependency>,
+    /// Unresolvable `-r` include diagnostics.
+    diagnostics: Vec<ManifestDiagnostic>,
+}
+
+impl From<PipRequirementsSchema> for ManifestRead {
+    fn from(mut schema: PipRequirementsSchema) -> Self {
+        schema
+            .consulted
+            .sort_by(|left, right| left.path.cmp(&right.path));
+        schema.consulted.dedup();
+        if schema.all.is_empty()
+            && let Some(first) = schema.diagnostics.first()
+        {
+            return Self {
+                declaration: Some(Err(ManifestReadingError::Unreadable {
+                    reason: ToolMessage::from(first.message.0.as_ref().to_owned()),
+                })),
+                validation: Some(Validation {
+                    diagnostics: schema.diagnostics,
+                    incomplete: None,
+                }),
+                consulted: schema.consulted,
+            };
+        }
+        let validation = (!schema.diagnostics.is_empty()).then_some(Validation {
+            diagnostics: schema.diagnostics,
+            incomplete: None,
+        });
+        Self {
+            declaration: Some(Ok(Declared {
+                name: Naming::Unnamed,
+                members: Vec::new(),
+                excludes: Vec::new(),
+                requirements: schema.all,
+                sources: Vec::new(),
+                overrides: Vec::new(),
+            })),
+            validation,
+            consulted: schema.consulted,
+        }
+    }
+}
+
+/// The requirements of the file at `path` with `text`, and of the files it includes, added to `state`.
 fn collect(
     path: &ManifestPath,
     text: NameText<'_>,
     available: &[ManifestFile],
-    seen: &mut Vec<ManifestPath>,
-    all: &mut Vec<Requirement>,
-) -> Result<(), ManifestReadingError> {
-    if seen.contains(path) {
-        return Ok(());
+    state: &mut PipRequirementsSchema,
+) {
+    if state.seen.contains(path) {
+        return;
     }
-    seen.push(path.clone());
+    state.seen.push(path.clone());
     let directory = PackagesService.directory_of(path);
     let kind = kind_of(path);
     for line in logical(text) {
@@ -227,91 +309,104 @@ fn collect(
             NameText::from(LONG_REQUIREMENT),
         ) {
             let included_str = <&str>::from(included);
-            let found = match PackagesService.locating(directory, PatternPart(included_str)) {
-                Reference::Located(location) => available
+            let external = included_str.contains(SCHEME)
+                || SCHEMES
                     .iter()
-                    .find(|each| each.path.as_ref() == location.0.as_ref()),
-                Reference::Named | Reference::Unresolvable => None,
+                    .any(|scheme| included_str.starts_with(scheme))
+                || included_str.starts_with('/')
+                || included_str.starts_with('~');
+            let (located_path, found) = if external {
+                (None, None)
+            } else {
+                match PackagesService.locating(directory, PatternPart(included_str)) {
+                    Reference::Located(location) => {
+                        let found = available
+                            .iter()
+                            .find(|each| each.path.as_ref() == location.0.as_ref());
+                        (Some(location.0.as_ref().to_owned()), found)
+                    }
+                    Reference::Named | Reference::Unresolvable => (None, None),
+                }
             };
-            let Some(file) = found else {
-                return Err(ManifestReadingError::Unreadable {
-                    reason: ToolMessage::from(format!(
-                        "{} includes {included_str}, which is not among the manifests of the repository",
-                        path.0
-                    )),
+            if let Some(file) = found {
+                state.consulted.push(ProjectDependency {
+                    path: file.path.clone(),
+                    state: ProjectDependencyState::Present(fingerprint_bytes(ByteSlice::from(
+                        file.text.as_ref().as_bytes(),
+                    ))),
                 });
-            };
-            collect(
-                &ManifestPath(file.path.as_ref().into()),
-                NameText::from(file.text.as_ref()),
-                available,
-                seen,
-                all,
-            )?;
+                collect(
+                    &ManifestPath(file.path.as_ref().into()),
+                    NameText::from(file.text.as_ref()),
+                    available,
+                    state,
+                );
+            } else {
+                let recorded_path = located_path.unwrap_or_else(|| included_str.to_owned());
+                state.consulted.push(ProjectDependency {
+                    path: FilePath::from(recorded_path),
+                    state: ProjectDependencyState::Missing,
+                });
+                state.diagnostics.push(ManifestDiagnostic {
+                    phase: Phase::Validation,
+                    location: Location::FileOrigin,
+                    message: Reason(
+                        format!(
+                            "{} includes {included_str}, which is not among the manifests of the repository",
+                            path.0
+                        )
+                        .into(),
+                    ),
+                });
+            }
         } else if let Some(target) = option_value(
             line_text,
             NameText::from(SHORT_EDITABLE),
             NameText::from(LONG_EDITABLE),
         ) {
-            all.push(requirement(target, directory, kind));
+            state.all.push(requirement(target, directory, kind));
         } else if !line.0.starts_with(OPTION) {
-            all.push(requirement(line_text, directory, kind));
+            state.all.push(requirement(line_text, directory, kind));
         } else {
             // Any other option (an index, a hash, a pip flag) says nothing of what the project requires.
         }
     }
-    Ok(())
 }
 
-/// A requirements file, with the manifests of the repository it may include.
-#[derive(Debug)]
-struct RequirementsSchema<'a> {
-    /// The file's path from the repository root.
-    path: ManifestPath,
-    /// The file's text.
-    text: NameText<'a>,
-    /// The manifests of the repository, which a `-r` or `-c` line may include.
-    available: &'a [ManifestFile],
-}
-
-impl TryFrom<RequirementsSchema<'_>> for Declared {
-    type Error = ManifestReadingError;
-
-    fn try_from(schema: RequirementsSchema<'_>) -> Result<Self, Self::Error> {
-        let mut all = Vec::new();
-        collect(
-            &schema.path,
-            schema.text,
-            schema.available,
-            &mut Vec::new(),
-            &mut all,
-        )?;
-        Ok(Self {
-            name: Naming::Unnamed,
-            members: Vec::new(),
-            excludes: Vec::new(),
-            requirements: all,
-            sources: Vec::new(),
-            overrides: Vec::new(),
-        })
-    }
+/// Reads a requirements file into a `ManifestRead`, keeping valid requirements when a sibling `-r`
+/// include is unresolvable (surfacing a diagnostic), and recording every consulted include.
+pub(super) fn read_manifest(
+    manifest: &ManifestPath,
+    text: NameText<'_>,
+    available: &[ManifestFile],
+) -> ManifestRead {
+    let mut schema = PipRequirementsSchema::default();
+    collect(manifest, text, available, &mut schema);
+    ManifestRead::from(schema)
 }
 
 /// What the requirements file at `manifest`, with `text`, declares, the files it includes read from `available`.
 ///
 /// # Errors
 ///
-/// `Unreadable` when the file includes one that is not among `available`.
+/// `Unreadable` when the file includes one that is not among `available` and declares no other requirements.
+#[cfg(test)]
 pub(super) fn declared(
     manifest: &ManifestPath,
     text: NameText<'_>,
     available: &[ManifestFile],
 ) -> Result<Declared, ManifestReadingError> {
-    Declared::try_from(RequirementsSchema {
-        path: manifest.clone(),
-        text,
-        available,
-    })
+    match read_manifest(manifest, text, available).declaration {
+        Some(result) => result,
+        None => Ok(Declared {
+            name: Naming::Unnamed,
+            members: Vec::new(),
+            excludes: Vec::new(),
+            requirements: Vec::new(),
+            sources: Vec::new(),
+            overrides: Vec::new(),
+        }),
+    }
 }
 
 #[cfg(test)]

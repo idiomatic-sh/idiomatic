@@ -1,6 +1,6 @@
 // The rows `relations/inherits/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, InheritsExpectedRow, expected_rows, file, name, node, span, unknown,
 };
 

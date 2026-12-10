@@ -1,12 +1,11 @@
 // Every BDD source of schedule-order resolution, one input each; rows recorded from a run and checked against clauses C1-C9.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     BindingResolutionExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 
 /// Independently specified complete rows for these inputs.
-pub(super) fn expected() -> Expected {
-    expected_rows(&[
+const ROWS: &[BindingResolutionExpectedRow] = &[
         BindingResolutionExpectedRow {
             reference: node(45),
             event: node(2),
@@ -211,5 +210,9 @@ pub(super) fn expected() -> Expected {
             file: file("binding_resolution/input.py"),
             span: span((6, 7), (6, 8)),
         },
-    ])
+];
+
+/// Independently specified complete rows for these inputs.
+pub(super) fn expected() -> Expected {
+    expected_rows(ROWS)
 }

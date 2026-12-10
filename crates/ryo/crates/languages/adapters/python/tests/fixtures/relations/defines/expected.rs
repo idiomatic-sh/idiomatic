@@ -1,6 +1,6 @@
 // The rows `relations/defines/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     DefinesExpectedRow, Expected, expected_rows, file, name, node, span, unknown,
 };
 

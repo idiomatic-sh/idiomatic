@@ -154,7 +154,7 @@ pub(crate) struct Package {
 
 /// A manifest that could not be read, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Refusal {
+pub(crate) struct PythonManifestRefusal {
     /// The manifest.
     pub manifest: ManifestPath,
     /// What the tool said.
@@ -167,7 +167,7 @@ pub(crate) struct PackageSet {
     /// The manifests that declare a package or a workspace.
     pub packages: Vec<Package>,
     /// The manifests the tool refused.
-    pub refused: Vec<Refusal>,
+    pub refused: Vec<PythonManifestRefusal>,
 }
 
 /// A requirement of a package, on another package of the repository or on one outside it.

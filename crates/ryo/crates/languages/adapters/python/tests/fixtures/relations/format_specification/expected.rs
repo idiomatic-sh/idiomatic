@@ -1,5 +1,5 @@
 // A standalone literal exposes format syntax without a method call.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, FormatSpecificationExpectedRow, expected_rows, file, name, node, number, span,
 };
 /// Independently specified complete decoded rows.

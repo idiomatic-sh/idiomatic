@@ -23,10 +23,10 @@ relation	LookupScope	None	false
 relation	BindingShadow	None	false
 relation	ImplicitSymbol	None	false
 relation	QualifiedName	None	true
-relation	Identifier	None	false
+relation	Identifier	None	true
 relation	ExpressionShape	None	true
 relation	LiteralProperties	None	true
-relation	FunctionTerminal	None	true
+relation	FunctionTerminal	None	false
 relation	ExpressionType	None	true
 relation	InterpolatedStringLiteral	None	false
 relation	LanguageTarget	None	false
@@ -43,7 +43,7 @@ relation	LiteralExpressionParse	None	true
 relation	StaticImport	None	false
 relation	StandardLibraryImport	None	false
 relation	StringLiteral	None	true
-relation	BytesLiteral	None	true
+relation	BytesLiteral	None	false
 relation	FormatSpecification	None	true
 relation	SyntaxChild	None	false
 relation	SyntaxError	None	false
@@ -84,7 +84,7 @@ relation	FilesystemLineCount	None	false
 relation	FilesystemExecutable	None	false
 relation	FilesystemReadFailure	None	false
 skips	[SkippedDirectory(".venv"), SkippedDirectory("venv"), SkippedDirectory("__pycache__"), SkippedDirectory(".tox"), SkippedDirectory(".nox"), SkippedDirectory(".eggs"), SkippedDirectory(".mypy_cache"), SkippedDirectory(".pytest_cache"), SkippedDirectory(".ruff_cache")]
-configuration	ParseConfigurationIdentity("python-target=latest")
+configuration	ParseConfigurationIdentity("python-target=3.15")
 capabilities	[BindingEvent, BindingRead, BindingUse, BindingResolution, LookupScope, BindingShadow, ImplicitSymbol, QualifiedName, Identifier, ExpressionShape, LiteralProperties, FunctionTerminal, ExpressionType, InterpolatedStringLiteral, LanguageTarget, CompilerFeature, AnnotationEvaluation, ConstantKey, FormatParse, FormatField, BraceFormatParse, BraceFormatField, RawFormatSegment, RawFormatField, LiteralExpressionParse, StandardLibraryImport, BytesLiteral, FormatSpecification, EmbeddedExpression, NumericLiteral, TokenLink, AttributePath, DocumentLink, ImplBlock, TypeBound, ModuleIdentity]
 unknown-reasons	[UnknownName { reason: UnknownReason(16), text: ReasonName("wildcard-import") }, UnknownName { reason: UnknownReason(17), text: ReasonName("dynamic-decorator") }, UnknownName { reason: UnknownReason(18), text: ReasonName("dynamic-base") }, UnknownName { reason: UnknownReason(19), text: ReasonName("star-base") }, UnknownName { reason: UnknownReason(20), text: ReasonName("dynamic-callee") }, UnknownName { reason: UnknownReason(21), text: ReasonName("interpolated-string") }, UnknownName { reason: UnknownReason(22), text: ReasonName("unnamed-requirement") }, UnknownName { reason: UnknownReason(23), text: ReasonName("qualified-origin") }, UnknownName { reason: UnknownReason(24), text: ReasonName("semantic-rendering-unsupported") }]
 recognizes	allocation/annotated_metadata.py	true

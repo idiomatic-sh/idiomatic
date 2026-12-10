@@ -65,7 +65,10 @@ fn subject(source: Input) -> &'static str {
             shown.push("pairing lost".to_owned());
         }
         let mut regions = Vec::new();
-        if LayoutFactsService.indent_regions(file, &mut regions) == SyntaxCompleteness::Complete {
+        let mut open = Vec::new();
+        if LayoutFactsService.indent_regions(file, &mut regions, &mut open)
+            == SyntaxCompleteness::Complete
+        {
             shown.extend(regions.iter().map(|region| {
                 format!(
                     "region {}..{}",

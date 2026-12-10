@@ -8,8 +8,7 @@ use super::super::lexical::service::{complete, offset, readable};
 use super::super::options::service::options;
 use super::super::types::{ByteIndex, Depth, FutureAnnotations, Readable, TokenIndex, Walker};
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::node::types::Walked;
-use crate::domain::node::types::{WalkedTree, Wholeness};
+use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree, Wholeness};
 use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use ruff_python_ast::Mod;
@@ -92,10 +91,11 @@ pub(crate) fn walked<F>(
     source_kind: PythonSourceKind,
     reported: ReportedSyntax,
     builder: &mut FileTreeWriter<'_>,
-    names: crate::domain::model_lexical::types::WalkNames,
+    buffers: WalkBuffers,
     read: &mut F,
-) where
-    F: FnMut(Walked<'_, '_, '_>) -> Vec<Position>,
+) -> WalkBuffers
+where
+    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {
     let Readable(source) = readable(text);
     let parsed = parse_unchecked(&source, options(source_kind, settings));
@@ -106,7 +106,7 @@ pub(crate) fn walked<F>(
         reported,
     };
     let decoded = super::super::types::DecodedSource(source);
-    visit_parsed(&input, builder, names, read, &decoded, &parsed);
+    visit_parsed(&input, builder, buffers, read, &decoded, &parsed)
 }
 
 /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into `builder`.
@@ -200,21 +200,39 @@ fn emit_diagnostics(
     }
 }
 
-/// Builds a fresh `Walker` for the top-level module of `parsed`.
+/// Walker and carried scratch buffers returned from `module_walker`.
+struct ModuleWalkSetup<'b, 'w, 't> {
+    /// Configured AST walker for the module.
+    walker: Walker<'b, 'w, 't>,
+    /// Reusable embedded-site scratch buffer.
+    segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
+    /// Reusable host-position scratch buffer.
+    hosts: Vec<Position>,
+}
+
+/// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
 fn module_walker<'b, 'w, 't>(
     builder: &'b mut FileTreeWriter<'w>,
     parsed: &'t ruff_python_parser::Parsed<Mod>,
     input: &WalkInput<'_>,
     future_annotations: FutureAnnotations,
-    names: crate::domain::model_lexical::types::WalkNames,
+    mut buffers: WalkBuffers,
     text: NameText<'t>,
-) -> Walker<'b, 'w, 't> {
-    Walker {
+) -> ModuleWalkSetup<'b, 'w, 't> {
+    buffers.parents.clear();
+    buffers.ends.clear();
+    buffers.strings.clear();
+    buffers.imports.clear();
+    buffers.segments.clear();
+    buffers.open_ends.clear();
+    buffers.hosts.clear();
+    let initial_nodes = parsed.tokens().len().saturating_add(16);
+    let walker = Walker {
         builder,
         tokens: parsed.tokens(),
         next: TokenIndex(0),
         written: Offset::from(0),
-        ends: Vec::new(),
+        ends: buffers.open_ends,
         strings: Vec::new(),
         parsed_tokens: parsed.tokens(),
         refused: Vec::new(),
@@ -225,31 +243,68 @@ fn module_walker<'b, 'w, 't>(
         ),
         declarations: super::super::future::service::annotated_declarations(input.source_kind),
         length: offset(ByteIndex(input.text.0.len())),
-        nodes: Vec::new(),
-        parents: Vec::new(),
-        subtree_ends: Vec::new(),
-        open: Vec::new(),
-        fields: Vec::new(),
+        nodes: Vec::with_capacity(initial_nodes),
+        parents: buffers.parents,
+        subtree_ends: buffers.ends,
+        open: Vec::with_capacity(32),
+        fields: Vec::with_capacity(64),
         origin: Offset::from(0),
         host: None,
         annotating: Depth(0),
-        literals: Vec::new(),
-        imports: Vec::new(),
-        names,
+        literals: buffers.strings,
+        imports: buffers.imports,
+        names: buffers.names,
         text,
+    };
+    ModuleWalkSetup {
+        walker,
+        segments: buffers.segments,
+        hosts: buffers.hosts,
     }
+}
+
+/// Computes syntax and lexical completeness after walking `parsed`.
+fn wholeness_of(
+    parsed: &ruff_python_parser::Parsed<Mod>,
+    text: ByteSlice<'_>,
+    utf8: ryo_language::Flag,
+    refused: &[super::super::types::ParserRefusal],
+    unreadable: Count,
+) -> Wholeness {
+    let has_impacting_refusal = refused
+        .iter()
+        .any(|refusal| refusal.metadata.impact != TreeImpact::Preserved);
+    let lexical = if !parsed.errors().is_empty() || has_impacting_refusal {
+        if utf8 == ryo_language::Flag::Raised && complete(parsed, text).0 {
+            SyntaxCompleteness::Complete
+        } else {
+            SyntaxCompleteness::Incomplete
+        }
+    } else if usize::from(unreadable) > 0 {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    };
+    let syntax =
+        if parsed.errors().is_empty() && !has_impacting_refusal && usize::from(unreadable) == 0 {
+            SyntaxCompleteness::Complete
+        } else {
+            SyntaxCompleteness::Incomplete
+        };
+    Wholeness { syntax, lexical }
 }
 
 /// Walk an already parsed module. Nested annotation sources retain their own node namespace.
 pub(crate) fn visit_parsed<F>(
     input: &WalkInput<'_>,
     builder: &mut FileTreeWriter<'_>,
-    names: crate::domain::model_lexical::types::WalkNames,
+    buffers: WalkBuffers,
     read: &mut F,
     source: &super::super::types::DecodedSource<'_>,
     parsed: &ruff_python_parser::Parsed<Mod>,
-) where
-    F: FnMut(Walked<'_, '_, '_>) -> Vec<Position>,
+) -> WalkBuffers
+where
+    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {
     let source = &source.0;
     let WalkInput {
@@ -274,17 +329,22 @@ pub(crate) fn visit_parsed<F>(
     } else {
         crate::domain::language::constants::EMPTY
     });
-    let mut walker = module_walker(
+    let ModuleWalkSetup {
+        mut walker,
+        segments,
+        hosts,
+    } = module_walker(
         builder,
         parsed,
         input,
         future_annotations,
-        names,
+        buffers,
         walker_text,
     );
     walker.visit_mod(parsed.syntax());
     let Walker {
         builder: walked_builder,
+        ends: open_ends,
         nodes,
         parents,
         subtree_ends,
@@ -299,21 +359,18 @@ pub(crate) fn visit_parsed<F>(
     } else {
         Count::from(0_usize)
     };
-    let refuses = refused
-        .iter()
-        .any(|refusal| refusal.metadata.impact != TreeImpact::Preserved);
-    // Whether the lexer read every token is asked only of a file something was refused in: nothing else reads it.
-    let lexical = if !parsed.errors().is_empty() || refuses {
-        if utf8 && complete(parsed, ByteSlice::from(text.0)).0 {
-            SyntaxCompleteness::Complete
-        } else {
-            SyntaxCompleteness::Incomplete
-        }
-    } else if usize::from(unreadable) > 0 {
-        SyntaxCompleteness::Incomplete
+    let utf8_flag = if utf8 {
+        ryo_language::Flag::Raised
     } else {
-        SyntaxCompleteness::Complete
+        ryo_language::Flag::Lowered
     };
+    let completeness = wholeness_of(
+        parsed,
+        ByteSlice::from(text.0),
+        utf8_flag,
+        &refused,
+        unreadable,
+    );
     emit_diagnostics(
         input,
         walked_builder,
@@ -321,13 +378,8 @@ pub(crate) fn visit_parsed<F>(
         future_annotations,
         future_errors,
         &refused,
-        lexical,
+        completeness.lexical,
     );
-    let syntax = if parsed.errors().is_empty() && !refuses && usize::from(unreadable) == 0 {
-        SyntaxCompleteness::Complete
-    } else {
-        SyntaxCompleteness::Incomplete
-    };
     let tree = WalkedTree {
         nodes,
         parents,
@@ -344,10 +396,10 @@ pub(crate) fn visit_parsed<F>(
         declarations: super::super::future::service::annotated_declarations(source_kind),
         strings: literals,
         imports,
-        segments: Vec::new(),
+        segments,
         text: NameText::from(source.as_ref()),
-        completeness: Wholeness { syntax, lexical },
+        completeness,
         names: walked_names,
     };
-    embedded(walked_builder, tree, Vec::new(), read);
+    embedded(walked_builder, tree, open_ends, hosts, Vec::new(), read)
 }

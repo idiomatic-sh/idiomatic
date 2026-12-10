@@ -332,7 +332,7 @@ impl LiteralFacts for LiteralFactsService {
         Some(())
     }
 
-    fn fragments<'n>(&self, node: AnyNodeRef<'n>, out: &mut Vec<LiteralPiece<'n>>) {
+    fn fragments<'n>(&self, node: AnyNodeRef<'n>, mut on_piece: impl FnMut(LiteralPiece<'n>)) {
         let AnyNodeRef::ExprFString(string) = node else {
             return;
         };
@@ -340,7 +340,7 @@ impl LiteralFacts for LiteralFactsService {
             match part {
                 FStringPartRef::Literal(literal) => {
                     if let Some(id) = NodeService.id_of(literal) {
-                        out.push(LiteralPiece {
+                        on_piece(LiteralPiece {
                             id,
                             value: NameText::from(literal.value.as_ref()),
                         });
@@ -351,7 +351,7 @@ impl LiteralFacts for LiteralFactsService {
                         if let InterpolatedStringElement::Literal(literal) = element
                             && let Some(id) = NodeService.id_of(literal)
                         {
-                            out.push(LiteralPiece {
+                            on_piece(LiteralPiece {
                                 id,
                                 value: NameText::from(literal.value.as_ref()),
                             });

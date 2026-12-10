@@ -33,16 +33,26 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestFile, ManifestName,
     ManifestReader, MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState,
-    PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
-    ProjectError, ProjectNamespaceMembershipRow, ProjectRequest, ProjectSearchScope, Refused,
-    Relation, ReportText, Resolved, RowWriter, Rows, SourcePath, Support, SymbolTable as _,
-    SymbolTableService, Symbols, ToolMessage,
+    PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectDependency,
+    ProjectEntries, ProjectError, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow,
+    ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
+    RowWriter, Rows, SourcePath, Support, SymbolTable as _, SymbolTableService, Symbols,
+    ToolMessage,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 pub(crate) struct ProjectContract<R, C, N, I> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
     ports: ProjectPorts<R, C, N, I>,
+}
+
+/// Manifest reading outputs bundled with all consulted manifest dependencies.
+#[derive(Default)]
+struct ReadPackages {
+    /// Linked package and validation data.
+    linked: Linked,
+    /// Manifest dependencies consulted during reading (such as `-r` includes).
+    consulted: Vec<ProjectDependency>,
 }
 
 impl<R, C, N, I> ProjectContract<R, C, N, I>
@@ -59,9 +69,9 @@ where
     }
 
     /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
-    fn read_packages(&self, request: &ProjectRequest) -> Linked {
+    fn read_packages(&self, request: &ProjectRequest) -> ReadPackages {
         let Some(classification) = classify_demand(&request.wanted) else {
-            return Linked::default();
+            return ReadPackages::default();
         };
         let demand = classification.demand;
         let projection_wanted = classification.projection == ryo_language::Flag::Raised;
@@ -73,6 +83,7 @@ where
         let mut validation = ManifestValidations::default();
         let mut found = Vec::new();
         let mut refused = Vec::new();
+        let mut consulted = Vec::new();
         let mut read_count = 0_u64;
 
         let mut demand_for = |manifest: &ManifestFile| -> Option<MetadataDemand> {
@@ -84,8 +95,9 @@ where
                 None
             }
         };
-        let mut on_reading = |manifest: &ManifestFile, reading: ManifestRead| {
+        let mut on_reading = |manifest: &ManifestFile, mut reading: ManifestRead| {
             read_count = read_count.saturating_add(1_u64);
+            consulted.append(&mut reading.consulted);
             record_reading(
                 &request.files,
                 manifest,
@@ -108,7 +120,50 @@ where
                 value: read_count.into(),
             }],
         );
-        finalize_packages(found, refused, validation)
+        ReadPackages {
+            linked: finalize_packages(found, refused, validation),
+            consulted,
+        }
+    }
+
+    /// Determines whether `path` is provably an existing or absent directory from observed entries,
+    /// host-supplied Given inventory, or Disk metadata so `candidates()` can prune child probes under
+    /// `Absent` parents (REQ-LANGUAGES-8) while preserving full probing under `Unknown` parents.
+    fn known_directory(&self, request: &ProjectRequest, path: &FilePath) -> Option<EntryPresence> {
+        if let Some(observed) =
+            observed_presence(&request.observed_entries, path, EntryShape::Directory)
+        {
+            return Some(observed);
+        }
+        match request.repository {
+            Repository::Given => {
+                let mut matched = None;
+                for entry in &request.given_inventory.entries {
+                    if &entry.path == path {
+                        if matched.is_some() {
+                            return None;
+                        }
+                        matched = Some(entry.state);
+                    }
+                }
+                if let Some(state) = matched {
+                    return match state {
+                        ObservedEntryState::Directory => Some(EntryPresence::Present),
+                        ObservedEntryState::File
+                        | ObservedEntryState::Other
+                        | ObservedEntryState::Missing => Some(EntryPresence::Absent),
+                        ObservedEntryState::Unknown => None,
+                    };
+                }
+                match request.given_inventory.completeness {
+                    ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
+                        Some(EntryPresence::Absent)
+                    }
+                    ProjectInventoryCompleteness::Partial => None,
+                }
+            }
+            Repository::Disk => self.ports.module_context.directory_presence(request, path),
+        }
     }
 
     /// Decodes each serialized per-file note payload into `out`, keeping `None` for undecodable entries.
@@ -122,6 +177,37 @@ where
                 out.push(None);
             }
         }
+    }
+
+    /// Decodes per-file notes and computes project namespace memberships across search roots.
+    fn resolve_namespace_memberships(
+        &self,
+        request: &ProjectRequest,
+    ) -> crate::domain::project_namespace::types::NamespaceMemberships {
+        let mut incomplete_notes = Vec::new();
+        let notes: Vec<Option<Note>> = request
+            .notes
+            .iter()
+            .enumerate()
+            .map(|(number, bytes)| {
+                if let Ok(note) = self.ports.notes.note_in(bytes) {
+                    Some(note)
+                } else {
+                    if !<&[u8]>::from(bytes.as_slice()).is_empty() {
+                        incomplete_notes
+                            .push(FileId::from(u32::try_from(number).unwrap_or(u32::MAX)));
+                    }
+                    None
+                }
+            })
+            .collect();
+        let roots = ProjectNamespaceService.imported_roots(&notes);
+        ProjectNamespaceService.memberships(
+            search_roots(&request.search_scope),
+            &roots,
+            incomplete_notes,
+            |path, shape| observed_presence(&request.observed_entries, path, shape),
+        )
     }
 }
 
@@ -175,9 +261,11 @@ where
         let mut notes = Vec::new();
         self.decode_notes(&request.notes, &mut notes);
         let roots = ProjectNamespaceService.imported_roots(&notes);
-        out.0.extend(
-            ProjectNamespaceService.candidates(search_roots(&request.search_scope), &roots),
-        );
+        out.0.extend(ProjectNamespaceService.candidates(
+            search_roots(&request.search_scope),
+            &roots,
+            |path| self.known_directory(request, path),
+        ));
     }
 
     fn file_entries(
@@ -200,9 +288,11 @@ where
             .imported_roots_of(file, &note)
             .into_iter()
             .collect();
-        out.0.extend(
-            ProjectNamespaceService.candidates(search_roots(&request.search_scope), &roots),
-        );
+        out.0.extend(ProjectNamespaceService.candidates(
+            search_roots(&request.search_scope),
+            &roots,
+            |path| self.known_directory(request, path),
+        ));
     }
 
     fn file_rows(
@@ -299,15 +389,19 @@ where
             return Ok(Resolved {
                 derived: Linked::default(),
                 refused: Vec::new(),
-                observed_entries: Vec::new(),
+                observed_entries: ProjectContextService.receipt(&request.observed_entries),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
             });
         }
-        let Linked {
-            packages,
-            manifest_validation: validation,
-            ..
+        let ReadPackages {
+            linked:
+                Linked {
+                    packages,
+                    manifest_validation: validation,
+                    ..
+                },
+            mut consulted,
         } = self.read_packages(request);
         let refused = packages
             .refused
@@ -354,32 +448,11 @@ where
             .wanted
             .contains(&Relation::ProjectNamespaceMembership)
         {
-            let mut incomplete_notes = Vec::new();
-            let notes: Vec<Option<Note>> = request
-                .notes
-                .iter()
-                .enumerate()
-                .map(|(number, bytes)| {
-                    if let Ok(note) = self.ports.notes.note_in(bytes) {
-                        Some(note)
-                    } else {
-                        if !<&[u8]>::from(bytes.as_slice()).is_empty() {
-                            incomplete_notes
-                                .push(FileId::from(u32::try_from(number).unwrap_or(u32::MAX)));
-                        }
-                        None
-                    }
-                })
-                .collect();
-            let roots = ProjectNamespaceService.imported_roots(&notes);
-            derived.namespace_memberships = ProjectNamespaceService.memberships(
-                search_roots(&request.search_scope),
-                &roots,
-                incomplete_notes,
-                |path, shape| observed_presence(&request.observed_entries, path, shape),
-            );
+            derived.namespace_memberships = self.resolve_namespace_memberships(request);
         }
-        let consulted = derived.module_context.consulted.clone();
+        consulted.extend(derived.module_context.consulted.iter().cloned());
+        consulted.sort_by(|left, right| left.path.cmp(&right.path));
+        consulted.dedup();
         Ok(Resolved {
             refused,
             unlisted: Vec::new(),

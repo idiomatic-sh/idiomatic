@@ -1,7 +1,7 @@
 // The malformed signature retains a fully tokenized physical input.
 // Parse invalidity is distinct from incomplete lexical coverage; neither error certifies validity.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, SyntaxErrorExpectedRow, expected_rows, file, name, node, span,
 };
 

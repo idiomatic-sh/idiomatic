@@ -7,12 +7,12 @@ use crate::domain::dependencies::service::DependenciesService;
 use crate::domain::links::interface::Links as _;
 use crate::domain::links::service::LinksService;
 use crate::domain::links::types::Linked;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
-use crate::domain::names::types::Unresolved;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::packages::types::{Wired, Wiring};
 
@@ -30,8 +30,8 @@ ryo_language::reads! {
             row {
                 source: value(wiring.source),
                 target: value(wiring.target),
-                binding: value(wiring.dependency.binding.as_ref().map_or(NamesService.unknown(Unresolved::UnnamedRequirement), |binding| PackagesService.named(symbols, ryo_language::NameText::from(binding.0.as_ref())))),
-                package: value(wiring.dependency.package.as_ref().map_or(NamesService.unknown(Unresolved::UnnamedRequirement), |package| PackagesService.named(symbols, ryo_language::NameText::from(package.0.as_ref())))),
+                binding: value(wiring.dependency.binding.as_ref().map_or(UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement), |binding| PackagesService.named(symbols, ryo_language::NameText::from(binding.0.as_ref())))),
+                package: value(wiring.dependency.package.as_ref().map_or(UnresolvedNamesService.unknown(Unresolved::UnnamedRequirement), |package| PackagesService.named(symbols, ryo_language::NameText::from(package.0.as_ref())))),
                 kind: value(wiring.dependency.kind),
                 condition: value(PackagesService.named(symbols, ryo_language::NameText::from(wiring.dependency.condition.0.as_ref()))),
                 optional: value(wiring.dependency.optional),

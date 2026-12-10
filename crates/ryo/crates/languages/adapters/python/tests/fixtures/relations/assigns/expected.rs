@@ -1,6 +1,6 @@
 // The rows `relations/assigns/input.py` must give.
 
-use ryo::languages::contract::{AssignsExpectedRow, Expected, expected_rows, file, node, span};
+use super::super::contract::{AssignsExpectedRow, Expected, expected_rows, file, node, span};
 
 /// The rows the fixture's input must give, as the relations contract compares them.
 pub(super) fn expected() -> Expected {

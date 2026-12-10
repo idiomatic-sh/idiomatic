@@ -1,7 +1,8 @@
 // One keyword field retains the selector kind and source order.
-use ryo::languages::contract::{
+use super::super::contract::{
     BraceFormatFieldExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
+/// Expected `BraceFormatField` rows for these inputs.
 const ROWS: &[BraceFormatFieldExpectedRow] = &[
     BraceFormatFieldExpectedRow {
         id: node(2),
@@ -64,6 +65,7 @@ const ROWS: &[BraceFormatFieldExpectedRow] = &[
         span: span((1, 1), (1, 43)),
     },
 ];
+/// Expected rows for `brace_format_field`.
 pub(super) fn expected() -> Expected {
     expected_rows(ROWS)
 }

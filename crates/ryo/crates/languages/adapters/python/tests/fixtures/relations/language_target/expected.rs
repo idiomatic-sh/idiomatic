@@ -1,6 +1,6 @@
 // The parser target is configured independently of source content.
 
-use ryo::languages::contract::{Expected, LanguageTargetExpectedRow, expected_rows, file, number};
+use super::super::contract::{Expected, LanguageTargetExpectedRow, expected_rows, file, number};
 
 /// The expected rows for the canonical relation sample.
 const ROWS: &[LanguageTargetExpectedRow] = &[LanguageTargetExpectedRow {

@@ -5,12 +5,12 @@ use crate::domain::extras::types::Extra;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
-use crate::domain::names::types::Unresolved;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::node::types::Numbered;
 
@@ -35,7 +35,7 @@ ryo_language::fills! {
                     ordinal,
                     target: found
                         .target
-                        .map_or(NamesService.unknown(Unresolved::DynamicDecorator), |name| NodeService.word(words, name)),
+                        .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| NodeService.word(words, name)),
                     arguments: NodeService.word(words, found.arguments),
                     file: file.syntax.file,
                     span: NodeService.span_at(&file.syntax, id),

@@ -52,6 +52,10 @@ pub(crate) struct ModelRead<'v> {
     pub syntax: ryo_language::SyntaxCompleteness,
 }
 
+/// The text of a dotted or qualified name being written.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct QualifiedPath(pub String);
+
 /// The model of one file: per-worker buffers, cleared and refilled per file, never reallocated.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SemanticModel {
@@ -73,6 +77,8 @@ pub(crate) struct SemanticModel {
     pub words: RefCell<FactWords>,
     /// The buffers of the fill that runs the schedule in order.
     pub schedule_order: RefCell<ScheduleOrder>,
+    /// Reusable qualified-path text buffer for `reference` and `qualified-name` fills.
+    pub qualified_path: RefCell<QualifiedPath>,
 }
 
 /// Whether a part of the model is built for the file in hand.
@@ -201,4 +207,10 @@ pub(crate) struct FillBuffers {
     pub(crate) owned: Vec<OwnedField>,
     /// Scratch buffers for annotation evaluation traversal.
     pub(crate) annotations: AnnotationScratch,
+    /// Scratch position list reused across expression/token collection in fillers.
+    pub(crate) positions: Vec<Position>,
+    /// Scratch open-region stack reused by indentation-region calculation.
+    pub(crate) open_regions: Vec<IndentationRegion>,
+    /// Scratch percent-format parse results reused by raw-format fillers.
+    pub(crate) format_parses: Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
 }

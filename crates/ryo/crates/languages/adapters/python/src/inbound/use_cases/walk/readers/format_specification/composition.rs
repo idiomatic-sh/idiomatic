@@ -4,14 +4,14 @@ use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::spec_facts::interface::SpecFacts as _;
 use crate::domain::spec_facts::service::SpecFactsService;
 use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
 use crate::domain::standard_format_spec::service::StandardFormatSpecService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::raw_format::types::BraceFieldContext;
@@ -21,7 +21,7 @@ use crate::domain::format_syntax::types::FormatCharacter;
 
 use crate::domain::literal_facts::types::StringValue;
 
-use crate::domain::names::types::Unresolved;
+use crate::domain::unresolved_names::types::Unresolved;
 
 use crate::domain::standard_format_spec::types::{FormatSpecText, StandardFormatTarget};
 use crate::domain::syntax::service::kind_of;
@@ -122,7 +122,7 @@ fn fill_fstring_specs(
                     ),
                 ),
                 Some(StringValue::Interpolated) => (
-                    NamesService.unknown(Unresolved::InterpolatedString),
+                    UnresolvedNamesService.unknown(Unresolved::InterpolatedString),
                     StandardSpecOutcome::Dynamic,
                 ),
                 None => continue,

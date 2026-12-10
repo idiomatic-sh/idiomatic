@@ -2,8 +2,10 @@
 
 use super::fixtures::{
     disk_requests_every_marker_then_retains_initializer_component,
+    disk_stops_at_repository_root_when_root_has_init_py,
     dotted_nonpackage_directory_does_not_create_module_context,
     given_knows_nested_packages_but_never_an_unnamed_root_package,
+    given_partial_inventory_returns_unknown_for_unlisted_marker,
     paths_above_root_remain_real_relative_dependencies,
     raw_basenames_and_directory_components_are_not_filename_stems,
     root_basename_preserves_contiguous_boundary_and_namespace_prefix,
@@ -34,6 +36,10 @@ enum Scenario {
     TheFilesystemRootIsJoinedWithoutADoubledSeparator,
     /// The `verbatim_markers_are_joined_with_the_native_separator` scenario.
     VerbatimMarkersAreJoinedWithTheNativeSeparator,
+    /// Disk mode stops at repository root when `<root>/__init__.py` exists.
+    DiskStopsAtRepositoryRootWhenRootHasInitPy,
+    /// Given mode with `Partial` inventory returns `Unknown` when marker is unlisted.
+    GivenPartialInventoryReturnsUnknownForUnlistedMarker,
 }
 /// What a row is given.
 type Input = Scenario;
@@ -106,6 +112,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::VerbatimMarkersAreJoinedWithTheNativeSeparator,
         expect: Expect::Value("marker_is_native_join=true|marker_is_native_join=true"),
     },
+    Case {
+        name: CaseName("disk_stops_at_repository_root_when_root_has_init_py"),
+        word: Word::Succeeds,
+        input: || Scenario::DiskStopsAtRepositoryRootWhenRootHasInitPy,
+        expect: Expect::Value("disk:Unknown"),
+    },
+    Case {
+        name: CaseName("given_partial_inventory_returns_unknown_for_unlisted_marker"),
+        word: Word::Succeeds,
+        input: || Scenario::GivenPartialInventoryReturnsUnknownForUnlistedMarker,
+        expect: Expect::Value("partial:Unknown"),
+    },
 ];
 
 /// Runs the scenario the row names.
@@ -137,6 +155,12 @@ fn subject(given: Input) -> &'static str {
         }
         Scenario::VerbatimMarkersAreJoinedWithTheNativeSeparator => {
             verbatim_markers_are_joined_with_the_native_separator()
+        }
+        Scenario::DiskStopsAtRepositoryRootWhenRootHasInitPy => {
+            disk_stops_at_repository_root_when_root_has_init_py()
+        }
+        Scenario::GivenPartialInventoryReturnsUnknownForUnlistedMarker => {
+            given_partial_inventory_returns_unknown_for_unlisted_marker()
         }
     };
     Box::leak(observed.into_boxed_str())

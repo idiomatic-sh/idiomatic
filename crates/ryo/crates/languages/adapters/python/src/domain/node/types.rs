@@ -109,6 +109,27 @@ pub(crate) struct StringSite {
     pub(crate) seed: AnnotationSeed,
 }
 
+/// Reusable per-worker buffers handed to the syntax adapter and returned after each file.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WalkBuffers {
+    /// Interned names of each node and name token.
+    pub(crate) names: crate::domain::model_lexical::types::WalkNames,
+    /// Parent position per syntax node.
+    pub(crate) parents: Vec<Position>,
+    /// Subtree end position per syntax node.
+    pub(crate) ends: Vec<Position>,
+    /// String literal sites collected per round.
+    pub(crate) strings: Vec<StringSite>,
+    /// Imported alias positions.
+    pub(crate) imports: Vec<Position>,
+    /// Embedded annotation segments.
+    pub(crate) segments: Vec<EmbeddedSite>,
+    /// Open node end offsets during syntax walking.
+    pub(crate) open_ends: Vec<ryo_language::Offset>,
+    /// Reusable host list for string-annotation expansion rounds.
+    pub(crate) hosts: Vec<Position>,
+}
+
 /// What a walk hands its caller, and what it asks of it.
 #[derive(Debug)]
 pub(crate) enum Walked<'b, 'w, 't> {

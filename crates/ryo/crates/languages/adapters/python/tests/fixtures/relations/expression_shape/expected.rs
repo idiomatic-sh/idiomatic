@@ -1,5 +1,5 @@
 // Two source occurrences share one opaque parsed expression class.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, ExpressionShapeExpectedRow, expected_rows, file, node, span,
 };
 /// Expected shape class and source span for each occurrence.

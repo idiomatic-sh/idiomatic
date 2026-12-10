@@ -9,8 +9,7 @@ use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
-use crate::domain::node::types::Walked;
-use crate::domain::node::types::WalkedTree;
+use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
 use ruff_python_parser::parse_expression;
@@ -114,6 +113,7 @@ fn parsed_string<'p>(
 fn write_segment<'q>(
     builder: &mut FileTreeWriter<'_>,
     tree: &mut WalkedTree<'q>,
+    open_ends: &mut Vec<Offset>,
     texts: &mut Vec<NameText<'q>>,
     string: &'q ParsedString<'q>,
 ) {
@@ -141,12 +141,13 @@ fn write_segment<'q>(
         TextSize::new(start_raw),
         TextSize::new(end_raw),
     ));
+    open_ends.clear();
     let mut walker = Walker {
         builder,
         tokens,
         next: TokenIndex(0),
         written: Offset::from(0),
-        ends: Vec::new(),
+        ends: std::mem::take(open_ends),
         strings: Vec::new(),
         parsed_tokens: parsed.tokens(),
         refused: Vec::new(),
@@ -157,8 +158,8 @@ fn write_segment<'q>(
         nodes: std::mem::take(&mut tree.nodes),
         parents: std::mem::take(&mut tree.parents),
         subtree_ends: std::mem::take(&mut tree.ends),
-        open: Vec::new(),
-        fields: Vec::new(),
+        open: Vec::with_capacity(16),
+        fields: Vec::with_capacity(32),
         origin: string.start,
         host: Some(string.host),
         // Every string of a type expression stands where the language writes a type.
@@ -169,6 +170,7 @@ fn write_segment<'q>(
         text: NameText::from(crate::domain::language::constants::EMPTY),
     };
     walker.visit_expr(parsed.expr());
+    *open_ends = walker.ends;
     tree.nodes = walker.nodes;
     tree.parents = walker.parents;
     tree.ends = walker.subtree_ends;
@@ -190,25 +192,38 @@ fn write_segment<'q>(
 pub(crate) fn embedded<'p, F>(
     builder: &mut FileTreeWriter<'_>,
     mut tree: WalkedTree<'p>,
+    mut open_ends: Vec<Offset>,
+    mut hosts: Vec<Position>,
     texts: Vec<NameText<'p>>,
     read: &mut F,
-) where
-    F: FnMut(Walked<'_, '_, '_>) -> Vec<Position>,
+) -> WalkBuffers
+where
+    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {
-    let hosts = read(Walked::Strings(&tree));
+    hosts.clear();
+    read(Walked::Strings(&tree), &mut hosts);
     tree.strings.clear();
     let parsed: Vec<ParsedString<'p>> = hosts
         .iter()
         .filter_map(|host| parsed_string(&tree, &texts, *host))
         .collect();
     if parsed.is_empty() {
-        let _nothing = read(Walked::Whole(builder, &mut tree));
-        return;
+        read(Walked::Whole(builder, &mut tree), &mut hosts);
+        return WalkBuffers {
+            names: tree.names,
+            parents: tree.parents,
+            ends: tree.ends,
+            strings: tree.strings,
+            imports: tree.imports,
+            segments: tree.segments,
+            open_ends,
+            hosts,
+        };
     }
     let mut tree: WalkedTree<'_> = tree;
     let mut texts: Vec<NameText<'_>> = texts;
     for string in &parsed {
-        write_segment(builder, &mut tree, &mut texts, string);
+        write_segment(builder, &mut tree, &mut open_ends, &mut texts, string);
     }
-    embedded(builder, tree, texts, read);
+    embedded(builder, tree, open_ends, hosts, texts, read)
 }

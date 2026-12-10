@@ -1,7 +1,7 @@
 //! The types of the `string_annotations` concept: what a typing form is asked for, and the imports of a file that can name one.
 
-use crate::domain::lexical_facts::types::QualifiedPath;
 use crate::domain::model_lexical::types::TypedTree;
+use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
 use ryo_language::Position;
 

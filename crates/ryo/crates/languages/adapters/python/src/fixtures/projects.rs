@@ -209,7 +209,10 @@ where
     let paths: Vec<&str> = sorted.iter().map(|(path, _)| *path).collect();
     let request = ProjectRequest {
         search_scope: ryo_language::ProjectSearchScope::default(),
-        given_inventory: ryo_language::GivenProjectInventory::default(),
+        given_inventory: ryo_language::GivenProjectInventory {
+            entries: Vec::new(),
+            completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+        },
         observed_entries: ryo_language::ObservedEntries::default(),
         repository: Repository::Given,
         root: RootPath::from(String::new()),

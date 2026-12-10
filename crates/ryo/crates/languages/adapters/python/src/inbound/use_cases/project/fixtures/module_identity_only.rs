@@ -181,4 +181,12 @@ where
         let _previous_unchanged = self.seen.unchanged.fetch_add(unchanged, Ordering::Relaxed);
         self.inner.resolve(request)
     }
+
+    fn directory_presence(
+        &self,
+        request: &ProjectRequest,
+        path: &FilePath,
+    ) -> Option<crate::domain::project_namespace::types::EntryPresence> {
+        self.inner.directory_presence(request, path)
+    }
 }

@@ -1,23 +1,27 @@
 //! Pure project namespace policy over imported roots and one engine-observed entry batch.
 
+use super::constants::{
+    DIRECTORY_SUFFIX, INIT_SUFFIX, MODULE_SUFFIX, STUB_INIT_SUFFIX, STUB_SUFFIX,
+};
 use super::interface::ProjectNamespace;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ryo_language::{FileId, FilePath};
+use ryo_language::{FileId, FilePath, NameText};
 
 use super::types::{
-    EntryKind, EntryName, EntryPresence, EntryShape, FilesystemPath, ImportPath, ImportedRoot,
-    MembershipState, NamespaceMembership, NamespaceMemberships, NamespaceProbe, Prefix,
-    PrefixProbeOutcome,
+    EntryKind, EntryPresence, EntryShape, FilesystemPath, ImportPath, ImportedRoot,
+    MembershipState, NamespaceMembership, NamespaceMemberships, Prefix, PrefixProbeOutcome,
+    ProbeBuffer,
 };
 use crate::domain::fact_notes::types::Note;
 
 /// Dotted prefixes and their filesystem spellings, from the first component onward.
 fn prefixes(path: &ImportPath) -> Vec<Prefix> {
-    let mut dotted = String::new();
-    let mut filesystem = String::new();
+    let raw = path.0.as_ref();
+    let mut dotted = String::with_capacity(raw.len());
+    let mut filesystem = String::with_capacity(raw.len());
     let mut result = Vec::new();
-    for component in path.split('.').filter(|component| !component.is_empty()) {
+    for component in raw.split('.').filter(|component| !component.is_empty()) {
         if !dotted.is_empty() {
             dotted.push('.');
             filesystem.push('/');
@@ -25,51 +29,54 @@ fn prefixes(path: &ImportPath) -> Vec<Prefix> {
         dotted.push_str(component);
         filesystem.push_str(component);
         result.push(Prefix {
-            dotted: ImportPath::from(dotted.clone()),
+            dotted: ImportPath::from(dotted.as_str()),
             filesystem: FilesystemPath(filesystem.clone()),
         });
     }
     result
 }
 
-/// The five filesystem probes that classify one dotted prefix beneath `search`.
-fn entry_paths(search: &FilePath, filesystem: &FilesystemPath) -> [NamespaceProbe; 5] {
-    let filesystem = &filesystem.0;
-    let probe = |name: EntryName, shape: EntryShape| NamespaceProbe {
-        path: beneath(search, &name),
-        shape,
-    };
-    [
-        probe(EntryName(format!("{filesystem}.py")), EntryShape::File),
-        probe(EntryName(format!("{filesystem}.pyi")), EntryShape::File),
-        probe(EntryName(filesystem.clone()), EntryShape::Directory),
-        probe(
-            EntryName(format!("{filesystem}/__init__.py")),
-            EntryShape::File,
-        ),
-        probe(
-            EntryName(format!("{filesystem}/__init__.pyi")),
-            EntryShape::File,
-        ),
-    ]
+/// Builds a repository-relative candidate path into reusable `buf` without `format!`.
+fn join_probe(
+    buf: &mut ProbeBuffer,
+    search: &FilePath,
+    filesystem: &FilesystemPath,
+    suffix: NameText<'_>,
+) -> FilePath {
+    buf.0.clear();
+    let root = search.as_ref();
+    if !root.is_empty() {
+        buf.0.push_str(root);
+        buf.0.push('/');
+    }
+    buf.0.push_str(filesystem.0.as_str());
+    buf.0.push_str(<&str>::from(suffix));
+    FilePath::from(buf.0.clone())
 }
 
-/// A candidate beneath a declared root; no implicit repository or src root is supplied.
-fn beneath(search: &FilePath, entry: &EntryName) -> FilePath {
-    if search.as_ref().is_empty() {
-        FilePath::from(entry.0.clone())
-    } else {
-        FilePath::from(format!("{}/{}", search.as_ref(), entry.0))
-    }
+/// Sorts unique prefixes parent-first (shallowest depth first, then lexicographically).
+fn sorted_prefixes(roots: &[ImportedRoot]) -> Vec<Prefix> {
+    let unique: BTreeSet<Prefix> = roots.iter().flat_map(|root| prefixes(&root.path)).collect();
+    let mut ordered: Vec<Prefix> = unique.into_iter().collect();
+    ordered.sort_by(|left, right| {
+        left.dotted
+            .matches('.')
+            .count()
+            .cmp(&right.dotted.matches('.').count())
+            .then_with(|| left.dotted.cmp(&right.dotted))
+    });
+    ordered
 }
 
 /// Classifies one prefix across all declared `search_roots`, skipping the five child probes under
-/// any root where the parent directory was already observed `EntryPresence::Absent` (REQ-LANGUAGES-8).
+/// any root where the parent directory was already observed `EntryPresence::Absent` (REQ-LANGUAGES-8),
+/// and skipping `__init__.py`/`__init__.pyi` when the prefix's own directory is `Absent`.
 /// A parent answered `Unknown` (`None`) is still probed so uncertainty is never lost.
 fn classify(
     search_roots: Option<&[FilePath]>,
     prefix: &Prefix,
     parent_directories: Option<&[Option<EntryPresence>]>,
+    buf: &mut ProbeBuffer,
     candidate: &impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
 ) -> PrefixProbeOutcome {
     let Some(search_roots) = search_roots else {
@@ -83,6 +90,7 @@ fn classify(
     let mut namespace_present = false;
     let mut unknown = false;
     let mut dir_states = Vec::with_capacity(search_roots.len());
+    let fs = &prefix.filesystem;
     for (root_index, search) in search_roots.iter().enumerate() {
         let parent_absent = parent_directories
             .and_then(|states| states.get(root_index))
@@ -91,12 +99,33 @@ fn classify(
             dir_states.push(Some(EntryPresence::Absent));
             continue;
         }
-        let [module, stub, directory, initializer, stub_initializer] =
-            entry_paths(search, &prefix.filesystem)
-                .map(|probe| candidate(&probe.path, probe.shape));
+        let module = candidate(
+            &join_probe(buf, search, fs, NameText::from(MODULE_SUFFIX)),
+            EntryShape::File,
+        );
+        let stub = candidate(
+            &join_probe(buf, search, fs, NameText::from(STUB_SUFFIX)),
+            EntryShape::File,
+        );
+        let directory = candidate(
+            &join_probe(buf, search, fs, NameText::from(DIRECTORY_SUFFIX)),
+            EntryShape::Directory,
+        );
         dir_states.push(directory);
         module_present |=
             module == Some(EntryPresence::Present) || stub == Some(EntryPresence::Present);
+        if directory == Some(EntryPresence::Absent) {
+            unknown |= module.is_none() || stub.is_none();
+            continue;
+        }
+        let initializer = candidate(
+            &join_probe(buf, search, fs, NameText::from(INIT_SUFFIX)),
+            EntryShape::File,
+        );
+        let stub_initializer = candidate(
+            &join_probe(buf, search, fs, NameText::from(STUB_INIT_SUFFIX)),
+            EntryShape::File,
+        );
         package_present |= directory == Some(EntryPresence::Present)
             && (initializer == Some(EntryPresence::Present)
                 || stub_initializer == Some(EntryPresence::Present));
@@ -173,25 +202,64 @@ impl ProjectNamespace for ProjectNamespaceService {
         &self,
         search_roots: Option<&[FilePath]>,
         roots: &[ImportedRoot],
+        known_directory: impl Fn(&FilePath) -> Option<EntryPresence>,
     ) -> Vec<FilePath> {
         let Some(search_roots) = search_roots else {
             return Vec::new();
         };
-        let names: BTreeSet<FilesystemPath> = roots
-            .iter()
-            .flat_map(|root| {
-                prefixes(&root.path)
-                    .into_iter()
-                    .map(|prefix| prefix.filesystem)
-            })
-            .collect();
+        let ordered = sorted_prefixes(roots);
+        let mut directories: BTreeMap<ImportPath, Vec<Option<EntryPresence>>> = BTreeMap::new();
         let mut candidates = BTreeSet::new();
-        for search in search_roots {
-            for name in &names {
-                for probe in entry_paths(search, name) {
-                    let _: bool = candidates.insert(probe.path);
+        let mut buf = ProbeBuffer::default();
+        for prefix in &ordered {
+            let parent_dirs = prefix
+                .dotted
+                .0
+                .rsplit_once('.')
+                .and_then(|(parent, _)| directories.get(&ImportPath::from(parent)))
+                .map(Vec::as_slice);
+            let mut dir_states = Vec::with_capacity(search_roots.len());
+            let fs = &prefix.filesystem;
+            for (root_index, search) in search_roots.iter().enumerate() {
+                let parent_absent = parent_dirs
+                    .and_then(|states| states.get(root_index))
+                    .is_some_and(|state| *state == Some(EntryPresence::Absent));
+                if parent_absent {
+                    dir_states.push(Some(EntryPresence::Absent));
+                    continue;
+                }
+                let _: bool = candidates.insert(join_probe(
+                    &mut buf,
+                    search,
+                    fs,
+                    NameText::from(MODULE_SUFFIX),
+                ));
+                let _: bool = candidates.insert(join_probe(
+                    &mut buf,
+                    search,
+                    fs,
+                    NameText::from(STUB_SUFFIX),
+                ));
+                let dir_path = join_probe(&mut buf, search, fs, NameText::from(DIRECTORY_SUFFIX));
+                let dir_state = known_directory(&dir_path);
+                let _: bool = candidates.insert(dir_path);
+                dir_states.push(dir_state);
+                if dir_state != Some(EntryPresence::Absent) {
+                    let _: bool = candidates.insert(join_probe(
+                        &mut buf,
+                        search,
+                        fs,
+                        NameText::from(INIT_SUFFIX),
+                    ));
+                    let _: bool = candidates.insert(join_probe(
+                        &mut buf,
+                        search,
+                        fs,
+                        NameText::from(STUB_INIT_SUFFIX),
+                    ));
                 }
             }
+            let _prev = directories.insert(prefix.dotted.clone(), dir_states);
         }
         candidates.into_iter().collect()
     }
@@ -203,18 +271,11 @@ impl ProjectNamespace for ProjectNamespaceService {
         incomplete_notes: Vec<FileId>,
         candidate: impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
     ) -> NamespaceMemberships {
-        let unique: BTreeSet<Prefix> = roots.iter().flat_map(|root| prefixes(&root.path)).collect();
-        let mut ordered: Vec<Prefix> = unique.into_iter().collect();
-        ordered.sort_by(|left, right| {
-            left.dotted
-                .matches('.')
-                .count()
-                .cmp(&right.dotted.matches('.').count())
-                .then_with(|| left.dotted.cmp(&right.dotted))
-        });
+        let ordered = sorted_prefixes(roots);
 
         let mut classified: BTreeMap<ImportPath, Vec<EntryKind>> = BTreeMap::new();
         let mut directories: BTreeMap<ImportPath, Vec<Option<EntryPresence>>> = BTreeMap::new();
+        let mut buf = ProbeBuffer::default();
         for prefix in &ordered {
             let parent_dirs = prefix
                 .dotted
@@ -222,7 +283,7 @@ impl ProjectNamespace for ProjectNamespaceService {
                 .rsplit_once('.')
                 .and_then(|(parent, _)| directories.get(&ImportPath::from(parent)))
                 .map(Vec::as_slice);
-            let outcome = classify(search_roots, prefix, parent_dirs, &candidate);
+            let outcome = classify(search_roots, prefix, parent_dirs, &mut buf, &candidate);
             let _prev = classified.insert(prefix.dotted.clone(), outcome.kinds);
             let _prev_dir = directories.insert(prefix.dotted.clone(), outcome.directories);
         }

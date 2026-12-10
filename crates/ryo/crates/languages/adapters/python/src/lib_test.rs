@@ -135,7 +135,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
         Ok(bytes) => bytes,
         Err(error) => panic!("failed to read {}: {error}", path.display()),
     };
-    assert!(!raw.is_empty());
+    assert_ne!(raw.len(), 0_usize);
     let text = String::from_utf8_lossy(&raw);
     let slice = crate::fixtures::contract::bytes_of(text.as_ref());
     assert_eq!(<&[u8]>::from(slice).len(), raw.len());
@@ -149,7 +149,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
         crate::domain::relations::collections::relations::function::item::FunctionItem,
     >();
     let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");
-    assert!(!walked.is_empty());
+    assert_ne!(walked.len(), 0_usize);
     let diffs = crate::outbound::syntax::fixtures::library::oracle()("x = 1\n");
-    assert!(diffs.is_empty());
+    assert_eq!(diffs.len(), 0_usize);
 }

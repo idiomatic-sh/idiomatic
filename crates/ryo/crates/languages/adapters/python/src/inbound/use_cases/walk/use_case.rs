@@ -4,15 +4,15 @@ use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::language::service::reads;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
-use crate::domain::lexical_facts::types::QualifiedPath;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
+use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{
     Analysed, PythonFile, PythonScratch, PythonWalk, PythonWalkFile,
 };
-use crate::domain::node::types::{SyntaxFile, Walked, WalkedTree};
+use crate::domain::node::types::{SyntaxFile, WalkBuffers, Walked, WalkedTree};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
@@ -45,13 +45,13 @@ use strum::EnumCount as _;
 
 use crate::domain::language::constants::STUB_EXTENSION;
 
-/// Whether `text` is a name as Python spells one (Unicode letter or `_`, then alphanumerics or `_`).
-fn is_identifier(text: NameText<'_>) -> ryo_language::Flag {
+/// Whether `text` is a valid Python identifier (`XID_Start` or `_`, then `XID_Continue`).
+pub(crate) fn is_identifier(text: NameText<'_>) -> ryo_language::Flag {
     let mut chars = <&str>::from(text).chars();
     let valid = chars
         .next()
-        .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
-        && chars.all(|ch| ch.is_alphanumeric() || ch == '_');
+        .is_some_and(|ch| ch == '_' || unicode_ident::is_xid_start(ch))
+        && chars.all(unicode_ident::is_xid_continue);
     if valid {
         ryo_language::Flag::Raised
     } else {
@@ -74,15 +74,16 @@ impl IdentifierTest for PythonIdentifierTest {
     }
 }
 
-/// Static instance of Python's identifier classifier.
-static PYTHON_IDENTIFIER_TEST: PythonIdentifierTest = PythonIdentifierTest;
-
-/// Select stubs by the exact lowercase `.pyi` suffix.
+/// Select stubs by a non-empty stem with the exact lowercase `.pyi` suffix.
 #[must_use = "returns a value that should be used by the caller"]
 pub(crate) fn source_kind(path: SourcePath<'_>) -> PythonSourceKind {
-    if <&str>::from(path)
+    let name = <&str>::from(path)
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    if name
         .rsplit_once('.')
-        .is_some_and(|(_, extension)| extension == STUB_EXTENSION)
+        .is_some_and(|(stem, extension)| !stem.is_empty() && extension == STUB_EXTENSION)
     {
         PythonSourceKind::Stub
     } else {
@@ -117,8 +118,8 @@ pub(crate) struct PythonWalkScratch {
     pub(crate) forms: FormImports,
     /// The qualified name in hand while the walk asks what a name is.
     pub(crate) path: QualifiedPath,
-    /// The buffers the walk interns names and writes the lexical part into, handed to the walk and back from file to file.
-    pub(crate) names: crate::domain::model_lexical::types::WalkNames,
+    /// Reusable syntax-walk buffers handed to the syntax adapter and returned from file to file.
+    pub(crate) walk: WalkBuffers,
 }
 
 impl Default for PythonWalkScratch {
@@ -131,7 +132,7 @@ impl Default for PythonWalkScratch {
             file,
             forms: FormImports::default(),
             path: QualifiedPath::default(),
-            names: crate::domain::model_lexical::types::WalkNames::default(),
+            walk: WalkBuffers::default(),
         }
     }
 }
@@ -162,7 +163,6 @@ where
         match relation {
             Relation::BraceFormatField
             | Relation::BraceFormatParse
-            | Relation::BytesLiteral
             | Relation::CallArgument
             | Relation::ConstantKey
             | Relation::EmbeddedExpression
@@ -171,7 +171,7 @@ where
             | Relation::FormatField
             | Relation::FormatParse
             | Relation::FormatSpecification
-            | Relation::FunctionTerminal
+            | Relation::Identifier
             | Relation::LiteralExpressionParse
             | Relation::LiteralProperties
             | Relation::NumericLiteral
@@ -192,6 +192,7 @@ where
             | Relation::BindingResolution
             | Relation::BindingShadow
             | Relation::BindingUse
+            | Relation::BytesLiteral
             | Relation::Comment
             | Relation::CompilerFeature
             | Relation::Decorates
@@ -210,7 +211,7 @@ where
             | Relation::FlowMember
             | Relation::FlowStep
             | Relation::Function
-            | Relation::Identifier
+            | Relation::FunctionTerminal
             | Relation::ImplBlock
             | Relation::ImplicitSymbol
             | Relation::Inherits
@@ -262,7 +263,7 @@ where
 
     fn source_words(&self) -> SourceWords {
         SourceWords::Declared {
-            identifier: &PYTHON_IDENTIFIER_TEST,
+            identifier: &PythonIdentifierTest,
             columns: &[],
         }
     }
@@ -297,12 +298,13 @@ where
             ReportedSyntax::Refusals
         };
         scratch.file.model.target = TargetVersion::from(self.ports.settings.target_version());
-        let names = std::mem::take(&mut scratch.names);
-        let mut names = names;
-        ModelLexicalService.cleared(&mut names);
+        let mut buffers = std::mem::take(&mut scratch.walk);
+        ModelLexicalService.cleared(&mut buffers.names);
         let mut built = Built::default();
-        let mut consume = |walked: Walked<'_, '_, '_>| match walked {
-            Walked::Strings(walked_tree) => self.type_hosts(scratch, &mut built, walked_tree),
+        let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
+            Walked::Strings(walked_tree) => {
+                self.type_hosts(scratch, &mut built, walked_tree, hosts);
+            }
             Walked::Whole(written, walked_tree) => {
                 let finish_mark = self
                     .ports
@@ -312,39 +314,36 @@ where
                 self.ports.instruments.leave(finish_mark, &[]);
                 elements_written =
                     u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
-                {
-                    let mut walk_file = PythonWalkFile {
-                        file: file_view(
-                            finalized,
-                            walked_tree,
-                            request.file,
-                            &mut scratch.file,
-                            built,
-                        ),
-                        notes: &self.ports.notes,
-                        brace_format: &self.ports.brace_format,
-                        format_syntax: &self.ports.format_syntax,
-                        literal_expression: &self.ports.literal_expression,
-                    };
-                    let mut source = ConnectionService
-                        .file_source::<Self, I>(&mut walk_file, &self.ports.instruments);
-                    visit.visit(FileFacts {
-                        tree: finalized,
-                        source: request.source,
-                        file: request.file,
-                        path: request.path,
-                        facts: &mut source,
-                    });
-                }
-                scratch.names = std::mem::take(&mut walked_tree.names);
-                Vec::new()
+                let mut walk_file = PythonWalkFile {
+                    file: file_view(
+                        finalized,
+                        walked_tree,
+                        request.file,
+                        &mut scratch.file,
+                        built,
+                    ),
+                    notes: &self.ports.notes,
+                    brace_format: &self.ports.brace_format,
+                    format_syntax: &self.ports.format_syntax,
+                    literal_expression: &self.ports.literal_expression,
+                };
+                let mut source = ConnectionService
+                    .file_source::<Self, I>(&mut walk_file, &self.ports.instruments);
+                visit.visit(FileFacts {
+                    tree: finalized,
+                    source: request.source,
+                    file: request.file,
+                    path: request.path,
+                    facts: &mut source,
+                });
             }
         };
         let source = SyntaxSource(<&[u8]>::from(request.source));
         let kind = source_kind(request.path);
-        self.ports
+        scratch.walk = self
+            .ports
             .syntax
-            .read(source, kind, reported, tree, names, &mut consume);
+            .read(source, kind, reported, tree, buffers, &mut consume);
         self.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
@@ -418,11 +417,12 @@ where
         scratch: &mut PythonWalkScratch,
         built: &mut Built,
         tree: &WalkedTree<'_>,
-    ) -> Vec<Position> {
+        hosts: &mut Vec<Position>,
+    ) {
         *built = Built::default();
-        let mut hosts = Vec::new();
+        hosts.clear();
         if tree.strings.is_empty() {
-            return hosts;
+            return;
         }
         let strings_examined = u64::try_from(tree.strings.len()).unwrap_or(u64::MAX);
         let model_mark = self
@@ -448,7 +448,7 @@ where
                 path: &mut scratch.path,
             },
             &tree.strings,
-            &mut hosts,
+            hosts,
         );
         self.ports.instruments.leave(
             model_mark,
@@ -457,7 +457,6 @@ where
                 value: strings_examined.into(),
             }],
         );
-        hosts
     }
 }
 

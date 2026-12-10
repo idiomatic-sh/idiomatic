@@ -104,13 +104,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_tool_that_is_not_a_table_is_a_malformed_manifest_the_reader_refuses"),
         word: Word::Refuses,
         input: || &[("pyproject.toml", "tool = 1\n")],
-        expect: Expect::Refusal(names_the_tool_shape),
+        expect: Expect::PythonManifestRefusal(names_the_tool_shape),
     },
     Case {
         name: CaseName("a_uv_entry_that_is_not_a_table_is_a_malformed_manifest_the_reader_refuses"),
         word: Word::Refuses,
         input: || &[("pyproject.toml", "[tool]\nuv = 1\n")],
-        expect: Expect::Refusal(names_the_uv_shape),
+        expect: Expect::PythonManifestRefusal(names_the_uv_shape),
     },
 ];
 

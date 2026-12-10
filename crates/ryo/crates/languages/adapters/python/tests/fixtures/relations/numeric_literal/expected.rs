@@ -1,9 +1,10 @@
 // Independent full rows include normalized payload and exact literal source identity.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, NumericLiteralExpectedRow, expected_rows, file, name, node, span,
 };
 
+/// Expected `NumericLiteral` rows for these inputs.
 const ROWS: &[NumericLiteralExpectedRow] = &[
     NumericLiteralExpectedRow {
         id: node(2),
@@ -47,6 +48,7 @@ const ROWS: &[NumericLiteralExpectedRow] = &[
     },
 ];
 
+/// Expected rows for `numeric_literal`.
 pub(super) fn expected() -> Expected {
     expected_rows(ROWS)
 }

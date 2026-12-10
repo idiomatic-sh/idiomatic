@@ -2,7 +2,7 @@
 
 use ryo_language::{FileId, Offset};
 
-use crate::domain::fact_notes::types::Spelling;
+use crate::domain::fact_notes::types::ImportSpelling;
 use crate::domain::packages::types::PackageSet;
 
 /// An import written in one file that names a module another file is, by the files' numbers.
@@ -17,7 +17,7 @@ pub(crate) struct Link {
     /// Where it ends.
     pub end: Offset,
     /// The alias as the file writes it, its whitespace left out.
-    pub written: Spelling,
+    pub written: ImportSpelling,
 }
 
 /// An import as it is written, its leading dots kept: `..m.x`.
@@ -97,4 +97,4 @@ pub(crate) struct Dotted<'a>(pub &'a str);
 
 /// The place of a file among the files the run lists, in the order of their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FileIndex(pub usize);
+pub(crate) struct PythonFileIndex(pub usize);

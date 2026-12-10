@@ -1,10 +1,10 @@
 // The builtin inventory comes from the pinned independent CPython standard fixture.
 // Environment origins and introduction versions are distinct from an occurrence's availability.
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, ImplicitSymbolExpectedRow, expected_rows, file, name, node, number,
 };
 
-/// Independent public builtin inventory, captured with CPython -I (see standard/README.md).
+/// Independent public builtin inventory, captured with `CPython` -I (see standard/README.md).
 const BUILTINS: &str = include_str!("../../standard/builtin_names.txt");
 
 /// Versioned environment names do not invent a declaration occurrence.

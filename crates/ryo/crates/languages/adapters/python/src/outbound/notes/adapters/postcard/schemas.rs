@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::types::Leftover;
-use crate::domain::fact_notes::types::{DottedPath, ImportForm, ImportNote, Level, Note, Spelling};
+use crate::domain::fact_notes::types::{
+    DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
+};
 use crate::outbound::notes::errors::NotesError;
 use ryo_language::{Bytes, Offset};
 
@@ -123,7 +125,7 @@ impl From<NoteSchema> for Note {
                     path: DottedPath(import.path.0.into()),
                     start: Offset::from(import.start.0),
                     end: Offset::from(import.end.0),
-                    text: Spelling(import.text.0.into()),
+                    text: ImportSpelling(import.text.0.into()),
                 })
                 .collect(),
         }
@@ -139,12 +141,18 @@ fn left(rest: ryo_language::ByteSlice<'_>) -> Leftover {
     }
 }
 
+/// Non-empty invalid postcard byte emitted if note serialization fails so decode reports incomplete.
+const UNDECODABLE_NOTE_BYTE: u8 = 0xFF;
+
 /// Writes `note` into `out`, in place of what it held.
 pub(super) fn write_as(note: &Note, out: &mut Bytes) {
     let mut buffer = Vec::from(std::mem::take(out));
     buffer.clear();
-    *out =
-        Bytes::from(postcard::to_extend(&NoteViewSchema::from(note), buffer).unwrap_or_default());
+    let encoded = match postcard::to_extend(&NoteViewSchema::from(note), buffer) {
+        Ok(written) => written,
+        Err(_failed) => vec![UNDECODABLE_NOTE_BYTE],
+    };
+    *out = Bytes::from(encoded);
 }
 
 /// The note `bytes` hold, when they hold exactly one.

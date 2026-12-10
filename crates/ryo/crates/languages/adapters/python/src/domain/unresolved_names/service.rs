@@ -1,7 +1,7 @@
-//! The `names` service: free functions named by verb over the domain's types, with no IO and no ports. A name a row holds is made
+//! The `unresolved_names` service: free functions named by verb over the domain's types, with no IO and no ports. A name a row holds is made
 //! from the tokens of the file, in the file's names; what cannot be resolved statically is the unknown value of its reason.
 
-use super::interface::Names;
+use super::interface::UnresolvedNames;
 use super::types::Unresolved;
 use ryo_language::{Symbol, Terms as _, TermsService, UnknownReason, unknown_reason_from_le_bytes};
 
@@ -20,11 +20,11 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
     unknown_reason_from_le_bytes(raw.to_le_bytes())
 }
 
-/// The `names` concept's implementation.
+/// The `unresolved_names` concept's implementation.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NamesService;
+pub(crate) struct UnresolvedNamesService;
 
-impl Names for NamesService {
+impl UnresolvedNames for UnresolvedNamesService {
     fn unknown(&self, reason: Unresolved) -> Symbol {
         TermsService.unknown_symbol(reason_code(reason))
     }

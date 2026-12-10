@@ -5,7 +5,7 @@ use super::interface::Links as _;
 use super::service::LinksService;
 use super::types::{FilePlace, ImportOutcome, Listing};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::types::{DottedPath, ImportForm, ImportNote, Level, Spelling};
+use crate::domain::fact_notes::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level};
 use crate::domain::packages::types::PackageLocation;
 use ryo_language::{FilePath, Offset};
 
@@ -139,7 +139,7 @@ fn subject((path, form, level, dotted): Input) -> Value {
             path: DottedPath(dotted.into()),
             start: Offset::from(0),
             end: Offset::from(1),
-            text: Spelling(dotted.into()),
+            text: ImportSpelling(dotted.into()),
         },
     )
 }

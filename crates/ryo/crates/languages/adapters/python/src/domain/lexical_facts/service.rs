@@ -6,7 +6,7 @@
 //! become the reaching set with the selection in the rule pack is an open decision of the product's owner.
 
 use super::interface::LexicalFacts;
-use super::types::{NameProvenance, ProvenanceWords, QualifiedPath};
+use super::types::{NameProvenance, ProvenanceWords};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
@@ -14,13 +14,14 @@ use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_resolution::interface::ModelResolution as _;
 use crate::domain::model_resolution::service::ModelResolutionService;
+use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::qualification::interface::Qualification as _;
 use crate::domain::qualification::service::QualificationService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_resolution::types::OriginProof;
@@ -33,10 +34,10 @@ use crate::domain::model_lexical::types::{
 use crate::domain::model_names::types::{FactWords, NameCode, NameTable};
 use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel, SemanticsAccess};
 
-use crate::domain::names::types::Unresolved;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_MODULE, BUILTIN_NAMES, LOCAL, NOT_APPLICABLE, UNRESOLVED,
 };
+use crate::domain::unresolved_names::types::Unresolved;
 
 use super::constants::{self as implicit, BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use ryo_language::{
@@ -192,7 +193,7 @@ fn qualified_name_row(
         path: if has_path {
             ModelNamesService.word(words, NameText::from(path.0.as_ref()))
         } else {
-            NamesService.unknown(Unresolved::QualifiedOrigin)
+            UnresolvedNamesService.unknown(Unresolved::QualifiedOrigin)
         },
         provenance: label,
         since_major: since.major,
@@ -325,7 +326,7 @@ impl LexicalFacts for LexicalFactsService {
         V: SemanticsAccess,
     {
         let read = file.semantics(ModelPart::Lexical);
-        let mut path = QualifiedPath::default();
+        let mut path = read.model.qualified_path.borrow_mut();
         for at in own_positions(read) {
             if let Some(row) = LexicalFactsService.reference_row(read, words, &mut path, at) {
                 rows.write(row);
@@ -449,7 +450,7 @@ impl LexicalFacts for LexicalFactsService {
             );
             return;
         }
-        let mut path = QualifiedPath::default();
+        let mut path = read.model.qualified_path.borrow_mut();
         let labels = {
             let held = &mut read.model.words.borrow_mut().fixed;
             ProvenanceWords {

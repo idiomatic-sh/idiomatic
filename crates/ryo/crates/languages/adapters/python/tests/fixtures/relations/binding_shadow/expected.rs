@@ -1,6 +1,6 @@
 // A second module assignment replaces the first declaration in the same namespace.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     BindingShadowExpectedRow, Expected, expected_rows, file, name, node,
 };
 

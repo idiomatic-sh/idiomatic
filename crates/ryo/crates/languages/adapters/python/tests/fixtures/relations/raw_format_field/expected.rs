@@ -1,6 +1,6 @@
 // Keep segment/local/global field order; the malformed middle token contributes no valid-prefix fields.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, RawFormatFieldExpectedRow, expected_rows, file, name, node, number, span,
 };
 

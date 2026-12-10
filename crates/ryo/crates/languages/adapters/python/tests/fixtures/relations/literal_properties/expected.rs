@@ -1,6 +1,6 @@
 // Unicode string plus both boolean values distinguish the primitive kind from its truth flag.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, LiteralPropertiesExpectedRow, expected_rows, file, name, node, span,
 };
 

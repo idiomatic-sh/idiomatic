@@ -1,6 +1,6 @@
 // The rows `relations/resolves/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, ResolvesExpectedRow, expected_rows, file, name, node, span,
 };
 

@@ -1,0 +1,274 @@
+//! Expected fixture rows for every Python relation fixture under `tests/fixtures/relations/`.
+
+use super::contract::Expected;
+use ryo_language::Relation;
+
+/// Declares one fixture module by including its `expected.rs` file without `#[path]`.
+macro_rules! fixture_module {
+    ($name:ident, $rel_path:literal) => {
+        pub(super) mod $name {
+            include!($rel_path);
+        }
+    };
+}
+
+fixture_module!(annotates, "../fixtures/relations/annotates/expected.rs");
+fixture_module!(
+    annotation_evaluation,
+    "../fixtures/relations/annotation_evaluation/expected.rs"
+);
+fixture_module!(assigns, "../fixtures/relations/assigns/expected.rs");
+fixture_module!(
+    binding_event,
+    "../fixtures/relations/binding_event/expected.rs"
+);
+fixture_module!(
+    binding_read,
+    "../fixtures/relations/binding_read/expected.rs"
+);
+fixture_module!(
+    binding_resolution,
+    "../fixtures/relations/binding_resolution/expected.rs"
+);
+fixture_module!(
+    binding_shadow,
+    "../fixtures/relations/binding_shadow/expected.rs"
+);
+fixture_module!(binding_use, "../fixtures/relations/binding_use/expected.rs");
+fixture_module!(
+    brace_format_field,
+    "../fixtures/relations/brace_format_field/expected.rs"
+);
+fixture_module!(
+    brace_format_parse,
+    "../fixtures/relations/brace_format_parse/expected.rs"
+);
+fixture_module!(
+    bytes_literal,
+    "../fixtures/relations/bytes_literal/expected.rs"
+);
+fixture_module!(
+    call_argument,
+    "../fixtures/relations/call_argument/expected.rs"
+);
+fixture_module!(comment, "../fixtures/relations/comment/expected.rs");
+fixture_module!(
+    compiler_feature,
+    "../fixtures/relations/compiler_feature/expected.rs"
+);
+fixture_module!(
+    constant_key,
+    "../fixtures/relations/constant_key/expected.rs"
+);
+fixture_module!(decorates, "../fixtures/relations/decorates/expected.rs");
+fixture_module!(defines, "../fixtures/relations/defines/expected.rs");
+fixture_module!(
+    embedded_expression,
+    "../fixtures/relations/embedded_expression/expected.rs"
+);
+fixture_module!(
+    expression_shape,
+    "../fixtures/relations/expression_shape/expected.rs"
+);
+fixture_module!(
+    expression_type,
+    "../fixtures/relations/expression_type/expected.rs"
+);
+fixture_module!(
+    format_field,
+    "../fixtures/relations/format_field/expected.rs"
+);
+fixture_module!(
+    format_parse,
+    "../fixtures/relations/format_parse/expected.rs"
+);
+fixture_module!(
+    format_specification,
+    "../fixtures/relations/format_specification/expected.rs"
+);
+fixture_module!(function, "../fixtures/relations/function/expected.rs");
+fixture_module!(
+    function_terminal,
+    "../fixtures/relations/function_terminal/expected.rs"
+);
+fixture_module!(identifier, "../fixtures/relations/identifier/expected.rs");
+fixture_module!(
+    implicit_symbol,
+    "../fixtures/relations/implicit_symbol/expected.rs"
+);
+fixture_module!(
+    indent_region,
+    "../fixtures/relations/indent_region/expected.rs"
+);
+fixture_module!(inherits, "../fixtures/relations/inherits/expected.rs");
+fixture_module!(
+    interpolated_string_literal,
+    "../fixtures/relations/interpolated_string_literal/expected.rs"
+);
+fixture_module!(
+    language_target,
+    "../fixtures/relations/language_target/expected.rs"
+);
+fixture_module!(
+    literal_expression_parse,
+    "../fixtures/relations/literal_expression_parse/expected.rs"
+);
+fixture_module!(
+    literal_properties,
+    "../fixtures/relations/literal_properties/expected.rs"
+);
+fixture_module!(
+    lookup_scope,
+    "../fixtures/relations/lookup_scope/expected.rs"
+);
+fixture_module!(
+    numeric_literal,
+    "../fixtures/relations/numeric_literal/expected.rs"
+);
+fixture_module!(parameter, "../fixtures/relations/parameter/expected.rs");
+fixture_module!(
+    qualified_name,
+    "../fixtures/relations/qualified_name/expected.rs"
+);
+fixture_module!(
+    raw_format_field,
+    "../fixtures/relations/raw_format_field/expected.rs"
+);
+fixture_module!(
+    raw_format_segment,
+    "../fixtures/relations/raw_format_segment/expected.rs"
+);
+fixture_module!(reference, "../fixtures/relations/reference/expected.rs");
+fixture_module!(resolves, "../fixtures/relations/resolves/expected.rs");
+fixture_module!(scope, "../fixtures/relations/scope/expected.rs");
+fixture_module!(
+    semantic_child,
+    "../fixtures/relations/semantic_child/expected.rs"
+);
+fixture_module!(
+    semantic_syntax,
+    "../fixtures/relations/semantic_syntax/expected.rs"
+);
+fixture_module!(
+    source_location,
+    "../fixtures/relations/source_location/expected.rs"
+);
+fixture_module!(
+    standard_library_import,
+    "../fixtures/relations/standard_library_import/expected.rs"
+);
+fixture_module!(static_call, "../fixtures/relations/static_call/expected.rs");
+fixture_module!(
+    static_import,
+    "../fixtures/relations/static_import/expected.rs"
+);
+fixture_module!(
+    string_literal,
+    "../fixtures/relations/string_literal/expected.rs"
+);
+fixture_module!(
+    syntax_child,
+    "../fixtures/relations/syntax_child/expected.rs"
+);
+fixture_module!(
+    syntax_error,
+    "../fixtures/relations/syntax_error/expected.rs"
+);
+fixture_module!(syntax_tree, "../fixtures/relations/syntax_tree/expected.rs");
+fixture_module!(token_link, "../fixtures/relations/token_link/expected.rs");
+
+/// One catalog relation fixture: its `Relation` and decoded expected rows.
+pub(crate) struct RelationFixture {
+    /// Catalog relation variant.
+    pub(crate) relation: Relation,
+    /// Expected rows with relation folder name.
+    pub(crate) expected: Expected,
+}
+
+/// Builds one `RelationFixture` entry.
+fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
+    RelationFixture { relation, expected }
+}
+
+/// Returns all 52 catalog relation fixtures for Python.
+#[must_use = "returns all 52 catalog relation fixtures for conformance testing"]
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    vec![
+        fixture(Relation::Annotates, annotates::expected()),
+        fixture(
+            Relation::AnnotationEvaluation,
+            annotation_evaluation::expected(),
+        ),
+        fixture(Relation::Assigns, assigns::expected()),
+        fixture(Relation::BindingEvent, binding_event::expected()),
+        fixture(Relation::BindingRead, binding_read::expected()),
+        fixture(Relation::BindingResolution, binding_resolution::expected()),
+        fixture(Relation::BindingShadow, binding_shadow::expected()),
+        fixture(Relation::BindingUse, binding_use::expected()),
+        fixture(Relation::BraceFormatField, brace_format_field::expected()),
+        fixture(Relation::BraceFormatParse, brace_format_parse::expected()),
+        fixture(Relation::BytesLiteral, bytes_literal::expected()),
+        fixture(Relation::CallArgument, call_argument::expected()),
+        fixture(Relation::Comment, comment::expected()),
+        fixture(Relation::CompilerFeature, compiler_feature::expected()),
+        fixture(Relation::ConstantKey, constant_key::expected()),
+        fixture(Relation::Decorates, decorates::expected()),
+        fixture(Relation::Defines, defines::expected()),
+        fixture(
+            Relation::EmbeddedExpression,
+            embedded_expression::expected(),
+        ),
+        fixture(Relation::ExpressionShape, expression_shape::expected()),
+        fixture(Relation::ExpressionType, expression_type::expected()),
+        fixture(Relation::FormatField, format_field::expected()),
+        fixture(Relation::FormatParse, format_parse::expected()),
+        fixture(
+            Relation::FormatSpecification,
+            format_specification::expected(),
+        ),
+        fixture(Relation::Function, function::expected()),
+        fixture(Relation::FunctionTerminal, function_terminal::expected()),
+        fixture(Relation::Identifier, identifier::expected()),
+        fixture(Relation::ImplicitSymbol, implicit_symbol::expected()),
+        fixture(Relation::Inherits, inherits::expected()),
+        fixture(
+            Relation::InterpolatedStringLiteral,
+            interpolated_string_literal::expected(),
+        ),
+        fixture(Relation::LanguageTarget, language_target::expected()),
+        fixture(
+            Relation::LiteralExpressionParse,
+            literal_expression_parse::expected(),
+        ),
+        fixture(Relation::LiteralProperties, literal_properties::expected()),
+        fixture(Relation::LookupScope, lookup_scope::expected()),
+        fixture(Relation::NumericLiteral, numeric_literal::expected()),
+        fixture(Relation::Parameter, parameter::expected()),
+        fixture(Relation::QualifiedName, qualified_name::expected()),
+        fixture(Relation::RawFormatField, raw_format_field::expected()),
+        fixture(Relation::RawFormatSegment, raw_format_segment::expected()),
+        fixture(Relation::Reference, reference::expected()),
+        fixture(Relation::Resolves, resolves::expected()),
+        fixture(Relation::Scope, scope::expected()),
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
+        fixture(
+            Relation::StandardLibraryImport,
+            standard_library_import::expected(),
+        ),
+        fixture(Relation::StaticCall, static_call::expected()),
+        fixture(Relation::StaticImport, static_import::expected()),
+        fixture(Relation::StringLiteral, string_literal::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
+        fixture(Relation::SyntaxError, syntax_error::expected()),
+        fixture(Relation::SyntaxTree, syntax_tree::expected()),
+        fixture(Relation::TokenLink, token_link::expected()),
+    ]
+}
+
+/// Returns expected decoded rows for Python's named `indent-region` relation fixture.
+#[must_use = "returns expected decoded rows for indent-region"]
+pub(crate) fn indent_region_expected() -> Expected {
+    indent_region::expected()
+}

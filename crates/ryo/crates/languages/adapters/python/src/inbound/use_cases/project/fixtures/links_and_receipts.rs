@@ -172,6 +172,14 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
     };
     let mut entries = ProjectEntries::default();
     contract.project_entries(&request, &mut entries);
+    let mut file_entries = ProjectEntries::default();
+    contract.file_entries(
+        &request,
+        FileId::from(0_u32),
+        &request.notes[0],
+        &mut file_entries,
+    );
+    let entries_match = file_entries.0 == entries.0;
     let has_candidates = !entries.0.is_empty();
     let observed = observed_for_files(&entries, &files);
     let observations = observed.as_slice().to_vec();
@@ -182,14 +190,6 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
     };
     let receipt_matches = resolved.observed_entries == observations;
     let has_rows = !resolved.derived.namespace_memberships.rows.is_empty();
-    let mut file_entries = ProjectEntries::default();
-    contract.file_entries(
-        &request,
-        FileId::from(0_u32),
-        &request.notes[0],
-        &mut file_entries,
-    );
-    let entries_match = file_entries.0 == entries.0;
     format!("{has_candidates}|{receipt_matches}|{has_rows}|{entries_match}")
 }
 
@@ -287,4 +287,90 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
         }
     }
     "matched".to_owned()
+}
+
+/// REQ-LANGUAGES-8 end-to-end: `project_entries` and `file_entries` omit child probes under
+/// `Absent` parents while preserving membership across a second `Present` root.
+pub(in super::super) fn project_entries_prunes_absent_parent_children() -> String {
+    let contract = empty_contract();
+    let note = notes_of("app.py", "import pkg.sub\n");
+    let search = vec![
+        FilePath::from("root_absent".to_owned()),
+        FilePath::from("root_present".to_owned()),
+    ];
+    let mut given_req = ProjectRequest {
+        search_scope: ProjectSearchScope::Declared(search),
+        given_inventory: GivenProjectInventory {
+            entries: vec![
+                EntryObservation {
+                    path: FilePath::from("root_present/pkg".to_owned()),
+                    state: ObservedEntryState::Directory,
+                },
+                EntryObservation {
+                    path: FilePath::from("root_present/pkg/__init__.py".to_owned()),
+                    state: ObservedEntryState::File,
+                },
+                EntryObservation {
+                    path: FilePath::from("root_present/pkg/sub.py".to_owned()),
+                    state: ObservedEntryState::File,
+                },
+            ],
+            completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+        },
+        observed_entries: ObservedEntries::default(),
+        repository: Repository::Given,
+        root: RootPath::from(String::new()),
+        manifests: Vec::new(),
+        files: vec![FilePath::from("app.py".to_owned())],
+        notes: vec![note.clone()],
+        wanted: vec![Relation::ProjectNamespaceMembership],
+    };
+    let mut project_entries = ProjectEntries::default();
+    contract.project_entries(&given_req, &mut project_entries);
+    let project_absent_children = project_entries
+        .0
+        .iter()
+        .filter(|path| {
+            path.as_ref().starts_with("root_absent/pkg/sub")
+                || path.as_ref().starts_with("root_absent/pkg/__init__")
+        })
+        .count();
+    let project_present_sub = project_entries
+        .0
+        .iter()
+        .any(|path| path.as_ref() == "root_present/pkg/sub.py");
+
+    let mut file_entries = ProjectEntries::default();
+    contract.file_entries(&given_req, FileId::from(0_u32), &note, &mut file_entries);
+    let file_absent_children = file_entries
+        .0
+        .iter()
+        .filter(|path| {
+            path.as_ref().starts_with("root_absent/pkg/sub")
+                || path.as_ref().starts_with("root_absent/pkg/__init__")
+        })
+        .count();
+    let observed = observed_for_files(
+        &file_entries,
+        &[
+            FilePath::from("root_present/pkg/__init__.py".to_owned()),
+            FilePath::from("root_present/pkg/sub.py".to_owned()),
+        ],
+    );
+    given_req.observed_entries = observed;
+    let resolved = match contract.resolve(&given_req) {
+        Ok(resolved) => resolved,
+        Err(err) => return format!("resolve:{err:?}"),
+    };
+    let sub_present = resolved
+        .derived
+        .namespace_memberships
+        .rows
+        .iter()
+        .any(|row| {
+            &*row.path == "pkg.sub"
+                && row.state == MembershipState::Present
+                && row.kind == EntryKind::Module
+        });
+    format!("{project_absent_children}|{project_present_sub}|{file_absent_children}|{sub_present}")
 }

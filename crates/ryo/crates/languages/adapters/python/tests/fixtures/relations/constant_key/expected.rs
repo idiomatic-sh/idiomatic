@@ -1,6 +1,6 @@
 // A numeric primitive points to its own normalized key representative.
 
-use ryo::languages::contract::{ConstantKeyExpectedRow, Expected, expected_rows, file, node, span};
+use super::super::contract::{ConstantKeyExpectedRow, Expected, expected_rows, file, node, span};
 
 /// One numeric primitive points to its own normalized key representative.
 const ROWS: &[ConstantKeyExpectedRow] = &[ConstantKeyExpectedRow {

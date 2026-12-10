@@ -1,6 +1,6 @@
 // Preserve field order and mapping keys; malformed and escaped-only strings contribute no fields.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, FormatFieldExpectedRow, expected_rows, file, name, node, number, span,
 };
 

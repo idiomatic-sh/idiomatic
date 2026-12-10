@@ -13,7 +13,7 @@ pub(crate) enum Claim {
     Skips,
 }
 
-/// Results of one requested manifest read, with independent projection and validation.
+/// Results of one requested manifest read, with independent projection, validation, and consulted files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ManifestRead {
     /// None means projection was not requested. A requested projection is independently successful or refused.
@@ -22,4 +22,6 @@ pub(crate) struct ManifestRead {
     >,
     /// None means this adapter does not supply the requested metadata validator.
     pub validation: Option<crate::domain::packages::types::Validation>,
+    /// Additional files consulted while reading this manifest (such as pip `-r` includes).
+    pub consulted: Vec<ryo_language::ProjectDependency>,
 }

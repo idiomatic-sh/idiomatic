@@ -9,10 +9,10 @@ use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
 use crate::domain::name_facts::types::{ParameterPlace, Refinement};
-use crate::domain::names::constants::DOT;
-use crate::domain::names::types::{Dottedness, Unresolved};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::unresolved_names::constants::DOT;
+use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, Parameter};

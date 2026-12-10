@@ -1,6 +1,6 @@
 // Falling through pass has an implicit terminal result, without an explicit return.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, FunctionTerminalExpectedRow, expected_rows, file, name, node, span,
 };
 

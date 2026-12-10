@@ -112,14 +112,20 @@ fn requirements(
     dependency: toml::Value,
     kind: DependencyKind,
     directory: Directory<'_>,
-) -> Vec<Requirement> {
+) -> Result<Vec<Requirement>, ManifestReadingError> {
     let raw_name = <&str>::from(name);
+    let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
+        reason: ToolMessage::from(format!(
+            "invalid Poetry dependency {raw_name:?}: {}",
+            error.message()
+        )),
+    };
     let tables: Vec<DependencyTableSchema> = match dependency {
-        toml::Value::Table(table) => vec![table.try_into().unwrap_or_default()],
+        toml::Value::Table(table) => vec![table.try_into().map_err(unreadable)?],
         toml::Value::Array(each) => each
             .into_iter()
-            .map(|table| table.try_into().unwrap_or_default())
-            .collect(),
+            .map(|table| table.try_into().map_err(unreadable))
+            .collect::<Result<Vec<_>, _>>()?,
         toml::Value::String(version) => vec![DependencyTableSchema {
             version: Some(PoetryTextSchema(version)),
             ..DependencyTableSchema::default()
@@ -127,9 +133,15 @@ fn requirements(
         toml::Value::Integer(_)
         | toml::Value::Float(_)
         | toml::Value::Boolean(_)
-        | toml::Value::Datetime(_) => vec![DependencyTableSchema::default()],
+        | toml::Value::Datetime(_) => {
+            return Err(ManifestReadingError::Unreadable {
+                reason: ToolMessage::from(format!(
+                    "Poetry dependency {raw_name:?} must be a version string, table, or array of tables"
+                )),
+            });
+        }
     };
-    tables
+    Ok(tables
         .into_iter()
         .map(|table| {
             let platform = table
@@ -183,16 +195,19 @@ fn requirements(
                 }),
             }
         })
-        .collect()
+        .collect())
 }
 
-impl From<ManifestSchema> for Declared {
-    fn from(schema: ManifestSchema) -> Self {
+impl TryFrom<ManifestSchema> for Declared {
+    type Error = ManifestReadingError;
+
+    fn try_from(schema: ManifestSchema) -> Result<Self, Self::Error> {
         let poetry = schema.poetry;
         let directory = Directory(&schema.directory.0);
         let mut all = Vec::new();
         let mut table = |dependencies: BTreeMap<PoetryKeySchema, toml::Value>,
-                         kind: DependencyKind| {
+                         kind: DependencyKind|
+         -> Result<(), ManifestReadingError> {
             for (name, dependency) in dependencies {
                 if name.0 != INTERPRETER {
                     all.extend(requirements(
@@ -200,21 +215,22 @@ impl From<ManifestSchema> for Declared {
                         dependency,
                         kind,
                         directory,
-                    ));
+                    )?);
                 }
             }
+            Ok(())
         };
-        table(poetry.dependencies, DependencyKind::Normal);
+        table(poetry.dependencies, DependencyKind::Normal)?;
         for (name, group) in poetry.group {
             let kind = if name.0 == MAIN {
                 DependencyKind::Normal
             } else {
                 DependencyKind::Dev
             };
-            table(group.dependencies, kind);
+            table(group.dependencies, kind)?;
         }
-        table(poetry.dev_dependencies, DependencyKind::Dev);
-        Self {
+        table(poetry.dev_dependencies, DependencyKind::Dev)?;
+        Ok(Self {
             name: poetry.name.map_or(Naming::Unnamed, |name| {
                 Naming::Named(PackageName(name.0.into()))
             }),
@@ -223,7 +239,7 @@ impl From<ManifestSchema> for Declared {
             requirements: all,
             sources: Vec::new(),
             overrides: Vec::new(),
-        }
+        })
     }
 }
 
@@ -248,11 +264,10 @@ pub(super) fn declared(
         Some(table) => table.try_into::<PoetrySchema>().map_err(unreadable)?,
         None => PoetrySchema::default(),
     };
-    Ok(ManifestSchema {
+    Declared::try_from(ManifestSchema {
         directory: PoetryDirectorySchema(PackagesService.directory_of(manifest).0.into()),
         poetry,
-    }
-    .into())
+    })
 }
 
 #[cfg(test)]

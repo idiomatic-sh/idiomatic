@@ -25,7 +25,8 @@ impl IndentRegion for IndentRegionService {
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
         let regions = &mut file.buffers.regions;
-        if LayoutFactsService.indent_regions(&file.syntax, regions)
+        let open = &mut file.buffers.open_regions;
+        if LayoutFactsService.indent_regions(&file.syntax, regions, open)
             == SyntaxCompleteness::Incomplete
         {
             return FileRows::Partial(ToolMessage::from(INCOMPLETE.to_owned()));

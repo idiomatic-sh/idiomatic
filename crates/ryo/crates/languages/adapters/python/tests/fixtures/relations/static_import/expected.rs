@@ -1,6 +1,6 @@
 // The rows `relations/static_import/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, StaticImportExpectedRow, expected_rows, file, name, node, span, unknown,
 };
 

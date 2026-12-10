@@ -1,6 +1,6 @@
 // The rows `relations/comment/input.py` must give.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     CommentExpectedRow, Expected, expected_rows, file, name, node, span,
 };
 

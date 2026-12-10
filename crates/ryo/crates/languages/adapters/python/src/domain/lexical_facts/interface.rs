@@ -1,7 +1,8 @@
 //! The `lexical_facts` concept's interface.
 
-use super::types::{NameProvenance, QualifiedPath};
+use super::types::NameProvenance;
 use crate::domain::model_names::types::{FactWords, NameCode};
+use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{ModelRead, SemanticModel, SemanticsAccess};
 
 use ryo_language::{

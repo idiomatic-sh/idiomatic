@@ -1,6 +1,6 @@
 // Reuses the independently pinned syntax_child/input.py bytes. Coordinates are derived from those bytes and the pre-change tree reader.
 
-use ryo::languages::contract::{
+use super::super::contract::{
     Expected, SourceLocationExpectedRow, expected_rows, file, node, number, span,
 };
 

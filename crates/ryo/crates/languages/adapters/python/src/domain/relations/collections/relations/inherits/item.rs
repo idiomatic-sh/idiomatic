@@ -8,10 +8,10 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::names::interface::Names as _;
-use crate::domain::names::service::NamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 
@@ -33,7 +33,7 @@ fn base_row(
 ) -> Option<ryo_language::InheritsRow> {
     let at = NodeService.id_of(expression)?;
     let target = match NameFactsService.base(expression, name) {
-        Some(reason) => NamesService.unknown(reason),
+        Some(reason) => UnresolvedNamesService.unknown(reason),
         None => NodeService.word(words, ryo_language::NameText::from(name.0.as_ref())),
     };
     Some(ryo_language::InheritsRow {

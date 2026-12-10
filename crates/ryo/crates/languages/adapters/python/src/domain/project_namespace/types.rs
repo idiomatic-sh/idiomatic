@@ -22,6 +22,10 @@ pub(crate) struct Prefix {
     pub filesystem: FilesystemPath,
 }
 
+/// Reusable path-building scratch buffer for candidate probes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProbeBuffer(pub String);
+
 /// Classified entry kinds and per-root directory presence observed for one prefix.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PrefixProbeOutcome {
@@ -142,10 +146,6 @@ pub(crate) struct NamespaceMemberships {
     pub incomplete_notes: Vec<FileId>,
 }
 
-/// The path of one candidate entry below a search root, before it is joined to the root.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EntryName(pub String);
-
 /// What one candidate path is asked to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EntryShape {
@@ -168,13 +168,4 @@ impl From<bool> for EntryPresence {
     fn from(exists: bool) -> Self {
         if exists { Self::Present } else { Self::Absent }
     }
-}
-
-/// One candidate path below a search root and the shape it is asked to have.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NamespaceProbe {
-    /// The candidate's path.
-    pub path: ryo_language::FilePath,
-    /// The shape it is asked to have.
-    pub shape: EntryShape,
 }

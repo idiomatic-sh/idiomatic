@@ -4,8 +4,7 @@ use super::super::interface::SyntaxPort;
 use super::super::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::model_lexical::types::WalkNames;
-use crate::domain::node::types::Walked;
+use crate::domain::node::types::{WalkBuffers, Walked};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
@@ -42,10 +41,10 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
     let mut tree = FileTree::default();
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
-    let names = WalkNames::default();
+    let buffers = WalkBuffers::default();
     let mut collected = Vec::new();
-    let mut consume = |walked: Walked<'_, '_, '_>| match walked {
-        Walked::Strings(_) => Vec::new(),
+    let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
+        Walked::Strings(_) => hosts.clear(),
         Walked::Whole(written, _walked_tree) => {
             let finalized = finished(written);
             let total = usize::from(finalized.element_count());
@@ -58,15 +57,15 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
                 let slice = source.get(start..end).unwrap_or_default().to_owned();
                 collected.push((kind, slice));
             }
-            Vec::new()
+            hosts.clear();
         }
     };
-    adapter.read(
+    let _returned = adapter.read(
         SyntaxSource(source.as_bytes()),
         PythonSourceKind::Python,
         ReportedSyntax::Every,
         &mut file_writer,
-        names,
+        buffers,
         &mut consume,
     );
     collected

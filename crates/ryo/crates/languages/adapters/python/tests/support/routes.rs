@@ -465,11 +465,27 @@ fn frozen_body(path: &Path, columns: Option<usize>) -> Vec<String> {
     body
 }
 
-/// Formats `Coverage` into build-139's `Option<AbsenceCause>` debug string for `metadata.tsv`.
-fn absence_text(coverage: Coverage) -> String {
+/// Formats `Coverage` into build-139's `Option<AbsenceCause>` debug string for `metadata.tsv`,
+/// while updating exact `Answers` vs `Elsewhere` vs `Absent` counts so the two are never conflated.
+fn absence_text(
+    coverage: Coverage,
+    answered: &mut usize,
+    elsewhere: &mut usize,
+    absent: &mut usize,
+) -> String {
     match coverage {
-        Coverage::Answers | Coverage::Elsewhere => "None".to_owned(),
-        Coverage::Absent(cause) => format!("Some({cause:?})"),
+        Coverage::Answers => {
+            *answered = answered.saturating_add(1_usize);
+            "None".to_owned()
+        }
+        Coverage::Elsewhere => {
+            *elsewhere = elsewhere.saturating_add(1_usize);
+            "None".to_owned()
+        }
+        Coverage::Absent(cause) => {
+            *absent = absent.saturating_add(1_usize);
+            format!("Some({cause:?})")
+        }
     }
 }
 
@@ -723,7 +739,13 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
     {
         match line.split_once('\t') {
             Some((kind, reason)) if !reason.trim().is_empty() => {
-                drop(listed.insert(kind.trim().to_owned(), reason.trim().to_owned()));
+                let key = kind.trim().to_owned();
+                if listed
+                    .insert(key.clone(), reason.trim().to_owned())
+                    .is_some()
+                {
+                    failures.push(format!("unreachable_kinds.tsv: duplicate entry `{key}`"));
+                }
             }
             _ => failures.push(format!("unreachable_kinds.tsv: `{line}` has no reason")),
         }
@@ -759,16 +781,35 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
     );
 }
 
-/// Builds the frozen `metadata.tsv` lines for `walk` and `samples`.
+/// Builds the frozen `metadata.tsv` lines for `walk` and `samples` and verifies exact
+/// `Answers` / `Elsewhere` / `Absent` catalog relation counts.
 fn collect_metadata(walk: &dyn WalkEngine, samples: &[Sample]) -> Vec<String> {
     let mut actual_metadata: Vec<String> = Vec::new();
+    let (mut answered, mut elsewhere, mut absent) = (0_usize, 0_usize, 0_usize);
     for &relation in CatalogService.all() {
         actual_metadata.push(format!(
             "relation\t{relation:?}\t{}\t{}",
-            absence_text(walk.coverage(relation)),
+            absence_text(
+                walk.coverage(relation),
+                &mut answered,
+                &mut elsewhere,
+                &mut absent,
+            ),
             expansion_flag(walk.includes_expansions(relation))
         ));
     }
+    assert_eq!(
+        answered, 52_usize,
+        "python walk must answer exactly 52 catalog relations"
+    );
+    assert_eq!(
+        elsewhere, 13_usize,
+        "python walk must mark exactly 13 catalog relations Elsewhere (8 manifest + 5 filesystem)"
+    );
+    assert_eq!(
+        absent, 17_usize,
+        "python walk must mark exactly 17 catalog relations Absent"
+    );
     for decl in walk.named_declarations() {
         actual_metadata.push(format!("named\t{}", <&str>::from(decl.name)));
     }
@@ -792,10 +833,15 @@ fn collect_metadata(walk: &dyn WalkEngine, samples: &[Sample]) -> Vec<String> {
     actual_metadata
 }
 
-/// Asserts that `expected` and `actual` line sets match exactly for the frozen file `label`.
-fn compare_frozen_sets(label: &str, expected: Vec<String>, actual: Vec<String>) {
-    let exp_set: BTreeSet<String> = expected.into_iter().collect();
-    let act_set: BTreeSet<String> = actual.into_iter().collect();
+/// Asserts that `expected` and `actual` sorted line lists match exactly (preserving duplicates).
+fn compare_frozen_sets(label: &str, mut expected: Vec<String>, mut actual: Vec<String>) {
+    expected.sort();
+    actual.sort();
+    if expected == actual {
+        return;
+    }
+    let exp_set: BTreeSet<String> = expected.iter().cloned().collect();
+    let act_set: BTreeSet<String> = actual.iter().cloned().collect();
     let missing: Vec<&str> = exp_set
         .difference(&act_set)
         .take(20_usize)
@@ -807,11 +853,11 @@ fn compare_frozen_sets(label: &str, expected: Vec<String>, actual: Vec<String>) 
         .map(String::as_str)
         .collect();
     assert_eq!(
-        exp_set,
-        act_set,
+        expected,
+        actual,
         "frozen mismatch in {label}:\n  expected lines: {}, actual lines: {}\n  missing (first 20):\n    {}\n  extra (first 20):\n    {}",
-        exp_set.len(),
-        act_set.len(),
+        expected.len(),
+        actual.len(),
         missing.join("\n    "),
         extra.join("\n    "),
     );
@@ -840,6 +886,71 @@ struct SampleRowConfig<'a> {
     indent_region_kinds: &'a [CellKind],
     /// Standalone empty project bridge.
     project: &'a EmptyProject,
+}
+
+/// Fills and hashes Python's named `indent-region` relation, distinguishing `Err` from empty rows.
+fn collect_indent_region_row(
+    file: &mut ryo_language::NumberedFile<'_>,
+    visit_symbols: &mut Symbols,
+    walk_request: WalkRequest<'_>,
+    sample: &Sample,
+    config: &SampleRowConfig<'_>,
+    key_of: &impl Fn(u32) -> (u32, u32, u16),
+) -> Option<(String, usize, String)> {
+    let decl = config.indent_region_decl?;
+    let mut sink = ColumnSink::default();
+    let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
+    let req = NamedRequest {
+        tree: file.tree,
+        relations: &[decl],
+        request: walk_request,
+        project: config.project,
+        words: file.named_words,
+        symbols: visit_symbols,
+    };
+    let results = file.facts.named(req, &mut sinks);
+    assert_eq!(
+        results.len(),
+        1_usize,
+        "named relation fill must return one result per requested relation"
+    );
+    let mut causes = Vec::new();
+    match results.first() {
+        Some(Ok(FileRows::Complete)) => {}
+        Some(Ok(FileRows::Partial(reason))) => {
+            causes.push(reason.as_ref().to_owned());
+        }
+        Some(Err(err)) => {
+            return Some((
+                "indent-region".to_owned(),
+                0_usize,
+                format!("refused:{err:?}"),
+            ));
+        }
+        None => {
+            return Some((
+                "indent-region".to_owned(),
+                0_usize,
+                "missing-result".to_owned(),
+            ));
+        }
+    }
+    let named_ctx = ColumnRenderContext {
+        words: file.named_words,
+        terms: config.terms,
+        shown: &sample.path,
+        source: &sample.bytes,
+        unknowns: config.unknowns,
+    };
+    let (row_count, hex) = render_columns(
+        config.indent_region_kinds,
+        &sink,
+        None,
+        &named_ctx,
+        key_of,
+        &causes,
+    );
+    Some(("indent-region".to_owned(), row_count, hex))
 }
 
 /// Fills every answered catalog relation and `indent-region` for one visited route sample.
@@ -899,38 +1010,10 @@ fn collect_sample_rows(
         sample_rows.push((format!("{relation:?}"), row_count, hex));
     }
 
-    if let Some(decl) = config.indent_region_decl {
-        let mut sink = ColumnSink::default();
-        let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
-        let req = NamedRequest {
-            tree: file.tree,
-            relations: &[decl],
-            request: walk_request,
-            project: config.project,
-            words: file.named_words,
-            symbols: visit_symbols,
-        };
-        let results = file.facts.named(req, &mut sinks);
-        let mut causes = Vec::new();
-        if let Some(Ok(FileRows::Partial(reason))) = results.first() {
-            causes.push(reason.as_ref().to_owned());
-        }
-        let named_ctx = ColumnRenderContext {
-            words: file.named_words,
-            terms: config.terms,
-            shown: &sample.path,
-            source: &sample.bytes,
-            unknowns: config.unknowns,
-        };
-        let (row_count, hex) = render_columns(
-            config.indent_region_kinds,
-            &sink,
-            None,
-            &named_ctx,
-            &key_of,
-            &causes,
-        );
-        sample_rows.push(("indent-region".to_owned(), row_count, hex));
+    if let Some(named_row) =
+        collect_indent_region_row(file, visit_symbols, walk_request, sample, config, &key_of)
+    {
+        sample_rows.push(named_row);
     }
     sample_rows
 }
