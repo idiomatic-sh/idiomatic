@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 #[test]
 fn bound_programs_from_and_as_ref_preserve_state() {
     let state = BoundState {
-        plan: PreparedProgram::default(),
+        plan: std::sync::Arc::new(PreparedProgram::default()),
         nodes: ryo_plan::lower::service::step_nodes(BTreeMap::new()),
         inputs: vec![InputSource::Absent],
         refusals: BTreeMap::new(),

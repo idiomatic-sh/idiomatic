@@ -237,7 +237,9 @@ pub(crate) fn first(
     columns: &[impl ColumnRead],
     row: RowNumber,
 ) -> Occurrence {
-    if keys.slots.is_empty() || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3) {
+    if keys.slots.is_empty()
+        || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+    {
         grow_distinct(keys);
     }
     let hash = row_hash(columns, row);

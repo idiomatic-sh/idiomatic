@@ -104,27 +104,29 @@ fn succeeds() {
             "missing_projection_column_fails_before_delivery",
             &[3, 1, 2][..],
             "column-99",
-            Err(OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
-                name: name("column-99"),
-                shape: Shape::from(vec![
-                    ShapeColumn {
-                        name: name("word"),
-                        kind: CellKind::Symbol,
-                    },
-                    ShapeColumn {
-                        name: name("place"),
-                        kind: CellKind::Span,
-                    },
-                    ShapeColumn {
-                        name: name("start"),
-                        kind: CellKind::Number,
-                    },
-                    ShapeColumn {
-                        name: name("end"),
-                        kind: CellKind::Number,
-                    },
-                ]),
-            }))),
+            Err(OperatorFault::NoColumnNamed(Box::new(
+                crate::NoColumnNamedFault {
+                    name: name("column-99"),
+                    shape: Shape::from(vec![
+                        ShapeColumn {
+                            name: name("word"),
+                            kind: CellKind::Symbol,
+                        },
+                        ShapeColumn {
+                            name: name("place"),
+                            kind: CellKind::Span,
+                        },
+                        ShapeColumn {
+                            name: name("start"),
+                            kind: CellKind::Number,
+                        },
+                        ShapeColumn {
+                            name: name("end"),
+                            kind: CellKind::Number,
+                        },
+                    ]),
+                },
+            ))),
         ),
     ] {
         crate::cases::check(SOURCE, label, &expected, &match_spans(orders, column));

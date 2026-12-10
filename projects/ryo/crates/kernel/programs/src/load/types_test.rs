@@ -21,6 +21,7 @@ fn programs_from_and_as_ref_preserve_state() {
         slice_coverage: BTreeMap::new(),
         coverages: Vec::new(),
         plan_index: BTreeMap::new(),
+        shared_build: None,
     };
     let loaded = Programs::from(SharedPrograms(Arc::new(state)));
     assert_eq!(loaded.as_ref().absent, absent);

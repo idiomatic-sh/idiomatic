@@ -6,14 +6,14 @@ use ryo_operators::{
     RuleOrdinal, StepNumber, StepScope,
 };
 use ryo_plan::{
-    BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit, RuleCut, RuleId,
-    RuleRole,
+    BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, Plan, PlanEmit,
+    RuleCut, RuleId, RuleRole, StepNodes,
 };
 use ryo_relations::{HostedRelation, KindVocabulary, Relation, RelationName};
 use ryo_ryoql::{QueryModuleCatalog, RuleText};
 use ryo_symbols::{FrozenDictionary, TextId};
 use ryo_table::Count;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Private alias keeping the signed `(BindingSlice, RuleCoverage)` public layout.
@@ -250,6 +250,17 @@ pub struct Programs(SharedPrograms);
 #[derive(Clone, Debug)]
 pub(crate) struct SharedPrograms(pub Arc<ProgramsState>);
 
+/// Reusable load-time merged prepared graph and rule-to-binding map for zero-copy `Bind::bind` reuse.
+#[derive(Debug)]
+pub(crate) struct SharedLoadedPlan {
+    /// Merged prepared operator graph built once during `LoadService::load`.
+    pub plan: Arc<PreparedProgram>,
+    /// Step-to-node mapping indexed by load-time dense `BindingNumber`.
+    pub nodes: StepNodes,
+    /// Mapping from original `RuleOrdinal` to load-time `(BindingNumber, dense RuleOrdinal)`.
+    pub rule_bindings: HashMap<RuleOrdinal, (BindingNumber, RuleOrdinal)>,
+}
+
 /// Private backing storage shared across clones of [`Programs`].
 #[derive(Debug)]
 pub(crate) struct ProgramsState {
@@ -277,6 +288,8 @@ pub(crate) struct ProgramsState {
     pub coverages: Vec<RuleCoverage>,
     /// Original load ordinal to its catalog and planned-rule positions.
     pub plan_index: BTreeMap<RuleOrdinal, PlanLocation>,
+    /// Shared load-time prepared program reusable by `BindService::bind` without duplicating the DAG.
+    pub shared_build: Option<SharedLoadedPlan>,
 }
 
 /// Position of a planned rule within [`ProgramsState::catalogs`].

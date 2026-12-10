@@ -120,7 +120,9 @@ fn source_refusals() {
     unknown_group.capture_output = named("captured");
     check(
         "a_missing_capture_names_it",
-        &Err(OperatorFault::MissingCapture(Box::new("name".to_owned().into()))),
+        &Err(OperatorFault::MissingCapture(Box::new(
+            "name".to_owned().into(),
+        ))),
         &get(unknown_group, span(6, 7)),
     );
     check(

@@ -119,6 +119,32 @@ pub fn inputs(program: &PreparedProgram, node: PlanNodeId) -> &[PlanNodeId] {
 pub fn sources(program: &PreparedProgram, node: PlanNodeId) -> &[BoundSource] {
     &bound_node(program, node).sources
 }
+/// Pairs each direct relation producer of `node` with its catalog `Relation` identity.
+///
+/// # Panics
+/// Panics if the node ordinal is outside this program.
+pub fn relation_inputs(
+    program: &PreparedProgram,
+    node: PlanNodeId,
+) -> impl Iterator<
+    Item = (
+        crate::prepare::types::RelationInput,
+        ryo_relations::Relation,
+    ),
+> + '_ {
+    let bound = bound_node(program, node);
+    bound
+        .producers
+        .iter()
+        .zip(&bound.sources)
+        .filter_map(|(producer, source)| match (producer, source) {
+            (
+                crate::prepare::types::Producer::Relation(rel_input),
+                BoundSource::Tree { relation, .. } | BoundSource::Catalog { relation, .. },
+            ) => Some((*rel_input, *relation)),
+            _ => None,
+        })
+}
 /// Read the resolved output shape.
 ///
 /// # Panics

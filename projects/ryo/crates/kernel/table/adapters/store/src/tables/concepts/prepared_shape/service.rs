@@ -6,7 +6,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Upper bound on cached spare columns per `PreparedShape`.
-const MAX_SPARE_COLUMNS: usize = 64;
+const MAX_SPARE_COLUMNS: usize = 16;
+
+/// Upper bound on cells retained in a single spare fill column (256 KiB of 8-byte words).
+const MAX_SPARE_COLUMN_CAP: usize = 32_768;
 
 impl PreparedShape {
     /// Creates a worker-local prepared shape with an empty fill spare.
@@ -55,7 +58,7 @@ pub(crate) fn return_spare(spare: &RefCell<Vec<Vec<CellWord>>>, columns: Vec<Vec
         if saved.len() >= MAX_SPARE_COLUMNS {
             break;
         }
-        if column.capacity() == 0 {
+        if column.capacity() == 0 || column.capacity() > MAX_SPARE_COLUMN_CAP {
             continue;
         }
         column.clear();

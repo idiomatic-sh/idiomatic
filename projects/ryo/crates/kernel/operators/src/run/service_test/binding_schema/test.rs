@@ -168,7 +168,12 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
     else {
         panic!("first regex fault was lost")
     };
-    assert!(refused_detail.reason.as_ref().ends_with(" in step 0 over [0]"));
+    assert!(
+        refused_detail
+            .reason
+            .as_ref()
+            .ends_with(" in step 0 over [0]")
+    );
     assert_eq!(pattern_detail.pattern.as_ref(), "[");
     let (rule, worker) = first_fault(missing(), invalid());
     assert_eq!(rule, None);

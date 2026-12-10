@@ -417,30 +417,25 @@ where
         if demands.is_empty() {
             return;
         }
-        let mut non_absent_rels: FxHashSet<Relation> = FxHashSet::default();
-        let mut absent_inputs: Vec<RelationInput> = Vec::new();
+        let mut absent_inputs: FxHashSet<RelationInput> = FxHashSet::default();
         for demand in demands {
             match ryo_programs::input(bound, demand.input) {
-                InputSource::Absent => absent_inputs.push(demand.input),
-                InputSource::Filled(rel) => {
-                    let _ins = non_absent_rels.insert(rel);
+                InputSource::Absent => {
+                    let _ins = absent_inputs.insert(demand.input);
                 }
+                InputSource::Filled(_) | InputSource::Named(_) | InputSource::Hosted(_) => {}
                 InputSource::Project(name) => {
                     if let RelationLookup::Found(rel) =
                         self.catalog.relation_named(NameRef::from(name.as_ref()))
                     {
-                        let _ins = non_absent_rels.insert(rel);
                         let _proj = walk.project_supplied.insert(rel);
                     }
                 }
-                InputSource::Named(_) | InputSource::Hosted(_) => {}
             }
         }
         if absent_inputs.is_empty() {
             return;
         }
-        let mut seen_absent_rels: FxHashSet<Relation> = FxHashSet::default();
-        let mut absent_rels: Vec<Relation> = Vec::with_capacity(absent_inputs.len());
         let mut pending: Vec<PlanNodeId> = Vec::new();
         let mut visited: FxHashSet<PlanNodeId> = FxHashSet::default();
         for &place in places {
@@ -450,30 +445,24 @@ where
             if ryo_programs::reads(bound, binding_num).is_err() {
                 continue;
             }
-            visited.clear();
             pending.push(ryo_programs::bound_emit(bound, binding_num).node);
             while let Some(node_id) = pending.pop() {
                 if !visited.insert(node_id) {
                     continue;
                 }
+                for (rel_input, relation) in
+                    ryo_operators::prepare::service::relation_inputs(bound_plan, node_id)
+                {
+                    if absent_inputs.contains(&rel_input) {
+                        let _prev = walk.input_relations.insert(rel_input, relation);
+                    }
+                }
                 for source in ryo_operators::prepare::service::sources(bound_plan, node_id) {
-                    match source {
-                        BoundSource::Node(prior) => pending.push(*prior),
-                        BoundSource::Tree { relation, .. }
-                        | BoundSource::Catalog { relation, .. } => {
-                            if !non_absent_rels.contains(relation)
-                                && seen_absent_rels.insert(*relation)
-                            {
-                                absent_rels.push(*relation);
-                            }
-                        }
-                        BoundSource::Other => {}
+                    if let BoundSource::Node(prior) = source {
+                        pending.push(*prior);
                     }
                 }
             }
-        }
-        for (rel_input, relation) in absent_inputs.into_iter().zip(absent_rels) {
-            let _prev = walk.input_relations.insert(rel_input, relation);
         }
     }
 

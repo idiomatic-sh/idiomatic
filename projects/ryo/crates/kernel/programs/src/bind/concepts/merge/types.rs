@@ -4,6 +4,7 @@ use crate::load::types::RuleRefusal;
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, StepNodes};
 use ryo_table::Count;
+use std::sync::Arc;
 
 /// Whether a catalog relation is supplied directly by the filesystem engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,10 +46,12 @@ pub(crate) enum BindingSlot {
     },
 }
 
-/// Output captured from `Lower::logical` + `Prepare::prepare` over surviving bindings.
+/// Output captured from `Lower::logical` + `Prepare::prepare` or shared-plan reuse over surviving bindings.
 pub(crate) struct MergedBuild {
-    /// Result of preparing the merged logical graph.
-    pub prepared: Result<PreparedProgram, OperatorFault>,
+    /// Result of preparing (or reusing) the merged logical graph.
+    pub prepared: Result<Arc<PreparedProgram>, OperatorFault>,
     /// Mapping from `(BindingNumber, StepNumber)` to merged `PlanNodeId`.
     pub nodes: StepNodes,
+    /// Optional load-time dense rule ordinals when reusing `LoadService`'s shared prepared graph.
+    pub dense_ordinals: Option<Vec<RuleOrdinal>>,
 }

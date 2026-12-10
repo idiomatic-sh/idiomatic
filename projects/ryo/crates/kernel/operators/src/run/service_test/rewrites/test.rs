@@ -146,8 +146,7 @@ fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], 
     ];
     let mut work = streams::with_definitions(&calls, &physical, Off, symbols)?;
     Ok([0, 1, 2].map(|node| {
-        let Err(OperatorFault::InvalidPattern(detail)) = streams::output(&mut work, node)
-        else {
+        let Err(OperatorFault::InvalidPattern(detail)) = streams::output(&mut work, node) else {
             panic!("expected a row-dependent regex fault")
         };
         String::from(detail.pattern)
@@ -191,8 +190,7 @@ fn whole_stage_faults() -> Result<(), OperatorFault> {
         dict,
     )?;
     for node in [0, 1] {
-        let Err(OperatorFault::InvalidPattern(detail)) = streams::output(&mut work, node)
-        else {
+        let Err(OperatorFault::InvalidPattern(detail)) = streams::output(&mut work, node) else {
             panic!("regex is evaluated before checking the literal")
         };
         let pattern = detail.pattern;

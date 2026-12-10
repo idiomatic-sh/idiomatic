@@ -15,7 +15,9 @@ use crate::bind::concepts::merge::service::{
 };
 use crate::bind::concepts::merge::types::{BindingSlot, MergedBuild, StepPhase};
 use crate::load::service::{PlannedEntry, load_refusal, planned_rule};
-use crate::load::types::{Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, RuleRefusal};
+use crate::load::types::{
+    Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, RuleRefusal, SharedLoadedPlan,
+};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::{
     OperatorCall, PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
@@ -25,9 +27,10 @@ use ryo_plan::{
     RuleSlice, StepNodes, WorkerRule,
 };
 use ryo_relations::{Catalog, RowScope};
-use ryo_symbols::Intern;
+use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextId};
 use ryo_table::Count;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 /// Collaborator environment injected into [`BindService`].
 pub trait BindEnv: Send + Sync {
@@ -316,24 +319,39 @@ impl<E: BindEnv> Bind for BindService<E> {
             BindLanguage::Claimed(_) => request.kind_words,
             BindLanguage::Unclaimed => &[],
         };
-        let build = match accum.merge_plan {
-            Some(plan) if !merge_rules.is_empty() => {
-                self.lower
-                    .logical(plan, &merge_rules, |logical, step_nodes| {
-                        let prepared = self.prepare.prepare(logical, kind_words, words);
-                        MergedBuild {
-                            prepared,
-                            nodes: step_nodes,
-                        }
-                    })
+        let build = if let Some(reused) = try_reuse_shared_plan(programs, &merge_rules, words) {
+            reused
+        } else {
+            match accum.merge_plan {
+                Some(plan) if !merge_rules.is_empty() => {
+                    self.lower
+                        .logical(plan, &merge_rules, |logical, step_nodes| {
+                            let prepared = self
+                                .prepare
+                                .prepare(logical, kind_words, words)
+                                .map(Arc::new);
+                            MergedBuild {
+                                prepared,
+                                nodes: step_nodes,
+                                dense_ordinals: None,
+                            }
+                        })
+                }
+                _ => MergedBuild {
+                    prepared: Ok(Arc::new(PreparedProgram::default())),
+                    nodes: ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+                    dense_ordinals: None,
+                },
             }
-            _ => MergedBuild {
-                prepared: Ok(PreparedProgram::default()),
-                nodes: ryo_plan::lower::service::step_nodes(BTreeMap::new()),
-            },
         };
 
-        let entries = publish_entries(slots, attempts, &build.prepared, &build.nodes);
+        let entries = publish_entries(
+            slots,
+            attempts,
+            &build.prepared,
+            &build.nodes,
+            build.dense_ordinals.as_deref(),
+        );
         for entry in &entries {
             let outcome = if entry.result.is_ok() {
                 ProgramsOutcome::Accepted.into()
@@ -345,8 +363,10 @@ impl<E: BindEnv> Bind for BindService<E> {
         }
         let accepted_count =
             Count::from(entries.iter().filter(|entry| entry.result.is_ok()).count());
-        let final_plan = build.prepared.unwrap_or_default();
-        let bound = bound_programs(final_plan, build.nodes, accum.inputs, entries);
+        let final_plan = build
+            .prepared
+            .unwrap_or_else(|_| Arc::new(PreparedProgram::default()));
+        let bound = bound_programs_shared(final_plan, build.nodes, accum.inputs, entries);
         self.instruments.leave(
             bind_start,
             &row_counts(Count::from(request.bindings.len()), accepted_count),
@@ -355,10 +375,80 @@ impl<E: BindEnv> Bind for BindService<E> {
     }
 }
 
+/// Checks in O(1) without mutating `words` whether `words` was seeded from `seed`.
+fn words_match_seed(seed: &FrozenDictionary, words: &impl Lookup) -> bool {
+    let seed_count = u64::from(seed.count());
+    if seed_count == 0_u64 {
+        return true;
+    }
+    if u64::from(words.count()) < seed_count {
+        return false;
+    }
+    let Ok(last) = u32::try_from(seed_count - 1_u64) else {
+        return false;
+    };
+    for raw in [0_u32, last] {
+        let id = TextId::from(raw);
+        if seed.text(id) != words.text(id) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reuses `LoadService`'s shared `PreparedProgram` via `Arc::clone` when every surviving binding
+/// uses an ordinary unparameterized slice over a distinct load-admitted rule and shares the load dictionary.
+fn try_reuse_shared_plan(
+    programs: &Programs,
+    merge_rules: &[WorkerRule],
+    words: &impl Lookup,
+) -> Option<MergedBuild> {
+    if merge_rules.is_empty() {
+        return None;
+    }
+    let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
+    if ryo_operators::prepare::service::node_count(&shared.plan) == 0_usize {
+        return None;
+    }
+    if !words_match_seed(&programs.as_ref().symbols, words) {
+        return None;
+    }
+    let mut seen_rules = HashSet::with_capacity(merge_rules.len());
+    let mut remapped = BTreeMap::new();
+    let mut dense_ordinals = Vec::with_capacity(merge_rules.len());
+    for worker in merge_rules {
+        if !worker.given.is_empty()
+            || worker.slice != BindingSlice::Ordinary
+            || !seen_rules.insert(worker.rule)
+        {
+            return None;
+        }
+        let &(load_binding, load_dense) = shared.rule_bindings.get(&worker.rule)?;
+        let steps = ryo_plan::lower::service::binding_nodes(&shared.nodes, load_binding)?;
+        let _prev = remapped.insert(worker.binding, steps.to_vec());
+        dense_ordinals.push(load_dense);
+    }
+    Some(MergedBuild {
+        prepared: Ok(Arc::clone(&shared.plan)),
+        nodes: ryo_plan::lower::service::step_nodes(remapped),
+        dense_ordinals: Some(dense_ordinals),
+    })
+}
+
 /// Owns the merged graph, binding step map, input classifications, and ordered binding outcomes.
 #[must_use = "Keep the constructed BoundPrograms value for workers and screen to read."]
 pub fn bound_programs(
     plan: PreparedProgram,
+    nodes: StepNodes,
+    inputs: Vec<InputSource>,
+    bindings: Vec<BindEntry>,
+) -> BoundPrograms {
+    bound_programs_shared(Arc::new(plan), nodes, inputs, bindings)
+}
+
+/// Internal constructor accepting a shared `Arc<PreparedProgram>`.
+fn bound_programs_shared(
+    plan: Arc<PreparedProgram>,
     nodes: StepNodes,
     inputs: Vec<InputSource>,
     bindings: Vec<BindEntry>,

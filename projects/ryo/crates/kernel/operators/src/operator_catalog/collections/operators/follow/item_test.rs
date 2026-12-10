@@ -54,10 +54,12 @@ fn evaluate(
 fn missing_partition_column_retains_the_requested_name_and_input_shape() {
     assert_eq!(
         evaluate(&[], &["absent"], &mut GraphScratch::default()),
-        Err(crate::OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {
-            name: "absent".to_owned().into(),
-            shape: shape(),
-        })))
+        Err(crate::OperatorFault::NoColumnNamed(Box::new(
+            crate::NoColumnNamedFault {
+                name: "absent".to_owned().into(),
+                shape: shape(),
+            }
+        )))
     );
 }
 

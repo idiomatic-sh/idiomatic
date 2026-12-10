@@ -436,9 +436,8 @@ fn stagger_shards(shards: &mut [Shard], route_files: &[RouteFile]) {
             continue;
         }
         let max_prefix_weight = u128::from(shard.total_weight.0) / 3_u128;
-        let target_weight = max_prefix_weight
-            .saturating_mul(u128::try_from(shard_idx).unwrap_or(0_u128))
-            / denom;
+        let target_weight =
+            max_prefix_weight.saturating_mul(u128::try_from(shard_idx).unwrap_or(0_u128)) / denom;
         if target_weight == 0_u128 {
             continue;
         }
