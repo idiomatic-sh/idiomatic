@@ -3,7 +3,7 @@
 # move this workspace's members, lock and settings there, switch build, CI and release
 # jobs to it, and remove tmp/ and its references. See README.md for the checks.
 [workspace]
-members = ["../../../tools/perf/runners/replay", "../../../tools/perf/runners/profiler", "../crates/kernel/table/interface", "../crates/kernel/table/adapters/store", "../crates/kernel/symbols", "../crates/kernel/tree", "../crates/kernel/relations", "../crates/kernel/operators", "../crates/kernel/ryoql", "../crates/kernel/plan", "../crates/kernel/programs", "../crates/languages/interface", "../crates/languages/adapters/rust", "../crates/engine", "../crates/workflows/validate", "../crates/workflows/query"]
+members = ["../../../tools/perf/runners/replay", "../../../tools/perf/runners/profiler", "../crates/kernel/table/interface", "../crates/kernel/table/adapters/store", "../crates/kernel/symbols", "../crates/kernel/tree", "../crates/kernel/relations", "../crates/kernel/operators", "../crates/kernel/ryoql", "../crates/kernel/plan", "../crates/kernel/programs", "../crates/languages/interface", "../crates/languages/adapters/rust", "../crates/languages/adapters/python", "../crates/engine", "../crates/workflows/validate", "../crates/workflows/query"]
 resolver = "3"
 
 [workspace.package]
@@ -23,6 +23,7 @@ regex-syntax = { version = "=0.8.11", default-features = false, features = ["std
 regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "meta", "hybrid", "unicode"] }
 heck = "=0.5.0"
 num-bigint = "=0.4.8"
+num-traits = "=0.2.19"
 unicode-width = "=0.2.2"
 sha2 = "=0.10.9"
 dhat = "=0.3.3"

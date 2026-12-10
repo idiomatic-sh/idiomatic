@@ -1,0 +1,17 @@
+//! The `type_facts` concept's interface.
+
+use crate::domain::expression_types::types::Resolution;
+use crate::domain::node::types::SyntaxFile;
+use ruff_python_ast::AnyNodeRef;
+
+/// The `type_facts` concept interface.
+pub(crate) trait TypeFacts {
+    /// The basic type of `node` from its own syntax, its operands' types read from `known` by their ids; unknown for any node the
+    /// syntax alone gives no type.
+    #[must_use = "caller stores the resolved basic type for this syntax node"]
+    fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution;
+
+    /// Writes the basic type of every syntax node of `file` into `types`, by place: one pass from the last node to the first, so an
+    /// operand's type is known before the operation's is asked.
+    fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>);
+}

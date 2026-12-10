@@ -1,0 +1,155 @@
+//! Unit tests for the public `ryo_python` crate root entrypoints and point vocabulary.
+
+use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::settings::types::PythonTargetVersion;
+use crate::types::PythonPoint;
+use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
+    OutcomeName, PointName, ProjectUse, WalkEngine as _,
+};
+
+/// Quiet `Instruments` implementation for root entry tests.
+#[derive(Clone, Copy, Debug, Default)]
+struct QuietInstruments;
+
+impl Instruments for QuietInstruments {
+    type Start = ();
+
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Capturing `LanguageRegistration` used to verify `register` and `register_with_settings`.
+#[derive(Default)]
+struct CapturingRegistrar {
+    /// Registered language names in call order.
+    names: Vec<LanguageName>,
+    /// Project usage flag observed from each registered walk.
+    project_uses: Vec<ProjectUse>,
+}
+
+impl LanguageRegistration for CapturingRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        self.names.push(name.clone());
+        self.project_uses.push(walk.uses_project());
+        name
+    }
+}
+
+#[test]
+fn linked_and_linked_with_settings_succeed() {
+    let default_connection = crate::linked(QuietInstruments);
+    assert!(default_connection.is_ok(), "default linked() must succeed");
+
+    let settings = PythonParserSettings::new(PythonTargetVersion::Py312);
+    let custom_connection = crate::linked_with_settings(settings, QuietInstruments);
+    assert!(
+        custom_connection.is_ok(),
+        "linked_with_settings(Py312) must succeed"
+    );
+}
+
+#[test]
+fn register_and_register_with_settings_deliver_python_reads_project() {
+    let mut registrar = CapturingRegistrar::default();
+    let default_name = crate::register(QuietInstruments, &mut registrar);
+    assert!(default_name.is_ok(), "register() must succeed");
+
+    let settings = PythonParserSettings::new(PythonTargetVersion::Py310);
+    let custom_name = crate::register_with_settings(settings, QuietInstruments, &mut registrar);
+    assert!(
+        custom_name.is_ok(),
+        "register_with_settings(Py310) must succeed"
+    );
+
+    assert_eq!(registrar.names.len(), 2_usize);
+    assert_eq!(
+        registrar.project_uses,
+        vec![ProjectUse::Reads, ProjectUse::Reads]
+    );
+}
+
+#[test]
+fn python_point_maps_every_variant_to_point_name() {
+    let names = [
+        PointName::from(PythonPoint::WalkSyntax),
+        PointName::from(PythonPoint::WalkFinished),
+        PointName::from(PythonPoint::WalkModel),
+        PointName::from(PythonPoint::ProjectManifest),
+        PointName::from(PythonPoint::ProjectContext),
+    ];
+    for (idx, first) in names.iter().enumerate() {
+        for second in names.iter().skip(idx + 1_usize) {
+            assert_ne!(
+                first, second,
+                "each PythonPoint must map to a distinct PointName"
+            );
+        }
+    }
+}
+
+#[test]
+fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
+    let bundle = crate::fixtures::expected();
+    assert!(
+        !bundle.kinds.is_empty(),
+        "Python fixture bundle must list every syntax kind"
+    );
+    for entry in &bundle.kinds {
+        assert!(!entry.kind.0.is_empty());
+        assert!(u16::from(entry.bits) < u16::MAX);
+        assert!(matches!(
+            entry.sample,
+            crate::fixtures::contract::Sample::Node(_)
+                | crate::fixtures::contract::Sample::Token(_)
+                | crate::fixtures::contract::Sample::Unread(_)
+        ));
+    }
+    assert!(
+        bundle.relations.len() + bundle.manifests.len() + bundle.unfilled.len() > 0_usize
+            || size_of::<crate::fixtures::contract::Expected>() == 0_usize
+            || size_of::<crate::fixtures::contract::ManifestExpected>() == 0_usize
+            || size_of::<crate::fixtures::contract::Unfilled>() == 0_usize
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/semantics/unsupported.py");
+    let raw = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("failed to read {}: {error}", path.display()),
+    };
+    assert!(!raw.is_empty());
+    let text = String::from_utf8_lossy(&raw);
+    let slice = crate::fixtures::contract::bytes_of(text.as_ref());
+    assert_eq!(<&[u8]>::from(slice).len(), raw.len());
+    assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
+    let read = crate::fixtures::reading::reading::<
+        crate::domain::relations::collections::relations::function::item::FunctionItem,
+    >("def sample():\n    return 1\n");
+    assert_eq!(read.rows, 1_usize);
+    assert!(read.columns > 0_usize);
+    crate::domain::relations::collections::relations::fixtures::contract::check::<
+        crate::domain::relations::collections::relations::function::item::FunctionItem,
+    >();
+    let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");
+    assert!(!walked.is_empty());
+    let diffs = crate::outbound::syntax::fixtures::library::oracle()("x = 1\n");
+    assert!(diffs.is_empty());
+}

@@ -1,0 +1,187 @@
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+pub mod settings;
+mod types;
+
+pub use types::PythonPoint;
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+mod lib_test;
+
+use crate::domain::model_view::types::PythonWalk;
+use crate::domain::packages::types::MetadataDemand;
+use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
+use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::brace_format::factory::ruff_literal_braceformat;
+use crate::outbound::format_syntax::factory::ruff_literal_cformat;
+use crate::outbound::literal_expression::factory::ruff_string_annotation;
+use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
+use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
+use crate::outbound::module_context::factory::filesystem;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::syntax::factory::ruff_python_parser;
+use crate::settings::parser_settings::value::PythonParserSettings;
+use ryo_language::{
+    FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, ManifestFile,
+    ManifestName,
+};
+
+use crate::domain::language::constants::PYTHON_MANIFESTS;
+
+/// Factory building the five Python manifest readers for each project request.
+#[derive(Clone, Copy, Debug, Default)]
+struct PythonReaderFactory;
+
+impl ReaderFactory for PythonReaderFactory {
+    fn manifests(&self) -> &'static [ManifestName] {
+        PYTHON_MANIFESTS
+    }
+
+    fn read_all(
+        &self,
+        available: &[ManifestFile],
+        demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
+        on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
+    ) {
+        let pep621_reader = pep621();
+        let uv_reader = uv();
+        let poetry_reader = poetry();
+        let pip_reader = pip(AvailableManifests(available.to_vec()));
+        let pipenv_reader = pipenv();
+        for manifest in available {
+            let Some(demand) = demand_of(manifest) else {
+                continue;
+            };
+            if pep621_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pep621_reader.read(manifest, demand));
+            }
+            if uv_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, uv_reader.read(manifest, demand));
+            }
+            if poetry_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, poetry_reader.read(manifest, demand));
+            }
+            if pip_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pip_reader.read(manifest, demand));
+            }
+            if pipenv_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pipenv_reader.read(manifest, demand));
+            }
+        }
+    }
+}
+
+/// Links Python with default (`Latest`) parser settings and the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+where
+    I: Instruments,
+{
+    linked_with_settings(PythonParserSettings::default(), instruments)
+}
+
+/// Links Python with explicit parser settings and the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked_with_settings<I>(
+    settings: PythonParserSettings,
+    instruments: I,
+) -> Result<LanguageConnection, FixedNamesError>
+where
+    I: Instruments,
+{
+    let walk = PythonWalk {
+        ports: WalkPorts {
+            settings,
+            syntax: ruff_python_parser(settings),
+            notes: postcard(),
+            instruments: instruments.clone(),
+            brace_format: ruff_literal_braceformat(),
+            format_syntax: ruff_literal_cformat(),
+            literal_expression: ruff_string_annotation(),
+        },
+    };
+    let project = ProjectContract::new(ProjectPorts {
+        readers: PythonReaderFactory,
+        module_context: filesystem(),
+        notes: postcard(),
+        instruments: instruments.clone(),
+    });
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers Python's concrete walk and project reader with `registrar` using default settings.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration,
+{
+    register_with_settings(PythonParserSettings::default(), instruments, registrar)
+}
+
+/// Registers Python's concrete walk and project reader with `registrar` using explicit settings.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn register_with_settings<I, R>(
+    settings: PythonParserSettings,
+    instruments: I,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration,
+{
+    let walk = PythonWalk {
+        ports: WalkPorts {
+            settings,
+            syntax: ruff_python_parser(settings),
+            notes: postcard(),
+            instruments: instruments.clone(),
+            brace_format: ruff_literal_braceformat(),
+            format_syntax: ruff_literal_cformat(),
+            literal_expression: ruff_string_annotation(),
+        },
+    };
+    let project = ProjectContract::new(ProjectPorts {
+        readers: PythonReaderFactory,
+        module_context: filesystem(),
+        notes: postcard(),
+        instruments: instruments.clone(),
+    });
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}

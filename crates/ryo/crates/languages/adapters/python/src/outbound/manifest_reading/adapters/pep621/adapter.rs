@@ -1,0 +1,38 @@
+//! The `pep621` adapter of the manifest reading port: the `[project]`, `[dependency-groups]` and `[build-system]` tables of a `pyproject.toml`
+//! read into the port's own types. The library's names stop here.
+
+use ryo_language::{FilePath, ManifestFile, ManifestName};
+
+use super::constants::MANIFESTS;
+use crate::domain::packages::types::MetadataDemand;
+use crate::domain::patterns::constants::SEPARATOR;
+use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::types::Claim;
+use crate::outbound::manifest_reading::types::ManifestRead;
+
+/// The `pep621` manifest reading adapter.
+#[derive(Debug)]
+pub(crate) struct ManifestReadingPep621Adapter;
+
+impl ManifestReadingPort for ManifestReadingPep621Adapter {
+    fn manifests(&self) -> &'static [ManifestName] {
+        MANIFESTS
+    }
+
+    fn claims(&self, path: &FilePath) -> Claim {
+        let base = path.as_ref().rsplit(SEPARATOR).next();
+        if self
+            .manifests()
+            .iter()
+            .any(|name| base == Some(<&str>::from(*name)))
+        {
+            Claim::Reads
+        } else {
+            Claim::Skips
+        }
+    }
+
+    fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead {
+        super::schemas::read(ryo_language::NameText::from(manifest.text.as_ref()), demand)
+    }
+}

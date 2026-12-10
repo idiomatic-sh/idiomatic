@@ -1,0 +1,565 @@
+//! The `schedule` service of the model: free functions named by verb, with no IO and no ports. One walk of the parser's nodes in
+//! the language's evaluation order writes the steps.
+
+use super::interface::ModelSchedule;
+use super::types::ScheduleSource;
+use crate::domain::model::types::{
+    BindingAction, BindingAnnotationTiming, BindingPhase, BindingPhaseKind, BindingSchedule,
+    BindingStep,
+};
+use crate::domain::model_definitions::interface::ModelDefinitions as _;
+use crate::domain::model_definitions::service::ModelDefinitionsService;
+use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::service::ModelLexicalService;
+
+use crate::domain::model_lexical::constants::MODULE;
+
+use crate::domain::model_lexical::types::{AnnotationMark, NameUse, NodeClass, SyntaxForm};
+use ruff_python_ast::{AnyNodeRef, Comprehension, Expr, Stmt};
+use ryo_language::Position;
+
+/// Spike (6f probe): records the phase the position `at` is evaluated in; a later visit (a deferred phase's own walk)
+/// overwrites the first.
+fn record(model: &mut BindingSchedule, at: Position, phase: Position) {
+    let place = usize::from(ModelLexicalService.index_of(at));
+    if model.region.len() <= place {
+        model.region.resize(place + 1, Position::from(u32::MAX));
+    }
+    if let Some(slot) = model.region.get_mut(place) {
+        *slot = phase;
+    }
+}
+
+/// Writes one step.
+fn push(model: &mut BindingSchedule, at: Position, phase: Position, action: BindingAction) {
+    model.steps.push(BindingStep {
+        occurrence: at,
+        phase,
+        action,
+    });
+}
+
+/// The first child of the node `at`; the node's subtree end when it has none.
+fn first_child(at: Position) -> Position {
+    Position::from(u32::from(at).saturating_add(1))
+}
+
+/// Walks one expression.
+fn walk_expression(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    expression: &Expr,
+    phase: Position,
+) {
+    walk(model, source, ModelLexicalService.id_of(expression), phase);
+}
+
+/// Walks the statements of a body, in order.
+fn walk_body(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    body: &[Stmt],
+    phase: Position,
+) {
+    for statement in body {
+        walk(model, source, ModelLexicalService.id_of(statement), phase);
+    }
+}
+
+/// Walks every child of the node `at`, in source order.
+fn walk_children(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    phase: Position,
+) {
+    let end = ModelLexicalService.subtree_end_of(source.tree, at);
+    let mut child = first_child(at);
+    while child < end {
+        walk(model, source, child, phase);
+        child = ModelLexicalService.subtree_end_of(source.tree, child);
+    }
+}
+
+/// Walks the expressions under `at` that run before a callable is entered: its defaults and annotations.
+fn parameter_values(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    phase: Position,
+) {
+    record(model, at, phase);
+    if ModelLexicalService.syntax_form(ModelLexicalService.entry(&source.lexical.class, at))
+        == SyntaxForm::Expression
+    {
+        walk(model, source, at, phase);
+        return;
+    }
+    let end = ModelLexicalService.subtree_end_of(source.tree, at);
+    let mut child = first_child(at);
+    while child < end {
+        parameter_values(model, source, child, phase);
+        child = ModelLexicalService.subtree_end_of(source.tree, child);
+    }
+}
+
+/// Binds the parameters under `at`: they are bound when the body is entered.
+fn parameters(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    phase: Position,
+) {
+    let class = ModelLexicalService.entry(&source.lexical.class, at);
+    if class == NodeClass::Parameter {
+        record(model, at, phase);
+        push(model, at, phase, BindingAction::Bind);
+        return;
+    }
+    if ModelLexicalService.syntax_form(class) == SyntaxForm::Expression {
+        return;
+    }
+    let end = ModelLexicalService.subtree_end_of(source.tree, at);
+    let mut child = first_child(at);
+    while child < end {
+        parameters(model, source, child, phase);
+        child = ModelLexicalService.subtree_end_of(source.tree, child);
+    }
+}
+
+/// Walks a comprehension: its first iterable where it stands, then its body, now or (a generator's) in a later phase.
+fn comprehension(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    generators: &[Comprehension],
+    phase: Position,
+    kind: Option<BindingPhaseKind>,
+) {
+    if let Some(first) = generators.first() {
+        walk_expression(model, source, &first.iter, phase);
+    }
+    if let Some(kind) = kind {
+        model.phases.push(BindingPhase {
+            root: at,
+            parent: phase,
+            kind,
+        });
+        return;
+    }
+    comprehension_body(model, source, at, phase);
+}
+
+/// Walks the body of the comprehension `at`: its clauses after the first iterable, then its results; it may run no time at all.
+fn comprehension_body(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    phase: Position,
+) {
+    let Some(node) = ModelLexicalService.node_at(source.tree, at) else {
+        return;
+    };
+    push(model, at, phase, BindingAction::BeginAlternatives);
+    let (generators, results): (&[Comprehension], [Option<&Expr>; 2]) =
+        if let AnyNodeRef::ExprListComp(typed) = node {
+            (&typed.generators, [Some(&*typed.elt), None])
+        } else if let AnyNodeRef::ExprSetComp(typed) = node {
+            (&typed.generators, [Some(&*typed.elt), None])
+        } else if let AnyNodeRef::ExprGenerator(typed) = node {
+            (&typed.generators, [Some(&*typed.elt), None])
+        } else if let AnyNodeRef::ExprDictComp(typed) = node {
+            (
+                &typed.generators,
+                [typed.key.as_deref(), Some(&*typed.value)],
+            )
+        } else {
+            (&[], [None, None])
+        };
+    for (number, clause) in generators.iter().enumerate() {
+        if number != 0 {
+            walk_expression(model, source, &clause.iter, phase);
+        }
+        walk_expression(model, source, &clause.target, phase);
+        for condition in &clause.ifs {
+            walk_expression(model, source, condition, phase);
+        }
+    }
+    for result in results.into_iter().flatten() {
+        walk_expression(model, source, result, phase);
+    }
+    push(model, at, phase, BindingAction::NextAlternative);
+    push(model, at, phase, BindingAction::EndAlternatives);
+}
+
+/// Walks a function or a lambda where it stands: everything but its body (decorators, type parameters, defaults, annotations),
+/// then the function's own binding; its body is a later phase.
+fn callable(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    phase: Position,
+) {
+    let Some(node) = ModelLexicalService.node_at(source.tree, at) else {
+        return;
+    };
+    let body = if let AnyNodeRef::StmtFunctionDef(function) = node {
+        function
+            .body
+            .first()
+            .map(|stmt| ModelLexicalService.id_of(stmt))
+    } else if let AnyNodeRef::ExprLambda(lambda) = node {
+        Some(ModelLexicalService.id_of(&*lambda.body))
+    } else {
+        None
+    };
+    let end = ModelLexicalService.subtree_end_of(source.tree, at);
+    let mut child = first_child(at);
+    while child < end && Some(child) != body {
+        parameter_values(model, source, child, phase);
+        child = ModelLexicalService.subtree_end_of(source.tree, child);
+    }
+    if ModelLexicalService.entry(&source.lexical.class, at) == NodeClass::FunctionDef {
+        push(model, at, phase, BindingAction::Bind);
+    }
+    model.phases.push(BindingPhase {
+        root: at,
+        parent: phase,
+        kind: BindingPhaseKind::Callable,
+    });
+}
+
+/// Walks control-flow statements (`if`, `match`, `for`, `while`, `try`, `except`) in evaluation order; returns whether handled.
+fn walk_control_flow(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    node: AnyNodeRef<'_>,
+    at: Position,
+    phase: Position,
+) -> ryo_language::Flag {
+    if let AnyNodeRef::StmtIf(statement) = node {
+        walk_expression(model, source, &statement.test, phase);
+        push(model, at, phase, BindingAction::BeginAlternatives);
+        walk_body(model, source, &statement.body, phase);
+        for clause in &statement.elif_else_clauses {
+            push(model, at, phase, BindingAction::NextAlternative);
+            walk(model, source, ModelLexicalService.id_of(clause), phase);
+        }
+        if statement
+            .elif_else_clauses
+            .last()
+            .is_none_or(|clause| clause.test.is_some())
+        {
+            push(model, at, phase, BindingAction::NextAlternative);
+        }
+        push(model, at, phase, BindingAction::EndAlternatives);
+    } else if let AnyNodeRef::StmtMatch(statement) = node {
+        walk_expression(model, source, &statement.subject, phase);
+        push(model, at, phase, BindingAction::BeginAlternatives);
+        for case in &statement.cases {
+            walk(model, source, ModelLexicalService.id_of(case), phase);
+            push(model, at, phase, BindingAction::NextAlternative);
+        }
+        push(model, at, phase, BindingAction::EndAlternatives);
+    } else if let AnyNodeRef::StmtFor(statement) = node {
+        walk_expression(model, source, &statement.iter, phase);
+        push(model, at, phase, BindingAction::BeginAlternatives);
+        walk_expression(model, source, &statement.target, phase);
+        walk_body(model, source, &statement.body, phase);
+        push(model, at, phase, BindingAction::NextAlternative);
+        push(model, at, phase, BindingAction::EndAlternatives);
+        walk_body(model, source, &statement.orelse, phase);
+    } else if let AnyNodeRef::StmtWhile(statement) = node {
+        walk_expression(model, source, &statement.test, phase);
+        push(model, at, phase, BindingAction::BeginAlternatives);
+        walk_body(model, source, &statement.body, phase);
+        push(model, at, phase, BindingAction::NextAlternative);
+        push(model, at, phase, BindingAction::EndAlternatives);
+        walk_body(model, source, &statement.orelse, phase);
+    } else if let AnyNodeRef::StmtTry(statement) = node {
+        push(model, at, phase, BindingAction::BeginAlternatives);
+        walk_body(model, source, &statement.body, phase);
+        walk_body(model, source, &statement.orelse, phase);
+        for handler in &statement.handlers {
+            push(model, at, phase, BindingAction::NextAlternative);
+            walk(model, source, ModelLexicalService.id_of(handler), phase);
+        }
+        push(model, at, phase, BindingAction::EndAlternatives);
+        walk_body(model, source, &statement.finalbody, phase);
+    } else if let AnyNodeRef::ExceptHandlerExceptHandler(handler) = node {
+        if let Some(caught) = &handler.type_ {
+            walk_expression(model, source, caught, phase);
+        }
+        let named = ModelDefinitionsService
+            .definition_of(source.definitions, at)
+            .is_some();
+        if named {
+            push(model, at, phase, BindingAction::Bind);
+        }
+        walk_body(model, source, &handler.body, phase);
+        if named {
+            push(model, at, phase, BindingAction::Cleanup);
+        }
+    } else {
+        return ryo_language::Flag::Lowered;
+    }
+    ryo_language::Flag::Raised
+}
+
+/// Walks assignments, conditional expressions, and boolean chains; returns whether handled.
+fn walk_assignment_or_branch(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    node: AnyNodeRef<'_>,
+    at: Position,
+    phase: Position,
+) -> ryo_language::Flag {
+    if let AnyNodeRef::StmtAssign(statement) = node {
+        walk_expression(model, source, &statement.value, phase);
+        for target in &statement.targets {
+            walk_expression(model, source, target, phase);
+        }
+    } else if let AnyNodeRef::ExprNamed(expression) = node {
+        walk_expression(model, source, &expression.value, phase);
+        walk_expression(model, source, &expression.target, phase);
+    } else if let AnyNodeRef::StmtAnnAssign(statement) = node {
+        if let Some(value) = &statement.value {
+            walk_expression(model, source, value, phase);
+        }
+        walk_expression(model, source, &statement.annotation, phase);
+        if statement.value.is_none() && statement.target.is_name_expr() {
+            push(
+                model,
+                ModelLexicalService.id_of(&*statement.target),
+                phase,
+                BindingAction::Annotation,
+            );
+        } else {
+            walk_expression(model, source, &statement.target, phase);
+        }
+    } else if let AnyNodeRef::StmtAugAssign(statement) = node {
+        if statement.target.is_name_expr() {
+            push(
+                model,
+                ModelLexicalService.id_of(&*statement.target),
+                phase,
+                BindingAction::Read,
+            );
+        } else {
+            walk_expression(model, source, &statement.target, phase);
+        }
+        walk_expression(model, source, &statement.value, phase);
+        walk_expression(model, source, &statement.target, phase);
+    } else if let AnyNodeRef::ExprIf(expression) = node {
+        walk_expression(model, source, &expression.test, phase);
+        push(model, at, phase, BindingAction::BeginAlternatives);
+        walk_expression(model, source, &expression.body, phase);
+        push(model, at, phase, BindingAction::NextAlternative);
+        walk_expression(model, source, &expression.orelse, phase);
+        push(model, at, phase, BindingAction::EndAlternatives);
+    } else if let AnyNodeRef::ExprBoolOp(expression) = node {
+        let mut values = expression.values.iter();
+        if let Some(first) = values.next() {
+            walk_expression(model, source, first, phase);
+        }
+        for value in values {
+            push(model, at, phase, BindingAction::BeginAlternatives);
+            walk_expression(model, source, value, phase);
+            push(model, at, phase, BindingAction::NextAlternative);
+            push(model, at, phase, BindingAction::EndAlternatives);
+        }
+    } else {
+        return ryo_language::Flag::Lowered;
+    }
+    ryo_language::Flag::Raised
+}
+
+/// Walks expressions, assignments, comprehensions, and leaf nodes with custom evaluation order; returns whether handled.
+fn walk_special(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    node: AnyNodeRef<'_>,
+    at: Position,
+    phase: Position,
+) -> ryo_language::Flag {
+    if walk_assignment_or_branch(model, source, node, at, phase) == ryo_language::Flag::Raised {
+        return ryo_language::Flag::Raised;
+    }
+    if matches!(
+        node,
+        AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::ExprLambda(_)
+    ) {
+        callable(model, source, at, phase);
+    } else if matches!(node, AnyNodeRef::StmtClassDef(_)) {
+        walk_children(model, source, at, phase);
+        push(model, at, phase, BindingAction::Bind);
+    } else if let AnyNodeRef::ExprGenerator(typed) = node {
+        comprehension(
+            model,
+            source,
+            at,
+            &typed.generators,
+            phase,
+            Some(BindingPhaseKind::Generator),
+        );
+    } else if let AnyNodeRef::ExprListComp(typed) = node {
+        comprehension(model, source, at, &typed.generators, phase, None);
+    } else if let AnyNodeRef::ExprSetComp(typed) = node {
+        comprehension(model, source, at, &typed.generators, phase, None);
+    } else if let AnyNodeRef::ExprDictComp(typed) = node {
+        comprehension(model, source, at, &typed.generators, phase, None);
+    } else if matches!(node, AnyNodeRef::ExprName(_)) {
+        let action = match ModelLexicalService.entry(&source.lexical.usage, at) {
+            NameUse::Load => BindingAction::Read,
+            NameUse::Store => BindingAction::Bind,
+            NameUse::Delete => BindingAction::Delete,
+        };
+        push(model, at, phase, action);
+    } else if matches!(node, AnyNodeRef::StmtGlobal(_)) {
+        push(model, at, phase, BindingAction::Global);
+    } else if matches!(node, AnyNodeRef::StmtNonlocal(_)) {
+        push(model, at, phase, BindingAction::Nonlocal);
+    } else if matches!(node, AnyNodeRef::Parameter(_)) {
+        parameter_values(model, source, at, phase);
+    } else {
+        return ryo_language::Flag::Lowered;
+    }
+    ryo_language::Flag::Raised
+}
+
+/// Walks the node `at` in the language's evaluation order.
+fn walk(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    at: Position,
+    phase: Position,
+) {
+    let Some(node) = ModelLexicalService.node_at(source.tree, at) else {
+        return;
+    };
+    record(model, at, phase);
+    let mark = ModelLexicalService.entry(&source.lexical.annotation, at);
+    let deferred =
+        source.timing == BindingAnnotationTiming::Deferred && mark == AnnotationMark::Annotation;
+    if at != phase && (deferred || mark == AnnotationMark::Unevaluated) {
+        model.phases.push(BindingPhase {
+            root: at,
+            parent: phase,
+            kind: BindingPhaseKind::Type,
+        });
+        return;
+    }
+    if walk_control_flow(model, source, node, at, phase) == ryo_language::Flag::Raised
+        || walk_special(model, source, node, at, phase) == ryo_language::Flag::Raised
+    {
+        return;
+    }
+    walk_children(model, source, at, phase);
+    if ModelDefinitionsService
+        .definition_of(source.definitions, at)
+        .is_some()
+    {
+        push(model, at, phase, BindingAction::Bind);
+    }
+}
+
+/// Walks the body of the later phase `task`.
+fn later(model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>, task: BindingPhase) {
+    match task.kind {
+        BindingPhaseKind::Generator => {
+            return comprehension_body(model, source, task.root, task.root);
+        }
+        BindingPhaseKind::Type => return walk(model, source, task.root, task.root),
+        BindingPhaseKind::Callable => {}
+    }
+    let Some(node) = ModelLexicalService.node_at(source.tree, task.root) else {
+        return;
+    };
+    if let AnyNodeRef::StmtFunctionDef(function) = node {
+        parameters(
+            model,
+            source,
+            ModelLexicalService.id_of(&*function.parameters),
+            task.root,
+        );
+        walk_body(model, source, &function.body, task.root);
+    } else if let AnyNodeRef::ExprLambda(lambda) = node {
+        if let Some(typed) = &lambda.parameters {
+            parameters(
+                model,
+                source,
+                ModelLexicalService.id_of(&**typed),
+                task.root,
+            );
+        }
+        walk_expression(model, source, &lambda.body, task.root);
+    } else {
+        // Non-callable phases were handled above.
+    }
+}
+
+/// Writes every later phase not yet written, in the order they were defined: a phase may define more.
+fn drain(
+    model: &mut BindingSchedule,
+    source: ScheduleSource<'_, '_, '_>,
+    next: &mut ryo_language::Count,
+) {
+    while let Some(task) = model.phases.get(usize::from(*next)).copied() {
+        *next = ryo_language::Count::from(usize::from(*next).saturating_add(1_usize));
+        push(model, task.root, task.root, BindingAction::BeginPhase);
+        later(model, source, task);
+        push(model, task.root, task.root, BindingAction::EndPhase);
+    }
+}
+
+/// The finished phase the expression of the string at `host` inherits: the embedded segment that holds the string, or the
+/// nearest scope around it that is a phase (the module, a callable, a generator).
+fn enclosing_phase(source: ScheduleSource<'_, '_, '_>, host: Position) -> Position {
+    let held = source.tree.segments.iter().find(|segment| {
+        segment.first <= host
+            && host < ModelLexicalService.subtree_end_of(source.tree, segment.first)
+    });
+    if let Some(segment) = held {
+        return segment.first;
+    }
+    let mut scope = ModelLexicalService.scope_at(source.lexical, host);
+    loop {
+        if scope == MODULE
+            || matches!(
+                ModelLexicalService.entry(&source.lexical.class, scope),
+                NodeClass::FunctionDef | NodeClass::Lambda | NodeClass::Generator
+            )
+        {
+            return scope;
+        }
+        scope = ModelLexicalService.scope_at(source.lexical, scope);
+    }
+}
+
+/// The `model_schedule` concept's implementation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ModelScheduleService;
+
+impl ModelSchedule for ModelScheduleService {
+    fn build(&self, model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>) {
+        model.steps.clear();
+        model.phases.clear();
+        model.region.clear();
+        model.annotations = source.timing;
+        push(model, MODULE, MODULE, BindingAction::BeginPhase);
+        walk(model, source, MODULE, MODULE);
+        push(model, MODULE, MODULE, BindingAction::EndPhase);
+        let mut next = ryo_language::Count::from(0_usize);
+        drain(model, source, &mut next);
+        // The expression of a string the language reads as a type runs after the file's own schedule, a phase of its own that
+        // inherits the finished phase around its string; the segments stand parent first.
+        for segment in source.tree.segments {
+            model.phases.push(BindingPhase {
+                root: segment.first,
+                parent: enclosing_phase(source, segment.host),
+                kind: BindingPhaseKind::Type,
+            });
+            drain(model, source, &mut next);
+        }
+    }
+}

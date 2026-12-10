@@ -1,0 +1,88 @@
+//! A group of the contract's cases.
+//!
+//! The case `metadata_rejection_and_dependency_refusal_have_independent_applicability`.
+
+use super::support::{ReaderOutcome, pep_contract};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::{
+    FilePath, GivenProjectInventory, ManifestFile, ManifestInput, ManifestItem as _, ManifestText,
+    ObservedEntries, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, Symbols,
+};
+
+pub(crate) fn metadata_rejection_and_dependency_refusal_have_independent_applicability() -> String {
+    let mut seen: Vec<String> = Vec::new();
+    let contract = pep_contract();
+    let mut request = ProjectRequest {
+        search_scope: ProjectSearchScope::default(),
+        given_inventory: GivenProjectInventory::default(),
+        observed_entries: ObservedEntries::default(),
+        repository: Repository::Given,
+        root: RootPath::from(String::new()),
+        files: vec![FilePath::from("pyproject.toml".to_owned())],
+        manifests: vec![ManifestFile {
+            path: FilePath::from("pyproject.toml".to_owned()),
+            text: ManifestText::from(
+                "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n".to_owned(),
+            ),
+        }],
+        notes: vec![],
+        wanted: vec![Relation::ManifestDiagnostic, Relation::SyntaxError],
+    };
+    match contract.resolve(&request) {
+        Ok(metadata) => {
+            seen.push(format!("{:?}", metadata.refused.is_empty()));
+            seen.push(format!(
+                "{:?}",
+                metadata.derived.packages.packages.is_empty()
+            ));
+            seen.push(format!(
+                "{:?}",
+                metadata.derived.packages.refused.is_empty()
+            ));
+            seen.push(format!(
+                "{:?}",
+                metadata.derived.manifest_validation.files[0]
+                    .validation
+                    .diagnostics
+                    .len()
+            ));
+        }
+        Err(error) => seen.push(format!("{error:?}")),
+    }
+    request.wanted.push(Relation::PackageDependency);
+    match contract.resolve(&request) {
+        Ok(both) => {
+            seen.push(format!("{:?}", both.refused.len()));
+            seen.push(format!("{:?}", both.derived.packages.packages.is_empty()));
+            seen.push(format!(
+                "{:?}",
+                both.derived.manifest_validation.files[0]
+                    .validation
+                    .diagnostics
+                    .len()
+            ));
+            let mut symbols = Symbols::default();
+            let input = ManifestInput {
+                request: &request,
+                derived: &both.derived,
+            };
+            let mut dependencies = ReaderOutcome::default();
+            (crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem::READER.read)(&input, &mut symbols, &mut dependencies);
+            seen.push(format!("{:?}", dependencies.rows));
+            seen.push(format!("{:?}", !dependencies.partial.is_empty()));
+            let mut diagnostics = ReaderOutcome::default();
+            (crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem::READER.read)(&input, &mut symbols, &mut diagnostics);
+            seen.push(format!("{:?}", diagnostics.rows));
+            seen.push(format!("{:?}", diagnostics.partial.is_empty()));
+        }
+        Err(error) => seen.push(format!("{error:?}")),
+    }
+    request.wanted = vec![Relation::SyntaxError];
+    match contract.resolve(&request) {
+        Ok(unrelated) => {
+            seen.push(format!("{:?}", unrelated.refused.is_empty()));
+        }
+        Err(error) => seen.push(format!("{error:?}")),
+    }
+    seen.join("|")
+}

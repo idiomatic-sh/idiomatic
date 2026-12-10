@@ -1,0 +1,191 @@
+//! The services of the `rendering` concept: the text of an expression in a syntax role. Only the forms whose embedding the
+//! syntax tree proves are rendered; every other valid form is no text, which the caller answers as unsupported rather than
+//! silently losing a row.
+
+use super::constants::LIST_SEPARATOR;
+use super::interface::Rendering;
+use super::types::{RenderRole, RenderedText};
+use ruff_python_ast::{ExprContext, ExprRef};
+use ruff_text_size::Ranged as _;
+use ryo_language::{Flag, NameText};
+
+/// The source text an expression spans.
+fn source_slice<'a>(expr: ExprRef<'_>, source: NameText<'a>) -> Option<NameText<'a>> {
+    let range = expr.range();
+    let (Ok(start), Ok(end)) = (
+        usize::try_from(range.start().to_u32()),
+        usize::try_from(range.end().to_u32()),
+    ) else {
+        return None;
+    };
+    <&str>::from(source).get(start..end).map(NameText::from)
+}
+
+/// Renders a tuple expression in `role`.
+fn render_tuple(
+    tuple: &ruff_python_ast::ExprTuple,
+    role: RenderRole,
+    source: NameText<'_>,
+) -> Option<RenderedText> {
+    let mut items = Vec::with_capacity(tuple.elts.len());
+    for item in &tuple.elts {
+        items.push(
+            RenderingService
+                .render(ExprRef::from(item), RenderRole::PositionalArgument, source)?
+                .0,
+        );
+    }
+    let mut text = items.join(LIST_SEPARATOR);
+    if items.len() == 1 {
+        text.push(',');
+    }
+    if role == RenderRole::AttributeReceiver || role == RenderRole::PositionalArgument {
+        Some(RenderedText(format!("({text})")))
+    } else {
+        Some(RenderedText(text))
+    }
+}
+
+/// Renders a list expression.
+fn render_list(list: &ruff_python_ast::ExprList, source: NameText<'_>) -> Option<RenderedText> {
+    let mut items = Vec::with_capacity(list.elts.len());
+    for item in &list.elts {
+        items.push(
+            RenderingService
+                .render(ExprRef::from(item), RenderRole::PositionalArgument, source)?
+                .0,
+        );
+    }
+    Some(RenderedText(format!("[{}]", items.join(LIST_SEPARATOR))))
+}
+
+/// The `rendering` concept's implementation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RenderingService;
+
+impl Rendering for RenderingService {
+    fn target(&self, expr: ExprRef<'_>) -> Flag {
+        let stored = match expr {
+            ExprRef::Name(name) => name.ctx == ExprContext::Store,
+            ExprRef::Attribute(attribute) => attribute.ctx == ExprContext::Store,
+            ExprRef::Subscript(subscript) => subscript.ctx == ExprContext::Store,
+            ExprRef::Tuple(tuple) => tuple.ctx == ExprContext::Store,
+            ExprRef::List(list) => list.ctx == ExprContext::Store,
+            ExprRef::Starred(starred) => starred.ctx == ExprContext::Store,
+            ExprRef::BoolOp(_)
+            | ExprRef::Named(_)
+            | ExprRef::BinOp(_)
+            | ExprRef::UnaryOp(_)
+            | ExprRef::Lambda(_)
+            | ExprRef::If(_)
+            | ExprRef::Dict(_)
+            | ExprRef::Set(_)
+            | ExprRef::ListComp(_)
+            | ExprRef::SetComp(_)
+            | ExprRef::DictComp(_)
+            | ExprRef::Generator(_)
+            | ExprRef::Await(_)
+            | ExprRef::Yield(_)
+            | ExprRef::YieldFrom(_)
+            | ExprRef::Compare(_)
+            | ExprRef::Call(_)
+            | ExprRef::FString(_)
+            | ExprRef::TString(_)
+            | ExprRef::StringLiteral(_)
+            | ExprRef::BytesLiteral(_)
+            | ExprRef::NumberLiteral(_)
+            | ExprRef::BooleanLiteral(_)
+            | ExprRef::NoneLiteral(_)
+            | ExprRef::EllipsisLiteral(_)
+            | ExprRef::Slice(_)
+            | ExprRef::IpyEscapeCommand(_) => false,
+        };
+        if stored { Flag::Raised } else { Flag::Lowered }
+    }
+
+    fn render(
+        &self,
+        expr: ExprRef<'_>,
+        role: RenderRole,
+        source: NameText<'_>,
+    ) -> Option<RenderedText> {
+        let raw = match expr {
+            ExprRef::Name(name) => Some(name.id.to_string()),
+            ExprRef::Attribute(attribute) => Some(format!(
+                "{}.{}",
+                RenderingService
+                    .render(
+                        ExprRef::from(&*attribute.value),
+                        RenderRole::AttributeReceiver,
+                        source
+                    )?
+                    .0,
+                attribute.attr
+            )),
+            ExprRef::Subscript(subscript) => Some(format!(
+                "{}[{}]",
+                RenderingService
+                    .render(
+                        ExprRef::from(&*subscript.value),
+                        RenderRole::AttributeReceiver,
+                        source
+                    )?
+                    .0,
+                RenderingService
+                    .render(
+                        ExprRef::from(&*subscript.slice),
+                        RenderRole::PositionalArgument,
+                        source
+                    )?
+                    .0
+            )),
+            ExprRef::Tuple(tuple) => return render_tuple(tuple, role, source),
+            ExprRef::List(list) => return render_list(list, source),
+            ExprRef::Starred(starred) => {
+                if role == RenderRole::AssignmentTarget {
+                    Some(format!(
+                        "*{}",
+                        RenderingService
+                            .render(ExprRef::from(&*starred.value), role, source)?
+                            .0
+                    ))
+                } else {
+                    None
+                }
+            }
+            ExprRef::StringLiteral(_)
+            | ExprRef::BytesLiteral(_)
+            | ExprRef::NumberLiteral(_)
+            | ExprRef::BooleanLiteral(_)
+            | ExprRef::NoneLiteral(_)
+            | ExprRef::EllipsisLiteral(_)
+            | ExprRef::Lambda(_)
+            | ExprRef::Dict(_)
+            | ExprRef::Set(_) => {
+                if role == RenderRole::AttributeReceiver {
+                    return None;
+                }
+                source_slice(expr, source).map(|slice| <&str>::from(slice).to_owned())
+            }
+            ExprRef::BoolOp(_)
+            | ExprRef::Named(_)
+            | ExprRef::BinOp(_)
+            | ExprRef::UnaryOp(_)
+            | ExprRef::If(_)
+            | ExprRef::ListComp(_)
+            | ExprRef::SetComp(_)
+            | ExprRef::DictComp(_)
+            | ExprRef::Generator(_)
+            | ExprRef::Await(_)
+            | ExprRef::Yield(_)
+            | ExprRef::YieldFrom(_)
+            | ExprRef::Compare(_)
+            | ExprRef::Call(_)
+            | ExprRef::FString(_)
+            | ExprRef::TString(_)
+            | ExprRef::Slice(_)
+            | ExprRef::IpyEscapeCommand(_) => None,
+        };
+        raw.map(RenderedText)
+    }
+}

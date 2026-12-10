@@ -1,0 +1,104 @@
+//! The contracts of the language over its own ports, for this provider's own unit tests.
+
+use super::contract::QuietKit;
+use crate::domain::model_view::types::PythonWalk;
+use crate::domain::packages::types::MetadataDemand;
+use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
+use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::brace_format::factory::ruff_literal_braceformat;
+use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::outbound::format_syntax::factory::ruff_literal_cformat;
+use crate::outbound::format_syntax::interface::FormatSyntaxPort;
+use crate::outbound::literal_expression::factory::ruff_string_annotation;
+use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
+use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
+use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
+use crate::outbound::module_context::factory::filesystem;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::syntax::factory::ruff_python_parser;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::settings::parser_settings::value::PythonParserSettings;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{ManifestFile, ManifestName};
+
+/// Reader factory combining all five Python manifest adapters for unit tests.
+struct AllReaders;
+
+impl ReaderFactory for AllReaders {
+    fn manifests(&self) -> &'static [ManifestName] {
+        crate::PYTHON_MANIFESTS
+    }
+
+    fn read_all(
+        &self,
+        available: &[ManifestFile],
+        demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
+        on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
+    ) {
+        let pep621_reader = pep621();
+        let uv_reader = uv();
+        let poetry_reader = poetry();
+        let pip_reader = pip(AvailableManifests(available.to_vec()));
+        let pipenv_reader = pipenv();
+        for manifest in available {
+            let Some(demand) = demand_of(manifest) else {
+                continue;
+            };
+            if pep621_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pep621_reader.read(manifest, demand));
+            }
+            if uv_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, uv_reader.read(manifest, demand));
+            }
+            if poetry_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, poetry_reader.read(manifest, demand));
+            }
+            if pip_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pip_reader.read(manifest, demand));
+            }
+            if pipenv_reader.claims(&manifest.path) == Claim::Reads {
+                on_reading(manifest, pipenv_reader.read(manifest, demand));
+            }
+        }
+    }
+}
+
+/// Builds the concrete `WalkUseCase` over Python's default parser settings and quiet instruments.
+#[must_use = "caller walks Python files through this use case"]
+pub(crate) fn walk() -> PythonWalk<
+    WalkPorts<
+        impl SyntaxPort,
+        impl NotesPort,
+        QuietKit,
+        impl BraceFormatSyntaxPort,
+        impl FormatSyntaxPort,
+        impl LiteralExpressionSyntaxPort,
+    >,
+> {
+    let settings = PythonParserSettings::default();
+    PythonWalk {
+        ports: WalkPorts {
+            settings,
+            syntax: ruff_python_parser(settings),
+            notes: postcard(),
+            instruments: QuietKit,
+            brace_format: ruff_literal_braceformat(),
+            format_syntax: ruff_literal_cformat(),
+            literal_expression: ruff_string_annotation(),
+        },
+    }
+}
+
+/// Builds the concrete `ProjectUseCase` with all five Python manifest adapters.
+#[must_use = "caller resolves Python project manifests through this use case"]
+pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
+    ProjectContract::new(ProjectPorts {
+        readers: AllReaders,
+        module_context: filesystem(),
+        notes: postcard(),
+        instruments: QuietKit,
+    })
+}
