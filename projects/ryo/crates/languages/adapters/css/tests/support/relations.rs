@@ -1,0 +1,75 @@
+//! Expected fixture rows for every CSS relation fixture under `tests/fixtures/relations/`.
+
+use super::contract::Expected;
+use ryo_language::Relation;
+
+/// Declares one fixture module by including its `expected.rs` file without `#[path]`.
+macro_rules! fixture_module {
+    ($name:ident, $rel_path:literal) => {
+        pub(super) mod $name {
+            include!($rel_path);
+        }
+    };
+}
+
+fixture_module!(comment, "../fixtures/relations/comment/expected.rs");
+fixture_module!(reference, "../fixtures/relations/reference/expected.rs");
+fixture_module!(
+    semantic_child,
+    "../fixtures/relations/semantic_child/expected.rs"
+);
+fixture_module!(
+    semantic_syntax,
+    "../fixtures/relations/semantic_syntax/expected.rs"
+);
+fixture_module!(
+    source_location,
+    "../fixtures/relations/source_location/expected.rs"
+);
+fixture_module!(
+    static_import,
+    "../fixtures/relations/static_import/expected.rs"
+);
+fixture_module!(
+    string_literal,
+    "../fixtures/relations/string_literal/expected.rs"
+);
+fixture_module!(
+    syntax_child,
+    "../fixtures/relations/syntax_child/expected.rs"
+);
+fixture_module!(
+    syntax_error,
+    "../fixtures/relations/syntax_error/expected.rs"
+);
+fixture_module!(syntax_tree, "../fixtures/relations/syntax_tree/expected.rs");
+
+/// One catalog relation fixture: its `Relation` and decoded expected rows.
+pub(crate) struct RelationFixture {
+    /// Catalog relation variant.
+    pub(crate) relation: Relation,
+    /// Expected rows with relation folder name.
+    pub(crate) expected: Expected,
+}
+
+/// Builds one `RelationFixture` entry.
+fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
+    RelationFixture { relation, expected }
+}
+
+/// Returns all 10 catalog relation fixtures for CSS.
+#[must_use = "returns all 10 catalog relation fixtures for conformance testing"]
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
+    vec![
+        fixture(Relation::Comment, comment::expected()),
+        fixture(Relation::Reference, reference::expected()),
+        fixture(Relation::SemanticChild, semantic_child::expected()),
+        fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
+        fixture(Relation::SourceLocation, source_location::expected()),
+        fixture(Relation::StaticImport, static_import::expected()),
+        fixture(Relation::StringLiteral, string_literal::expected()),
+        fixture(Relation::SyntaxChild, syntax_child::expected()),
+        fixture(Relation::SyntaxError, syntax_error::expected()),
+        fixture(Relation::SyntaxTree, syntax_tree::expected()),
+    ]
+}

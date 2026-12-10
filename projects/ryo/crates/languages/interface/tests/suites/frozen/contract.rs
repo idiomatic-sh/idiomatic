@@ -1,0 +1,383 @@
+//! Frozen-sample, digest-diff, named-corpus, and relation-folder contract tests (`tests.tsv:76-78, 102-103`).
+
+use crate::recorder::PointLog;
+use crate::store_table::open_worker;
+use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::{
+    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
+    FieldRequest, FileId, FileRows, FileTree, LanguageNaming, Lookup as _, NamedRequest,
+    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RelationNeeds, RowNumber,
+    SourcePath, Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
+};
+use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
+use instrumentation::Off;
+use ryo_table::{StoredRead as _, TableColumns as _, Tables};
+use sha2::{Digest as _, Sha256};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// Git tag referenced by frozen digest mismatch reports.
+const FROZEN_TAG: &str = "pre-old-readers-deletion";
+
+/// Creates a clean process-scoped temporary folder for one test case.
+fn temp_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ryo-frozen-{label}-{}", std::process::id()));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).expect("stale temp folder removed");
+    }
+    std::fs::create_dir_all(&dir).expect("temp folder created");
+    dir
+}
+
+/// Lists sorted entries inside `dir` matching `keep`.
+fn sorted_entries(dir: &Path, keep: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("folder readable")
+        .map(|entry| entry.expect("entry readable").path())
+        .filter(|path| keep(path))
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Formats `path` under `root` with `/` separators.
+fn rel_slash(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .expect("under root")
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Enumerates every routes sample (`relations/*/input.*`, `allocation/*`, `spelled/*`).
+fn routes_samples(fixtures: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for folder in sorted_entries(&fixtures.join("relations"), Path::is_dir) {
+        let is_input = |path: &Path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("input."))
+        };
+        for file in sorted_entries(&folder, is_input) {
+            out.push(rel_slash(fixtures, &file));
+        }
+    }
+    for sub in ["allocation", "spelled"] {
+        for file in sorted_entries(&fixtures.join(sub), Path::is_file) {
+            out.push(rel_slash(fixtures, &file));
+        }
+    }
+    out
+}
+
+/// Enumerates frozen samples using the exact same sample set as routes.
+fn frozen_samples(fixtures: &Path) -> Vec<String> {
+    routes_samples(fixtures)
+}
+
+/// Compares a recorded digest file against `body`, naming truncation, differing line, and `FROZEN_TAG`.
+fn differences_from_file(path: &Path, body: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return vec![format!("{}: the frozen file is missing", path.display())];
+    };
+    let (header, frozen): (Vec<_>, Vec<_>) = text.lines().partition(|line| line.starts_with('#'));
+    let mut found = Vec::new();
+    let expected = header
+        .iter()
+        .find_map(|line| line.strip_prefix("# lines: "))
+        .and_then(|count| count.parse::<usize>().ok());
+    if expected != Some(frozen.len()) {
+        found.push(format!(
+            "{}: header says {expected:?}, holds {}: it was cut",
+            path.display(),
+            frozen.len(),
+        ));
+    }
+    let computed: Vec<&str> = body.lines().collect();
+    let diff_pos = frozen
+        .iter()
+        .zip(&computed)
+        .position(|(want, got)| want.split("\tadjudicated").next() != Some(*got));
+    match diff_pos {
+        Some(at) => found.push(format!(
+            "{}: line {} differs: frozen {:?}, walk {:?} ({} lines frozen, {} from walk); tag `{FROZEN_TAG}`",
+            path.display(),
+            at + 1_usize,
+            frozen[at],
+            computed[at],
+            frozen.len(),
+            computed.len(),
+        )),
+        None if frozen.len() != computed.len() => found.push(format!(
+            "{}: {} lines frozen, {} from walk; tag `{FROZEN_TAG}`",
+            path.display(),
+            frozen.len(),
+            computed.len(),
+        )),
+        None => {}
+    }
+    found
+}
+
+/// Consumer recording sorted `fixture_tag` named rows for one sample file.
+struct NamedRecorder<'a, T>
+where
+    T: Tables,
+{
+    /// Pooled worker table store.
+    store: &'a mut T,
+    /// Prepared `fixture_tag` schema.
+    shape: &'a T::Prepared,
+    /// Active walk request.
+    request: WalkRequest<'a>,
+    /// Project double forwarded into `NamedRequest`.
+    project: &'a NoProject,
+    /// Rendered row lines collected from this visit.
+    rows: Vec<String>,
+}
+
+impl<T> NumberedConsumer for NamedRecorder<'_, T>
+where
+    T: Tables,
+{
+    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    where
+        F: FactSource,
+    {
+        let mut writer = self.store.write_filled(self.shape);
+        let req = NamedRequest {
+            tree: file.tree,
+            relations: &[fixture_tag()],
+            request: self.request,
+            project: self.project,
+            words: file.named_words,
+            symbols,
+        };
+        assert_eq!(
+            file.facts.named(req, &mut [&mut writer]),
+            vec![Ok(FileRows::Complete)],
+            "named fill complete",
+        );
+        let slot = self.store.filled(writer).expect("valid named fill");
+        let view = self.store.raw(&slot);
+        let nodes = view.column(ColumnNumber::from(0_u32));
+        let labels = view.column(ColumnNumber::from(1_u32));
+        for idx in 0..usize::from(view.rows()) {
+            let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
+            let pos = u32::try_from(u64::from(nodes.at(row)) & 0xffff_ffff).expect("pos fits u32");
+            let span = file.tree.span_of(Position::from(pos));
+            let sym = u32::try_from(u64::from(labels.at(row))).expect("sym fits u32");
+            let bytes = <&[u8]>::from(file.named_words.text(TextId::from(sym)));
+            let label = std::str::from_utf8(bytes).expect("utf8 label");
+            self.rows.push(format!(
+                "{}..{}\t{label}",
+                u32::from(span.start),
+                u32::from(span.end),
+            ));
+        }
+        let tbl = self.store.bound(&slot);
+        self.store.release(tbl);
+    }
+}
+
+/// Renders sorted SHA-256 digests of `fixture_tag` named rows across `samples` in canonical path order.
+fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
+    let walk = NumberedWalk::new(FixtureWalk::new(PointLog::default()), Off).expect("links");
+    let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
+    let tag = fixture_tag();
+    let tag_shape = store.prepare(&named_shape(tag));
+    let (project, mut tree, mut symbols) = (
+        NoProject::undeclared(),
+        FileTree::default(),
+        Symbols::default(),
+    );
+    let mut lines = Vec::new();
+    for &(path, bytes) in samples {
+        let request = WalkRequest {
+            path: SourcePath::from(path),
+            file: FileId::from(1_u32),
+            source: ByteSlice::from(bytes),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            fields: FieldRequest::Unwanted,
+        };
+        let mut recorder = NamedRecorder {
+            store: &mut store,
+            shape: &tag_shape,
+            request,
+            project: &project,
+            rows: Vec::new(),
+        };
+        reader
+            .visit(
+                VisitRequest {
+                    request,
+                    needs: RelationNeeds(&[]),
+                    named: &[tag],
+                    project: &project,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut recorder,
+            )
+            .expect("named walk ok");
+        recorder.rows.sort_unstable();
+        let mut hasher = Sha256::new();
+        for row in &recorder.rows {
+            hasher.update(row.as_bytes());
+            hasher.update(b"\n");
+        }
+        let mut hex = String::new();
+        for byte in hasher.finalize() {
+            write!(hex, "{byte:02x}").expect("hex formatting succeeds");
+        }
+        lines.push(format!(
+            "{path}\t{}\t{}\t{hex}",
+            <&str>::from(tag.name),
+            recorder.rows.len(),
+        ));
+    }
+    lines.sort_unstable();
+    lines.into_iter().fold(String::new(), |mut acc, line| {
+        acc.push_str(&line);
+        acc.push('\n');
+        acc
+    })
+}
+
+/// Resolves a fixture relation folder name (mapping `-` to `_`) against catalog and declared named relations.
+fn resolve_relation_folder(folder: &str, walk: &impl WalkUseCase) -> Result<String, String> {
+    let normalized = folder.replace('-', "_");
+    let in_catalog = CatalogService
+        .all()
+        .iter()
+        .any(|&rel| <&str>::from(CatalogService.name(rel)).replace('-', "_") == normalized);
+    let in_named = walk
+        .named_declarations()
+        .iter()
+        .any(|decl| <&str>::from(decl.name).replace('-', "_") == normalized);
+    if in_catalog || in_named {
+        Ok(normalized)
+    } else {
+        Err(format!("unknown relation folder `{folder}`"))
+    }
+}
+
+#[test]
+fn the_frozen_samples_are_the_routes_samples() {
+    let dir = temp_dir("frozen-samples");
+    std::fs::create_dir_all(dir.join("relations/function")).expect("relations dir");
+    std::fs::create_dir_all(dir.join("spelled")).expect("spelled dir");
+    std::fs::write(dir.join("relations/function/input.fx"), "alpha").expect("relation sample");
+    std::fs::write(dir.join("spelled/word.fx"), "beta").expect("spelled sample");
+    let routes = routes_samples(&dir);
+    assert!(
+        routes.iter().any(|path| path == "spelled/word.fx"),
+        "spelled file included: {routes:?}",
+    );
+    assert_eq!(
+        routes,
+        frozen_samples(&dir),
+        "frozen matches routes sample set"
+    );
+    std::fs::remove_dir_all(&dir).expect("temp folder cleaned");
+}
+
+#[test]
+fn the_tag_a_failure_names_exists() {
+    let output = std::process::Command::new("git")
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/tags/{FROZEN_TAG}"),
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("git executes");
+    assert!(
+        output.status.success(),
+        "tag `{FROZEN_TAG}` must exist in git",
+    );
+}
+
+#[test]
+fn a_failure_names_the_tag_and_the_first_differing_line() {
+    let dir = temp_dir("diff-msg");
+    let file = dir.join("rows.digests");
+    std::fs::write(&file, "# rows\n# lines: 2\na\tX\t1\tdead\nb\tY\t2\tbeef\n").expect("write");
+    let diff = differences_from_file(&file, "a\tX\t1\tdead\nb\tY\t2\tcafe\n");
+    assert_eq!(diff.len(), 1_usize, "single differing-line error: {diff:?}");
+    assert!(
+        diff[0].contains("line 2") && diff[0].contains(FROZEN_TAG),
+        "{}",
+        diff[0],
+    );
+    let short = differences_from_file(&file, "a\tX\t1\tdead\n");
+    assert!(
+        short.iter().any(|msg| msg.contains("lines frozen")),
+        "{short:?}",
+    );
+    std::fs::write(&file, "# rows\n# lines: 3\na\tX\t1\tdead\nb\tY\t2\tbeef\n").expect("cut");
+    assert!(
+        differences_from_file(&file, "a\tX\t1\tdead\nb\tY\t2\tbeef\n")
+            .iter()
+            .any(|msg| msg.contains("it was cut")),
+    );
+    assert!(
+        differences_from_file(&dir.join("missing.digests"), "")
+            .iter()
+            .any(|msg| msg.contains("missing")),
+    );
+    std::fs::remove_dir_all(&dir).expect("temp folder cleaned");
+}
+
+#[test]
+fn record_then_verify_named_corpus() {
+    let dir = temp_dir("named-corpus");
+    let digest_file = dir.join("named.digests");
+    let body = render_named_corpus(&[("a.fx", &b"one two"[..]), ("b.fx", &b"three"[..])]);
+    std::fs::write(
+        &digest_file,
+        format!("# named\n# lines: {}\n{body}", body.lines().count()),
+    )
+    .expect("recorded");
+    let reversed = render_named_corpus(&[("b.fx", &b"three"[..]), ("a.fx", &b"one two"[..])]);
+    assert!(
+        differences_from_file(&digest_file, &reversed).is_empty(),
+        "reversed enumeration verifies",
+    );
+    let changed = render_named_corpus(&[("a.fx", &b"one two extra"[..]), ("b.fx", &b"three"[..])]);
+    let diffs = differences_from_file(&digest_file, &changed);
+    assert_eq!(
+        diffs.len(),
+        1_usize,
+        "changed rows fail verification: {diffs:?}",
+    );
+    assert!(diffs[0].contains("line 1"), "{}", diffs[0]);
+    std::fs::remove_dir_all(&dir).expect("temp folder cleaned");
+}
+
+#[test]
+fn declared_relation_folders() {
+    let walk = FixtureWalk::new(PointLog::default());
+    assert_eq!(
+        resolve_relation_folder("token-link", &walk),
+        Ok("token_link".to_owned()),
+    );
+    assert_eq!(
+        resolve_relation_folder("function", &walk),
+        Ok("function".to_owned()),
+    );
+    assert_eq!(
+        resolve_relation_folder("fixture-tag", &walk),
+        Ok("fixture_tag".to_owned()),
+    );
+    let err = resolve_relation_folder("not-a-relation", &walk).expect_err("unknown rejected");
+    assert!(err.contains("not-a-relation"), "{err}");
+}

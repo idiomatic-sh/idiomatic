@@ -1,0 +1,73 @@
+//! Arguments of the group-min operator.
+use crate::operator_catalog::concepts::arguments::types::{SortDirection, StepInputs};
+use crate::prepare::concepts::steps::types::StepNumber;
+use crate::run::concepts::resources::service as groups;
+
+/// `group-min` and `group-max`: one row per key, the one with the least (or the greatest) order.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct GroupOrderArguments {
+    /// The rows.
+    pub from: StepNumber,
+    /// The key columns.
+    pub keys: Vec<ryo_table::ColumnName>,
+    /// The order column.
+    pub order: ryo_table::ColumnName,
+}
+
+/// The input steps read by this call, in written order.
+pub(crate) fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
+    StepInputs(vec![arguments.from])
+}
+
+use crate::operator_catalog::concepts::columns::service::first;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::row_groups::schema::Groups;
+use ryo_table::Shape;
+/// Derive this operator’s output columns without reading any rows.
+pub(crate) fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+    Ok(first(shapes)?.clone())
+}
+
+/// Retain all rows tied for the group's extreme signed order value, in encounter order.
+pub(crate) fn run(
+    source: &impl ryo_table::TableColumns,
+    shape: &Shape,
+    arguments: &GroupOrderArguments,
+    order_by: SortDirection,
+    writer: &mut impl ryo_table::TableWrite,
+) -> Result<(), OperatorFault> {
+    use crate::operator_catalog::concepts::columns::service::{
+        cursors, ordinal, ordinals, row_numbers,
+    };
+    use ryo_table::ColumnRead as _;
+    let keys = cursors(source, &ordinals(shape, &arguments.keys)?);
+    let columns = (0..usize::from(source.width()))
+        .map(|n| {
+            u32::try_from(n)
+                .map(ryo_table::ColumnNumber::from)
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let order = source.column(ordinal(shape, &arguments.order)?);
+    let mut groups = Groups::<Option<i64>>::default();
+    let mut selected = Vec::new();
+    for number in row_numbers(source.rows())? {
+        let group = groups::position(&mut groups, &keys, number);
+        let value = u64::from(order.at(number)).cast_signed();
+        let best = groups::data(&mut groups, group)?;
+        *best = Some(best.map_or(value, |previous| match order_by {
+            SortDirection::Descending => previous.max(value),
+            SortDirection::Ascending => previous.min(value),
+        }));
+    }
+    for number in row_numbers(source.rows())? {
+        let group = groups::position(&mut groups, &keys, number);
+        if *groups::data(&mut groups, group)? == Some(u64::from(order.at(number)).cast_signed()) {
+            selected.push(number);
+        }
+    }
+    writer.gather(source, &selected, &columns);
+    Ok(())
+}
+
+item!(GroupMin, GroupOrderArguments);

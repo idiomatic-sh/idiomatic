@@ -1,0 +1,96 @@
+error[E0277]: the trait bound `CatalogMembership: From<[Local; 0]>` is not satisfied
+ --> tests/ui/fail_relation_defined_by_a_language.rs:9:6
+  |
+9 | impl RelationsItem for Local {
+  |      ^^^^^^^^^^^^^ the trait `From<[Local; 0]>` is not implemented for `CatalogMembership`
+  |
+  = help: `CatalogMembership` implements trait `From<T>`:
+            From<[ryo_relations::analyzed_source::AnalyzedSource; 0]>
+            From<[ryo_relations::annotates::Annotates; 0]>
+            From<[ryo_relations::annotation_evaluation::AnnotationEvaluation; 0]>
+            From<[ryo_relations::assigns::Assigns; 0]>
+            From<[ryo_relations::attribute_path::AttributePath; 0]>
+            From<[ryo_relations::binding_event::BindingEvent; 0]>
+            From<[ryo_relations::binding_read::BindingRead; 0]>
+            From<[ryo_relations::binding_resolution::BindingResolution; 0]>
+            From<[ryo_relations::binding_shadow::BindingShadow; 0]>
+            From<[ryo_relations::binding_use::BindingUse; 0]>
+            From<[ryo_relations::brace_format_field::BraceFormatField; 0]>
+            From<[ryo_relations::brace_format_parse::BraceFormatParse; 0]>
+            From<[ryo_relations::bytes_literal::BytesLiteral; 0]>
+            From<[ryo_relations::call_argument::CallArgument; 0]>
+            From<[ryo_relations::comment::Comment; 0]>
+            From<[ryo_relations::compiler_feature::CompilerFeature; 0]>
+            From<[ryo_relations::constant_key::ConstantKey; 0]>
+            From<[ryo_relations::decorates::Decorates; 0]>
+            From<[ryo_relations::defines::Defines; 0]>
+            From<[ryo_relations::directive::Directive; 0]>
+            From<[ryo_relations::document_link::DocumentLink; 0]>
+            From<[ryo_relations::embedded_expression::EmbeddedExpression; 0]>
+            From<[ryo_relations::entry::Entry; 0]>
+            From<[ryo_relations::expression_shape::ExpressionShape; 0]>
+            From<[ryo_relations::expression_type::ExpressionType; 0]>
+            From<[ryo_relations::file_package::FilePackage; 0]>
+            From<[ryo_relations::filesystem_executable::FilesystemExecutable; 0]>
+            From<[ryo_relations::filesystem_file::FilesystemFile; 0]>
+            From<[ryo_relations::filesystem_line::FilesystemLine; 0]>
+            From<[ryo_relations::filesystem_line_count::FilesystemLineCount; 0]>
+            From<[ryo_relations::filesystem_read_failure::FilesystemReadFailure; 0]>
+            From<[ryo_relations::flow_block::FlowBlock; 0]>
+            From<[ryo_relations::flow_edge::FlowEdge; 0]>
+            From<[ryo_relations::flow_member::FlowMember; 0]>
+            From<[ryo_relations::flow_step::FlowStep; 0]>
+            From<[ryo_relations::format_field::FormatField; 0]>
+            From<[ryo_relations::format_parse::FormatParse; 0]>
+            From<[ryo_relations::format_specification::FormatSpecification; 0]>
+            From<[ryo_relations::function::Function; 0]>
+            From<[ryo_relations::function_terminal::FunctionTerminal; 0]>
+            From<[ryo_relations::identifier::Identifier; 0]>
+            From<[ryo_relations::impl_block::ImplBlock; 0]>
+            From<[ryo_relations::implicit_symbol::ImplicitSymbol; 0]>
+            From<[ryo_relations::inherits::Inherits; 0]>
+            From<[ryo_relations::interpolated_string_literal::InterpolatedStringLiteral; 0]>
+            From<[ryo_relations::language_target::LanguageTarget; 0]>
+            From<[ryo_relations::literal_expression_parse::LiteralExpressionParse; 0]>
+            From<[ryo_relations::literal_properties::LiteralProperties; 0]>
+            From<[ryo_relations::lookup_scope::LookupScope; 0]>
+            From<[ryo_relations::manifest_diagnostic::ManifestDiagnostic; 0]>
+            From<[ryo_relations::mapping::Mapping; 0]>
+            From<[ryo_relations::module_identity::ModuleIdentity; 0]>
+            From<[ryo_relations::numeric_literal::NumericLiteral; 0]>
+            From<[ryo_relations::package_dependency::PackageDependency; 0]>
+            From<[ryo_relations::parameter::Parameter; 0]>
+            From<[ryo_relations::pattern_child::PatternChild; 0]>
+            From<[ryo_relations::pattern_parse::PatternParse; 0]>
+            From<[ryo_relations::pattern_syntax::PatternSyntax; 0]>
+            From<[ryo_relations::project_namespace_membership::ProjectNamespaceMembership; 0]>
+            From<[ryo_relations::prose::Prose; 0]>
+            From<[ryo_relations::qualified_name::QualifiedName; 0]>
+            From<[ryo_relations::raw_format_field::RawFormatField; 0]>
+            From<[ryo_relations::raw_format_segment::RawFormatSegment; 0]>
+            From<[ryo_relations::reference::Reference; 0]>
+            From<[ryo_relations::resolves::Resolves; 0]>
+            From<[ryo_relations::scope::Scope; 0]>
+            From<[ryo_relations::semantic_child::SemanticChild; 0]>
+            From<[ryo_relations::semantic_syntax::SemanticSyntax; 0]>
+            From<[ryo_relations::sequence_element::SequenceElement; 0]>
+            From<[ryo_relations::source_dependency::SourceDependency; 0]>
+            From<[ryo_relations::source_location::SourceLocation; 0]>
+            From<[ryo_relations::standard_library_import::StandardLibraryImport; 0]>
+            From<[ryo_relations::static_call::StaticCall; 0]>
+            From<[ryo_relations::static_import::StaticImport; 0]>
+            From<[ryo_relations::string_literal::StringLiteral; 0]>
+            From<[ryo_relations::syntax_child::SyntaxChild; 0]>
+            From<[ryo_relations::syntax_error::SyntaxError; 0]>
+            From<[ryo_relations::syntax_tree::SyntaxTree; 0]>
+            From<[ryo_relations::token_link::TokenLink; 0]>
+            From<[ryo_relations::type_bound::TypeBound; 0]>
+            From<[ryo_relations::visibility::Visibility; 0]>
+            From<[ryo_relations::workspace_member::WorkspaceMember; 0]>
+note: required by a bound in `RelationsItem`
+ --> src/catalog/collections/relations/interface.rs
+  |
+  | pub trait RelationsItem: Sized + 'static
+  | where
+  |     CatalogMembership: From<[Self; 0]>,
+  |                        ^^^^^^^^^^^^^^^ required by this bound in `RelationsItem`

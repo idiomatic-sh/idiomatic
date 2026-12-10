@@ -1,0 +1,7 @@
+# language 0.5.6
+
+- Pin `idiomatic.ryo/benchmark@0.2.10` for pure data linter packs and place optional `tests/support.rs` and `tests/support/{*file}` directly in the language spec.
+
+# language 0.5.5
+
+Require `tests/routes.rs` and `tests/frozen/rows.digests` (with optional frozen companions) plus `[[test]] name = "routes" harness = false` (`language-test-entries@0.1.1`), enforce `idiomatic.arch/dhat-leak-and-scale@0.1.0` on language allocation tests, require real corpus/allocation replay in `benchmarks/provider/bench.rs` (`bench-replays-corpus`), and rename `SourceText` to `SyntaxSource` in syntax port templates.

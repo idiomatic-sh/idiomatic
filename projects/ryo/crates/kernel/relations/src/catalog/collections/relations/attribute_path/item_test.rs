@@ -1,0 +1,25 @@
+//! Distinct values guard the attribute-path row layout.
+use super::super::interface::RelationsItem as _;
+use super::item::{AttributePath, AttributePathRow};
+use crate::{FileId, NodeId, Symbol};
+use ryo_table::{ByteSpan, CellWord, Offset};
+
+#[test]
+fn attribute_path_keeps_its_columns() {
+    let expected = [
+        CellWord::from(3_u64),
+        CellWord::from(5_u64),
+        CellWord::from(7_u64),
+        CellWord::from(47_244_640_269_u64),
+    ];
+    let actual = AttributePath::words(AttributePathRow {
+        id: NodeId::from(3_u64),
+        name: Symbol::from(5_u32),
+        file: FileId::from(7_u32),
+        span: ByteSpan {
+            start: Offset::from(11_u32),
+            end: Offset::from(13_u32),
+        },
+    });
+    crate::cases::words(&actual, &expected);
+}

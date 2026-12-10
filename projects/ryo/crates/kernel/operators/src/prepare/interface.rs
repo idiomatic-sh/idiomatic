@@ -1,0 +1,36 @@
+//! Bind a logical graph for its language and worker.
+/// Compiles a rule’s dependency graph and determines the inputs its consumers need.
+///
+/// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
+///
+/// ```compile_fail,E0603
+/// use ryo_operators::operator_catalog::service::shape_of;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_operators::operator_catalog::collections::operators::closure;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_operators::kernels::types::BoundOperation;
+/// ```
+///
+/// ```compile_fail,E0046
+/// struct MissingPreparation;
+/// impl ryo_operators::Prepare for MissingPreparation {}
+/// ```
+pub trait Prepare: Sync {
+    /// Resolve input shapes, demand and static predicates for the whole logical graph.
+    ///
+    /// # Errors
+    /// Returns the preparation fault if a node refers forward or an emitted node is outside the plan.
+    fn prepare(
+        &self,
+        program: &crate::prepare::types::LogicalProgram<'_>,
+        kind_words: &[ryo_table::CellWord],
+        symbols: &mut impl ryo_symbols::Intern,
+    ) -> Result<
+        crate::prepare::types::PreparedProgram,
+        crate::operator_catalog::errors::OperatorFault,
+    >;
+}

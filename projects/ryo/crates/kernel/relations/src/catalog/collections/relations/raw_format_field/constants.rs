@@ -1,0 +1,27 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::RawFormatFieldColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("raw-format-field");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: RawFormatFieldColumn) -> NameRef<'static> {
+    match column {
+        RawFormatFieldColumn::Id => constants::ID,
+        RawFormatFieldColumn::Segment => constants::SEGMENT,
+        RawFormatFieldColumn::SegmentOrdinal => constants::SEGMENT_ORDINAL,
+        RawFormatFieldColumn::Ordinal => constants::ORDINAL,
+        RawFormatFieldColumn::SegmentFieldOrdinal => wrap_name_ref("segment-field-ordinal"),
+        RawFormatFieldColumn::ArgumentKind => constants::ARGUMENT_KIND,
+        RawFormatFieldColumn::MappingKey => constants::MAPPING_KEY,
+        RawFormatFieldColumn::Conversion => constants::CONVERSION,
+        RawFormatFieldColumn::WidthMode => constants::WIDTH_MODE,
+        RawFormatFieldColumn::PrecisionMode => constants::PRECISION_MODE,
+        RawFormatFieldColumn::File => constants::FILE,
+        RawFormatFieldColumn::Span => constants::SPAN,
+        RawFormatFieldColumn::Flags => constants::FLAGS,
+    }
+}

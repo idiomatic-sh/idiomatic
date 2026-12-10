@@ -1,0 +1,19 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::FlowStepColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("flow-step");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: FlowStepColumn) -> NameRef<'static> {
+    match column {
+        FlowStepColumn::Block => constants::BLOCK,
+        FlowStepColumn::Ordinal => constants::ORDINAL,
+        FlowStepColumn::StepKind => wrap_name_ref("step-kind"),
+        FlowStepColumn::Node => constants::NODE,
+        FlowStepColumn::File => constants::FILE,
+    }
+}

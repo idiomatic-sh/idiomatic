@@ -1,0 +1,45 @@
+[package]
+name = "idiomatic-sh-ryo-symbols"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Layered dictionaries of interned byte strings for Ryo"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo_symbols"
+
+[dependencies]
+hashbrown.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+dhat.workspace = true
+divan.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[[test]]
+name = "fit"
+path = "tests/fit.rs"
+
+[lints]
+workspace = true

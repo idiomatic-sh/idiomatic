@@ -16,7 +16,10 @@ templates = [
   { template = "idiomatic.arch/asymptote-workspace", file = "asymptote.toml", description = "The workspace: the products as members, and the tools no product owns." },
   { template = "idiomatic.arch/tastemaker-lock", file = "tastemaker.lock", description = "This file's lock: the definition versions the root resolved." },
   { template = "idiomatic.arch/cargo-config", file = ".cargo/config.toml", description = "The Cargo configuration every workspace of the repository builds with: the linker, the debug info, the aliases (coverage with no threshold)." },
-  { template = "idiomatic.arch/unchecked", file = "tools/{*tools}", description = "The pinned command-line tools and their installer." },
+  { template = "idiomatic.arch/unchecked", file = "tools/perf/e2e-gate/{*file}", description = "Automated E2E parity, determinism, wall-time, and Peak RSS gate." },
+  { template = "idiomatic.arch/unchecked", file = "tools/perf/instrumentation/adapters/{*adapter}", count = { min = 0 }, description = "Planned concrete instrumentation adapters (.28), checked by `global-tool-dependencies`." },
+  { template = "idiomatic.arch/unchecked", file = "tools/install.py", description = "The repository tool installer." },
+  { template = "idiomatic.arch/unchecked", file = "tools/lints/{*tools}", description = "The repository Rust lint plugin." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig", description = "The editor settings every text file is held to." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig-checker.json", description = "The editorconfig checker's settings." },
   { template = "idiomatic.arch/unchecked", file = ".github/actionlint.yaml", description = "The workflow linter's settings: the hosted runner labels newer than it knows." },
@@ -24,6 +27,8 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = ".gitignore", description = "The files git leaves out." },
   { template = "idiomatic.arch/unchecked", file = ".gitleaks.toml", description = "The secret scanner's settings: its default rules and the allowlist of what is proven not a secret." },
   { template = "idiomatic.arch/unchecked", file = ".gitleaksignore", description = "The secret scanner's findings proven not secrets, one fingerprint each with its reason." },
+  { template = "idiomatic.arch/unchecked", file = ".vale.ini", description = "Vale configuration for the design contracts." },
+  { template = "idiomatic.arch/unchecked", file = ".vale/styles/Idiomatic/{style}.yml", description = "The rules Vale applies to the design contracts." },
   { template = "idiomatic.arch/unchecked", file = ".yamllint.yaml", description = "The YAML lint settings." },
   { template = "idiomatic.arch/unchecked", file = "LICENSE", description = "The MIT license." },
   { template = "idiomatic.arch/unchecked", file = "README.md", description = "The repository's README." },
@@ -35,6 +40,15 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "taplo.toml", description = "The TOML formatter's settings." },
 ]
 specs = [
+  { spec = "idiomatic.arch/global-instrumentation", include = ["tools/perf/instrumentation/interface"], description = "The standalone shared instrumentation utility and its proofs." },
+  { spec = "idiomatic.arch/replay-runner", include = ["tools/perf/runners/replay"], description = "Generic workload replay and corpus-matrix sampling harness." },
+  { spec = "idiomatic.arch/profiler-tool", include = ["tools/perf/runners/profiler"], description = "Generic profiler CLI over replay and instrumentation." },
   { spec = "idiomatic.arch/ci", include = ["ci"], description = "The release job, the workflows' test and the scripts under ci/, each placed." },
   { spec = "idiomatic.arch/workflows", include = [".github/workflows"], description = "The workflows, each a thin edge over one `asymptote check` call." },
 ]
+
+[[rules]]
+rule = "idiomatic.arch/global-tool-dependencies"
+include = ["tools/**/Cargo.toml"]
+exclude = ["tools/perf/e2e-gate/runner/Cargo.toml"]
+description = "A repository-wide tool may import external packages and other global tools. Product-owned crates, including their tools and fixtures, stay downstream (excluding the standalone Ryo E2E shootout harness in tools/perf/e2e-gate/runner)."

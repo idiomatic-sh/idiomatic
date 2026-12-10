@@ -1,0 +1,31 @@
+format = 1
+corpus_matrix = true
+corpus = "astral-sh/ruff"
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "crates/ruff_python_parser/src/parser/expression.rs"
+source_sha256 = "823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7"
+workload = "Build-139 public Rust Walk with ra_ap_syntax and empty relation needs. Record its outer writer calls, then query the independent finished NodeTable. Place its distinct byte span boundaries, EOF and one past EOF using the source."
+schema = "RYOTREE1 plus UTF-8 JSON separating observed inputs, finished-tree values, properties, and independently calculated positions."
+[[files]]
+path = "tree.bin"
+roles = ["input", "expected"]
+sha256 = "ae8ed15935ba475c3832288d0b1280b18cc84f37167abd1f7323a4583b8de84b"
+[operations]
+"tree.tree_write.walk" = 75190
+"tree.tree_read.indexes" = 37545
+"tree.tree_text.read" = 37602
+"tree.numbering.place" = 37033
+"tree.locate.place" = 19215
+
+[[points]]
+operation = "tree.locate.place"
+point = "tree.locate.next_file"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.locate.place"
+point = "tree.locate.line_starts"
+calls = 1
+counts = {}

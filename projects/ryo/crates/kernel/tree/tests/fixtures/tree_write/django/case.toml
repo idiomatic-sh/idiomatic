@@ -1,0 +1,30 @@
+format = 1
+corpus = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "django/db/models/query.py"
+source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
+workload = "Build-139 public Python Walk with Ruff targeting Python 3.10 and empty relation needs. Record its outer writer calls, then query the independent finished NodeTable. Place its distinct byte span boundaries, EOF and one past EOF using the source."
+schema = "RYOTREE1 plus UTF-8 JSON separating observed inputs, finished-tree values, properties, and independently calculated positions."
+[[files]]
+path = "tree.bin"
+roles = ["input", "expected"]
+sha256 = "f30e3f5bdc31ef4edd7f67f327a6868f6f7ff265420d3c701d77d9974333a41d"
+[operations]
+"tree.tree_write.walk" = 43629
+"tree.tree_read.indexes" = 32275
+"tree.tree_text.read" = 32278
+"tree.numbering.place" = 11350
+"tree.locate.place" = 20390
+
+[[points]]
+operation = "tree.locate.place"
+point = "tree.locate.next_file"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "tree.locate.place"
+point = "tree.locate.line_starts"
+calls = 1
+counts = {}

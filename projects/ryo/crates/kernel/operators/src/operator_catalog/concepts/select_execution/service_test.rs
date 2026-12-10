@@ -1,0 +1,193 @@
+//! Verify select shape derivation, candidate scanning, and seed projection matching.
+use super::service::{next_candidate, open_candidates, projected, seed_projection};
+use crate::compare::service::CompareService;
+use crate::compare::types::{
+    Comparator, ExpressionColumn, PlanExpression, RowComparison, SourceAlias,
+};
+use crate::kernels::concepts::binding::interface::KernelPrepare as _;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::service::KernelsService;
+use crate::operator_catalog::collections::operators::select::types::{Candidates, SelectArguments};
+use crate::operator_catalog::types::{
+    CountMark, OperatorCall, ProbeMark, RowCondition, SelectSource, SelectedColumns,
+};
+use crate::prepare::types::{PlanInput, PlanNodeId};
+use crate::test_tables::TestTable;
+use crate::test_worker;
+use instrumentation::Off;
+use ryo_symbols::{FrozenDictionary, intern::service::layer};
+use ryo_table::{CellKind, RowHit, Shape, ShapeColumn};
+
+#[test]
+fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
+    let left_shape = Shape::from(vec![ShapeColumn {
+        name: String::from("a").into(),
+        kind: CellKind::Node,
+    }]);
+    let right_shape = Shape::from(vec![
+        ShapeColumn {
+            name: String::from("from").into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: String::from("to").into(),
+            kind: CellKind::Node,
+        },
+    ]);
+    let args = SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Unwritten,
+            },
+            SelectSource {
+                step: 1.into(),
+                alias: SourceAlias::Unwritten,
+            },
+        ],
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    alias: SourceAlias::Unwritten,
+                    column: String::from("a").into(),
+                })),
+                right: Box::new(PlanExpression::Column(ExpressionColumn {
+                    alias: SourceAlias::Unwritten,
+                    column: String::from("from").into(),
+                })),
+            })
+            .into(),
+        ),
+        columns: SelectedColumns::All,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    let shape = projected(&args, &[&left_shape, &right_shape]).expect("projected shape");
+    assert_eq!(ryo_table::table::service::columns(&shape).len(), 3);
+
+    let mut symbols = layer(&FrozenDictionary::default());
+    let kernels = KernelsService::new(CompareService::new(Off), Off);
+    let call = OperatorCall::Select(args.clone());
+    let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
+    let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
+    let work = test_worker::restore(
+        &call,
+        [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
+        &[left_shape.clone(), right_shape.clone()],
+        vec![left.clone(), right.clone()],
+        Off,
+    )
+    .expect("select program prepares");
+    let step = kernels
+        .prepare(
+            &work.plan,
+            PlanNodeId::from(0),
+            &[&left_shape, &right_shape],
+            &[],
+            &mut symbols,
+        )
+        .expect("selection prepares");
+    let BoundOperation::Select(selection) = &step.as_ref().data else {
+        panic!("expected select binding");
+    };
+    assert!(seed_projection(selection, &args).is_some());
+
+    let inputs = [left.reader(), right.reader()];
+    let mut scan = open_candidates(
+        &Candidates::Pair {
+            left: 0.into(),
+            right: 0.into(),
+        },
+        &ProbeMark::Unmarked,
+        &inputs,
+    )
+    .expect("open scan");
+    let mut visited = Vec::new();
+    let mut hit = RowHit::Miss;
+    while let Some(rows) = next_candidate(&mut scan, hit).expect("candidate scan") {
+        visited.push(rows.to_vec());
+        hit = RowHit::Hit;
+    }
+    assert_eq!(visited, vec![vec![1.into(), 0.into()]]);
+}
+
+#[test]
+fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
+    use super::service::{PairDirection, candidates, pair_direction};
+    use crate::compare::types::{Membership, Scalar};
+
+    let file_eq = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
+        Box::new(Scalar::Column(1.into(), 0.into(), CellKind::File)),
+    );
+    let node_eq = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Node)),
+        Box::new(Scalar::Column(1.into(), 2.into(), CellKind::Node)),
+    );
+    let filter = || {
+        Scalar::Compare(
+            Comparator::Greater,
+            Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
+            Box::new(Scalar::Value(CellKind::Number, 10.into())),
+        )
+    };
+    // Leftmost conjunct is a filter, second is File equality, third is Node equality:
+    // planner must flatten all conjuncts and pick Node equality over File equality.
+    let condition = Scalar::And(
+        Box::new(Scalar::And(Box::new(filter()), Box::new(file_eq))),
+        Box::new(node_eq),
+    );
+    assert!(matches!(
+        candidates(&condition, 2.into()),
+        Candidates::Pair { left, right } if left == 1.into() && right == 2.into()
+    ));
+
+    // Single-source multi-conjunct: non-leftmost Member and non-File Literal preferred over File.
+    let single_file = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
+        Box::new(Scalar::Value(CellKind::File, 0.into())),
+    );
+    let single_member = Scalar::MemberSet(
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+        CellKind::Symbol,
+        crate::compare::service::build_symbol_set(&[5.into(), 9.into()]),
+        Membership::Inside,
+    );
+    let single_cond = Scalar::And(
+        Box::new(Scalar::And(Box::new(filter()), Box::new(single_file))),
+        Box::new(single_member),
+    );
+    assert!(matches!(
+        candidates(&single_cond, 1.into()),
+        Candidates::Member { column, keys }
+            if column == 1.into()
+                && keys.as_ref()
+                    == [
+                        crate::compare::types::LiteralWord(5),
+                        crate::compare::types::LiteralWord(9)
+                    ]
+    ));
+
+    // Smaller-side drive: rhs (1 row) < lhs (3 rows) drives Reversed for Unmarked,
+    // while Probed(1) stays Forward.
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    let big = TestTable::from_rows(&shape, &[&[1], &[2], &[3]]);
+    let small = TestTable::from_rows(&shape, &[&[2]]);
+    let inputs = [big.reader(), small.reader()];
+    let pair = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let unmarked = open_candidates(&pair, &ProbeMark::Unmarked, &inputs).expect("unmarked scan");
+    assert_eq!(pair_direction(&unmarked), Some(PairDirection::Reversed));
+    let probed =
+        open_candidates(&pair, &ProbeMark::Probed(1.into()), &inputs).expect("probed scan");
+    assert_eq!(pair_direction(&probed), Some(PairDirection::Forward));
+}

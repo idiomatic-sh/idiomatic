@@ -1,0 +1,8 @@
+# command 0.3.0
+
+- Support composed v2 CLI commands (`pub(crate) struct <Part>Arguments`, composer structs in `composition.rs`, optional `connections.rs`, and `command_test/frozen/*` snapshots).
+- Allow `crate::languages::*`, `crate::outcome::*`, `crate::output::*`, `crate::edge::*`, `instrumentation::*`, and `core::*` in `command.rs` imports.
+
+# command 0.2.2
+
+Test support stays inside the crate under test.

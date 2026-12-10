@@ -1,0 +1,73 @@
+description = "Every local file or directory link in a Markdown document resolves to an existing path in the repository."
+why = "Broken relative links in READMEs and design documents silently rot as files move or get renamed. Reading Markdown's normalized `reference` relation against `filesystem.file` ensures every local file, image, and directory link resolves to a real path while ignoring external URLs and same-document anchors."
+
+query = '''
+let md-refs = select l."file" as "file", l."span" as "span", l."target" as "target" from "reference" as l where glob_any(l."file", "{**/*.md,*.md}");
+let local-refs = select * from md-refs where target != "" and not glob_any(target, "{*://*,mailto:*,tel:*,data:*,javascript:*}");
+let no-frag = replace(from=local-refs, text="target", pattern="#.*$", replacement="", output="p1");
+let no-query = replace(from=no-frag, text="p1", pattern="[?].*$", replacement="", output="p2");
+let no-trail = replace(from=no-query, text="p2", pattern="/+$", replacement="", output="resolved");
+let candidates = select l."file" as "file", l."span" as "span", l."target" as "target", l."resolved" as "resolved" from no-trail as l where l."resolved" != "" and l."resolved" != ".";
+let all-files-cap = capture(from="filesystem.file", path="path", pattern="{*file_text}", captures=["file_text"]);
+let all-files = project(from=all-files-cap, columns=["file_text"]);
+let exact-matches = select l."file" as "file", l."span" as "span" from candidates as l join all-files as r on l."resolved" = r."file_text";
+let not-exact = antijoin(left=candidates, right=exact-matches, left-on=["file", "span"], right-on=["file", "span"]);
+let rem-k = extend(from=not-exact, values={"k": 1});
+let files-k = extend(from=all-files, values={"k": 1});
+let dir-matches-raw = select l."file" as "file", l."span" as "span" from rem-k as l join files-k as r on l."k" = r."k" where starts_with(r."file_text", concat(l."resolved", "/"));
+let dir-matches = project(from=dir-matches-raw, columns=["file", "span"]);
+let broken = antijoin(left=not-exact, right=dir-matches, left-on=["file", "span"], right-on=["file", "span"]);
+let findings = project(from=broken, columns=["file", "span", "target", "resolved"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "Markdown link `{target}` resolves to missing path `{resolved}`"
+help = "Update the link to point to an existing file or directory in the repository, or remove the stale reference."
+
+[given]
+include = ['**']
+files.'README.md' = '''
+# Project
+
+See [the guide](docs/guide.md#setup), [docs dir](docs/), [local section](#project), and [external](https://example.org/docs).
+'''
+files.'docs/guide.md' = '''
+# Guide
+
+## Setup
+
+Back to [README](../README.md) or [root link](/README.md?raw=1).
+'''
+
+[[scenarios]]
+id = 'existing-files-dirs-anchors-and-urls-pass'
+scenario = 'Relative file links, fragment links, query links, directory links, root-relative links, and external URLs all pass.'
+
+[[scenarios]]
+id = 'broken-relative-and-image-links-flagged'
+scenario = 'Missing relative file and image targets in Markdown documents are reported.'
+given.files.'docs/guide.md' = '''
+# Guide
+
+See [missing](./does-not-exist.md#part) and ![diagram](img/missing.png) and [ok](../README.md).
+'''
+then.findings = [
+  { path = 'docs/guide.md', line = 3 },
+  { path = 'docs/guide.md', line = 3 },
+]
+
+[[scenarios]]
+id = 'broken-reference-definition-link-flagged'
+scenario = 'A broken reference-style shortcut link is reported.'
+given.files.'README.md' = '''
+# Project
+
+Read the [architecture] notes.
+
+[architecture]: docs/missing_arch.md
+'''
+then.findings = [
+  { path = 'README.md', line = 3 },
+]

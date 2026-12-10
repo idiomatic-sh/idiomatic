@@ -1,0 +1,18 @@
+SUMMARY	planned=2	unplanned=0	relations=6
+RULE	0	LOG009	steps=235	emit=234	cut=file-local	slice=unsliced
+RULE	1	E902	steps=2	emit=1	cut=file-local	slice=unsliced
+RELATION	0	qualified-name	catalog
+RELATION	1	source-location	catalog
+RELATION	2	comment	catalog
+RELATION	3	syntax-tree	catalog
+RELATION	4	indent-region	declared
+RELATION	5	filesystem.read-failure	catalog
+LOGICAL	rules=2	nodes=237	mapped_steps=237
+JUDGE	LOG009	steps=235	headings=id,file,span
+JUDGE	E902	steps=2	headings=file,detail,span
+PASSES	steps=238	probed=16	filtered=0	counted=0	exists=0
+PARTITION	0	LOG009	cut=file-local	slice=unsliced	scopes=232:3
+PARTITION	1	E902	cut=file-local	slice=unsliced	scopes=2:0
+EXPANSION	rules=2	unplanned=0	relations=6	total_rule_steps=237
+KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=1	empty_unknown_kind=1
+TYPING	accepted=2	refused=1

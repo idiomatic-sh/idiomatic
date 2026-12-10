@@ -1,0 +1,14 @@
+import observation_matches from "python/ruff/suppress-matches";
+let executable_files = select path as file from "filesystem.executable" where executable = "true";
+let shebangs = select file from "syntax-tree" where kind = "comment" and matches(text, "^#!");
+let missing = antijoin(left=executable_files, right=shebangs, left-on=["file"], right-on=["file"]);
+let modules = select id, file, span from "syntax-tree" where kind = "module";
+let origins = source-matches(from=modules, span="span", pattern="^", output="point");
+let points = select id, file, point as span from origins;
+let located = extend(from=points, values={line: 1});
+let candidates = select l.id as id, l.file as file, l.span as span, l.line as line from located as l join missing as r on l.file = r.file;
+let violations_matches = observation_matches(candidates=candidates, code="EXE002");
+let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","EXE002") as code from violations_matches where scope<2;
+observe ruf100_used as noqa_matches;
+emit violations subject file key(id);

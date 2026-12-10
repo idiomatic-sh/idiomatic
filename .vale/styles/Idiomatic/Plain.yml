@@ -1,0 +1,10 @@
+extends: substitution
+message: "Plain words: use '%s' instead of '%s'."
+level: warning
+ignorecase: true
+swap:
+  utilize: use
+  in order to: to
+  leverage: use
+  facilitate: help
+  prior to: before

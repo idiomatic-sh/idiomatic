@@ -1,0 +1,267 @@
+//! The `node` service: implementation of `Node` over a walked file.
+
+use super::interface::Node;
+use super::types::{Numbered, SyntaxFile};
+use crate::domain::labels::interface::Labels as _;
+use crate::domain::labels::service::LabelsService;
+use crate::domain::labels::types::Field;
+use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
+use crate::domain::nodes::types::Category;
+use crate::domain::syntax::service::{category_of, kind_bits, kind_of};
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ruff_python_ast::token::TokenKind;
+use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _};
+use ryo_language::{
+    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, FieldCode, FileId,
+    Intern as _, NameText, NodeId, Offset, Position, Symbol, TextBytes, TreeRead as _,
+};
+
+/// `field` for a token that is an operator of an expression, none for a bracket, a comma and trivia.
+const fn operator_field(named: Token, field: Field) -> Field {
+    if matches!(
+        named,
+        Token::Lpar
+            | Token::Rpar
+            | Token::Lsqb
+            | Token::Rsqb
+            | Token::Lbrace
+            | Token::Rbrace
+            | Token::Comma
+            | Token::Comment
+            | Token::Newline
+            | Token::Nl
+            | Token::Indent
+            | Token::Dedent
+    ) {
+        Field::None
+    } else {
+        field
+    }
+}
+
+/// The `node` concept's implementation.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NodeService;
+
+impl Node for NodeService {
+    fn index_of(&self, position: Position) -> Count {
+        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
+    }
+
+    fn field_code(&self, field: Field) -> FieldCode {
+        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+    }
+
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
+        node.into().node_index().load().as_u32().map(Position::from)
+    }
+
+    fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position {
+        let after = segments.partition_point(|segment| segment.first <= place);
+        after
+            .checked_sub(1_usize)
+            .and_then(|within| segments.get(within))
+            .map_or(place, |segment| {
+                Position::from(
+                    u32::from(segment.root)
+                        .saturating_add(u32::from(place).saturating_sub(u32::from(segment.first))),
+                )
+            })
+    }
+
+    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position> {
+        let after = tree.segments.partition_point(|segment| segment.root <= id);
+        let place = after
+            .checked_sub(1_usize)
+            .and_then(|within| tree.segments.get(within))
+            .map_or(id, |segment| {
+                Position::from(
+                    u32::from(segment.first)
+                        .saturating_add(u32::from(id).saturating_sub(u32::from(segment.root))),
+                )
+            });
+        (usize::from(self.index_of(place)) < tree.nodes.len()
+            && self.table_id(tree.segments, place) == id)
+            .then_some(place)
+    }
+
+    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position> {
+        let id = CellsService.node_position(NodeId::from(u64::from(key)));
+        (u64::from(CellsService.node_id(file, id)) == u64::from(key)).then_some(id)
+    }
+
+    fn keyed_place(
+        &self,
+        file: FileId,
+        tree: TypedTree<'_, '_>,
+        key: CellWord,
+    ) -> Option<Position> {
+        let id = self.keyed_id(file, key)?;
+        self.place_of_id(tree, id)
+    }
+
+    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> Option<Position> {
+        self.keyed_id(file.file, key)
+            .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len())
+    }
+
+    fn own_end(&self, file: &SyntaxFile<'_>) -> Position {
+        file.tree.segments.first().map_or_else(
+            || {
+                Position::from(
+                    u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX),
+                )
+            },
+            |segment| segment.root,
+        )
+    }
+
+    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
+        file.nodes.get(usize::from(self.index_of(id))).copied()
+    }
+
+    #[cfg(test)]
+    fn typed_nodes<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+        file.nodes.iter().enumerate().map(|(index, node)| Numbered {
+            id: Position::from(u32::try_from(index).unwrap_or(u32::MAX)),
+            node: *node,
+        })
+    }
+
+    fn nodes_of_kind<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+        let nodes = file.nodes;
+        file.table
+            .ids_of_kind(kind_bits(kind))
+            .iter()
+            .filter_map(move |id| {
+                nodes
+                    .get(usize::from(NodeService.index_of(*id)))
+                    .map(|node| Numbered {
+                        id: *id,
+                        node: *node,
+                    })
+            })
+    }
+
+    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>> {
+        let place = self.place_of_id(file.tree, id)?;
+        file.tree
+            .nodes
+            .get(usize::from(self.index_of(place)))
+            .copied()
+    }
+
+    fn semantic_nodes_of_kind<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+        let syntax = *file;
+        syntax
+            .table
+            .ids_of_kind(kind_bits(kind))
+            .iter()
+            .filter_map(move |&id| {
+                NodeService
+                    .semantic_node(&syntax, id)
+                    .map(|node| Numbered { id, node })
+            })
+    }
+
+    fn span_at(&self, file: &SyntaxFile<'_>, id: Position) -> ByteSpan {
+        let span = file.table.span_of(id);
+        ByteSpan {
+            start: span.start,
+            end: span.end,
+        }
+    }
+
+    fn node_cell(&self, file: &SyntaxFile<'_>, id: Position) -> NodeId {
+        CellsService.node_id(file.file, id)
+    }
+
+    fn text_between<'f>(&self, file: &SyntaxFile<'f>, start: Offset, end: Offset) -> NameText<'f> {
+        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
+        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
+        NameText::from(<&str>::from(file.text).get(from..to).unwrap_or_default())
+    }
+
+    fn written<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> NameText<'f> {
+        let span = file.table.span_of(id);
+        self.text_between(file, span.start, span.end)
+    }
+
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
+        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+        Symbol::from(u32::from(id))
+    }
+
+    fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field {
+        if matches!(parent, AnyNodeRef::ExprName(_)) && named == Token::Name {
+            Field::Id
+        } else if matches!(
+            parent,
+            AnyNodeRef::ExprUnaryOp(_)
+                | AnyNodeRef::ExprBinOp(_)
+                | AnyNodeRef::StmtAugAssign(_)
+                | AnyNodeRef::ExprBoolOp(_)
+        ) {
+            operator_field(named, Field::Op)
+        } else if matches!(parent, AnyNodeRef::ExprCompare(_)) {
+            operator_field(named, Field::Ops)
+        } else if (matches!(
+            parent,
+            AnyNodeRef::ExprStringLiteral(_)
+                | AnyNodeRef::ExprBytesLiteral(_)
+                | AnyNodeRef::ExprNumberLiteral(_)
+                | AnyNodeRef::ExprBooleanLiteral(_)
+                | AnyNodeRef::ExprNoneLiteral(_)
+                | AnyNodeRef::ExprEllipsisLiteral(_)
+                | AnyNodeRef::InterpolatedStringLiteralElement(_)
+        ) && !matches!(
+            named,
+            Token::Lpar | Token::Rpar | Token::Nl | Token::Comment
+        )) || (matches!(parent, AnyNodeRef::PatternMatchSingleton(_))
+            && named == Token::Name)
+        {
+            Field::Value
+        } else if matches!(parent, AnyNodeRef::InterpolatedElement(_)) && named == Token::Name {
+            Field::Conversion
+        } else if matches!(parent, AnyNodeRef::StmtImportFrom(_))
+            && matches!(named, Token::Dot | Token::Ellipsis)
+        {
+            Field::Level
+        } else if matches!(parent, AnyNodeRef::Comprehension(_)) && kind == TokenKind::Async {
+            Field::IsAsync
+        } else {
+            Field::None
+        }
+    }
+
+    fn expressions_of<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+        id: Position,
+    ) -> impl Iterator<Item = Position> + use<'f> {
+        let table = file.table;
+        table.children_of(id).iter().copied().filter(move |&child| {
+            category_of(kind_of(table.kind_of(child))) == Category::Expression
+        })
+    }
+
+    fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position {
+        self.place_of_id(file.tree, id)
+            .and_then(|place| scope_of.get(usize::from(self.index_of(place))))
+            .map_or(Position::from(0_u32), |&place| {
+                self.table_id(file.tree.segments, place)
+            })
+    }
+}

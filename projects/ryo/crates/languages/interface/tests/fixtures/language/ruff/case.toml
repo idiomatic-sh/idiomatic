@@ -1,0 +1,141 @@
+format = 1
+corpus = "astral-sh/ruff"
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "crates/ruff_python_parser/src/parser/expression.rs"
+source_sha256 = "823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7"
+workload = "Ruff Clippy gate multi-file language interface replay (author, connection, walk, project)."
+workers = 1
+encoding = "RYOLNG01 magic followed by LE binary multi-file trees, vocabulary, targets, floats, token links, manifests, and expected oracle counts."
+corpus_matrix = true
+
+[[files]]
+path = "capture.bin"
+roles = ["input", "expected"]
+sha256 = "47c43b6db86c1dcd4d32b244272088e32d3d9e3a21440030c171db7c8bfde7bc"
+
+[operations]
+"language.author.build_and_index" = 6
+"language.connection.fill_and_read" = 6
+"language.walk.visit_batch" = 6
+"language.project.resolve_manifests" = 4
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.fill.token_link"
+calls = 12
+counts = { rows = 53 }
+outcomes = { written = 12 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.named"
+calls = 6
+counts = { relations = 6 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary.freeze"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project_entries"
+calls = 1
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project"
+calls = 1
+counts = { consulted = 0 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 0 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open.layer"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk"
+calls = 6
+counts = { elements = 185 }
+outcomes = { walked = 6 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.clear"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.writer"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.token_words"
+calls = 6
+counts = { elements = 185 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.notes"
+calls = 6
+counts = { bytes = 282 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.consume"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.fill.token_link"
+calls = 6
+counts = { rows = 47 }
+outcomes = { written = 6 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_entries"
+calls = 4
+counts = { entries = 4 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 1 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_rows"
+calls = 4
+counts = {}
+outcomes = { resolved = 4 }

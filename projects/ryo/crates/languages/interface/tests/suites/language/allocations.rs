@@ -1,0 +1,377 @@
+//! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
+
+use crate::store_table::open_worker;
+use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::{
+    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
+    Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
+    DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
+    Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileFacts,
+    FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
+    Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
+    LanguageNaming, NO_FIELD, NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
+    NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse, Recognition, Relation,
+    RelationNeeds, RenderOutcome, RenderRequest, RowNumber, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TableFill, TextCarriage,
+    TreeImpact, TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName,
+    VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+};
+use crate::{blocks, catalog_shape, isolated, live_bytes};
+use instrumentation::Off;
+use ryo_table::{StoredRead as _, TableColumns as _, Tables};
+use std::path::Path;
+
+/// Number of paired warm-up iterations before measuring.
+const WARMUPS: usize = 3;
+/// Number of measured iterations for both reading and parser-only baseline.
+const ITERATIONS: usize = 20;
+/// Sample source parsed on every iteration.
+const SAMPLE: &[u8] = b"fn one() {}\nfn two() {}\n";
+/// Grammar kind for the root node.
+const KIND_ROOT: u16 = 1;
+/// Grammar kind for an implied declaration group.
+const KIND_IMPLIED: u16 = 2;
+/// Grammar kind for a function token.
+const KIND_TOKEN: u16 = 3;
+/// Grammar kind for an embedded annotation root.
+const KIND_EMBEDDED: u16 = 4;
+
+/// A language whose library parse allocates a scratch buffer in every file, and whose reader allocates per element or not.
+#[derive(Clone, Copy, Debug)]
+struct AllocatingLanguage {
+    /// Whether the reader allocates a heap block for every element it visits.
+    greedy_reader: bool,
+}
+
+/// Per-file state lent to `Function` filling during one walk.
+struct AllocatingFile<'f> {
+    /// Finished file tree lent for this file.
+    tree: &'f FileTree,
+    /// File identifier being walked.
+    file: FileId,
+    /// Whether to allocate per element while filling `function`.
+    greedy: bool,
+}
+
+/// Filler item for `function`: allocates nothing when quiet and one block per element when greedy.
+struct FunctionFiller;
+
+ryo_language::fills! {
+    FunctionFiller => Function, walk(AllocatingLanguage) |file, _words, rows| {
+        for index in 0..usize::from(file.tree.element_count()) {
+            if file.greedy { drop(std::hint::black_box(Box::new(0_u8))); }
+            let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+            if file.tree.form_of(at) == ElementForm::Token && file.tree.kind_of(at) == KindBits::from(KIND_TOKEN) {
+                rows.write(FunctionRow {
+                    id: CellsService.node_id(file.file, at),
+                    name: Symbol::from(1_u32),
+                    file: file.file,
+                    span: file.tree.span_of(at),
+                });
+            }
+        }
+    }
+}
+
+/// Emits `no_filler!` stubs for every catalog relation other than `function`.
+macro_rules! all_but_function_item {
+    (function $($rest:tt)*) => {};
+    ($module:ident $($rest:tt)*) => { ryo_language::no_filler!($module $($rest)*); };
+}
+
+/// Expands `all_but_function_item!` across all catalog groups.
+macro_rules! all_but_function {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!(all_but_function_item, $module); )* )*
+    };
+}
+
+/// Expands compact trait method implementations.
+macro_rules! compact_methods {
+    ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
+        $(fn $name($($params)*) $(-> $ret)? { $($body)* })*
+    };
+}
+
+impl Fillers for AllocatingLanguage {
+    type File<'f> = AllocatingFile<'f>;
+    ryo_language::each_relation!(all_but_function);
+
+    compact_methods! {
+        fn function(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
+            ConnectionService.filled::<FunctionFiller>(file, words, demand, rows)
+        }
+        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+            FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
+        }
+        fn coverage(relation: Relation) -> Coverage {
+            if relation == Relation::Function { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
+        }
+        fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn named(_: &mut Self::File<'_>, request: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
+            request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+        }
+        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn render(_: &mut Self::File<'_>, _: RenderRequest<'_>, _: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
+            Ok(RenderOutcome::NotApplicable)
+        }
+        fn spells(kind: KindBits) -> TextCarriage {
+            if kind == KindBits::from(KIND_TOKEN) { TextCarriage::Carries } else { TextCarriage::Omitted }
+        }
+        fn vocabulary() -> WalkVocabulary {
+            WalkVocabulary {
+                kinds: WalkKinds(vec![
+                    NameText::from("blank"), NameText::from("root"), NameText::from("implied"),
+                    NameText::from("function"), NameText::from("embedded"),
+                ]),
+                fields: FieldNames(vec![NameText::from("")]),
+                fixed: FixedNames(vec![NameText::from("fn")]),
+            }
+        }
+    }
+}
+
+/// Writes one unfielded token of `kind` spanning `start..end`.
+fn write_token(tree: &mut FileTreeWriter<'_>, kind: u16, start: u32, end: u32) {
+    tree.token(
+        KindBits::from(kind),
+        NO_FIELD,
+        Offset::from(start),
+        Offset::from(end),
+    );
+}
+
+/// Runs the library parse traversal over `bytes` into `tree`, allocating one library scratch buffer per file.
+fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_>) {
+    let raw = <&[u8]>::from(bytes);
+    let scratch = Vec::<u8>::with_capacity(raw.len() + 64_usize);
+    drop(std::hint::black_box(scratch));
+
+    let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
+    let zero = Offset::from(0_u32);
+    tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, zero);
+    tree.enter_implied_node(KindBits::from(KIND_IMPLIED), NO_FIELD);
+    write_token(tree, KIND_TOKEN, 3_u32, 6_u32);
+    write_token(tree, KIND_TOKEN, 15_u32, 18_u32);
+    tree.leave_node(end);
+    let meta = DiagnosticMetadata {
+        phase: DiagnosticPhase::Validation,
+        impact: TreeImpact::Preserved,
+        code: DiagnosticCode::from("alloc-check"),
+    };
+    let note = NameText::from("sample-note");
+    tree.diagnose_with_metadata(zero, Offset::from(2_u32), note, meta);
+    tree.set_syntax_acceptance(SyntaxAcceptance::Accepted);
+    tree.leave_node(end);
+
+    let embedded = EmbeddedText {
+        text: NameText::from("ann"),
+        mapping: EmbeddedMapping::WholeHost,
+    };
+    let root = tree.embed(Position::from(0_u32), embedded);
+    assert_eq!(u32::from(root.0), 4_u32, "embedded segment follows");
+    tree.enter_node(KindBits::from(KIND_EMBEDDED), NO_FIELD, zero);
+    write_token(tree, KIND_EMBEDDED, 0_u32, 3_u32);
+    tree.leave_node(Offset::from(3_u32));
+}
+
+impl WalkUseCase for AllocatingLanguage {
+    type Scratch = ();
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(5_usize.to_le_bytes());
+
+    compact_methods! {
+        fn capabilities(&self) -> &'static [OptionalCapability] { &[] }
+        fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::literal(b"allocating-double-v1") }
+        fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
+        fn named_declarations(&self) -> &'static [FileRelation] { &[] }
+        fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition { Recognition::Reads }
+        fn skips(&self) -> &'static [SkippedDirectory] { &[] }
+        fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
+        fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
+        fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
+        fn walk(&self, request: WalkRequest<'_>, _needs: RelationNeeds<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
+            library_parse(request.source, tree);
+            let finished = ryo_tree::tree_write::service::finished(tree);
+            let mut state = AllocatingFile { tree: finished, file: request.file, greedy: self.greedy_reader };
+            let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+            visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
+            Ok(())
+        }
+    }
+}
+
+/// No-op `FileProject` double for single-file allocation walks.
+struct NoProject(ProjectSearchScope);
+impl FileProject for NoProject {
+    compact_methods! {
+        fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
+        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
+        fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
+    }
+}
+
+/// Consumer filling `Relation::Function` through the full production `write_filled -> fill -> filled -> bound -> read -> release` lifecycle.
+struct PooledFunctionConsumer<'s, T>
+where
+    T: Tables,
+{
+    /// Worker store lending pooled column buffers.
+    store: &'s mut T,
+    /// Prepared 4-column shape of `Relation::Function`.
+    shape: &'s T::Prepared,
+    /// Number of rows filled on the most recent file.
+    last_rows: usize,
+    /// Whether the most recent tree recorded `SyntaxAcceptance::Accepted`.
+    last_accepted: bool,
+    /// Number of diagnostics on the most recent tree.
+    last_diagnostics: usize,
+}
+
+impl<T> NumberedConsumer for PooledFunctionConsumer<'_, T>
+where
+    T: Tables,
+{
+    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
+    where
+        F: FactSource,
+    {
+        self.last_accepted = file.tree.acceptance_of() == SyntaxAcceptance::Accepted;
+        self.last_diagnostics = usize::from(file.tree.syntax_error_count());
+        let mut writer = self.store.write_filled(self.shape);
+        let ans = file.facts.fill(
+            Relation::Function,
+            &Demand::Exists,
+            file.fact_words,
+            &mut writer,
+        );
+        assert_eq!(
+            ans,
+            FactAnswer::Answered(FillExtent::Asked),
+            "function fills"
+        );
+        let slot = self.store.filled(writer).expect("validated fill");
+        let table = self.store.bound(&slot);
+        let reader = self.store.read(&table);
+        let rows = usize::from(reader.rows());
+        assert_eq!(rows, 2_usize, "two function tokens written");
+        let _first = reader
+            .column(ColumnNumber::from(0_u32))
+            .at(RowNumber::from(0_u32));
+        self.last_rows = rows;
+        drop(slot);
+        self.store.release(table);
+    }
+}
+
+/// Runs `step` `count` times, returning total DHAT heap blocks allocated or `None` on failure.
+fn measure_blocks(count: usize, mut step: impl FnMut() -> bool) -> Option<u64> {
+    let before = blocks();
+    for _ in 0..count {
+        if !step() {
+            return None;
+        }
+    }
+    Some(blocks() - before)
+}
+
+/// Runs the parser-only baseline over `source` into `tree`.
+fn run_baseline(tree: &mut FileTree, source: ByteSlice<'_>) -> bool {
+    let mut writer = ryo_tree::tree_write::service::writer(tree, AllocatingLanguage::KIND_COUNT);
+    library_parse(source, &mut writer);
+    let finished = ryo_tree::tree_write::service::finished(&mut writer);
+    let accepted = finished.acceptance_of();
+    assert_eq!(accepted, SyntaxAcceptance::Accepted, "baseline acceptance");
+    true
+}
+
+/// Runs the allocation row over `language` and returns whether reading allocates no more blocks than the library parse.
+fn held(language: AllocatingLanguage) -> bool {
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let Ok(numbered) = NumberedWalk::new(language, Off) else {
+        return false;
+    };
+    let mut reader = numbered.open_typed();
+    let mut store = open_worker(Off);
+    let prepared = store.prepare(&catalog_shape(Relation::Function));
+    let project = NoProject(ProjectSearchScope::Undeclared);
+    let (mut read_tree, mut baseline_tree, mut symbols) =
+        (FileTree::default(), FileTree::default(), Symbols::default());
+    let needs = RelationNeeds(&[Relation::Function]);
+    let request = WalkRequest {
+        path: SourcePath::from("sample.double"),
+        file: FileId::from(1_u32),
+        source: ByteSlice::from(SAMPLE),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Unwanted,
+    };
+    let mut consumer = PooledFunctionConsumer {
+        store: &mut store,
+        shape: &prepared,
+        last_rows: 0_usize,
+        last_accepted: false,
+        last_diagnostics: 0_usize,
+    };
+
+    let visit = VisitRequest {
+        request,
+        needs,
+        named: &[],
+        project: &project,
+    };
+    let warmed = measure_blocks(WARMUPS, || {
+        let ok = reader
+            .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
+            .is_ok();
+        ok && run_baseline(&mut baseline_tree, request.source)
+    });
+    if warmed.is_none() {
+        return false;
+    }
+    assert_eq!(consumer.last_rows, 2_usize, "two function tokens written");
+    assert!(consumer.last_accepted, "syntax acceptance recorded");
+    assert_eq!(consumer.last_diagnostics, 1_usize, "metadata diagnostic");
+
+    let live_before = live_bytes();
+    let Some(reading_blocks) = measure_blocks(ITERATIONS, || {
+        reader
+            .visit(visit, &mut read_tree, &mut symbols, &mut consumer)
+            .is_ok()
+    }) else {
+        return false;
+    };
+    let live_after = live_bytes();
+    assert_eq!(
+        live_after, live_before,
+        "warmed language reading must not retain heap across iterations"
+    );
+    let Some(parser_blocks) = measure_blocks(ITERATIONS, || {
+        run_baseline(&mut baseline_tree, request.source)
+    }) else {
+        return false;
+    };
+    reading_blocks <= parser_blocks
+}
+
+#[test]
+fn reading_allocates_as_the_parser_library_does() {
+    if !isolated(concat!(
+        module_path!(),
+        "::reading_allocates_as_the_parser_library_does"
+    )) {
+        return;
+    }
+    assert!(
+        held(AllocatingLanguage {
+            greedy_reader: false,
+        }),
+        "a library parse that allocates in every file is the library's, and the row holds"
+    );
+    assert!(
+        !held(AllocatingLanguage {
+            greedy_reader: true,
+        }),
+        "a reader that allocates in every element is not the library's, and the row does not hold"
+    );
+}

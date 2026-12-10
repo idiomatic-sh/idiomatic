@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `function`
+  --> tests/ui/fail_fillers_missing_a_relation.rs:24:1
+   |
+24 | impl Fillers for Missing {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ missing `function` in implementation
+   |
+   = help: implement the missing item: `fn function(_: &mut <Self as Fillers>::File<'_>, _: &mut Dictionary, _: &Demand, _: &mut impl crate::Rows<crate::FunctionRow>) -> Fill { todo!() }`

@@ -1,0 +1,313 @@
+description = "A name ending `Schema` or `SchemaError` is written only in a schemas.rs and its schemas_test.rs."
+why = "A wire shape is the data a part does not control, and it never leaves the file that owns it: schemas.rs holds the shapes, the decode function that reads bytes into the core's type, the conversions and the refusal, and the adapter, command or entry calls the decode function and receives core types. So a name ending `Schema` or `SchemaError` outside `schemas.rs` and `schemas_test.rs` is a shape that leaked, and the two suffixes are the ones the `schema-name` rule gives every shape and refusal. A command's clap argument struct is a shape too, so the command's `command.rs` holds only `run`, which calls the schemas' conversion. Read as written: an identifier token whose text ends `Schema` or `SchemaError` in the files the entry selects (the product's tastemaker.toml excludes `schemas.rs` and `schemas_test.rs`); a name written by a macro is not seen. A `SchemaError` named in a `use` is accepted: it is the public error of a port's own type that validates the text it is made from, and the module that exposes it imports it. A registered domain descriptor, domain validation error enum, or enum variant in `domain-shapes` is core vocabulary. Its defining declaration and bare references in the defining module, same-package references through its public crate/module path, and downstream-crate references strictly through its public library facade (`library::Name`) are matched independently of protocol schema imports. Like other syntax rules this checks written references, not macro expansion or lexical type inference."
+
+params = { domain-shapes = { type = "list<table>", description = "Exact package, defining source file, name and public library for a domain value describing relation columns. The name alone is insufficient to authorize a use." } }
+
+query = '''
+param domain-shapes: list<table>;
+let configured = rows(from=$domain-shapes,columns=["package","owner","name","library","module"]);
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let identifiers = select * from tree-tokens where kind = "ident";
+let names = select * from identifiers where glob_any(text, "{*Schema,*SchemaError}");
+let uses = select * from tree-nodes where kind = "use";
+let error-names = select * from identifiers where glob_any(text, "*SchemaError");
+let error-parents = select l."id" as "token", r."parent" as "id" from error-names as l join "syntax-child" as r on l."id" = r."child";
+let imported = axis(from=error-parents, relation="syntax-child", direction=ancestor, domain=uses);
+let imported-tokens = project(from=imported, columns=["token"]);
+let shapes = antijoin(left=names, right=imported-tokens, left-on=["id"], right-on=["token"]);
+let source-files = capture(from=shapes,path="file",pattern="{*package}/src/{*relative}",captures=["package","relative"]);
+let bench-files = capture(from=shapes,path="file",pattern="{*package}/benches/{*relative}",captures=["package","relative"]);
+let test-files = capture(from=shapes,path="file",pattern="{*package}/tests/{*relative}",captures=["package","relative"]);
+let consumers = union(left=source-files,right=bench-files);
+let candidates = union(left=consumers,right=test-files);
+let placed = select l.id as id,l.file as file,l.relative as relative,l.text as name,r.owner as owner,r.library as library,r.module as module from candidates as l join configured as r on l.package=r.package and l.text=r.name;
+let owner-source = select l.id as id,l.file as file,l.text as name from source-files as l join configured as r on l.package=r.package and l.text=r.name and l.relative=r.owner;
+let defs = select id,file,name from "defines" where kind in ["struct","enum"];
+let definitions = select l.id as token,r.id as id from owner-source as l join defs as r on l.file=r.file and l.name=r.name;
+let name-nodes = select l.parent as id,l.child as child from "syntax-child" as l join tree-nodes as r on l.child=r.id where r.kind="name";
+let defined-names = select l.token as token,r.child as id from definitions as l join name-nodes as r on l.id=r.id;
+let name-tokens = select l.token as id,r.child as child from defined-names as l join "syntax-child" as r on l.id=r.parent;
+let declared-type = select id from name-tokens where id=child;
+let variant-nodes = select id,file from tree-nodes where kind="variant";
+let variant-names = select l.id as id,r.child as child from variant-nodes as l join name-nodes as r on l.id=r.id;
+let variant-tokens = select r.child as id from variant-names as l join "syntax-child" as r on l.child=r.parent;
+let declared-variant = select l.id as id from owner-source as l join variant-tokens as r on l.id=r.id;
+let declared-owner = union(left=declared-type,right=declared-variant);
+let local-reads = select l.id as token,r.occurrence as id from owner-source as l join "reference" as r on l.file=r.file and l.name=r.target;
+let owner-tokens = axis(from=local-reads,relation="syntax-child",direction=descendant,domain=identifiers);
+let local-read = select token as id from owner-tokens where token=related;
+let owning = union(left=declared-owner,right=local-read);
+let declared = select file,name from "defines" where kind in ["struct","enum","type"];
+let foreign-defs = select l.id as id from placed as l join declared as r on l.file=r.file and l.name=r.name;
+let located = antijoin(left=placed,right=foreign-defs,left-on=["id"],right-on=["id"]);
+let external-placed = select l.id as id,l.file as file,l.relative as relative,l.text as name,r.library as library from candidates as l join configured as r on l.text=r.name where l.package!=r.package;
+let external-foreign-defs = select l.id as id from external-placed as l join declared as r on l.file=r.file and l.name=r.name;
+let external-located = antijoin(left=external-placed,right=external-foreign-defs,left-on=["id"],right-on=["id"]);
+let refs = select occurrence as id,file,target from "reference";
+let written = capture(from=refs,path="target",pattern="{*prefix}::{name}",captures=["prefix","name"]);
+let named-refs = select l.id as token,r.id as id,r.prefix as prefix,l.library as library,l.module as module from located as l join written as r on l.file=r.file and l.name=r.name;
+let public-refs-own = select token,id from named-refs where prefix="crate" or prefix=library or prefix=module;
+let external-named-refs = select l.id as token,r.id as id,r.prefix as prefix,l.library as library from external-located as l join written as r on l.file=r.file and l.name=r.name;
+let public-refs-ext = select token,id from external-named-refs where prefix=library;
+let public-refs = union(left=public-refs-own,right=public-refs-ext);
+let token-desc = axis(from=public-refs,relation="syntax-child",direction=descendant,domain=identifiers);
+let checked-refs = select token as id from token-desc where token=related;
+let imports = capture(from="static-import",path="target",pattern="{*prefix}::{name}",captures=["prefix","name"]);
+let named-imports = select l.id as token,l.file as file,l.name as name,r.occurrence as id,r.prefix as prefix,l.library as library,l.module as module from located as l join imports as r on l.file=r.file and l.name=r.name and l.name=r.binding;
+let imported-paths-own = select token,file,name,id from named-imports where prefix="crate" or prefix=library or prefix=module;
+let external-named-imports = select l.id as token,l.file as file,l.name as name,r.occurrence as id,r.prefix as prefix,l.library as library from external-located as l join imports as r on l.file=r.file and l.name=r.name and l.name=r.binding;
+let imported-paths-ext = select token,file,name,id from external-named-imports where prefix=library;
+let imported-paths = union(left=imported-paths-own,right=imported-paths-ext);
+let import-desc = axis(from=imported-paths,relation="syntax-child",direction=descendant,domain=identifiers);
+let checked-imports = select token as id from import-desc where token=related;
+let bare-refs = select l.token as token,r.id as id from imported-paths as l join refs as r on l.file=r.file and l.name=r.target;
+let bare-desc = axis(from=bare-refs,relation="syntax-child",direction=descendant,domain=identifiers);
+let checked-bare = select token as id from bare-desc where token=related;
+let variant-path-refs = capture(from=refs,path="target",pattern="{name}::{*rest}",captures=["name","rest"]);
+let bare-variant-refs = select l.token as token,r.id as id from imported-paths as l join variant-path-refs as r on l.file=r.file and l.name=r.name;
+let bare-variant-desc = axis(from=bare-variant-refs,relation="syntax-child",direction=descendant,domain=identifiers);
+let checked-bare-variants = select token as id from bare-variant-desc where token=related;
+let checked-bare-all = union(left=checked-bare,right=checked-bare-variants);
+let complete-refs = union(left=checked-refs,right=checked-bare-all);
+let complete-imports = union(left=complete-refs,right=checked-imports);
+let owned-uses = union(left=owning,right=complete-imports);
+let leaks = antijoin(left=shapes,right=owned-uses,left-on=["id"],right-on=["id"]);
+emit leaks subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{text}` is a schema named outside schemas.rs"
+help = "Keep the wire shape in the part's schemas.rs and call its decode function (`pub(super) fn read`) from here: the adapter, command or entry receives the core's type, never the schema. A command's clap arguments are `<Command>ArgumentsSchema` in the command's schemas.rs. An ignore is not legitimate here: a schema never leaves its file."
+
+[given]
+params.domain-shapes = [{ package = "engine", owner = "check/types.rs", name = "NamedRelationSchema", library = "engine", module = "crate::check::types" }]
+include = ['**']
+exclude = ['**/schemas.rs', '**/schemas_test.rs']
+
+[[scenarios]]
+id = 'decode-in-schemas'
+scenario = 'The shapes, their conversion and their decode function in schemas.rs, and the adapter calling the decode function.'
+given.files.'src/outbound/names/adapters/memory/adapter.rs' = '''
+//! The memory adapter of the names port.
+
+mod schemas;
+
+/// The adapter.
+pub struct NamesMemoryAdapter;
+
+impl NamesMemoryAdapter {
+    /// Reads one stored name.
+    pub fn name(&self, text: &str) -> Option<String> {
+        schemas::read(text).ok()
+    }
+}
+'''
+given.files.'src/outbound/names/adapters/memory/schemas.rs' = '''
+//! The shape of the data the store returns, its checked conversion and its decode function.
+
+/// One name as the store writes it.
+pub(super) struct NameSchema {
+    pub(super) text: String,
+}
+
+/// Why a stored name was refused.
+pub(super) enum NameSchemaError {
+    Empty,
+}
+
+impl TryFrom<NameSchema> for String {
+    type Error = NameSchemaError;
+
+    fn try_from(schema: NameSchema) -> Result<Self, Self::Error> {
+        if schema.text.is_empty() {
+            return Err(NameSchemaError::Empty);
+        }
+        Ok(schema.text)
+    }
+}
+
+/// Reads a stored name into the core type.
+pub(super) fn read(text: &str) -> Result<String, NameSchemaError> {
+    String::try_from(NameSchema { text: text.to_owned() })
+}
+'''
+
+[[scenarios]]
+id = 'schemas-and-test'
+scenario = 'A schemas.rs and its schemas_test.rs name the schemas.'
+given.files.'src/outbound/names/adapters/memory/adapter.rs' = '''
+//! The memory adapter of the names port.
+
+mod schemas;
+
+/// The adapter.
+pub struct NamesMemoryAdapter;
+
+impl NamesMemoryAdapter {
+    /// Reads one stored name.
+    pub fn name(&self, text: &str) -> Option<String> {
+        schemas::read(text).ok()
+    }
+}
+'''
+given.files.'src/outbound/names/adapters/memory/schemas.rs' = '''
+//! The shape of the data the store returns, its checked conversion and its decode function.
+
+/// One name as the store writes it.
+pub(super) struct NameSchema {
+    pub(super) text: String,
+}
+
+/// Why a stored name was refused.
+pub(super) enum NameSchemaError {
+    Empty,
+}
+
+impl TryFrom<NameSchema> for String {
+    type Error = NameSchemaError;
+
+    fn try_from(schema: NameSchema) -> Result<Self, Self::Error> {
+        if schema.text.is_empty() {
+            return Err(NameSchemaError::Empty);
+        }
+        Ok(schema.text)
+    }
+}
+
+/// Reads a stored name into the core type.
+pub(super) fn read(text: &str) -> Result<String, NameSchemaError> {
+    String::try_from(NameSchema { text: text.to_owned() })
+}
+'''
+given.files.'src/outbound/names/adapters/memory/schemas_test.rs' = '''
+//! Proves the schemas.
+
+use super::{NameSchema, NameSchemaError};
+
+#[test]
+fn refuses_an_empty_name() {
+    assert!(matches!(String::try_from(NameSchema { text: String::new() }), Err(NameSchemaError::Empty)));
+}
+'''
+
+[[scenarios]]
+id = 'adapter-names-schema'
+scenario = 'An adapter that imports and names a wire shape.'
+given.files.'src/outbound/names/adapters/memory/adapter.rs' = '''
+//! The memory adapter of the names port.
+
+use super::schemas::NameSchema;
+
+/// The adapter.
+pub struct NamesMemoryAdapter;
+
+impl NamesMemoryAdapter {
+    /// Reads one stored name.
+    pub fn name(&self, text: &str) -> Option<String> {
+        String::try_from(NameSchema { text: text.to_owned() }).ok()
+    }
+}
+'''
+then.findings = [
+  { path = 'src/outbound/names/adapters/memory/adapter.rs', line = 3 },
+  { path = 'src/outbound/names/adapters/memory/adapter.rs', line = 11 },
+]
+
+[[scenarios]]
+id = 'command-names-error'
+scenario = 'A command that names a schema refusal.'
+given.files.'src/commands/greeting/show/command.rs' = '''
+//! The `greeting show` command.
+
+use super::schemas::ArgumentsSchemaError;
+
+/// Runs the command.
+pub fn run(error: Option<ArgumentsSchemaError>) -> bool {
+    error.is_none()
+}
+'''
+then.findings = [
+  { path = 'src/commands/greeting/show/command.rs', line = 6 },
+]
+
+[[scenarios]]
+id = 'error-reexported'
+scenario = "The public refusal of a port's own type is imported where it is exposed."
+given.files.'src/resources/greeting.rs' = '''
+pub use greeting::schemas::NameSchemaError as NameError;
+'''
+
+
+[[scenarios]]
+id = "owned-domain-relation-shape"
+scenario = "A signed domain relation descriptor is defined in its owning types and imported through its public library."
+given.files.'engine/src/check/types.rs' = "pub struct NamedRelationSchema { pub columns: Vec<Column> }"
+given.files.'engine/src/check/service.rs' = "use crate::NamedRelationSchema; fn read(s: &NamedRelationSchema) {}"
+given.files.'engine/src/local.rs' = "use crate::check::types::{Unused, NamedRelationSchema}; fn check(schema: &NamedRelationSchema) {}"
+given.files.'engine/src/other.rs' = "fn read(schema: &crate::check::types::NamedRelationSchema) {}"
+given.files.'engine/benches/read.rs' = "fn inspect(s: &engine::NamedRelationSchema) {}"
+
+[[scenarios]]
+id = "foreign-same-spelling"
+scenario = "A different crate path and an independently declared record are still wire candidates."
+given.files.'engine/src/input/service.rs' = "fn read(s: &wire::NamedRelationSchema) {}"
+given.files.'other/src/check/types.rs' = "pub struct NamedRelationSchema;"
+then.findings = [
+  { path = "engine/src/input/service.rs", line = 1 },
+  { path = "other/src/check/types.rs", line = 1 },
+]
+
+
+[[scenarios]]
+id = "foreign-schema-in-domain-owner"
+scenario = "The core defining file cannot import a different crate's wire schema under the same spelling."
+given.files.'engine/src/check/types.rs' = """
+pub struct NamedRelationSchema;
+fn leak(s: &wire::NamedRelationSchema) {}
+"""
+then.findings = [{path="engine/src/check/types.rs",line=2}]
+
+[[scenarios]]
+id = "downstream-crate-imports-domain-shape"
+scenario = "A downstream crate imports and uses a registered domain relation descriptor through its public library facade."
+given.files.'consumer/src/cases.rs' = "use engine::NamedRelationSchema; fn check(s: &NamedRelationSchema) {}"
+given.files.'consumer/benches/read.rs' = "fn inspect(s: &engine::NamedRelationSchema) {}"
+
+[[scenarios]]
+id = "domain-error-enum-and-variant"
+scenario = "A registered domain error enum or variant is allowed in its defining file and via its authorized path."
+given.params.domain-shapes = [
+  { package = "plan", owner = "lower/rule_id/errors.rs", name = "RuleIdSchemaError", library = "plan", module = "crate::lower::rule_id::errors" },
+  { package = "programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "programs", module = "RuleRefusal" },
+]
+given.files.'plan/src/lower/rule_id/errors.rs' = "pub enum RuleIdSchemaError { Blank }"
+given.files.'plan/src/lower/service.rs' = "use crate::lower::rule_id::errors::RuleIdSchemaError; fn fail() -> RuleIdSchemaError { RuleIdSchemaError::Blank }"
+given.files.'programs/src/load/errors.rs' = "pub enum RuleRefusal { NoEngineSchema }"
+given.files.'programs/src/bind/service.rs' = "fn fail() -> RuleRefusal { RuleRefusal::NoEngineSchema }"
+
+[[scenarios]]
+id = "downstream-crate-rejects-foreign-and-internal-paths"
+scenario = "A downstream crate cannot name a domain shape through a foreign crate or deep internal module path."
+given.files.'consumer/src/bad_foreign.rs' = "fn read(s: &other::NamedRelationSchema) {}"
+given.files.'consumer/src/bad_internal.rs' = "fn read(s: &engine::check::types::NamedRelationSchema) {}"
+then.findings = [
+  { path = "consumer/src/bad_foreign.rs", line = 1 },
+  { path = "consumer/src/bad_internal.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unimported-domain-enum-and-foreign-variant-refused"
+scenario = "An unimported domain error enum or a variant qualified by the wrong type is still refused."
+given.params.domain-shapes = [
+  { package = "plan", owner = "lower/rule_id/errors.rs", name = "RuleIdSchemaError", library = "plan", module = "crate::lower::rule_id::errors" },
+  { package = "programs", owner = "load/errors.rs", name = "NoEngineSchema", library = "programs", module = "RuleRefusal" },
+]
+given.files.'plan/src/lower/unimported.rs' = "fn fail() -> RuleIdSchemaError { RuleIdSchemaError::Blank }"
+given.files.'programs/src/bind/wrong_enum.rs' = "fn fail() -> OtherError { OtherError::NoEngineSchema }"
+then.findings = [
+  { path = "plan/src/lower/unimported.rs", line = 1 },
+  { path = "plan/src/lower/unimported.rs", line = 1 },
+  { path = "programs/src/bind/wrong_enum.rs", line = 1 },
+]

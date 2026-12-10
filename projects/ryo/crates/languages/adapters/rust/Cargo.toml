@@ -1,0 +1,85 @@
+[package]
+name = "idiomatic-sh-ryo-rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "Rust language provider for Ryo"
+keywords = ["rust", "parser", "static-analysis", "language-provider", "ryo"]
+categories = ["development-tools", "parser-implementations"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_rust"
+
+[dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0" }
+thiserror.workspace = true
+toml.workspace = true
+serde.workspace = true
+globset.workspace = true
+rayon.workspace = true
+strum.workspace = true
+cargo-platform.workspace = true
+postcard.workspace = true
+ra_ap_syntax = "=0.0.347"
+ra_ap_parser = "=0.0.347"
+# Not named by any source: the pin a consumer's own resolution inherits. ra-ap-rustc_lexer 0.166.0 refuses to compile when
+# unicode-ident and unicode-properties 0.1.4 carry different Unicode versions, which unicode-ident 1.0.27 does.
+unicode-ident = "=1.0.24"
+# The same pin for unicode-properties: 0.1.5 (2026-10-31) carries a Unicode version unicode-ident 1.0.24 does not, so a fresh
+# resolution fails ra-ap-rustc_lexer's check. It comes out once upstream agrees again.
+unicode-properties = "=0.1.4"
+# Used directly by the ra_ap_syntax writer to decode Rust string literal escape sequences.
+rustc-literal-escaper = "=0.0.7"
+
+[dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "allocation"
+harness = false
+
+[[test]]
+name = "conformance"
+harness = false
+
+[[test]]
+name = "growth"
+harness = true
+
+[[test]]
+name = "numbered"
+harness = false
+
+[[test]]
+name = "points"
+harness = true
+
+[[test]]
+name = "routes"
+harness = false
+
+[[bench]]
+name = "provider"
+path = "benchmarks/provider/bench.rs"
+harness = false
+
+[package.metadata.cargo-machete]
+# The Unicode pins above are named by no source on purpose: they are the versions a consumer's fresh resolution inherits.
+ignored = ["unicode-ident", "unicode-properties"]
+
+[lints]
+workspace = true
+
+# Established generated parser timing identities; native CPU/RSS are not inferred from Divan.
+[package.metadata.ryo.performance]
+schema = "divan-timing/v1"
+workloads = { generated_every_relation = [2500, 10000] }
+metrics = ["median-ns"]

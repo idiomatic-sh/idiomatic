@@ -1,0 +1,27 @@
+description = "A command's composition module: wires the command's adapters and services without performing I/O."
+why = "Keeps composition distinct from connections and command dispatch while supporting both function-based (`compose`) and composer-struct (`*Composer`) wiring."
+content = '''
+//! Wiring for `{{ resource }} {{ part }}`.
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[[scenarios]]
+id = 'composition-passes'
+scenario = 'A command composition file passes.'
+given.file = 'src/resources/query/run/composition.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/composition.rs' = '''
+//! Wiring for `query run`.
+'''
+
+[[scenarios]]
+id = 'composition-missing'
+scenario = 'A missing composition file fails.'
+given.file = 'src/resources/query/run/composition.rs'
+given.params = { resource = 'query', part = 'run' }
+then.findings = [
+  { rule = 'composition#count', path = '.' },
+]

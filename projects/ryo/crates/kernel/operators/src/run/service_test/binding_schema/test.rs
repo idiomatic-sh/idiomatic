@@ -1,0 +1,176 @@
+//! The original schema gate and row-dependent regex fault are separate observations.
+#![cfg(test)]
+use crate::{
+    Function, FunctionCall, NodeTable, OperatorFault, PlanExpression, cases, test_dispatch,
+    test_streams, test_tables::TestTable, test_worker,
+};
+use instrumentation::Off;
+use ryo_symbols::Intern as _;
+use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
+const BINDINGS: &str = "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/binding_schema/test.rs";
+
+#[test]
+fn lazy_bad_patterns() {
+    for (label, names, pattern) in [
+        (
+            "bound_regex_fails_only_when_its_row_is_executed",
+            &["word"][..],
+            test_streams::literal("["),
+        ),
+        (
+            "row_regex_fails_only_when_its_row_is_executed",
+            &["word", "pattern"][..],
+            test_streams::column("pattern"),
+        ),
+    ] {
+        let call = test_streams::select(PlanExpression::Call(FunctionCall {
+            function: Function::Matches,
+            arguments: vec![test_streams::column("word"), pattern],
+        }));
+        let shape = Shape::from(
+            names
+                .iter()
+                .map(|&name| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind: CellKind::Symbol,
+                })
+                .collect::<Vec<_>>(),
+        );
+        let mut work = test_worker::restore(
+            &call,
+            [test_streams::relation()],
+            std::slice::from_ref(&shape),
+            vec![TestTable::from_rows(&shape, &[])],
+            Off,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::prepare::service::shape(&work.plan, work.node),
+            &shape
+        );
+        match test_worker::execute(&mut work).unwrap() {
+            NodeTable::Empty => {}
+            NodeTable::Materialized(table) => assert_eq!(usize::from(table.rows()), 0),
+            NodeTable::Absent => panic!("missing empty result"),
+        }
+        crate::run::service::ended(&mut work.worker);
+        let ids = ["word", "["].map(|word| {
+            u64::from(u32::from(
+                work.context.dictionary.intern(word.as_bytes().into()),
+            ))
+        });
+        work.input.tables[0] = TestTable::from_rows(&shape, &[&ids[..names.len()]]);
+        let fault = test_worker::execute(&mut work).expect_err("populated input reaches pattern");
+        let OperatorFault::InvalidPattern {
+            pattern: rejected,
+            reason,
+        } = fault
+        else {
+            panic!("{fault:?}");
+        };
+        assert_eq!(String::from(rejected), "[");
+        cases::check(
+            BINDINGS,
+            label,
+            &"regex parse error:\n    [\n    ^\nerror: unclosed character class",
+            &reason.as_ref(),
+        );
+    }
+}
+
+#[test]
+fn false_branch_keeps_invalid_literal_dormant_on_nonempty_rows() {
+    let invalid = PlanExpression::Call(FunctionCall {
+        function: Function::Matches,
+        arguments: vec![test_streams::column("0"), test_streams::literal("[")],
+    });
+    let predicate = PlanExpression::And(crate::ExpressionPair {
+        left: Box::new(PlanExpression::Compare(crate::RowComparison {
+            comparator: crate::Comparator::Equal,
+            left: Box::new(test_streams::literal("left")),
+            right: Box::new(test_streams::literal("right")),
+        })),
+        right: Box::new(invalid),
+    });
+    let call = test_streams::select(predicate);
+    let rows = test_dispatch::hosted_rowset(&call, &[(1, &[&[4]])])
+        .expect("short-circuited invalid literal");
+    assert_eq!(rows, Vec::<Vec<u64>>::new());
+}
+
+/// A later invalid column cannot displace the first literal regex in the rule's authored condition.
+#[test]
+fn first_invalid_operand_owns_the_emitted_diagnostic() {
+    use crate::{Prepare as _, prepare::service};
+    let invalid = || {
+        PlanExpression::Call(FunctionCall {
+            function: Function::Matches,
+            arguments: vec![test_streams::column("0"), test_streams::literal("[")],
+        })
+    };
+    let missing = || {
+        PlanExpression::Column(crate::ExpressionColumn {
+            alias: crate::SourceAlias::Written("lhs".to_owned().into()),
+            column: "missing".to_owned().into(),
+        })
+    };
+    let source = [test_streams::relation()];
+    let shape = test_dispatch::numeric_shape(1);
+    let first_fault = |left, right| {
+        let crate::OperatorCall::Select(mut args) = test_streams::all_selected() else {
+            panic!("select")
+        };
+        args.sources[0].alias = crate::SourceAlias::Written("lhs".to_owned().into());
+        args.condition = crate::RowCondition::Tested(
+            PlanExpression::And(crate::ExpressionPair {
+                left: Box::new(left),
+                right: Box::new(right),
+            })
+            .into(),
+        );
+        let call = crate::OperatorCall::Select(args);
+        let mut logical = service::logical_program();
+        service::input(&mut logical, source[0], shape.clone());
+        let id = service::node(
+            &mut logical,
+            crate::LogicalNode {
+                call: &call,
+                inputs: crate::PlanInputList(&source),
+                scope: crate::StepScope::PerFile,
+            },
+        );
+        service::emit(&mut logical, 7.into(), id, 0.into());
+        let mut words =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
+            .prepare(&logical, &[], &mut words)
+            .unwrap();
+        let rule = service::refused(&plan)
+            .first()
+            .map(|record| record.fault.clone());
+        let mut work = test_worker::restore(
+            &call,
+            source,
+            std::slice::from_ref(&shape),
+            vec![TestTable::from_rows(&shape, &[&[0]])],
+            Off,
+        )
+        .unwrap();
+        (
+            rule,
+            test_worker::execute(&mut work).expect_err("two malformed operands"),
+        )
+    };
+    let (
+        Some(OperatorFault::InvalidPattern { reason, .. }),
+        OperatorFault::InvalidPattern { pattern, .. },
+    ) = first_fault(invalid(), missing())
+    else {
+        panic!("first regex fault was lost")
+    };
+    assert!(reason.as_ref().ends_with(" in step 0 over [0]"));
+    assert_eq!(pattern.as_ref(), "[");
+    let (rule, worker) = first_fault(missing(), invalid());
+    assert_eq!(rule, None);
+    assert!(matches!(worker,OperatorFault::NoColumnNamed{name,..} if name.as_ref()=="missing"));
+}

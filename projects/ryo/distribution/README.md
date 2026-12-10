@@ -4,6 +4,6 @@ This directory is what the release uploads to the package registries other than 
 
 | Registry | Package | Built from | Proven by |
 |---|---|---|---|
-| crates.io | `idiomatic-sh-ryo` | `cli/` | `cli/tests/smoke.rs` |
+| crates.io | `idiomatic-sh-ryo` | `crates/edges/cli/` | `crates/edges/cli/tests/smoke.rs` |
 
 `.github/workflows/release.yml` builds and publishes them.

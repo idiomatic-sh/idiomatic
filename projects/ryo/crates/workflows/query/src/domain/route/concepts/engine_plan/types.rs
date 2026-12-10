@@ -1,0 +1,119 @@
+//! Plain pure-domain types for prepared languages, rule packs, routed shards, and slot plans.
+
+use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, Shard};
+use core::fmt;
+use ryo_engine::{
+    BindingPlace, ClosedRule, EnabledRule, RelationOffer, ScanBinding, SelectionNumber,
+};
+use ryo_language::LanguageBuild;
+use ryo_operators::RuleOrdinal;
+use ryo_plan::{ContextObservation, RuleId};
+use ryo_programs::{LinkedLanguage, Parameter};
+use ryo_relations::{HostedRelation, LanguageName};
+use ryo_ryoql::{QueryModuleCatalog, RuleText};
+use ryo_table::NameText;
+use std::collections::BTreeSet;
+
+/// Owned parser configuration identity string retained on [`PreparedLanguage`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnedLanguageConfig(pub Box<str>);
+
+/// Prepared language metadata derived once from linked connections for a batch.
+pub struct PreparedLanguage {
+    /// Provider name.
+    pub name: LanguageName,
+    /// Provider build identifier.
+    pub build: LanguageBuild,
+    /// Parser configuration identity.
+    pub config: OwnedLanguageConfig,
+    /// Load-time linked language facts.
+    pub linked: LinkedLanguage,
+    /// Static kind spellings for screening.
+    pub kinds: Vec<NameText<'static>>,
+    /// Static field spellings for screening.
+    pub fields: Vec<NameText<'static>>,
+    /// Offered relation descriptors for screening.
+    pub offers: Vec<RelationOffer>,
+}
+
+impl fmt::Debug for PreparedLanguage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(PreparedLanguage))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Owned rule-pack columns grouped by shared module catalog before borrowing into `LoadGroups`.
+#[derive(Debug)]
+pub struct OwnedRulePack {
+    /// Shared module catalog for all rules in this pack.
+    pub modules: QueryModuleCatalog,
+    /// Ordered rule identifiers.
+    pub ids: Vec<RuleId>,
+    /// Ordered rule source texts.
+    pub texts: Vec<RuleText>,
+    /// Ordered parameter bindings per rule.
+    pub params: Vec<Vec<Parameter>>,
+    /// Ordered observation bindings per rule.
+    pub observes: Vec<Vec<ContextObservation>>,
+    /// Ordered rule ordinals.
+    pub ordinals: Vec<RuleOrdinal>,
+}
+
+/// Owned rule packs paired with their validated host declarations for one load group.
+#[derive(Debug)]
+pub struct OwnedRuleGroup<'a> {
+    /// Distinct module-catalog packs inside this group.
+    pub packs: Vec<OwnedRulePack>,
+    /// Validated host relation declarations shared by the group.
+    pub hosted: &'a [HostedRelation],
+}
+
+/// Selected file indices for one rule after evaluating request and rule globs.
+#[derive(Debug)]
+pub struct SelectedRuleFiles {
+    /// File indices visible to the rule.
+    pub files: BTreeSet<FileIndex>,
+}
+
+/// Interned per-file enabled-rule selections paired with packed worker shards.
+pub struct RoutedShards {
+    /// Deduplicated unique enabled-rule lists indexed by [`SelectionNumber`].
+    pub selections: Vec<Vec<EnabledRule>>,
+    /// Interned [`SelectionNumber`] for each file ordinal in canonical path order.
+    pub selection_per_file: Vec<SelectionNumber>,
+    /// Deterministic weighted worker shards.
+    pub shards: Vec<Shard>,
+}
+
+impl fmt::Debug for RoutedShards {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(RoutedShards))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prepared per-slot engine bindings, host table wrapper, and cross-file schedule.
+pub struct SlotExecutionPlan {
+    /// Single-element host table array for engine calls.
+    pub hosts: [RequestHosts; 1],
+    /// Scan bindings in ordinal order.
+    pub scan_bindings: Vec<ScanBinding>,
+    /// All binding places in ordinal order.
+    pub all_places: Vec<BindingPlace>,
+    /// Rules requiring cross-file evaluation.
+    pub closed_rules: Vec<ClosedRule>,
+    /// Rule ordinals in slot order.
+    pub rule_ordinals: Vec<RuleOrdinal>,
+}
+
+impl fmt::Debug for SlotExecutionPlan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(SlotExecutionPlan))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Per-file byte length fed into [`super::service::build_routed_shards`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RouteFileLength(pub ByteLength);

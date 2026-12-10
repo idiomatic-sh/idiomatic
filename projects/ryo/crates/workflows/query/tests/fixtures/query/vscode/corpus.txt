@@ -1,0 +1,8 @@
+MODE	cross_file_globs
+GLOB	**/*.ts
+EXCLUDE	**/generated/**
+RULE	vscode_lines	filesystem.line-count
+RULE	vscode_cross	cross_file
+FILE	src/vs/editor/common/model/textModel.ts	8	export class TextModel {}
+FILE	src/vs/workbench/services/editor/common/editorService.ts	4	export class EditorService {}
+FILE	src/vs/base/common/generated/protocol.ts	6	export interface GeneratedProtocol {}

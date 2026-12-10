@@ -1,0 +1,331 @@
+//! Arguments of the subtree-class operator.
+use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::prepare::concepts::steps::types::StepNumber;
+
+/// `subtree-class`: each root with the class of the subtree below it, two roots of one class exactly
+/// when their subtrees are equal: the same label at every node (a leaf's label read from the leaves),
+/// the same children, each reached by the same step of the edges.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SubtreeClassArguments {
+    /// The roots.
+    pub from: StepNumber,
+    /// The tree's edges.
+    pub relation: StepNumber,
+    /// The nodes and their labels.
+    pub labels: StepNumber,
+    /// The leaves and their labels.
+    pub leaves: StepNumber,
+    /// The label columns of a node.
+    pub label: Vec<ColumnName>,
+    /// The label columns of a leaf.
+    pub leaf_label: Vec<ColumnName>,
+    /// The columns of an edge that tell its step from a node to a child.
+    pub step: Vec<ColumnName>,
+    /// The column the class is written to.
+    pub output: ColumnName,
+    /// The node column of the labels and the leaves.
+    pub id: ColumnName,
+    /// The parent column of an edge.
+    pub parent: ColumnName,
+    /// The child column of an edge.
+    pub child: ColumnName,
+}
+
+/// The input steps read by this call, in written order.
+pub(crate) fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
+    StepInputs(vec![
+        arguments.from,
+        arguments.relation,
+        arguments.labels,
+        arguments.leaves,
+    ])
+}
+
+use crate::operator_catalog::concepts::columns::service::{append, field, first};
+use crate::operator_catalog::errors::OperatorFault;
+use ryo_table::{CellKind, Shape};
+/// Derive this operator’s output columns without reading any rows.
+pub(crate) fn shape(
+    arguments: &SubtreeClassArguments,
+    shapes: &[&Shape],
+) -> Result<Shape, OperatorFault> {
+    Ok(append(
+        first(shapes)?,
+        [field(&arguments.output, CellKind::Number)],
+    ))
+}
+
+use crate::operator_catalog::concepts::columns::service::{
+    cursors, ordinal, ordinals, row_numbers,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_relations::NodeId;
+use ryo_table::{CellWord, ColumnName, ColumnRead, RowNumber, TableRead, TableWrite};
+use std::hash::Hasher as _;
+
+/// Labels and edges remain stored in their original columns until a reachable node needs them.
+enum Member {
+    /// No corresponding label row.
+    Unknown,
+    /// The first matching leaf row shadows a node label and all outgoing edges.
+    Leaf(RowNumber),
+    /// The first matching ordinary label and the ordered rows of the corresponding edges.
+    Inner(RowNumber, Vec<RowNumber>),
+}
+
+/// The labels and sorted edge fields are read where the table stores them.
+struct Fields<'a, C> {
+    /// Selected label columns in the leaf relation.
+    leaf: &'a [C],
+    /// Selected label columns in the node relation.
+    node: &'a [C],
+    /// Edge fields that establish the order and identity of a child.
+    steps: &'a [C],
+    /// Endpoint identifying the child at an edge row.
+    child: C,
+}
+/// Hash of the full structural signature. Equal hashes still require comparing the input columns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SignatureHash(u64);
+
+/// The first occurrence of a complete structural class.
+struct Representative<'a> {
+    /// Complete signature hash for bucket relocation.
+    hash: SignatureHash,
+    /// First member with this signature, kept in its input tables.
+    member: &'a Member,
+    /// Class assigned in first encounter order.
+    class: CellWord,
+}
+
+/// Enumerate the original class signature lazily. Within each family the label and edge widths
+/// are fixed by the schema. A missing child class makes the entire signature incomplete.
+fn signature<'a, C>(
+    member: &'a Member,
+    fields: &'a Fields<'_, C>,
+    classes: &'a FxHashMap<NodeId, Option<CellWord>>,
+) -> Option<impl Iterator<Item = Option<CellWord>> + Clone + 'a>
+where
+    C: ColumnRead,
+{
+    let (family, labels, at, children) = match member {
+        Member::Inner(at, rows) => (0_u64, fields.node, *at, rows.as_slice()),
+        Member::Leaf(at) => (1_u64, fields.leaf, *at, &[][..]),
+        Member::Unknown => return None,
+    };
+    let label = labels.iter().map(move |cursor| Some(cursor.at(at)));
+    let edges = children.iter().flat_map(move |&row| {
+        let id = NodeId::from(u64::from(fields.child.at(row)));
+        fields
+            .steps
+            .iter()
+            .map(move |column| Some(column.at(row)))
+            .chain(std::iter::once(classes.get(&id).copied().flatten()))
+    });
+    Some(
+        std::iter::once(Some(family.into()))
+            .chain(label)
+            .chain(edges),
+    )
+}
+
+/// Assign the first encountered class to an equivalent complete signature. A full-hash collision
+/// always compares both member signatures, including every edge field and child class.
+fn intern<'a, C>(
+    member: &'a Member,
+    fields: &Fields<'_, C>,
+    classes: &FxHashMap<NodeId, Option<CellWord>>,
+    index: &mut hashbrown::HashTable<Representative<'a>>,
+) -> Result<Option<CellWord>, OperatorFault>
+where
+    C: ColumnRead,
+{
+    let Some(words) = signature(member, fields, classes) else {
+        return Ok(None);
+    };
+    let mut hash = rustc_hash::FxHasher::default();
+    for word in words.clone() {
+        let Some(word) = word else {
+            return Ok(None);
+        };
+        hash.write_u64(u64::from(word));
+    }
+    let hash = SignatureHash(hash.finish());
+    let next = u64::try_from(index.len())
+        .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+        .into();
+    let class = index
+        .entry(
+            hash.0,
+            |known| {
+                known.hash == hash
+                    && signature(known.member, fields, classes)
+                        .is_some_and(|candidate| candidate.eq(words.clone()))
+            },
+            |known| known.hash.0,
+        )
+        .or_insert_with(|| Representative {
+            hash,
+            member,
+            class: next,
+        })
+        .get()
+        .class;
+    Ok(Some(class))
+}
+
+/// One suspended bottom-up classification frame borrows its remaining child ordinals.
+enum Visit<'a> {
+    /// Start or reuse the class of this node.
+    Open(NodeId),
+    /// Process remaining children in the original reverse-stack order.
+    Children(NodeId, &'a [RowNumber]),
+}
+/// Assign classes bottom-up. A class key contains every label and edge field, so an
+/// ordinary hash collision cannot identify different subtrees as equivalent.
+fn classify<C>(
+    order: &[NodeId],
+    members: &FxHashMap<NodeId, Member>,
+    fields: &Fields<'_, C>,
+) -> Result<FxHashMap<NodeId, Option<CellWord>>, OperatorFault>
+where
+    C: ColumnRead,
+{
+    let mut index = hashbrown::HashTable::new();
+    let mut classes = FxHashMap::default();
+    let mut visiting = FxHashSet::default();
+    let mut stack = Vec::new();
+    for &root in order {
+        stack.push(Visit::Open(root));
+        while let Some(frame) = stack.pop() {
+            let node = match frame {
+                Visit::Open(node) | Visit::Children(node, _) => node,
+            };
+            if classes.contains_key(&node) {
+                continue;
+            }
+            let Some(member) = members.get(&node) else {
+                return Err(OperatorFault::MissingInput);
+            };
+            let children = match member {
+                Member::Inner(_, rows) => rows.as_slice(),
+                Member::Leaf(_) => &[],
+                Member::Unknown => {
+                    let _previous = classes.insert(node, None);
+                    continue;
+                }
+            };
+            match frame {
+                Visit::Open(_) => {
+                    if !visiting.insert(node) {
+                        let _previous = classes.insert(node, None);
+                        continue;
+                    }
+                    stack.push(Visit::Children(node, children));
+                    continue;
+                }
+                Visit::Children(_, remaining) => {
+                    if let Some((&last, previous)) = remaining.split_last() {
+                        stack.push(Visit::Children(node, previous));
+                        let child = NodeId::from(u64::from(fields.child.at(last)));
+                        if !classes.contains_key(&child) {
+                            stack.push(Visit::Open(child));
+                        }
+                        continue;
+                    }
+                }
+            }
+            let _was_visiting = visiting.remove(&node);
+            let class = intern(member, fields, &classes, &mut index)?;
+            let _previous = classes.insert(node, class);
+        }
+    }
+    Ok(classes)
+}
+
+/// Discover only the subtrees rooted at input rows, then project their classes in input order.
+pub(crate) fn run<S>(
+    arguments: &SubtreeClassArguments,
+    input: &impl TableRead,
+    edges: &S,
+    nodes: &S,
+    leaves: &S,
+    shapes: &[Shape],
+    out: &mut impl TableWrite,
+) -> Result<(), OperatorFault>
+where
+    S: TableRead,
+{
+    let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
+        return Err(OperatorFault::MissingInput);
+    };
+    let id = input.column(ordinal(source_shape, &arguments.id)?);
+    let parent = ordinal(edges_shape, &arguments.parent)?;
+    let child = edges.column(ordinal(edges_shape, &arguments.child)?);
+    let steps = cursors(edges, &ordinals(edges_shape, &arguments.step)?);
+    let node_id = ordinal(nodes_shape, &arguments.id)?;
+    let node_labels = cursors(nodes, &ordinals(nodes_shape, &arguments.label)?);
+    let leaf_id = ordinal(leaves_shape, &arguments.id)?;
+    let leaf_labels = cursors(leaves, &ordinals(leaves_shape, &arguments.leaf_label)?);
+    let mut frontier = Vec::new();
+    for at in row_numbers(input.rows())? {
+        frontier.push(NodeId::from(u64::from(id.at(at))));
+    }
+    let mut members = FxHashMap::default();
+    let mut order = Vec::new();
+    let mut next = Vec::new();
+    while !frontier.is_empty() {
+        frontier.sort_unstable();
+        frontier.dedup();
+        for root in frontier.drain(..) {
+            let std::collections::hash_map::Entry::Vacant(entry) = members.entry(root) else {
+                continue;
+            };
+            let member = if let Some(at) = leaves.rows_of(leaf_id, u64::from(root).into()).0.first()
+            {
+                Member::Leaf(*at)
+            } else if let Some(at) = nodes.rows_of(node_id, u64::from(root).into()).0.first() {
+                let mut children = edges.rows_of(parent, u64::from(root).into()).0.to_vec();
+                children.sort_unstable_by(|left, right| {
+                    steps
+                        .iter()
+                        .map(|step| step.at(*left))
+                        .cmp(steps.iter().map(|step| step.at(*right)))
+                        .then_with(|| child.at(*left).cmp(&child.at(*right)))
+                });
+                for &row in &children {
+                    next.push(NodeId::from(u64::from(child.at(row))));
+                }
+                Member::Inner(*at, children)
+            } else {
+                Member::Unknown
+            };
+            let _root = entry.insert(member);
+            order.push(root);
+        }
+        std::mem::swap(&mut next, &mut frontier);
+    }
+    let fields = Fields {
+        leaf: &leaf_labels,
+        node: &node_labels,
+        steps: &steps,
+        child,
+    };
+    let classes = classify(&order, &members, &fields)?;
+    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
+    for at in row_numbers(input.rows())? {
+        if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
+            crate::operator_catalog::concepts::columns::service::with_field(
+                out,
+                input,
+                &output_columns,
+                at,
+                CellKind::Number,
+                *class,
+            );
+        }
+    }
+    Ok(())
+}
+
+item!(SubtreeClass, SubtreeClassArguments);

@@ -1,0 +1,577 @@
+//! Behavioral proofs for [`super::service::SchedulerCrossFileSpread`].
+
+use super::service::SchedulerCrossFileSpread;
+use crate::outbound::scheduler::factory::rayon as rayon_scheduler;
+use crate::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
+use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_engine::{
+    AbsentWord, BindingLayout, BindingPlace, BudgetCheck, ClosedPopulations, ClosedRule,
+    CrossFile as _, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRequest, CrossFileRun,
+    CrossFileService, FileBytes, Handover, Handovers, MissingContribution, ProjectAuthority,
+    ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleBudget, ScanBinding,
+    UnboundedBudget,
+};
+use ryo_language::{
+    FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
+    LinkedNames, ManifestReading, ObservedEntries, ObservedEntryState, ProjectAnswer,
+    ProjectEntries, ProjectSearchScope, ProjectToRead, RootPath, SourcePath, SymbolTableService,
+    ToolMessage, UnknownReasons,
+};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
+    PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+};
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
+    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+};
+use ryo_programs::{
+    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry, Programs,
+    RuleCoverage, programs,
+};
+use ryo_relations::{
+    Catalog as _, CatalogService, DescriptionService, FileId, KindVocabularies, Relation,
+    RelationName, RowWriter, TermsService,
+};
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_table::{ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+use ryo_tree::LocateService;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::domain::route::service_test::fake_store::Store as MinimalStore;
+
+/// Empty language port for testing `SchedulerCrossFileSpread`.
+#[derive(Debug, Default)]
+struct EmptyLanguage;
+
+impl LanguagePort for EmptyLanguage {
+    fn connections(&self) -> &[LanguageConnection] {
+        &[]
+    }
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+    fn linked(&self) -> LinkedNames {
+        LinkedNames::default()
+    }
+    fn project(
+        &self,
+        _project: &ProjectToRead<'_>,
+        _symbols: &mut ryo_language::Symbols,
+        _rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons::default()
+    }
+}
+
+/// Empty missing-contribution adapter for tests.
+#[derive(Debug, Default)]
+struct EmptyMissing;
+
+impl MissingContribution for EmptyMissing {
+    fn missing_contribution(&self, _root: &RootPath, _path: &FilePath) -> ToolMessage {
+        ToolMessage::from("missing".to_owned())
+    }
+}
+
+/// Empty file-project bridge for tests.
+#[derive(Debug, Default)]
+struct EmptyProject {
+    /// Declared search scope.
+    scope: ProjectSearchScope,
+}
+
+impl FileProject for EmptyProject {
+    fn entry(&self, _path: &Path) -> ObservedEntryState {
+        ObservedEntryState::Missing
+    }
+    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
+        ObservedEntries::default()
+    }
+    fn search_scope(&self) -> &ProjectSearchScope {
+        &self.scope
+    }
+}
+
+/// Budget guard that fails once the call threshold is reached to test per-shard error propagation.
+#[derive(Debug)]
+struct FailOnNthRuleBudget {
+    /// Call counter.
+    calls: AtomicUsize,
+    /// Fail when `calls >= fail_at`.
+    fail_at: usize,
+}
+
+impl FailOnNthRuleBudget {
+    /// Creates a budget failing on call `fail_at` (0-indexed).
+    const fn new(fail_at: usize) -> Self {
+        Self {
+            calls: AtomicUsize::new(0_usize),
+            fail_at,
+        }
+    }
+}
+
+impl RuleBudget for FailOnNthRuleBudget {
+    fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+        let seen = self.calls.fetch_add(1_usize, Ordering::SeqCst);
+        if seen >= self.fail_at {
+            return Err(ToolMessage::from("shard budget probe failed".to_owned()));
+        }
+        Ok(BudgetCheck::Fits)
+    }
+}
+
+/// Test `CrossFileEnv` wired to `SchedulerCrossFileSpread` and configurable `RuleBudget`.
+struct SpreadTestEnv<S, B>(core::marker::PhantomData<(S, B)>);
+
+impl<S, B> CrossFileEnv for SpreadTestEnv<S, B>
+where
+    S: SchedulerPort + 'static,
+    B: RuleBudget + 'static,
+{
+    type Language = EmptyLanguage;
+    type Stores = MinimalStore;
+    type Host = crate::domain::route::types::RequestHosts;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Symbols = SymbolTableService;
+    type Run = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+    type Locate = LocateService<Off>;
+    type Spread = SchedulerCrossFileSpread<S, Recorder>;
+    type Budget = B;
+    type Missing = EmptyMissing;
+    type Instruments = Off;
+}
+
+/// Builds a `CrossFileService` over `scheduler`, `budget`, and `recorder`.
+fn build_service_with_budget<S, B>(
+    scheduler: S,
+    budget: B,
+    recorder: Recorder,
+) -> CrossFileService<SpreadTestEnv<S, B>>
+where
+    S: SchedulerPort + 'static,
+    B: RuleBudget + 'static,
+{
+    let run = RunService::new(
+        KernelsService::new(CompareService::new(Off), Off),
+        StopsService::new(Off),
+        Off,
+    );
+    CrossFileService::new(CrossFileParts {
+        language: EmptyLanguage,
+        stores: MinimalStore,
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        symbols: SymbolTableService,
+        run,
+        locate: LocateService::new(Off),
+        spread: SchedulerCrossFileSpread::new(scheduler, recorder),
+        budget,
+        missing: EmptyMissing,
+        instruments: Off,
+    })
+}
+
+/// Builds a `CrossFileService` with `UnboundedBudget`.
+fn build_service<S>(
+    scheduler: S,
+    recorder: Recorder,
+) -> CrossFileService<SpreadTestEnv<S, UnboundedBudget<Off>>>
+where
+    S: SchedulerPort + 'static,
+{
+    build_service_with_budget(scheduler, UnboundedBudget::new(Off), recorder)
+}
+
+/// Builds one admitted cross-file [`LoadEntry`] for `rule` from `prepared`.
+fn make_cross_file_entry(rule: RuleOrdinal, prepared: ryo_operators::PreparedProgram) -> LoadEntry {
+    LoadEntry {
+        rule,
+        result: Ok(AdmittedRule {
+            plan: prepared,
+            bases: Box::new([]),
+            hosted: Box::new([]),
+            admission: Admission {
+                file_cells: HostFiles::Unkeyed,
+                sliced_host: HostSlicing::Unsliced,
+                file_inventory: InventoryNeed::Unneeded,
+                layout: LayoutUse::Unproved,
+            },
+            coverage: vec![(
+                BindingSlice::Ordinary,
+                RuleCoverage {
+                    emit: StepScope::CrossFile,
+                    frontiers: Box::new([]),
+                    reads: Box::new([]),
+                    negative_file: Box::new([]),
+                    negative_project: Box::new([]),
+                },
+            )],
+        }),
+    }
+}
+
+/// Builds a two-rule project-only `Programs` so `CrossFileService` constructs >= 2 work groups.
+fn build_two_group_programs() -> Programs {
+    struct TestLowerEnv;
+    impl LowerEnv for TestLowerEnv {
+        type Compare = CompareService<Recorder>;
+        type Catalog = CatalogService;
+        type Description = DescriptionService;
+        type Operators = OperatorCatalogService<Recorder>;
+        type Terms = TermsService;
+        type Passes = PassesService<Recorder>;
+        type Partition = PartitionService<Recorder>;
+        type Instruments = Recorder;
+    }
+
+    let rec = Recorder::default();
+    let lower = LowerService::<TestLowerEnv>::new(LowerParts {
+        compare: CompareService::new(rec.clone()),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(rec.clone()),
+        terms: TermsService,
+        passes: PassesService::new(rec.clone()),
+        partition: PartitionService::new(rec.clone()),
+        instruments: rec.clone(),
+    });
+    let prepare = PrepareService::new(
+        KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+        rec,
+    );
+
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _empty = dict.intern(TextBytes::from(&[][..]));
+    let absent = dict.reserve(TextBytes::from(&[][..]));
+    let cols: Vec<ShapeColumn> = CatalogService
+        .columns(Relation::FilePackage)
+        .iter()
+        .map(|&column| ShapeColumn {
+            name: ColumnName::from(<&str>::from(CatalogService.column_name(column)).to_owned()),
+            kind: CatalogService.kind(column),
+        })
+        .collect();
+    let relations = vec![PlanRelation {
+        name: RelationName::from("project.file-package".to_owned()),
+        source: RelationSource::Catalog(Relation::FilePackage),
+        shape: Shape::from(cols),
+    }];
+
+    let make_rule = |ord: u32| PlannedRule {
+        rule: RuleOrdinal::from(ord),
+        steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+        emit: RuleEmit::Written(PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("path".to_owned()),
+            key: vec![ColumnName::from("path".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        }),
+        cut: RuleCut::ProjectOnly,
+        slice: RuleSlice::Unsliced,
+        scopes: vec![StepScope::CrossFile],
+    };
+
+    let rules = vec![make_rule(0_u32), make_rule(1_u32)];
+    let plan = Plan {
+        indices: [
+            (RuleOrdinal::from(0_u32), Count::from(0_usize)),
+            (RuleOrdinal::from(1_u32), Count::from(1_usize)),
+        ]
+        .into_iter()
+        .collect(),
+        relations,
+        rules: rules.clone(),
+        unplanned: Vec::new(),
+    };
+
+    let entries = rules
+        .iter()
+        .enumerate()
+        .map(|(idx, planned)| {
+            let worker = [WorkerRule {
+                rule: planned.rule,
+                binding: BindingNumber(Count::from(idx)),
+                slice: BindingSlice::Ordinary,
+                given: Vec::new(),
+            }];
+            let prepared = lower.logical(&plan, &worker, |logical, _step_nodes| {
+                prepare
+                    .prepare(logical, &[], &mut dict)
+                    .expect("prepare project-only rule")
+            });
+            make_cross_file_entry(planned.rule, prepared)
+        })
+        .collect();
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    programs(frozen, absent, vec![plan], entries)
+}
+
+/// Runs a non-empty two-group cross-file batch through `service`.
+fn run_two_groups<S, B>(
+    service: &CrossFileService<SpreadTestEnv<S, B>>,
+    loaded: &Programs,
+) -> Result<ryo_engine::CrossFileAnswers<MinimalStore>, CrossFileError>
+where
+    S: SchedulerPort + 'static,
+    B: RuleBudget + 'static,
+{
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let observe = EmptyProject::default();
+    let inv = vec![
+        FilePath::from("src/alpha.txt".to_owned()),
+        FilePath::from("src/beta.txt".to_owned()),
+    ];
+    let inv_files: Vec<RequestFile<'_>> = inv
+        .iter()
+        .enumerate()
+        .map(|(idx, path)| RequestFile::Read {
+            file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            path: SourcePath::from(path.as_ref()),
+            bytes: FileBytes::from(&b"hello"[..]),
+        })
+        .collect();
+    let bindings = [
+        ScanBinding {
+            load: Count::from(0_usize),
+            rule: RuleOrdinal::from(0_u32),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        },
+        ScanBinding {
+            load: Count::from(0_usize),
+            rule: RuleOrdinal::from(1_u32),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        },
+    ];
+    let closed_rules_a = [ClosedRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        rule: RuleOrdinal::from(0_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+    let closed_rules_b = [ClosedRule {
+        binding: BindingPlace(Count::from(1_usize)),
+        rule: RuleOrdinal::from(1_u32),
+        rows: RowKeeping::EveryRow,
+    }];
+    let requests = [
+        CrossFileRequest::<crate::domain::route::types::RequestHosts, EmptyProject> {
+            programs: loaded,
+            request: RequestPlace::from(0_u32),
+            inputs: ProjectInputs {
+                root: &root,
+                authority: ProjectAuthority::Given,
+                root_check: ProjectRoot::Usable,
+                inventory: &inv,
+                scope: &scope,
+                given_inventory: &given,
+                observe: &observe,
+            },
+            rules: &closed_rules_a,
+            inventory_files: &inv_files,
+            files: &inv_files,
+            hosted: &[],
+        },
+        CrossFileRequest::<crate::domain::route::types::RequestHosts, EmptyProject> {
+            programs: loaded,
+            request: RequestPlace::from(1_u32),
+            inputs: ProjectInputs {
+                root: &root,
+                authority: ProjectAuthority::Given,
+                root_check: ProjectRoot::Usable,
+                inventory: &inv,
+                scope: &scope,
+                given_inventory: &given,
+                observe: &observe,
+            },
+            rules: &closed_rules_b,
+            inventory_files: &inv_files,
+            files: &inv_files,
+            hosted: &[],
+        },
+    ];
+    let mut handover = Handover::<MinimalStore>::new(
+        ryo_programs::symbols(loaded),
+        AbsentWord::Known(ryo_programs::absent_word(loaded)),
+        &[],
+    );
+    service.receive(&mut handover);
+    let mut retained = ClosedPopulations::new();
+    service.cross_file(
+        CrossFileRun {
+            requests: &requests,
+            bindings: &bindings,
+            registered_work: Count::from(requests.len()),
+        },
+        Handovers(vec![handover]),
+        &mut retained,
+    )
+}
+
+#[test]
+fn empty_cross_file_run_completes_cleanly_and_records_points() {
+    let recorder = Recorder::default();
+    let service = build_service(
+        SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        recorder.clone(),
+    );
+    let mut retained = ClosedPopulations::new();
+    let run = CrossFileRun::<crate::domain::route::types::RequestHosts, EmptyProject> {
+        requests: &[],
+        bindings: &[],
+        registered_work: Count::from(0_usize),
+    };
+    let answer = service
+        .cross_file(run, Handovers(Vec::new()), &mut retained)
+        .expect("empty cross-file run must succeed");
+    assert!(answer.rules.is_empty(), "empty run produces no answers");
+    let snapshot = recorder
+        .snapshot()
+        .expect("cross-file spread must record balanced instrumentation spans");
+    assert!(
+        !snapshot.threads.is_empty(),
+        "cross-file spread must record at least one point"
+    );
+
+    let failing_service = build_service(FailingSchedulerFake::unavailable(), Recorder::default());
+    let run_two = CrossFileRun::<crate::domain::route::types::RequestHosts, EmptyProject> {
+        requests: &[],
+        bindings: &[],
+        registered_work: Count::from(0_usize),
+    };
+    let empty_fail = failing_service
+        .cross_file(run_two, Handovers(Vec::new()), &mut retained)
+        .expect("zero-group cross-file run completes without invoking scheduler");
+    assert!(
+        empty_fail.rules.is_empty(),
+        "zero-group run produces no answers"
+    );
+}
+
+#[test]
+fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_scheduler_and_shard_errors()
+{
+    let loaded = build_two_group_programs();
+
+    // 1. Multi-group success under real 4-worker Rayon pool: verify Completed outcome & order.
+    let rayon_rec = Recorder::default();
+    let rayon_sched = rayon_scheduler(WorkersAsked::from(4_u32), rayon_rec.clone());
+    let rayon_svc = build_service(rayon_sched, rayon_rec.clone());
+    let rayon_ans = run_two_groups(&rayon_svc, &loaded).expect("rayon two-group spread succeeds");
+    assert_eq!(
+        rayon_ans.rules.len(),
+        2_usize,
+        "two closed rules must produce two answers"
+    );
+    let rayon_order: Vec<(u32, u32)> = rayon_ans
+        .rules
+        .iter()
+        .map(|entry| (u32::from(entry.request), u32::from(entry.rule)))
+        .collect();
+
+    let serial_rec = Recorder::default();
+    let serial_svc = build_service(
+        SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        serial_rec.clone(),
+    );
+    let serial_ans =
+        run_two_groups(&serial_svc, &loaded).expect("serial two-group spread succeeds");
+    let serial_order: Vec<(u32, u32)> = serial_ans
+        .rules
+        .iter()
+        .map(|entry| (u32::from(entry.request), u32::from(entry.rule)))
+        .collect();
+    assert_eq!(
+        rayon_order, serial_order,
+        "rayon multi-shard merge order must match serial order deterministically"
+    );
+
+    let snap = rayon_rec.snapshot().expect("balanced rayon spread spans");
+    let completed = snap
+        .threads
+        .values()
+        .filter_map(|thread_snap| thread_snap.points.get("query.spread.cross_file"))
+        .filter_map(|point_snap| point_snap.outcomes.get("completed"))
+        .sum::<u64>();
+    assert_eq!(
+        completed, 1_u64,
+        "non-empty spread must record query.spread.cross_file completed=1 (not empty)"
+    );
+
+    // 2. Failing scheduler on non-empty groups returns CrossFileError::WorkersFailed.
+    let fail_sched_rec = Recorder::default();
+    let fail_sched_svc = build_service(FailingSchedulerFake::unavailable(), fail_sched_rec.clone());
+    let sched_err = run_two_groups(&fail_sched_svc, &loaded)
+        .expect_err("failing scheduler must abort non-empty cross-file spread");
+    assert!(
+        matches!(sched_err, CrossFileError::WorkersFailed),
+        "scheduler error must map to CrossFileError::WorkersFailed, got {sched_err:?}"
+    );
+    let fail_snap = fail_sched_rec
+        .snapshot()
+        .expect("balanced spans on scheduler failure");
+    let sched_failed = fail_snap
+        .threads
+        .values()
+        .filter_map(|thread_snap| thread_snap.points.get("query.spread.cross_file"))
+        .filter_map(|point_snap| point_snap.outcomes.get("failed"))
+        .sum::<u64>();
+    assert_eq!(
+        sched_failed, 1_u64,
+        "scheduler failure must record query.spread.cross_file failed=1"
+    );
+
+    // 3. Per-shard Err from a failing RuleBudget propagates cleanly and records failed=1.
+    let shard_err_rec = Recorder::default();
+    let shard_err_svc = build_service_with_budget(
+        SchedulerFake::with_workers(WorkerCount::from(2_u32)),
+        FailOnNthRuleBudget::new(1_usize),
+        shard_err_rec.clone(),
+    );
+    let shard_err = run_two_groups(&shard_err_svc, &loaded)
+        .expect_err("failing shard budget must propagate CrossFileError");
+    assert!(
+        matches!(shard_err, CrossFileError::MemoryRead(_)),
+        "per-shard error must propagate verbatim as CrossFileError::MemoryRead, got {shard_err:?}"
+    );
+    let shard_snap = shard_err_rec
+        .snapshot()
+        .expect("balanced spans on per-shard error");
+    let shard_failed = shard_snap
+        .threads
+        .values()
+        .filter_map(|thread_snap| thread_snap.points.get("query.spread.cross_file"))
+        .filter_map(|point_snap| point_snap.outcomes.get("failed"))
+        .sum::<u64>();
+    assert_eq!(
+        shard_failed, 1_u64,
+        "per-shard failure must record query.spread.cross_file failed=1"
+    );
+}

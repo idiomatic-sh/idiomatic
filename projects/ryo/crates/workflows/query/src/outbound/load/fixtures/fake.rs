@@ -1,0 +1,80 @@
+//! In-memory fake of the `load` port for core unit tests.
+
+use super::super::interface::LoadPort;
+use super::super::types::LoadGroups;
+use ryo_programs::{LoadedRules, programs};
+use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Builds an empty [`LoadedRules`] backed by a valid frozen dictionary and reserved absent word.
+#[must_use = "use the constructed empty LoadedRules in load tests"]
+pub(crate) fn empty_loaded_rules() -> LoadedRules {
+    let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let _empty = dictionary.intern(TextBytes::from(&b""[..]));
+    let absent = dictionary.reserve(TextBytes::from(&b""[..]));
+    let frozen = ryo_symbols::intern::service::freeze(dictionary);
+    LoadedRules {
+        programs: programs(frozen, absent, Vec::new(), Vec::new()),
+        refused: Vec::new(),
+    }
+}
+
+/// Genuine in-memory fake implementing [`LoadPort`] with optional scripted responses.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LoadFake {
+    /// Optional scripted per-group answers returned in FIFO order.
+    scripted: Arc<Mutex<VecDeque<LoadedRules>>>,
+    /// Number of groups seen across all `load` calls.
+    groups_loaded: Arc<Mutex<usize>>,
+}
+
+impl LoadFake {
+    /// Creates an in-memory fake answering one empty [`LoadedRules`] per requested group.
+    #[must_use = "use LoadFake in unit tests"]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates a fake returning `answers` in FIFO order (falling back to empty rules if exhausted).
+    #[must_use = "use scripted LoadFake in unit tests"]
+    pub(crate) fn scripted(answers: Vec<LoadedRules>) -> Self {
+        Self {
+            scripted: Arc::new(Mutex::new(answers.into())),
+            groups_loaded: Arc::new(Mutex::new(0_usize)),
+        }
+    }
+
+    /// Returns the cumulative number of groups passed to `load`.
+    #[must_use = "inspect the recorded group load count"]
+    pub(crate) fn groups_loaded(&self) -> usize {
+        *self
+            .groups_loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl LoadPort for LoadFake {
+    fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
+        let mut count = self
+            .groups_loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *count += groups.groups.len();
+        drop(count);
+
+        let mut queue = self.scripted.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut out = Vec::with_capacity(groups.groups.len());
+        for _group in groups.groups {
+            let entry = queue.pop_front().unwrap_or_else(empty_loaded_rules);
+            out.push(entry);
+        }
+        drop(queue);
+        out
+    }
+}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;

@@ -1,0 +1,77 @@
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+use crate::domain::file_view::types::CssWalk;
+use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::syntax::factory::cssparser;
+use crate::outbound::syntax::interface::SyntaxPort;
+use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
+
+/// Builds the concrete CSS walk wired with its `cssparser` adapter and measuring kit.
+fn build_walk<I>(instruments: I) -> CssWalk<WalkPorts<impl SyntaxPort, I>>
+where
+    I: Instruments,
+{
+    CssWalk {
+        ports: WalkPorts {
+            syntax: cssparser(),
+            instruments,
+        },
+    }
+}
+
+/// The CSS language, composed over its syntax port: what an edge links to read CSS.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+where
+    I: Instruments,
+{
+    let walk = build_walk(instruments.clone());
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers the CSS language's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration,
+{
+    let walk = build_walk(instruments.clone());
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+mod lib_test;

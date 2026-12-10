@@ -1,0 +1,129 @@
+//! Replay typed query checks (accepted corpus queries and a type-mismatch refusal) via `judge`.
+
+use crate::suites::kind_check::{
+    Environment, PrepSyntaxEnv, expected_lines, load_inputs, matches_rows, service,
+};
+use instrumentation::{Instruments, Off};
+use ryo_operators::OperatorCatalogService;
+use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};
+use ryo_relations::{CatalogService, KindVocabularies};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
+use ryo_ryoql::{Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, SyntaxService};
+use std::marker::PhantomData;
+
+/// Query with a deliberate type mismatch (`kind` compared to a number) used to verify refusal.
+const TYPE_MISMATCH_QUERY: &str = "let hits = select id, file, span from \"syntax-tree\" where kind = 1;\nemit hits subject \"file\" key(\"span\");";
+
+/// Check environment with zero-cost instrumentation for fixture preparation.
+struct PrepCheckEnv;
+
+impl CheckEnv for PrepCheckEnv {
+    type Syntax = SyntaxService<PrepSyntaxEnv>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Instruments = Off;
+}
+
+/// Front-check a single request outside the timed measurement region.
+pub(crate) fn check_one(request: QueryRequest) -> Result<CheckedQuery, ReplayError> {
+    let checker = CheckService::<PrepCheckEnv>::new(
+        SyntaxService::new(Off),
+        CatalogService,
+        OperatorCatalogService::new(Off),
+        Off,
+    );
+    checker
+        .check(request)
+        .map_err(|error| ReplayError::new(error.to_string()))
+}
+
+/// Front-check every root request outside the timed measurement region.
+pub(crate) fn check_queries(requests: &[QueryRequest]) -> Result<Vec<CheckedQuery>, ReplayError> {
+    requests.iter().cloned().map(check_one).collect()
+}
+
+/// Replay case verifying accepted and refused typed judgments through [`LowerService::judge`].
+pub(crate) struct TypingReplay<I>(PhantomData<I>);
+
+/// Prepared state for [`TypingReplay`].
+pub(crate) struct TypingInput<I>
+where
+    I: Instruments,
+{
+    /// Lowering service bound to the active recording kit.
+    service: LowerService<Environment<I>>,
+    /// Corpus queries followed by one type-mismatch control query.
+    checked: Vec<CheckedQuery>,
+    /// Corpus syntax kind vocabulary.
+    kinds: KindVocabularies,
+}
+
+impl<I> ReplayCase<I> for TypingReplay<I>
+where
+    I: Instruments,
+{
+    const OPERATION: OperationId = OperationId::new("plan.typing");
+    type Prepared = TypingInput<I>;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = Vec<Result<JudgedQuery, PlanError>>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        let mut checked = check_queries(&inputs.requests)?;
+        let empty_modules = query_module_catalog_try_new([])
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let bad_request = QueryRequest {
+            text: with_modules(
+                "typing-control".into(),
+                TYPE_MISMATCH_QUERY.into(),
+                &empty_modules,
+            )
+            .map_err(|error| ReplayError::new(error.to_string()))?,
+            named: Vec::new(),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+        };
+        let bad_checked = check_one(bad_request)?;
+        checked.push(bad_checked);
+        if u64::try_from(checked.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
+            return Err(ReplayError::new("typing query count differs from capture"));
+        }
+        let expected = expected_lines(capture, "TYPING\t")?;
+        Ok(Preparation {
+            prepared: TypingInput {
+                service: service(kit),
+                checked,
+                kinds: inputs.kinds,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .checked
+            .iter()
+            .map(|query| state.service.judge(query, &state.kinds))
+            .collect()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let accepted = actual.iter().filter(|verdict| verdict.is_ok()).count();
+        let refused = actual
+            .iter()
+            .filter(|verdict| matches!(verdict, Err(PlanError::Refused(_))))
+            .count();
+        let found = vec![format!("TYPING\taccepted={accepted}\trefused={refused}")];
+        matches_rows(checks, "typing-accepted-and-refused", expected, &found);
+    }
+}

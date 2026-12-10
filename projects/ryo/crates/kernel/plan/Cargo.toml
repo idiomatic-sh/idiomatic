@@ -1,0 +1,46 @@
+[package]
+name = "idiomatic-sh-ryo-plan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lower checked RyoQL packs into per-rule plans, cuts, and judgments"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autotests = false
+autobenches = false
+
+[lib]
+name = "ryo_plan"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../table/interface", version = "0.2.0" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../tree", version = "0.2.0" }
+ryo_symbols = { package = "idiomatic-sh-ryo-symbols", path = "../symbols", version = "0.2.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.2.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../operators", version = "0.2.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../ryoql", version = "0.2.0" }
+rustc-hash.workspace = true
+hashbrown.workspace = true
+thiserror.workspace = true
+regex-automata.workspace = true
+regex-syntax.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false

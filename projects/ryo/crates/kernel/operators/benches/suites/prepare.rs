@@ -1,0 +1,176 @@
+//! Prepare shared typed nodes over immutable source shapes.
+use divan::Bencher;
+use instrumentation::Off;
+use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
+use std::hint::black_box;
+
+/// Construct the planner with the supplied kernels.
+pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
+    let kernels = crate::builder::kernels(Off);
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            ops::PrepareService::new(black_box(kernels.clone()), Off)
+        });
+    });
+}
+/// Construct the kernel service with its comparison service.
+pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
+    let compare = ops::CompareService::new(Off);
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            ops::KernelsService::new(black_box(compare.clone()), Off)
+        });
+    });
+}
+/// Install a preparation replacement for projection.
+pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
+    let kernels = crate::builder::kernels(Off);
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            black_box(kernels.clone()).with(ops::OperatorName::Project, kernels.clone())
+        });
+    });
+}
+/// Install union preparation after an existing replacement.
+pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
+    let kernels = crate::builder::kernels(Off);
+    let swapped = kernels
+        .clone()
+        .with(ops::OperatorName::Project, kernels.clone());
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            ops::kernels::service::with(
+                black_box(swapped.clone()),
+                ops::OperatorName::Union,
+                kernels.clone(),
+            )
+        });
+    });
+}
+/// Prepare one graph containing the specified number of projection nodes.
+pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
+    let kernels = crate::builder::kernels(Off);
+    let service = ops::PrepareService::new(kernels, Off);
+    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+        from: 0.into(),
+        columns: vec!["node".to_owned().into()],
+    });
+    let sources = [ops::PlanInput::Relation(0.into())];
+    let mut graph = ops::prepare::service::logical_program();
+    ops::prepare::service::input(&mut graph, sources[0], crate::test_operations::schema());
+    for _ in 0..size {
+        let _node = ops::prepare::service::node(
+            &mut graph,
+            ops::LogicalNode {
+                call: &call,
+                inputs: ops::PlanInputList(&sources),
+                scope: ops::StepScope::PerFile,
+            },
+        );
+    }
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    bencher.bench_local(|| {
+        crate::suites::checked(
+            service.prepare(black_box(&graph), &[], &mut dictionary),
+            "registered graph prepares",
+        )
+    });
+}
+/// Bind a single prepared projection repeatedly.
+pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
+    let kernels = crate::builder::kernels(Off);
+    let service = ops::PrepareService::new(kernels.clone(), Off);
+    let schema = crate::test_operations::schema();
+    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+        from: 0.into(),
+        columns: vec!["node".to_owned().into()],
+    });
+    let sources = [ops::PlanInput::Relation(0.into())];
+    let mut graph = ops::prepare::service::logical_program();
+    ops::prepare::service::input(&mut graph, sources[0], schema.clone());
+    let id = ops::prepare::service::node(
+        &mut graph,
+        ops::LogicalNode {
+            call: &call,
+            inputs: ops::PlanInputList(&sources),
+            scope: ops::StepScope::PerFile,
+        },
+    );
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let program = crate::suites::checked(
+        service.prepare(&graph, &[], &mut dictionary),
+        "projection prepares",
+    );
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            crate::suites::checked(
+                kernels.prepare(black_box(&program), id, &[&schema], &[], &mut dictionary),
+                "kernel binds",
+            )
+        });
+    });
+}
+
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+
+/// Bind the two original input layouts and check the union output independently.
+pub(crate) struct PrepareReplay;
+impl<I: Instruments> ReplayCase<I> for PrepareReplay {
+    const OPERATION: OperationId = OperationId::new("prepare-union");
+    type Prepared = (
+        ops::PrepareService<ops::KernelsService<ops::CompareService<I>, I>, I>,
+        ops::OperatorCall,
+        Vec<ryo_table::Shape>,
+        ryo_symbols::Dictionary,
+    );
+    type Expected = crate::suites::Oracle;
+    type Output<'a>
+        = Result<ryo_table::Shape, ops::OperatorFault>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = crate::suites::invocation(capture, false, <Self as ReplayCase<I>>::OPERATION)?;
+        let service = ops::PrepareService::new(crate::builder::kernels(kit.clone()), kit);
+        let dictionary =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        Ok(Preparation {
+            prepared: (service, data.call, data.shapes, dictionary),
+            expected: data.oracle,
+        })
+    }
+    fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut logical = ops::prepare::service::logical_program();
+        let sources = shapes
+            .iter()
+            .enumerate()
+            .map(|(i, shape)| {
+                let source = ops::PlanInput::Supplied(i.into());
+                ops::prepare::service::input(&mut logical, source, shape.clone());
+                source
+            })
+            .collect::<Vec<_>>();
+        let node = ops::prepare::service::node(
+            &mut logical,
+            ops::LogicalNode {
+                call,
+                inputs: ops::PlanInputList(&sources),
+                scope: ops::StepScope::PerFile,
+            },
+        );
+        service
+            .prepare(&logical, &[], symbols)
+            .map(|plan| ops::prepare::service::shape(&plan, node).clone())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify_shape(expected, actual, checks);
+    }
+}

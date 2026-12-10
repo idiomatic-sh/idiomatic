@@ -1,0 +1,209 @@
+//! Packing, decoding, appending, and origin-ID minting for compact column word representations.
+
+#[cfg(test)]
+use super::types::SequenceNumber;
+use super::types::{ByteDelta, IntDelta, OriginId, ShortDelta, StoredWords, Words, WordsId};
+use crate::tables::constants::{NULL, NULL_WORD};
+use core::hash::BuildHasher as _;
+#[cfg(test)]
+use ryo_table::Count;
+use ryo_table::{CellWord, RowCount, RowNumber};
+use std::collections::hash_map::RandomState;
+
+/// Mints a fresh 128-bit random origin tag without process-global state.
+#[must_use = "discarding the random origin id loses the minted scope tag"]
+pub(crate) fn random_origin_id() -> OriginId {
+    let state = RandomState::new();
+    let low = u128::from(state.hash_one(0_u64));
+    let high = u128::from(state.hash_one(1_u64));
+    OriginId(low | (high << 64))
+}
+
+impl Default for OriginId {
+    fn default() -> Self {
+        random_origin_id()
+    }
+}
+
+impl StoredWords {
+    /// Pairs an encoded `Words` column with a stable `WordsId`.
+    #[must_use = "discarding the stored column drops its encoded words"]
+    pub(crate) const fn new(id: WordsId, words: Words) -> Self {
+        Self { id, words }
+    }
+
+    /// Pairs an encoded `Words` column with a fresh standalone `WordsId` (for isolated unit tests).
+    #[cfg(test)]
+    #[must_use = "discarding the stored column drops its encoded words"]
+    pub(crate) fn standalone(words: Words) -> Self {
+        Self {
+            id: WordsId {
+                origin: random_origin_id(),
+                seq: SequenceNumber(0),
+            },
+            words,
+        }
+    }
+}
+
+/// Upper bound of 1-byte delta range.
+const MAX_BYTE_DELTA: u64 = 0xFF;
+/// Upper bound of 2-byte delta range.
+const MAX_SHORT_DELTA: u64 = 0xFFFF;
+/// Upper bound of 4-byte delta range.
+const MAX_INT_DELTA: u64 = 0xFFFF_FFFF;
+
+/// Packs an owned word vector into the narrowest exact representation.
+/// When full width is required and `values` has exact capacity, transfers its buffer without copying.
+#[must_use = "discarding the packed column drops the encoded words"]
+pub(crate) fn pack_owned(values: Vec<CellWord>) -> Words {
+    if let Some(compact) = pack_narrow(&values) {
+        return compact;
+    }
+    Words::Full(values.into_boxed_slice())
+}
+
+/// Packs a borrowed word slice into the narrowest exact representation.
+#[must_use = "discarding the packed column drops the encoded words"]
+pub(crate) fn pack_slice(values: &[CellWord]) -> Words {
+    if let Some(compact) = pack_narrow(values) {
+        return compact;
+    }
+    Words::Full(values.to_vec().into_boxed_slice())
+}
+
+/// Attempts `Constant`, `Sequence`, `Byte`, `Short`, or `Int`; returns `None` when full 64-bit storage is needed.
+fn pack_narrow(values: &[CellWord]) -> Option<Words> {
+    let first = values.first().copied().map_or(NULL, u64::from);
+    if values.iter().all(|&word| u64::from(word) == first) {
+        return Some(Words::Constant(CellWord::from(first)));
+    }
+    if values
+        .iter()
+        .enumerate()
+        .all(|(index, &word)| match u64::try_from(index) {
+            Ok(offset) => first.checked_add(offset) == Some(u64::from(word)),
+            Err(_) => false,
+        })
+    {
+        return Some(Words::Sequence(CellWord::from(first)));
+    }
+    let (low, high) = values.iter().fold((first, first), |(low, high), &word| {
+        let raw = u64::from(word);
+        (low.min(raw), high.max(raw))
+    });
+    let span = high - low;
+    let base = CellWord::from(low);
+    if span <= MAX_BYTE_DELTA {
+        let deltas: Box<[ByteDelta]> = values
+            .iter()
+            .map(|&word| ByteDelta(u8::try_from(u64::from(word) - low).unwrap_or_default()))
+            .collect();
+        return Some(Words::Byte(base, deltas));
+    }
+    if span <= MAX_SHORT_DELTA {
+        let deltas: Box<[ShortDelta]> = values
+            .iter()
+            .map(|&word| ShortDelta(u16::try_from(u64::from(word) - low).unwrap_or_default()))
+            .collect();
+        return Some(Words::Short(base, deltas));
+    }
+    if span <= MAX_INT_DELTA {
+        let deltas: Box<[IntDelta]> = values
+            .iter()
+            .map(|&word| IntDelta(u32::try_from(u64::from(word) - low).unwrap_or_default()))
+            .collect();
+        return Some(Words::Int(base, deltas));
+    }
+    None
+}
+
+/// Decodes the word at `row` from a packed column.
+#[inline]
+#[must_use = "discarding the decoded cell drops the lookup result"]
+pub(crate) fn at(words: &Words, row: RowNumber) -> CellWord {
+    let index = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
+    match words {
+        Words::Constant(value) => *value,
+        Words::Sequence(base) => {
+            CellWord::from(u64::from(*base).wrapping_add(u64::from(u32::from(row))))
+        }
+        Words::Byte(base, deltas) => deltas.get(index).map_or(NULL_WORD, |delta| {
+            CellWord::from(u64::from(*base).wrapping_add(u64::from(delta.0)))
+        }),
+        Words::Short(base, deltas) => deltas.get(index).map_or(NULL_WORD, |delta| {
+            CellWord::from(u64::from(*base).wrapping_add(u64::from(delta.0)))
+        }),
+        Words::Int(base, deltas) => deltas.get(index).map_or(NULL_WORD, |delta| {
+            CellWord::from(u64::from(*base).wrapping_add(u64::from(delta.0)))
+        }),
+        Words::Full(cells) => cells.get(index).copied().unwrap_or(NULL_WORD),
+    }
+}
+
+/// Appends `rows` decoded words to `target`.
+pub(crate) fn append(words: &Words, rows: RowCount, target: &mut Vec<CellWord>) {
+    let count = usize::from(rows);
+    match words {
+        Words::Constant(value) => target.resize(target.len() + count, *value),
+        Words::Sequence(base) => {
+            let origin = u64::from(*base);
+            target.extend((0..count).map(|index| {
+                let offset = u64::try_from(index).unwrap_or(u64::MAX);
+                CellWord::from(origin.wrapping_add(offset))
+            }));
+        }
+        Words::Byte(base, deltas) => {
+            let origin = u64::from(*base);
+            let emitted = deltas.len().min(count);
+            target.extend(
+                deltas
+                    .iter()
+                    .take(emitted)
+                    .map(|&delta| CellWord::from(origin.wrapping_add(u64::from(delta.0)))),
+            );
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
+        }
+        Words::Short(base, deltas) => {
+            let origin = u64::from(*base);
+            let emitted = deltas.len().min(count);
+            target.extend(
+                deltas
+                    .iter()
+                    .take(emitted)
+                    .map(|&delta| CellWord::from(origin.wrapping_add(u64::from(delta.0)))),
+            );
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
+        }
+        Words::Int(base, deltas) => {
+            let origin = u64::from(*base);
+            let emitted = deltas.len().min(count);
+            target.extend(
+                deltas
+                    .iter()
+                    .take(emitted)
+                    .map(|&delta| CellWord::from(origin.wrapping_add(u64::from(delta.0)))),
+            );
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
+        }
+        Words::Full(cells) => {
+            let emitted = cells.len().min(count);
+            target.extend_from_slice(cells.get(..emitted).unwrap_or(cells));
+            target.resize(target.len() + count.saturating_sub(emitted), NULL_WORD);
+        }
+    }
+}
+
+/// Returns the retained heap payload bytes of this packed column (used by tests verifying compaction).
+#[cfg(test)]
+#[must_use = "discarding payload bytes drops the compaction measurement"]
+pub(crate) fn payload_bytes(words: &Words) -> Count {
+    let bytes = match words {
+        Words::Constant(_) | Words::Sequence(_) => 0,
+        Words::Byte(_, deltas) => deltas.len(),
+        Words::Short(_, deltas) => deltas.len() * size_of::<ShortDelta>(),
+        Words::Int(_, deltas) => deltas.len() * size_of::<IntDelta>(),
+        Words::Full(cells) => cells.len() * size_of::<CellWord>(),
+    };
+    Count::from(bytes)
+}

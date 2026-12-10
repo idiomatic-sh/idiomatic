@@ -1,0 +1,18 @@
+SUMMARY	planned=2	unplanned=0	relations=6
+RULE	0	oxc.bad-match-all-arg	steps=164	emit=163	cut=file-local	slice=unsliced
+RULE	1	eslint.no-debugger	steps=51	emit=50	cut=file-local	slice=unsliced
+RELATION	0	semantic-syntax	catalog
+RELATION	1	semantic-child	catalog
+RELATION	2	string-literal	catalog
+RELATION	3	binding-read	catalog
+RELATION	4	binding-use	catalog
+RELATION	5	comment	catalog
+LOGICAL	rules=2	nodes=202	mapped_steps=215
+JUDGE	oxc.bad-match-all-arg	steps=164	headings=id,file,span
+JUDGE	eslint.no-debugger	steps=51	headings=id,file,span
+PASSES	steps=202	probed=26	filtered=1	counted=0	exists=0
+PARTITION	0	oxc.bad-match-all-arg	cut=file-local	slice=unsliced	scopes=164:0
+PARTITION	1	eslint.no-debugger	cut=file-local	slice=unsliced	scopes=51:0
+EXPANSION	rules=2	unplanned=0	relations=6	total_rule_steps=215
+KIND_CHECK	known_planned=2	known_unplanned=0	empty_planned=0	empty_unknown_kind=2
+TYPING	accepted=2	refused=1

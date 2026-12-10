@@ -1,0 +1,308 @@
+//! Select workloads, time the production path and check its independently captured results.
+use crate::{
+    arguments::{self, CaseSelection, OutputMode, ReplayOptions},
+    capture::Capture,
+    case::{Preparation, ReplayCase},
+    collector,
+    error::{ReplayError, ReplayProblem},
+    operation::CorpusName,
+    recording::{Observations, RecordingKit},
+    report::checks::{OracleChecks, SampleNumber, Stage, Transcript},
+};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
+
+#[derive(Debug)]
+/// Whether any registered case matched the requested selection.
+enum Selection {
+    /// No matching case encountered yet.
+    Unmatched,
+    /// At least one matching case was encountered.
+    Matched,
+}
+
+/// Case selection and collection for one package bench target.
+#[derive(Debug)]
+pub struct ReplaySuite<W = io::Stdout> {
+    /// Destination of list entries and completed samples.
+    report: Transcript<W>,
+    /// Decoded command-line selection and sampling options.
+    options: ReplayOptions,
+    /// Records whether the command matched a registered workload.
+    selection: Selection,
+}
+
+impl<W: Write> ReplaySuite<W> {
+    /// Read Cargo's bench arguments and report to the supplied output.
+    ///
+    /// # Errors
+    ///
+    /// Reports invalid command-line options.
+    pub fn from_env(output: W) -> Result<Self, ReplayError> {
+        Self::from_args(std::env::args_os().skip(1), output)
+    }
+
+    /// Parse the given replay options and collect the report into the chosen output.
+    ///
+    /// # Errors
+    ///
+    /// Reports invalid command-line options.
+    pub fn from_args(
+        args: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
+        output: W,
+    ) -> Result<Self, ReplayError> {
+        Ok(Self {
+            report: Transcript::new(output),
+            options: arguments::parse_os(args)?,
+            selection: Selection::Unmatched,
+        })
+    }
+    /// Restore, run and check every selected sample.
+    ///
+    /// A case implemented for an unrelated kit cannot be registered.
+    ///
+    /// ```compile_fail,E0277
+    /// use ryo_replay::{ReplayCase, ReplayError, Suite};
+    /// struct Unwired;
+    /// fn register<C: ReplayCase<Unwired>>(suite: &mut Suite, path: &std::path::Path) -> Result<(), ReplayError> {
+    ///     suite.run::<C>(path)
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns immediately if writing the report fails. Capture and case failures are reported
+    /// individually and returned together by `finish`.
+    pub fn run<C>(&mut self, manifest: impl AsRef<Path>) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let operation: &str = C::OPERATION.into();
+        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
+            return Ok(());
+        }
+        self.selection = Selection::Matched;
+        if matches!(self.options.mode, OutputMode::List) {
+            writeln!(self.report.writer(), "{operation}")?;
+            return Ok(());
+        }
+        self.execute_capture::<C>(None, manifest.as_ref())
+    }
+
+    /// Discover, restore, run and check every standard corpus declared in `corpora.toml` beneath
+    /// `subject_dir`.
+    ///
+    /// Every standard corpus must supply a valid `case.toml` manifest under `subject_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns immediately if any required corpus manifest is absent under `subject_dir`, or if
+    /// writing the report fails. Individual capture and case failures are reported per corpus and
+    /// returned together by `finish`.
+    pub fn run_corpus_matrix<C>(&mut self, subject_dir: impl AsRef<Path>) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let operation: &str = C::OPERATION.into();
+        if matches!(&self.options.selected, CaseSelection::Named(name) if name.0 != operation) {
+            return Ok(());
+        }
+        self.selection = Selection::Matched;
+        if matches!(self.options.mode, OutputMode::List) {
+            writeln!(self.report.writer(), "{operation}")?;
+            return Ok(());
+        }
+        let manifests = Capture::corpus_manifests(subject_dir.as_ref())?;
+        for entry in manifests {
+            self.execute_capture::<C>(Some(entry.corpus), &entry.manifest)?;
+        }
+        Ok(())
+    }
+
+    /// Load one capture manifest and execute all configured samples for it.
+    fn execute_capture<C>(
+        &mut self,
+        corpus: Option<CorpusName>,
+        manifest: &Path,
+    ) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let capture = Capture::load(manifest);
+        self.report
+            .capture(C::OPERATION, corpus, &capture, self.options.samples)?;
+        if let Ok(capture) = capture {
+            for sample in 1..=self.options.samples.get() {
+                self.sample::<C>(corpus, &capture, SampleNumber(sample))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore and measure one fresh sample, then report all available independent judgments.
+    fn sample<C>(
+        &mut self,
+        corpus: Option<CorpusName>,
+        capture: &Capture,
+        sample: SampleNumber,
+    ) -> Result<(), ReplayError>
+    where
+        C: ReplayCase<RecordingKit>,
+    {
+        let mut report = self.report.sample(C::OPERATION, corpus, sample);
+        let kit = RecordingKit::for_replay();
+        let restored =
+            guarded(|| C::prepare(capture, kit.clone())).and_then(std::convert::identity);
+        for audit in kit.take_audits() {
+            report.witness(audit.operation, audit.checks)?;
+        }
+        let Preparation {
+            mut prepared,
+            expected,
+        } = match restored {
+            Ok(preparation) => preparation,
+            Err(error) => {
+                report.failed(
+                    Stage::Prepare,
+                    error,
+                    crate::report::reference::unavailable(capture, C::OPERATION),
+                )?;
+                return Ok(());
+            }
+        };
+        report.completed(Stage::Prepare)?;
+        kit.begin_sample();
+        let state = &mut prepared;
+        let completed = guarded(move || collector::sample(|| std::hint::black_box(C::run(state))));
+        let observed_run = match completed {
+            Ok(completed) => completed,
+            Err(error) => {
+                report.failed(
+                    Stage::Run,
+                    error,
+                    crate::report::reference::unavailable(capture, C::OPERATION),
+                )?;
+                return Ok(());
+            }
+        };
+        report.completed(Stage::Run)?;
+        let elapsed = observed_run.elapsed;
+        let mut checks = OracleChecks::default();
+        let verified = guarded(|| C::verify(&expected, observed_run.output, &mut checks));
+        if let Err(error) = verified {
+            checks.verifier_error(error);
+        }
+        report.oracle(checks)?;
+        let observed = match kit.observations() {
+            Ok(observed) => observed,
+            Err(error) => {
+                report.failed(
+                    Stage::Recording,
+                    error,
+                    crate::report::reference::unavailable(capture, C::OPERATION),
+                )?;
+                return Ok(());
+            }
+        };
+        report.points(observed.checks(capture, C::OPERATION))?;
+        if !report.verified() {
+            return Ok(());
+        }
+        self.measurements(C::OPERATION, corpus, sample, capture, elapsed, &observed)
+    }
+
+    /// Publish the legacy pricing rows only after each requirement in this sample passes.
+    fn measurements(
+        &mut self,
+        id: crate::operation::OperationId,
+        corpus: Option<CorpusName>,
+        sample: SampleNumber,
+        capture: &Capture,
+        elapsed: collector::Elapsed,
+        observed: &Observations,
+    ) -> Result<(), ReplayError> {
+        let operation = <&str>::from(id);
+        let sample = sample.0;
+        if let Some(count) = capture.reference().declared_count(id) {
+            writeln!(
+                self.report.writer(),
+                "OPERATIONS\t{operation}\tcount={count}"
+            )?;
+        }
+        if let Some(corpus_name) = corpus {
+            writeln!(
+                self.report.writer(),
+                "REPLAY\t{operation}\tsample={sample}\tcorpus={corpus_name}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
+                capture.reference().digest,
+                elapsed.wall.as_nanos(),
+                elapsed.cpu.as_nanos()
+            )?;
+        } else {
+            writeln!(
+                self.report.writer(),
+                "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
+                capture.reference().digest,
+                elapsed.wall.as_nanos(),
+                elapsed.cpu.as_nanos()
+            )?;
+        }
+        for (point, totals) in observed
+            .points
+            .iter()
+            .filter(|(_, totals)| totals.counts.calls.0 != 0)
+        {
+            write!(
+                self.report.writer(),
+                "POINT\t{point}\tcalls={}",
+                totals.counts.calls
+            )?;
+            for (name, value) in &totals.counts.named {
+                write!(self.report.writer(), "\t{name}={value}")?;
+            }
+            writeln!(
+                self.report.writer(),
+                "\twall_ns={}\tthread_cpu_ns={}",
+                totals.wall.as_nanos(),
+                totals.cpu.as_nanos()
+            )?;
+        }
+        for (point, observation) in &observed.points {
+            for (outcome, count) in &observation.counts.outcomes {
+                writeln!(
+                    self.report.writer(),
+                    "OUTCOME\t{point}\t{outcome}\tcount={count}"
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reject an unmatched selection or unmet requirements across all executed cases.
+    ///
+    /// # Errors
+    ///
+    /// Includes the failed check count and first failure; the preceding report contains each verdict.
+    pub fn finish(self) -> Result<(), ReplayError> {
+        if matches!(self.selection, Selection::Unmatched) {
+            Err(ReplayProblem::NoCases.into())
+        } else if matches!(self.options.mode, OutputMode::List) {
+            Ok(())
+        } else {
+            self.report.finish()
+        }
+    }
+}
+
+/// Convert a case's unwinding panic into a failed stage without swallowing report I/O.
+fn guarded<T>(work: impl FnOnce() -> T) -> Result<T, ReplayError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or_else(|| ReplayProblem::NonTextPanic.description());
+        ReplayError::new(format!("panic: {message}"))
+    })
+}

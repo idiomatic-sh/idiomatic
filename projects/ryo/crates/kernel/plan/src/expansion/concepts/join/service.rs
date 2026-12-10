@@ -1,0 +1,118 @@
+//! Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
+
+use crate::expansion::concepts::arguments::service::constant_string_list;
+use crate::expansion::concepts::filters::service::{aliased_col, fold_expressions, lower_constant};
+use crate::expansion::concepts::state::types::{
+    AliasText, ArgKeyRef, ColumnText, OperatorSpelling, ProgramScope,
+};
+use crate::expansion::concepts::statements::service::require_named_arg;
+use crate::expansion::constants::{
+    ARG_LEFT, ARG_LEFT_ON, ARG_OUTPUT, ARG_RIGHT, ARG_RIGHT_ON, JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS,
+};
+use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::{PlanLoweringError, WrittenText};
+use ryo_operators::{
+    AliasName, Comparator, CountMark, OperatorCall, PlanConstant, PlanExpression, ProbeMark,
+    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+    SourceAlias, StepNumber,
+};
+use ryo_ryoql::Argument;
+use ryo_table::ColumnName;
+
+/// Construct the two-source [`OperatorCall::Select`] for `join(...)` from lowered step inputs and raw arguments.
+pub(crate) fn lower_join_select(
+    join_word: OperatorSpelling<'_>,
+    left: StepNumber,
+    right: StepNumber,
+    arguments: &[Argument],
+    scope: &ProgramScope<'_>,
+) -> Result<OperatorCall, ExpandedFailure> {
+    let left_on = lower_constant(
+        require_named_arg(arguments, ArgKeyRef(ARG_LEFT_ON))?,
+        &scope.parameters,
+    )
+    .map_err(ExpandedFailure::Lowering)?;
+    let right_on = lower_constant(
+        require_named_arg(arguments, ArgKeyRef(ARG_RIGHT_ON))?,
+        &scope.parameters,
+    )
+    .map_err(ExpandedFailure::Lowering)?;
+    let output = lower_constant(
+        require_named_arg(arguments, ArgKeyRef(ARG_OUTPUT))?,
+        &scope.parameters,
+    )
+    .map_err(ExpandedFailure::Lowering)?;
+    build_join_select(join_word, left, right, &left_on, &right_on, &output)
+        .map_err(ExpandedFailure::Lowering)
+}
+
+/// Construct the two-source [`OperatorCall::Select`] corresponding to `join(...)`.
+fn build_join_select(
+    join_word: OperatorSpelling<'_>,
+    left: StepNumber,
+    right: StepNumber,
+    left_on: &PlanConstant,
+    right_on: &PlanConstant,
+    output: &PlanConstant,
+) -> Result<OperatorCall, PlanLoweringError> {
+    let join_err = |arg: ArgKeyRef<'_>| PlanLoweringError::OperatorArgument {
+        operator: WrittenText::from(join_word.0.to_owned()),
+        argument: WrittenText::from(arg.0.to_owned()),
+    };
+    let left_keys =
+        constant_string_list(left_on).ok_or_else(|| join_err(ArgKeyRef(ARG_LEFT_ON)))?;
+    let right_keys =
+        constant_string_list(right_on).ok_or_else(|| join_err(ArgKeyRef(ARG_RIGHT_ON)))?;
+    if left_keys.len() != right_keys.len() {
+        return Err(join_err(ArgKeyRef(ARG_RIGHT_ON)));
+    }
+    let condition = fold_expressions(
+        left_keys.iter().zip(&right_keys).map(|(&l_col, &r_col)| {
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(aliased_col(l_col, AliasText(JOIN_LEFT_ALIAS))),
+                right: Box::new(aliased_col(r_col, AliasText(JOIN_RIGHT_ALIAS))),
+            })
+        }),
+        PlanExpression::And,
+    );
+    let PlanConstant::Map(entries) = output else {
+        return Err(join_err(ArgKeyRef(ARG_OUTPUT)));
+    };
+    let mut items = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let PlanConstant::List(pair) = &entry.value else {
+            return Err(join_err(ArgKeyRef(ARG_OUTPUT)));
+        };
+        let [PlanConstant::Text(side), PlanConstant::Text(col)] = pair.as_slice() else {
+            return Err(join_err(ArgKeyRef(ARG_OUTPUT)));
+        };
+        let alias = match side.as_ref() {
+            ARG_LEFT => AliasText(JOIN_LEFT_ALIAS),
+            ARG_RIGHT => AliasText(JOIN_RIGHT_ALIAS),
+            _ => return Err(join_err(ArgKeyRef(ARG_OUTPUT))),
+        };
+        items.push(SelectItem {
+            name: ColumnName::from(entry.key.as_ref().to_owned()),
+            value: aliased_col(ColumnText(col.as_ref()), alias),
+        });
+    }
+    Ok(OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: left,
+                alias: SourceAlias::Written(AliasName::from(JOIN_LEFT_ALIAS.to_owned())),
+            },
+            SelectSource {
+                step: right,
+                alias: SourceAlias::Written(AliasName::from(JOIN_RIGHT_ALIAS.to_owned())),
+            },
+        ],
+        columns: SelectedColumns::Items(items.into()),
+        condition: condition.map_or(RowCondition::Every, |term| {
+            RowCondition::Tested(term.into())
+        }),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    }))
+}

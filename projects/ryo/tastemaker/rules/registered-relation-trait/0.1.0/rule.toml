@@ -1,0 +1,88 @@
+description = "The sealed relation trait and the service that generates implementations refer to the same local interface."
+why = "The local relation types define the data. A single form generator implements the closed interface for all items, so none of the 78 individual declarations needs to import the behavior. The catalog membership test and compiler check every expansion."
+query = '''
+let files = select path as file from "filesystem.file";
+let local = select file from files where glob_any(file, "**/catalog/collections/relations/interface.rs");
+let service = select file from files where glob_any(file, "**/form/service.rs");
+let traits = select file from "defines" where kind = "trait" and name = "RelationsItem";
+let missing-local = antijoin(left=local,right=traits,left-on=["file"],right-on=["file"]);
+let imports = select file from "static-import" where target = "crate::catalog::collections::relations::interface::RelationsItem";
+let consumer = select l.file as file from service as l join imports as r on l.file=r.file;
+let nodes = select id,file,kind from "syntax-tree" where text = "";
+let tokens = select id,text from "syntax-tree" where text != "";
+let roots = select id,file from nodes where kind = "source-file";
+let edges = select l.file as file,r.child as target from roots as l join "syntax-child" as r on l.id=r.parent;
+let macros = select r.id as id,r.file as file from edges as l join nodes as r on l.target=r.id where r.kind="macro-rules";
+let macro-tokens = axis(from=macros,relation="syntax-child",direction=descendant,domain=tokens);
+let words = select l.id as origin,l.file as file,r.text as word from macro-tokens as l join tokens as r on l.related=r.id;
+let implementations = select origin,file from words where word="impl";
+let contract = select origin from words where word="RelationsItem";
+let bodies = select l.origin as origin,l.file as file from implementations as l join contract as r on l.origin=r.origin;
+let names = select id from nodes where kind="name";
+let named = select l.id as macro,l.file as file,r.child as id from macros as l join "syntax-child" as r on l.id=r.parent;
+let macro-names = select l.macro as macro,l.file as file,l.id as id from named as l join names as r on l.id=r.id;
+let name-occurrences = axis(from=macro-names,relation="syntax-child",direction=descendant,domain=tokens);
+let names-of = select l.macro as macro,l.file as file,r.text as name from name-occurrences as l join tokens as r on l.related=r.id;
+let generators = select l.file as file,r.name as name from bodies as l join names-of as r on l.origin=r.macro;
+let drivers = select macro,file from names-of where name="implement_rows";
+let driver-words = select l.file as file,r.word as callback from drivers as l join words as r on l.macro=r.origin;
+let supplies = select l.file as file from driver-words as l join generators as r on l.callback=r.name and l.file=r.file;
+let invocation = select r.id as id,r.file as file from edges as l join nodes as r on l.target=r.id where r.kind="macro-call";
+let call-tokens = axis(from=invocation,relation="syntax-child",direction=descendant,domain=tokens);
+let calls = select l.id as origin,l.file as file,r.text as word from call-tokens as l join tokens as r on l.related=r.id;
+let all-rows = select origin,file from calls where word="each_relation";
+let callback = select origin from calls where word="implement_rows";
+let registered = select l.file as file from all-rows as l join callback as r on l.origin=r.origin;
+let source = select l.file as file from consumer as l join supplies as r on l.file=r.file;
+let complete = select l.file as file from source as l join registered as r on l.file=r.file;
+let missing-implementation = antijoin(left=service,right=complete,left-on=["file"],right-on=["file"]);
+let errors = union(left=missing-local,right=missing-implementation);
+emit errors subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "the closed catalog and generated form implementation must share the local RelationsItem contract"
+help = "Declare RelationsItem in the collection interface, import that trait in the form service, implement it in the declared row expansion, and apply the implementation to every entry with each_relation!(implement_rows)."
+[given]
+include = ["src/**"]
+files.'src/catalog/collections/relations/interface.rs' = 'pub trait RelationsItem {}'
+
+[[scenarios]]
+id = "local-generated-owner"
+scenario = "The closed catalog implements its declared interface for every member."
+given.files.'src/form/service.rs' = """
+use crate::catalog::collections::relations::interface::RelationsItem;
+macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
+macro_rules! implement_rows { ($m:ident) => { row!($m); } }
+each_relation!(implement_rows);
+"""
+
+[[scenarios]]
+id = "foreign-lookalike"
+scenario = "A trait with the same name from a different crate cannot own the catalog."
+given.files.'src/form/service.rs' = """
+use external::RelationsItem;
+macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
+each_relation!(implement_rows);
+"""
+then.findings = [{path="src/form/service.rs"}]
+
+[[scenarios]]
+id = "unregistered-implementation"
+scenario = "A matching implementation macro cannot supply rows unless the catalog actually invokes it."
+given.files.'src/form/service.rs' = """
+use crate::catalog::collections::relations::interface::RelationsItem;
+macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
+"""
+then.findings = [{path="src/form/service.rs"}]
+
+[[scenarios]]
+id = "disconnected-generator"
+scenario = "A real implementation hidden in an unused macro cannot satisfy the live enumeration."
+given.files.'src/form/service.rs' = """
+use crate::catalog::collections::relations::interface::RelationsItem;
+macro_rules! row { ($m:ident) => { impl RelationsItem for $m {} } }
+macro_rules! implement_rows { ($m:ident) => {} }
+each_relation!(implement_rows);
+"""
+then.findings = [{path="src/form/service.rs"}]

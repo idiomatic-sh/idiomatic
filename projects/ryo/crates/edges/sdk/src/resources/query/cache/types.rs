@@ -1,0 +1,109 @@
+//! Public findings store wrapper types for `query cache`.
+
+use super::connections::QueryCacheConnections;
+use crate::domain::cache::types::{InProcessStore, KeptRun};
+use core::marker::PhantomData;
+use instrumentation::Instruments;
+use ryo_language::RootPath;
+use ryo_query::outbound::cache::types::Kept;
+use ryo_query::{CacheError, CachePort, SkippedDirectories, WorkerCount};
+use std::path::PathBuf;
+
+/// On-disk findings store retaining its native directory path so walks beneath the same root skip
+/// the store directory and closed spreads serialize to one worker.
+#[derive(Debug)]
+pub(super) struct DiskStore<C> {
+    /// Edge filesystem path resolver opened by `connections::connect`.
+    pub(super) connections: QueryCacheConnections,
+    /// Native directory hosting the on-disk findings store.
+    pub(super) directory: PathBuf,
+    /// Underlying file cache adapter.
+    pub(super) inner: C,
+}
+
+/// Discard findings store keeping nothing between rounds.
+#[derive(Debug)]
+pub struct OffCache<I: Instruments, C> {
+    /// Underlying in-process discard store.
+    pub(super) inner: InProcessStore<C>,
+    /// Marker tying this store to its instrumentation kit type.
+    pub(super) kit: PhantomData<I>,
+}
+
+impl<I: Instruments, C: CachePort> CachePort for OffCache<I, C> {
+    fn read(&self) -> Result<Kept, CacheError> {
+        self.inner.read()
+    }
+
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.inner.keep(updates)
+    }
+}
+
+impl<I: Instruments, C: CachePort> KeptRun for OffCache<I, C> {
+    fn skipped(&self, root: &RootPath) -> SkippedDirectories {
+        self.inner.skipped(root)
+    }
+
+    fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
+        self.inner.closed_workers(workers)
+    }
+}
+
+/// In-process findings store reusing findings across repeated rounds on one `Linter`.
+#[derive(Debug)]
+pub struct MemoryCache<I: Instruments, C> {
+    /// Underlying in-process memory store.
+    pub(super) inner: InProcessStore<C>,
+    /// Marker tying this store to its instrumentation kit type.
+    pub(super) kit: PhantomData<I>,
+}
+
+impl<I: Instruments, C: CachePort> CachePort for MemoryCache<I, C> {
+    fn read(&self) -> Result<Kept, CacheError> {
+        self.inner.read()
+    }
+
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.inner.keep(updates)
+    }
+}
+
+impl<I: Instruments, C: CachePort> KeptRun for MemoryCache<I, C> {
+    fn skipped(&self, root: &RootPath) -> SkippedDirectories {
+        self.inner.skipped(root)
+    }
+
+    fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
+        self.inner.closed_workers(workers)
+    }
+}
+
+/// Persistent on-disk findings store scoped to the running binary's build identity.
+#[derive(Debug)]
+pub struct FileCache<I: Instruments, C> {
+    /// Underlying on-disk findings store.
+    pub(super) inner: DiskStore<C>,
+    /// Marker tying this store to its instrumentation kit type.
+    pub(super) kit: PhantomData<I>,
+}
+
+impl<I: Instruments, C: CachePort> CachePort for FileCache<I, C> {
+    fn read(&self) -> Result<Kept, CacheError> {
+        self.inner.read()
+    }
+
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        self.inner.keep(updates)
+    }
+}
+
+impl<I: Instruments, C: CachePort> KeptRun for FileCache<I, C> {
+    fn skipped(&self, root: &RootPath) -> SkippedDirectories {
+        self.inner.skipped(root)
+    }
+
+    fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
+        self.inner.closed_workers(workers)
+    }
+}

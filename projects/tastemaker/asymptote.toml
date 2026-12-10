@@ -166,7 +166,7 @@ run = ["cargo", "bench", "--locked", "--package", "idiomatic-sh-tastemaker", "--
 output = "bmf"
 tolerance-percent = { cold-peak-kib = 5, validate-peak-kib = 5 }
 timeout-seconds = 3600
-inputs = [".", "../ryo/crates", "../ryo/languages", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker/benchmarks"]
+inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker/benchmarks"]
 
 
 [[tools]]

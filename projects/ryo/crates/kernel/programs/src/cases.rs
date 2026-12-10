@@ -1,0 +1,405 @@
+//! Shared unit-test helpers and local collaborator doubles for `ryo_programs`.
+
+use crate::bind::interface::Bind as _;
+use crate::bind::service::{BindEnv, BindService};
+use crate::bind::types::{BindLanguage, BindRequest, BoundPrograms};
+use crate::load::interface::Load as _;
+use crate::load::service::{LoadEnv, LoadService};
+use crate::load::types::{
+    LinkedLanguage, LoadRequest, LoadedRules, PackSource, Programs, RelationSupply, RuleSource,
+    Supply,
+};
+use instrumentation::Off;
+use ryo_operators::{
+    CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
+    OperatorCatalogService, OperatorFault, PlanInput, PlanInputList, Prepare, PrepareService,
+    PreparedProgram, RelationInput, RuleOrdinal, StepNumber, StepScope,
+};
+use ryo_plan::{
+    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerParts,
+    LowerRequest, LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
+    RelationSource, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
+    WorkerRule, WrittenText,
+};
+use ryo_relations::{
+    Catalog as _, CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord,
+    LanguageName, Relation, RelationName, TermsService,
+};
+use ryo_ryoql::{
+    CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,
+};
+use ryo_symbols::{FrozenDictionary, Intern, TextBytes, intern::service::layer};
+use ryo_table::{CellKind, CellWord, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// Valid single-rule RyoQL text accepted by [`ParseService`].
+pub(crate) const SAMPLE_QUERY: &str =
+    "let rows = select * from \"function\";\nemit rows subject \"file\" key(\"span\");";
+
+/// Shared test environment implementing syntax, lower, load, and bind environments with `Off`.
+pub(crate) struct TestEnv;
+impl SyntaxEnv for TestEnv {
+    type Instruments = Off;
+}
+impl ryo_plan::lower::service::LowerEnv for TestEnv {
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Passes = ryo_plan::passes::service::PassesService<Off>;
+    type Partition = ryo_plan::partition::service::PartitionService<Off>;
+    type Instruments = Off;
+}
+impl LoadEnv for TestEnv {
+    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Lower = MockLower;
+    type Prepare = MockPrepare;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+impl BindEnv for TestEnv {
+    type Lower = MockLower;
+    type Prepare = MockPrepare;
+    type Catalog = CatalogService;
+    type Instruments = Off;
+}
+
+/// Lock a mutex recovering cleanly from poison.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Assert that recorded refused rule ordinals match the expected sequence.
+pub(crate) fn assert_refused_ordinals(actual: &[RuleOrdinal], expected: &[RuleOrdinal]) {
+    assert_eq!(actual, expected);
+}
+
+/// Build an empty [`QueryModuleCatalog`].
+pub(crate) fn empty_catalog() -> QueryModuleCatalog {
+    let Ok(cat) = ryo_ryoql::syntax::service::query_module_catalog_try_new([]) else {
+        panic!("empty catalog");
+    };
+    cat
+}
+
+/// Construct a validated [`RuleId`].
+pub(crate) fn rule_id(name: &str) -> RuleId {
+    let Ok(id) = RuleId::try_from(WrittenText::from(name.to_owned())) else {
+        panic!("invalid rule id: {name}");
+    };
+    id
+}
+
+/// Construct a base [`OperatorCall`] for relation slot `index`.
+pub(crate) fn base(index: u32) -> OperatorCall {
+    OperatorCall::Base(RelationInput::from(index))
+}
+
+/// Minimal two-column shape (`file`, `span`).
+pub(crate) fn file_span_shape() -> Shape {
+    let col = |name: &str, kind| ShapeColumn {
+        name: ColumnName::from(name.to_owned()),
+        kind,
+    };
+    Shape::from(vec![
+        col("file", CellKind::File),
+        col("span", CellKind::Span),
+    ])
+}
+
+/// Construct a [`PlanEmit`] pointing at `step` with no key columns.
+pub(crate) fn simple_emit(step: StepNumber) -> PlanEmit {
+    PlanEmit {
+        step,
+        subject: EmitSubject::from("file".to_owned()),
+        key: Vec::new(),
+        subject_column: ColumnNumber::from(0_u32),
+    }
+}
+
+/// Construct a [`PlanRelation`] with the minimal shape.
+pub(crate) fn plan_rel(name: &str, source: RelationSource) -> PlanRelation {
+    PlanRelation {
+        name: RelationName::from(name.to_owned()),
+        source,
+        shape: file_span_shape(),
+    }
+}
+
+/// Construct a [`PlanRelation`] backed by a built-in catalog relation.
+pub(crate) fn catalog_rel(rel: Relation) -> PlanRelation {
+    plan_rel(
+        CatalogService.name(rel).into(),
+        RelationSource::Catalog(rel),
+    )
+}
+
+/// Construct a [`Plan`] indexing all admitted rules.
+pub(crate) fn make_plan(
+    relations: Vec<PlanRelation>,
+    rules: Vec<PlannedRule>,
+    unplanned: Vec<UnplannedRule>,
+) -> Plan {
+    Plan {
+        indices: rules
+            .iter()
+            .enumerate()
+            .map(|(ix, it)| (it.rule, Count::from(ix)))
+            .collect(),
+        relations,
+        rules,
+        unplanned,
+    }
+}
+
+/// Construct a file-local [`PlannedRule`] emitting `emit_step`.
+pub(crate) fn local_rule(
+    rule: RuleOrdinal,
+    steps: Vec<OperatorCall>,
+    emit_step: usize,
+) -> PlannedRule {
+    let scopes = vec![StepScope::PerFile; steps.len()];
+    PlannedRule {
+        rule,
+        steps,
+        emit: RuleEmit::Written(simple_emit(StepNumber::from(emit_step))),
+        cut: RuleCut::FileLocal,
+        slice: RuleSlice::Unsliced,
+        scopes,
+    }
+}
+
+/// Construct a single-base [`PlannedRule`] reading `base(rel)` under `cut`.
+pub(crate) fn simple_rule(rule: RuleOrdinal, rel: u32, cut: RuleCut) -> PlannedRule {
+    let mut planned = local_rule(rule, vec![base(rel)], 0);
+    if matches!(cut, RuleCut::ProjectOnly) {
+        planned.scopes[0] = StepScope::CrossFile;
+    }
+    planned.cut = cut;
+    planned
+}
+
+/// Construct an ordinary unaliased [`WorkerRule`].
+pub(crate) fn ordinary_worker(rule: RuleOrdinal, binding: BindingNumber) -> WorkerRule {
+    WorkerRule {
+        rule,
+        given: Vec::new(),
+        binding,
+        slice: BindingSlice::Ordinary,
+    }
+}
+
+/// Build a [`Programs`] admitting every rule in `rules` via [`LoadService`].
+pub(crate) fn build_programs(relations: Vec<PlanRelation>, rules: Vec<PlannedRule>) -> Programs {
+    let ords: Vec<RuleOrdinal> = rules.iter().map(|rule| rule.rule).collect();
+    load_plan(make_plan(relations, rules, Vec::new()), &ords, &[]).programs
+}
+
+/// Construct a synthetic `alpha` linked language declaring `alpha-decl`, `beta-decl`, `custom-decl`.
+pub(crate) fn sample_language() -> LinkedLanguage {
+    let sup = |relation, supply| RelationSupply { relation, supply };
+    let decl = |name: &str| DeclaredShape {
+        name: RelationName::from(name.to_owned()),
+        shape: file_span_shape(),
+    };
+    let kind = |word: &str| KindWord::from(word.to_owned());
+    LinkedLanguage {
+        vocabulary: KindVocabulary {
+            language: LanguageName::from("alpha".to_owned()),
+            kinds: vec![kind("entry"), kind("comment")],
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        },
+        supplies: vec![
+            sup(Relation::Function, Supply::Filled),
+            sup(Relation::Comment, Supply::Filled),
+            sup(Relation::SyntaxTree, Supply::Tree),
+        ],
+        declares: vec![decl("alpha-decl"), decl("beta-decl"), decl("custom-decl")],
+    }
+}
+
+/// Controllable [`Lower`] mock returning a scripted `Plan` and delegating `logical` to [`LowerService`].
+#[derive(Clone)]
+pub(crate) struct MockLower {
+    /// Configured plan returned by `lower`.
+    pub plan: Plan,
+    /// Captured `packs` per `lower` call.
+    pub lower_calls: Arc<Mutex<Vec<Vec<PackPrograms>>>>,
+    /// Captured `rules` per `logical` call.
+    pub logical_calls: Arc<Mutex<Vec<Vec<WorkerRule>>>>,
+    /// Count of `judge` calls.
+    pub judge_calls: Arc<AtomicUsize>,
+}
+
+impl MockLower {
+    /// Create a mock lowerer returning `plan`.
+    pub(crate) fn with_plan(plan: Plan) -> Self {
+        Self {
+            plan,
+            lower_calls: Arc::default(),
+            logical_calls: Arc::default(),
+            judge_calls: Arc::default(),
+        }
+    }
+    /// Create a mock lowerer returning an empty plan.
+    pub(crate) fn empty() -> Self {
+        Self::with_plan(make_plan(Vec::new(), Vec::new(), Vec::new()))
+    }
+}
+
+impl Lower for MockLower {
+    fn lower(&self, request: LowerRequest<'_>) -> Plan {
+        lock(&self.lower_calls).push(request.packs.to_vec());
+        self.plan.clone()
+    }
+    fn logical<T>(
+        &self,
+        plan: &Plan,
+        rules: &[WorkerRule],
+        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
+    ) -> T {
+        lock(&self.logical_calls).push(rules.to_vec());
+        LowerService::<TestEnv>::new(LowerParts {
+            compare: CompareService::new(Off),
+            catalog: CatalogService,
+            description: DescriptionService,
+            terms: TermsService,
+            operators: OperatorCatalogService::new(Off),
+            passes: ryo_plan::passes::service::PassesService::new(Off),
+            partition: ryo_plan::partition::service::PartitionService::new(Off),
+            instruments: Off,
+        })
+        .logical(plan, rules, then)
+    }
+    fn judge(&self, _q: &CheckedQuery, _k: &KindVocabularies) -> Result<JudgedQuery, PlanError> {
+        let _prev = self.judge_calls.fetch_add(1, Ordering::Relaxed);
+        Err(PlanError::MissingEmit)
+    }
+}
+
+/// Controllable [`Prepare`] mock counting calls, optionally interning a word, and serving queued results.
+#[derive(Clone, Default)]
+pub(crate) struct MockPrepare {
+    /// Count of `prepare` calls.
+    pub calls: Arc<AtomicUsize>,
+    /// Queued scripted results.
+    pub answers: Arc<Mutex<std::collections::VecDeque<Result<PreparedProgram, OperatorFault>>>>,
+    /// Optional word to intern on every prepare call.
+    pub intern_word: Option<WrittenText>,
+}
+
+impl Prepare for MockPrepare {
+    fn prepare(
+        &self,
+        program: &LogicalProgram<'_>,
+        kind_words: &[CellWord],
+        symbols: &mut impl Intern,
+    ) -> Result<PreparedProgram, OperatorFault> {
+        let _prev = self.calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(word) = &self.intern_word {
+            let _id = symbols.intern(TextBytes::from(word.to_string().as_bytes()));
+        }
+        lock(&self.answers).pop_front().unwrap_or_else(|| {
+            PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
+                .prepare(program, kind_words, symbols)
+        })
+    }
+}
+
+/// Build a [`PreparedProgram`] containing refused faults for every dense ordinal in `rules`.
+pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProgram {
+    let mut graph = ryo_operators::prepare::service::logical_program();
+    let (bad, bad_in) = (base(99), [PlanInput::Relation(RelationInput::from(99_u32))]);
+    let nid = ryo_operators::prepare::service::node(
+        &mut graph,
+        LogicalNode {
+            call: &bad,
+            inputs: PlanInputList(&bad_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    for &rule in rules {
+        ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
+    }
+    let Ok(prepared) = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
+        .prepare(&graph, &[], &mut layer(&FrozenDictionary::default()))
+    else {
+        panic!("prepared fault fixture");
+    };
+    prepared
+}
+
+/// Build a [`PreparedProgram`] containing one refused fault at dense ordinal `rule`.
+pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
+    prepared_with_refused_rules(&[rule])
+}
+
+/// Run a single-pack load over `names`, `ordinals`, and `languages`.
+pub(crate) fn load_pack<E>(
+    svc: &LoadService<E>,
+    names: &[&str],
+    ords: &[RuleOrdinal],
+    langs: &[LinkedLanguage],
+) -> LoadedRules
+where
+    E: LoadEnv,
+{
+    let cat = empty_catalog();
+    let text = RuleText::Written(SAMPLE_QUERY.to_owned().into());
+    let ids: Vec<RuleId> = names.iter().map(|name| rule_id(name)).collect();
+    let rules: Vec<RuleSource<'_>> = ids
+        .iter()
+        .zip(ords)
+        .map(|(rule, &ordinal)| RuleSource {
+            rule,
+            role: RuleRole::Emits,
+            text: &text,
+            parameters: &[],
+            observes: &[],
+            ordinal,
+            tables: &[],
+        })
+        .collect();
+    let pack = [PackSource {
+        modules: &cat,
+        rules: &rules,
+    }];
+    svc.load(LoadRequest {
+        packs: &pack,
+        hosted: &[],
+        languages: langs,
+    })
+}
+
+/// Run a single-pack load with a fresh `LoadService` returning `plan`.
+pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
+    let svc = LoadService::<TestEnv>::new(
+        ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
+        MockLower::with_plan(plan),
+        MockPrepare::default(),
+        TermsService,
+        Off,
+    );
+    load_pack(&svc, &vec!["r"; ords.len()], ords, langs)
+}
+
+/// Run `BindService::bind` with default mocks and an explicit `prepare` mock.
+pub(crate) fn bind_with(
+    loaded: &Programs,
+    language: BindLanguage<'_>,
+    bindings: &[WorkerRule],
+    prepare: MockPrepare,
+) -> BoundPrograms {
+    BindService::<TestEnv>::new(MockLower::empty(), prepare, CatalogService, Off).bind(
+        loaded,
+        BindRequest {
+            language,
+            bindings,
+            kind_words: &[],
+        },
+        &mut layer(&FrozenDictionary::default()),
+    )
+}

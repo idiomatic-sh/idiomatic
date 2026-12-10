@@ -1,0 +1,21 @@
+[package]
+name = "tree-build139-growth"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[[bench]]
+name = "performance"
+path = "growth_reference.rs"
+harness = false
+[profile.release]
+lto = "fat"
+codegen-units = 1
+[profile.bench]
+debug = "line-tables-only"
+[dependencies]
+divan = "=0.1.21"
+ryo_core = {package="idiomatic-sh-ryo-core",path="../crates/ryo/crates/core"}
+ryo_language = {package="idiomatic-sh-ryo-language",path="../crates/ryo/crates/language"}
+ryo_executor = {package="idiomatic-sh-ryo-executor",path="../crates/ryo/crates/executor"}
+ryo_relations = {package="idiomatic-sh-ryo-relations",path="../crates/ryo/crates/relations"}
+ryo_replay = {package="idiomatic-sh-ryo-replay",path=REPLAY_CRATE,features=["paired-inputs"]}

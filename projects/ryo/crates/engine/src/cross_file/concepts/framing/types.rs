@@ -1,0 +1,206 @@
+//! Work-entry grouping, shard data/scratch, fact binding, and framed evaluation input types.
+
+use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
+use crate::cross_file::concepts::last_reader::types::{
+    ReaderTracker, RepeatEligibility, WorkScope,
+};
+use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
+use crate::cross_file::concepts::readiness::types::LocateCache;
+use crate::cross_file::concepts::repeats::types::{
+    CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
+};
+use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
+use crate::scan::concepts::answers::types::{AnswerWords, RowKeeping};
+use crate::scan::concepts::completeness::types::IncompleteRead;
+use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::FilePath;
+use ryo_operators::{
+    FileBuffers, HostedNumber, InputNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
+};
+use ryo_plan::RuleCut;
+use ryo_programs::{BoundEmit, Programs};
+use ryo_relations::FileId;
+use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_table::{Count, Tables};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+/// Index into `CrossFileRun.requests`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct RequestIndex(pub usize);
+
+/// Deterministic first-seen load ordinal within `CrossFileRun.requests`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct LoadIndex(pub usize);
+
+/// One admitted `(request, rule)` cross-file work item assigned a dense coordinator order.
+#[derive(Clone, Debug)]
+pub(crate) struct WorkEntry {
+    /// Original dense coordinator index for restoring output order across shards.
+    pub order: Count,
+    /// Index into `CrossFileRun.requests`.
+    pub request_index: RequestIndex,
+    /// Original request ordinal carried on answers.
+    pub request: RequestPlace,
+    /// Canonical binding place indexing `CrossFileRun.bindings`.
+    pub binding: BindingPlace,
+    /// Rule ordinal within the request's `Programs`.
+    pub rule: RuleOrdinal,
+    /// Row deduplication policy for this request's rule.
+    pub rows: RowKeeping,
+    /// Repeat scope assigned by `last_reader`.
+    pub scope: WorkScope,
+    /// Whether `last_reader` saw multiple work items sharing `scope`.
+    pub repeat: RepeatEligibility,
+    /// Closed population resolution (cached key or call-local refusal) when this rule reads project relations.
+    pub project_slot: ProjectPopulationSlot,
+}
+
+/// Group key combining deterministic load index, rule ordinal, and canonical binding so compatible
+/// requests share one `FileBuffers` and repeat memo inside a shard in deterministic order.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct WorkGroupKey {
+    /// First-seen load ordinal from `ScanBinding::load`.
+    pub load: LoadIndex,
+    /// Rule ordinal within `Programs`.
+    pub rule: RuleOrdinal,
+    /// Canonical binding ordinal identifying host schemas and slice.
+    pub binding: BindingPlace,
+}
+
+/// Grouped work entries paired with their last-reader bookkeeping tracker.
+pub(crate) struct WorkPlan {
+    /// Frontier and carried-block reader reference counts.
+    pub tracker: ReaderTracker,
+    /// Nonempty work groups partitioned by [`WorkGroupKey`].
+    pub groups: Vec<Vec<WorkEntry>>,
+}
+
+/// Shared immutable run data borrowed by every interleaved shard during `CrossFileSpread::spread`.
+pub(crate) struct ShardData<'r, S, H, O>
+where
+    S: Tables,
+{
+    /// Original cross-file run with requests and canonical bindings.
+    pub run: &'r CrossFileRun<'r, H, O>,
+    /// Coordinator-joined handovers (interior-mutable for immediate last-reader release across shards).
+    pub joined: &'r JoinedHandovers<S>,
+    /// Shared frozen dictionary snapshot of `joined.words`.
+    pub shared_words: &'r FrozenDictionary,
+    /// Active run's collected closed project populations indexed by [`ProjectPopulationSlot::Active`].
+    pub active_populations: &'r [Arc<CollectedPopulation<S::Packed>>],
+    /// Atomic last-reader tracker releasing carried blocks and frontiers inside shard execution.
+    pub tracker: &'r ReaderTracker,
+    /// Grouped work entries partitioned into nonempty program groups.
+    pub groups: &'r [Vec<WorkEntry>],
+}
+
+/// Mutable per-shard scratch buffers, dictionary, path tables, and locator cache reused across
+/// all groups executed on one worker shard.
+pub(crate) struct ShardScratch<S, L, I>
+where
+    S: Tables,
+{
+    /// Operator execution buffers reused across entries via `request_ended` / `ended`.
+    pub buffers: FileBuffers<S>,
+    /// Worker-local symbol dictionary seeded from the coordinator's shared dictionary.
+    pub words: Dictionary,
+    /// Worker-local repository path table indexed by file ordinal.
+    pub paths: ShardPaths,
+    /// Shared answer-side symbol table.
+    pub answer_words: AnswerWords,
+    /// Per-file locator cache cloned from the template locator.
+    pub locate_cache: LocateCache<L, I>,
+}
+
+/// Per-program-group repeat and intermediate-node reuse memos.
+pub(crate) struct GroupMemos<S>
+where
+    S: Tables,
+{
+    /// Complete rule evaluation memo bounded by cell and answer-row caps.
+    pub evaluated: EvaluatedMemo<S>,
+    /// Small intermediate node reuse memo enabled when the group serves multiple requests.
+    pub reuse: NodeReuseMemo<S>,
+}
+
+/// Bound fact tables plus project tables captured in `RelationInput` order for repeat memo checks.
+pub(crate) struct BoundRequestFacts<T> {
+    /// Bound fact tables keyed by `RelationInput`.
+    pub facts: FxHashMap<RelationInput, T>,
+    /// Project base tables in `RelationInput` order for repeat memo comparison.
+    pub project_for_memo: Vec<ProjectMemoTable<T>>,
+}
+
+/// Pure request inputs for pre-binding `filesystem.file` and project relations in a shard.
+pub(crate) struct FactBindInput<'a, S>
+where
+    S: Tables,
+{
+    /// Loaded programs resolving base relations.
+    pub programs: &'a Programs,
+    /// Rule ordinal within `programs`.
+    pub rule: RuleOrdinal,
+    /// Joined admitted file ordinals.
+    pub admitted_files: &'a [FileId],
+    /// Admitted file ordinals absent on disk.
+    pub missing_ids: &'a BTreeSet<FileId>,
+    /// Whether the declared project inventory is empty or non-empty.
+    pub inventory_state: InventoryPresence,
+    /// Optional closed project population collected for this request.
+    pub population: Option<&'a CollectedPopulation<S::Packed>>,
+}
+
+/// Pure request inputs for framing one ready cross-file entry before operator execution.
+pub(crate) struct FrameEntryInput<'a, S, H, O>
+where
+    S: Tables,
+{
+    /// Coordinator-joined handovers holding per-file frontiers.
+    pub joined: &'a JoinedHandovers<S>,
+    /// Work entry being framed.
+    pub entry: &'a WorkEntry,
+    /// Cross-file request owning the rule and files.
+    pub req: &'a CrossFileRequest<'a, H, O>,
+    /// Canonical binding descriptor.
+    pub binding: &'a ScanBinding,
+    /// Rule cut classification.
+    pub cut: &'a RuleCut,
+    /// Optional closed project population collected for this request.
+    pub population: Option<&'a CollectedPopulation<S::Packed>>,
+    /// Sorted syntax-rejected file paths excluded from framing.
+    pub skipped: &'a [FilePath],
+    /// Plan-node incomplete reads verified against operator scope rules.
+    pub incomplete: &'a [IncompleteRead],
+}
+
+/// Inputs framed for running the operator graph on a ready cross-file entry.
+pub(crate) struct FramedEval<'a, S>
+where
+    S: Tables,
+{
+    /// Prepared rule plan.
+    pub plan: &'a PreparedProgram,
+    /// Bound emit descriptor.
+    pub emit: BoundEmit,
+    /// Carried crossing node IDs protected during execution.
+    pub carried_nodes: FxHashSet<PlanNodeId>,
+    /// Joined admitted file ordinals.
+    pub admitted_files: Vec<FileId>,
+    /// Bound host tables keyed by `HostedNumber`.
+    pub hosted: FxHashMap<HostedNumber, S::Table>,
+    /// Joined crossing frontier tables keyed by `InputNumber`.
+    pub frontiers: FxHashMap<InputNumber, S::Table>,
+    /// Bound `filesystem.file` and project tables keyed by `RelationInput`.
+    pub facts: FxHashMap<RelationInput, S::Table>,
+    /// Project tables in `RelationInput` order for repeat memo comparison.
+    pub project_for_memo: Vec<ProjectMemoTable<S::Table>>,
+    /// Carried frontier tables in `InputNumber` order for repeat memo comparison.
+    pub carried_for_memo: Vec<CarriedMemoTable<S::Table>>,
+    /// Bound host tables in `HostedNumber` order for repeat and node-reuse memo comparison.
+    pub hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
+    /// Read file bytes keyed by joined `FileId`.
+    pub file_bytes: FxHashMap<FileId, FileBytes<'a>>,
+}

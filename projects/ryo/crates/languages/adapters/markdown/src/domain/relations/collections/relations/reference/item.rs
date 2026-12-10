@@ -1,0 +1,48 @@
+//! The `reference` relation of the language: every link and every image, with what it points at, resolved to a path of the run as an
+//! import is (`[a](../guide.md#setup)` in `docs/a.md` points at `guide.md#setup`).
+
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{MarkdownWalk, SectionedFile};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
+use crate::domain::walked_model::interface::WalkedModel as _;
+use crate::domain::walked_model::service::WalkedModelService;
+use ryo_language::{NameText, Reference, ReferenceRow, TreeRead as _};
+
+/// The item the engine's fill of the relation is registered on.
+pub(crate) struct ReferenceItem;
+
+ryo_language::fills! {
+    ReferenceItem => Reference, walk(MarkdownWalk) |file, words, rows| {
+        let SectionedFile {
+            sections,
+            syntax,
+            text,
+            target_joined,
+            target_parts,
+        } = WalkedModelService.sectioned(file);
+        for held in [Node::Link, Node::LinkReference, Node::Image, Node::ImageReference] {
+            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+                let Some(destination) = FileViewService.named_by(&syntax, id) else {
+                    continue;
+                };
+                FileViewService.resolve_target(
+                    syntax.path,
+                    destination,
+                    text,
+                    target_joined,
+                    target_parts,
+                );
+                rows.write(ReferenceRow {
+                    occurrence: FileViewService.node_cell(&syntax, id),
+                    owner: WalkedModelService.owner(&syntax, sections, id),
+                    target: FileViewService.word(words, NameText::from(text.0.as_str())),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, id),
+                });
+            }
+        }
+    }
+}

@@ -1,0 +1,391 @@
+//! Data carried by the file tree and its readers.
+
+mod conversions;
+
+use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextRecord, Topology};
+/// Native representation of ordinals, including the full four-byte range.
+type ChildOrdinalStorage = u32;
+/// The grammar's packed field, kind, property and structural flag storage.
+type GrammarWord = u16;
+use ryo_table::{ByteSpan, NameText, Offset, Position};
+use std::sync::OnceLock;
+
+/// Reusable columns and lazily initialized probes for one parsed file.
+///
+/// ```compile_fail,E0603
+/// use ryo_tree::tree_read::schema::Topology;
+/// ```
+pub struct FileTree<I = instrumentation::Off> {
+    /// Reusable storage and derived indexes for one file.
+    pub(crate) columns: FileColumns,
+    /// The index service chosen when the worker is composed.
+    pub(crate) indexes: ryo_table::IndexBuilder<I>,
+}
+
+/// A self-parented attached root and its classified field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachedRoot {
+    /// Grammar field at the attachment.
+    pub field: FieldCode,
+    /// Position of the self-parented root.
+    pub root: Position,
+}
+
+/// Cache-line-sized structural summary for one element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C, align(64))]
+pub struct ElementSets {
+    /// Kinds present among direct children.
+    pub child_kinds: KindSet,
+    /// Fields filled by direct children.
+    pub child_fields: FieldSet,
+    /// Kind of the parent element.
+    pub parent_kind: KindBits,
+    /// Whether the element has a distinct parent.
+    pub root: Rootedness,
+}
+
+/// A word of presence bits for grammar vocabulary entries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MaskWord(u64);
+
+/// Two words of fields encountered in a structured element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FieldSet(pub [MaskWord; 2]);
+
+/// Four words of kinds encountered in a structured element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KindSet(pub [MaskWord; 4]);
+
+/// Zero-based position of an element among its parent’s children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChildOrdinal(ChildOrdinalStorage);
+
+/// Wrap the stored zero-based position of an element among its parent’s children.
+pub(super) const fn wrap_child_ordinal(value: ChildOrdinalStorage) -> ChildOrdinal {
+    ChildOrdinal(value)
+}
+
+/// Borrowed report created during parsing or validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Diagnostic<'a> {
+    /// First byte of the diagnostic.
+    pub start: Offset,
+    /// Exclusive byte end.
+    pub end: Offset,
+    /// Borrowed parser message.
+    pub message: NameText<'a>,
+    /// Phase, impact and stable code of the diagnostic.
+    pub metadata: DiagnosticMetadata,
+}
+
+/// Stable diagnostic identifier supplied by a parser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiagnosticCode(DiagnosticCodeStorage);
+
+/// Wrap the stored stable diagnostic identifier supplied by a parser.
+pub(super) const fn wrap_diagnostic_code(value: DiagnosticCodeStorage) -> DiagnosticCode {
+    DiagnosticCode(value)
+}
+
+/// Classification and impact of a parser report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiagnosticMetadata {
+    /// Stage that reported the diagnostic.
+    pub phase: DiagnosticPhase,
+    /// Effect on the available tree.
+    pub impact: TreeImpact,
+    /// Stable identifier of the reported issue.
+    pub code: DiagnosticCode,
+}
+
+/// Parser or validation stage that produced a report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DiagnosticPhase {
+    /// Reported while parsing input.
+    Parse,
+    /// Reported while validating a parsed tree.
+    Validation,
+}
+
+/// Distinguish a grammar node from a written token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ElementForm {
+    /// Grammar node.
+    Node,
+    /// Lexical token.
+    Token,
+}
+
+/// How an element was introduced into the syntax tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ElementOrigin {
+    /// Element written directly from the file.
+    #[default]
+    File,
+    /// Element inferred by the grammar.
+    Implied,
+    /// Element written in an embedded segment.
+    Embedded {
+        /// Host element of the embedded segment.
+        host: Position,
+    },
+    /// Element produced by expanding source.
+    Expansion {
+        /// Position that initiated the expansion.
+        call_site: Position,
+        /// Identity of the expansion at that site.
+        expansion: ExpansionId,
+    },
+}
+
+/// Map embedded bytes to host source positions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmbeddedMapping {
+    /// Add this base offset to each embedded position.
+    Exact(Offset),
+    /// Every position covers the host element’s complete span.
+    WholeHost,
+}
+
+/// First position allocated for an embedded syntax tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmbeddedRoot(pub Position);
+
+/// Embedded root, its exclusive end and mapping in the host file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmbeddedSource {
+    /// Element containing this segment.
+    pub host: Position,
+    /// First element of the segment.
+    pub root: Position,
+    /// Exclusive end of its element range.
+    pub end: Position,
+    /// How embedded byte ranges map into the host.
+    pub mapping: EmbeddedMapping,
+}
+
+/// Host and position range occupied by an embedded tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmbeddedSpan {
+    /// Element containing this segment.
+    pub host: Position,
+    /// First element of the segment.
+    pub root: Position,
+    /// Exclusive end of its element range.
+    pub end: Position,
+}
+
+/// Logical text passed to an embedded parser and its host mapping.
+#[derive(Clone, Copy, Debug)]
+pub struct EmbeddedText<'a> {
+    /// Logical source supplied to the embedded parser.
+    pub text: NameText<'a>,
+    /// How logical positions map to the host.
+    pub mapping: EmbeddedMapping,
+}
+
+/// Expansion-site annotation for a syntax element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Expanded {
+    /// Element introduced by expansion.
+    pub element: Position,
+    /// Position that initiated the expansion.
+    pub call_site: Position,
+    /// Identity of its expansion.
+    pub expansion: ExpansionId,
+}
+/// Identity of an expansion within its parser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ExpansionId(u32);
+
+/// Length of a covered range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Extent(u32);
+
+/// Grammar code naming the field an element fills.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FieldCode(GrammarWord);
+
+/// Wrap the stored grammar code naming the field an element fills.
+pub(super) const fn wrap_field_code(value: GrammarWord) -> FieldCode {
+    FieldCode(value)
+}
+
+/// Packed structural flags for tree elements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Flags(GrammarWord);
+
+/// Wrap the stored packed structural flags for tree elements.
+pub(super) const fn wrap_flags(value: GrammarWord) -> Flags {
+    Flags(value)
+}
+
+/// Whether a node was inserted by the grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Implied {
+    /// Element was present in the input.
+    No,
+    /// Element was inferred by the grammar.
+    Yes,
+}
+
+/// Numeric grammar kind of a node or token.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct KindBits(GrammarWord);
+
+/// Wrap the stored numeric grammar kind of a node or token.
+pub(super) const fn wrap_kind_bits(value: GrammarWord) -> KindBits {
+    KindBits(value)
+}
+
+/// Variable-width bitmap of grammar kinds present in one tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KindsPresent(pub(crate) Vec<MaskWord>);
+
+/// Parser vocabulary code for a scalar node property.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PropertyId(GrammarWord);
+
+/// Wrap the stored parser vocabulary code for a scalar node property.
+pub(super) const fn wrap_property_id(value: GrammarWord) -> PropertyId {
+    PropertyId(value)
+}
+
+/// Result of a grammar membership or set-intersection query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Presence {
+    /// At least one kind matched.
+    Present,
+    /// No kind matched.
+    Absent,
+}
+
+/// Text associated with a parser property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropertyText<'a> {
+    /// Borrowed value supplied by the parser.
+    Recorded(NameText<'a>),
+    /// The parser supplied no value for this property.
+    Unrecorded,
+}
+
+/// Distinguish a root summary from a child summary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rootedness {
+    /// Element has a distinct parent.
+    #[default]
+    Child,
+    /// Element identifies itself as parent.
+    Root,
+}
+
+/// Parser verdict for the complete file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SyntaxAcceptance {
+    /// The parser accepted the input.
+    Accepted,
+    /// The parser refused the input.
+    Rejected,
+    /// The parser supplied no verdict.
+    #[default]
+    Undetermined,
+}
+
+/// Explicit token decoding or unchanged source bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenText<'a> {
+    /// Logical spelling supplied by the parser.
+    Decoded(NameText<'a>),
+    /// Read bytes at the original source span.
+    AsWritten,
+}
+
+/// Effect of a diagnostic on the remaining syntax tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TreeImpact {
+    /// The reported issue preserves the tree.
+    Preserved,
+    /// Lexical tokens are complete.
+    LexicallyComplete,
+    /// The tree lacks structure required by the parser.
+    Incomplete,
+}
+
+/// Structural fields addressable by the query engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum NodeColumn {
+    /// Element position.
+    Id,
+    /// Grammar kind.
+    Kind,
+    /// Parent position.
+    Parent,
+    /// Grammar field within the parent.
+    Field,
+    /// Zero-based order among siblings.
+    Ordinal,
+    /// First source byte.
+    Start,
+    /// Exclusive source byte end.
+    End,
+    /// Complete source byte range.
+    Span,
+    /// Identity of the source file.
+    File,
+    /// Source spelling at the element.
+    Text,
+}
+
+/// Keep the frequently read kind, field and ordinal headers together ahead of lazy index storage.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct FileColumns {
+    /// Grammar kind by element position.
+    pub kind: Vec<KindBits>,
+    /// Grammar field by element.
+    pub field: Vec<FieldCode>,
+    /// Child ordinal by element.
+    pub ordinal: Vec<ChildOrdinal>,
+    /// Presence bitset for grammar kinds in the finished file.
+    pub present: KindsPresent,
+    /// Explicit token spellings by element position.
+    pub decoded: DecodedTokens,
+    /// Values ordered by element and property number.
+    pub properties: Vec<TextRecord<PropertyKey>>,
+    /// Shared arena for token, property and diagnostic text.
+    pub texts: ParserText,
+    /// Parser reports in occurrence order.
+    pub diagnostics: Vec<TextRecord<ReportRecord>>,
+    /// Parser verdict for this file.
+    pub acceptance: SyntaxAcceptance,
+    /// Finished embedded segments, in insertion order.
+    pub segments: Vec<SegmentRange>,
+    /// Nonzero self-parented positions in source order.
+    pub roots: OnceLock<Vec<AttachedRoot>>,
+    /// Position-based storage underlying tree navigation.
+    pub topology: Topology,
+    /// Structural summaries by position for a structured walk.
+    pub sets: Vec<ElementSets>,
+    /// Kinds requested by the enclosing-ancestor reader.
+    pub enclosing_sets: Vec<KindSet>,
+}
+
+/// Identity of one scalar property written on a node.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct PropertyKey {
+    /// Node bearing the property.
+    pub element: Position,
+    /// Name within the grammar's property vocabulary.
+    pub property: PropertyId,
+}
+/// Owned text returned by the parser for one file.
+type ParserText = String;
+
+/// Parser report with its message kept in the shared UTF-8 arena.
+pub(crate) struct ReportRecord {
+    /// Source byte range covered by the report.
+    pub span: ByteSpan,
+    /// Parser-supplied phase, impact and code.
+    pub metadata: DiagnosticMetadata,
+}

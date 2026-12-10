@@ -1,0 +1,213 @@
+//! The `project` use case: implements `ryo_language::project::interface::ProjectUseCase`. It says
+//! which files are the manifests it reads (`go.mod`, `go.work`), asks the manifest reading port what
+//! each declares, and answers every manifest relation of ryo's catalog for Go.
+
+use crate::domain::fact_notes::types::Note;
+use crate::domain::links::interface::Links as _;
+use crate::domain::links::service::LinksService;
+use crate::domain::links::types::Linked;
+use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
+use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
+use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
+use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
+use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
+use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
+use crate::domain::manifests::interface::Manifests as _;
+use crate::domain::manifests::service::ManifestsService;
+use crate::domain::modules::interface::Modules as _;
+use crate::domain::modules::service::ModulesService;
+use crate::domain::modules::types::{
+    GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,
+};
+use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::notes::errors::NotesError;
+use crate::outbound::notes::interface::NotesPort;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, AnalyzedSource, Bytes, FileId, FilePackage, FilePath, Files as _, FilesService,
+    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, ObservedEntries,
+    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, Resolved,
+    RowWriter, SourceDependency, SourcePath, Support, Symbols, ToolMessage, WorkspaceMember,
+    absent, reads_manifests,
+};
+
+/// Environment trait bundling Go's outbound ports for `ProjectContract`.
+pub(crate) trait ProjectPorts: Send + Sync {
+    /// Manifest reading adapter (`gomod`).
+    type Manifest: ManifestReadingPort;
+    /// Per-file note codec (`postcard`).
+    type Notes: NotesPort;
+
+    /// Borrows the manifest reader.
+    fn manifest(&self) -> &Self::Manifest;
+    /// Borrows the note codec.
+    fn notes(&self) -> &Self::Notes;
+}
+
+/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
+#[derive(Debug)]
+pub(crate) struct ProjectContract<P> {
+    /// Injected collaborators for manifest reading and per-file notes decoding.
+    ports: P,
+}
+
+impl<P> ProjectContract<P>
+where
+    P: ProjectPorts,
+{
+    /// Builds `ProjectContract` over the injected `ports`.
+    #[must_use = "returns the constructed Go ProjectContract"]
+    pub(crate) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+
+    /// The notes the parse left of each file of the request, in the order of its files: none for a file it left none of, or whose
+    /// bytes are no note.
+    fn notes_of(&self, request: &ProjectRequest) -> Vec<Option<Note>> {
+        let mut notes = Vec::with_capacity(request.notes.len());
+        for bytes in &request.notes {
+            let raw: &[u8] = bytes.as_slice().into();
+            if raw.is_empty() {
+                notes.push(None);
+                continue;
+            }
+            match self.ports.notes().note_in(bytes) {
+                Ok(note) => notes.push(Some(note)),
+                Err(NotesError::NotANote) => notes.push(None),
+            }
+        }
+        notes
+    }
+
+    /// What the manifests of the request declare: the modules and workspaces, and the manifests the tool refused.
+    fn modules(&self, request: &ProjectRequest) -> GoModules {
+        let mut found = Vec::new();
+        let mut refused = Vec::new();
+        for manifest in &request.manifests {
+            let kind = ModulesService.manifestness_of(&manifest.path);
+            if kind == Manifestness::Other {
+                continue;
+            }
+            let manifest_path: Box<str> = manifest.path.as_ref().into();
+            match self.ports.manifest().declared(kind, &manifest.text) {
+                Ok(declared) => found.push(Manifest {
+                    manifest: ManifestPath(manifest_path),
+                    declared,
+                }),
+                Err(error) => refused.push(ManifestRefusal {
+                    manifest: ManifestPath(manifest_path),
+                    reason: Said(error.to_string().into()),
+                }),
+            }
+        }
+        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        GoModules {
+            manifests: ModulesService.sorted(found),
+            refused,
+        }
+    }
+}
+
+impl<P> ProjectUseCase for ProjectContract<P>
+where
+    P: ProjectPorts,
+{
+    type Derived = Linked;
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _out: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        ManifestsService.names()
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+
+    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
+        let modules = self.modules(request);
+        let refused = modules
+            .refused
+            .iter()
+            .map(|each| Refused {
+                path: FilePath::from(each.manifest.0.as_ref().to_owned()),
+                reason: ToolMessage::from(each.reason.0.as_ref().to_owned()),
+            })
+            .collect();
+        let links_wanted = request
+            .wanted
+            .iter()
+            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
+        let derived = if links_wanted {
+            LinksService.linked(&request.files, &self.notes_of(request), modules)
+        } else {
+            Linked {
+                modules,
+                ..Linked::default()
+            }
+        };
+        Ok(Resolved {
+            observed_entries: ProjectContextService.receipt(&request.observed_entries),
+            refused,
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived,
+        })
+    }
+
+    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, Linked>> {
+        reads_manifests::<PackageDependencyItem>()
+    }
+
+    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Linked>> {
+        reads_manifests::<WorkspaceMemberItem>()
+    }
+
+    fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, Linked>> {
+        reads_manifests::<SourceDependencyItem>()
+    }
+
+    fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, Linked>> {
+        reads_manifests::<ManifestDiagnosticItem>()
+    }
+
+    fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, Linked>> {
+        absent(AbsenceCause::NotYetRead)
+    }
+
+    fn project_namespace_membership(
+        &self,
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked>> {
+        absent(AbsenceCause::NotYetRead)
+    }
+
+    fn file_package(&self) -> Support<ManifestReader<FilePackage, Linked>> {
+        reads_manifests::<FilePackageItem>()
+    }
+
+    fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, Linked>> {
+        reads_manifests::<AnalyzedSourceItem>()
+    }
+}

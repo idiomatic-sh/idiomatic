@@ -1,0 +1,25 @@
+//! Typed item contract for `flow-block`.
+use super::super::interface::RelationsItem as _;
+use super::item::{FlowBlock, FlowBlockRow};
+
+use crate::{FileId, Flag, Integer};
+use ryo_table::CellWord;
+
+#[test]
+fn flow_block_preserves_typed_columns() {
+    let expected = [
+        CellWord::from(1_u64),
+        CellWord::from(1_u64),
+        CellWord::from(1_u64),
+        CellWord::from(1_u64),
+        CellWord::from(5_u64),
+    ];
+    let actual = FlowBlock::words(FlowBlockRow {
+        block: Integer::from(1_i64),
+        reachable: Flag::Raised,
+        live: Flag::Raised,
+        implicit_return: Flag::Raised,
+        file: FileId::from(5_u32),
+    });
+    crate::cases::words(&actual, &expected);
+}

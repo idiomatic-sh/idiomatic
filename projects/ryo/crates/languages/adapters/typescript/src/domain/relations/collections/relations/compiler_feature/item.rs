@@ -1,0 +1,39 @@
+//! Whether a file is read as TypeScript or as JavaScript, from the syntax flag its `Program` holds: Oxc's source type, which
+//! oxlint's JavaScript-only rules test (`is_typescript`).
+
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::language::constants::TYPESCRIPT_SYNTAX;
+use crate::domain::language::service::syntax_flag;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::TYPESCRIPT_SYNTAX_FLAG;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax_reading::interface::SyntaxReading as _;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use ryo_language::NameText;
+
+/// Reads the `compiler-feature` row of one TypeScript or JavaScript file: `typescript.syntax`, raised for TypeScript.
+pub(crate) struct CompilerFeatureItem;
+
+// The engine fills `compiler-feature` from the walked file: every row of the file, once.
+ryo_language::fills! {
+    CompilerFeatureItem => ryo_language::CompilerFeature, walk(TypeScriptWalk) |file, words, rows| {
+        /// One row of the relation.
+        type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
+        let file = &*file;
+        let mut word_buf = file.model.word_buf.borrow_mut();
+        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+        for at in FileViewService.of_kinds(file, &[Kind::Node(Node::Program)]) {
+            // The adapter writes the flag on every `Program` it reads.
+            let Some(flag) = SyntaxReadingService.property_of(file, at, TYPESCRIPT_SYNTAX_FLAG) else {
+                continue;
+            };
+            rows.write(Row {
+                file: file.file,
+                feature: SyntaxReadingService.derived(&mut words, NameText::from(TYPESCRIPT_SYNTAX)),
+                enabled: syntax_flag(flag),
+            });
+        }
+    }
+}

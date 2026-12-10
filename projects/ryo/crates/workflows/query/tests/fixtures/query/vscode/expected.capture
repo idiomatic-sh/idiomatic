@@ -1,0 +1,25 @@
+query.query	run	rows=3	items=vscode_cross:Value(Number(CellNumber(7))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
+query.query	scans=3
+query.rows	rows=2	columns=3
+query.budget	bytes=556	within_ok=true	exceeded_err=true
+query.pipeline	ok	rows=3	items=vscode_cross:Value(Number(CellNumber(7))):1,vscode_lines:Value(Number(CellNumber(4))):1,vscode_lines:Value(Number(CellNumber(8))):1
+query.spread	files=3	answers=2	order=0:0,1:1
+query.admit	hosted=1	groups=1	lang=Recognized	ordinals=2	const=Number(Whole(WholeNumber(3)))	disp=ConsultRefusalPort { fallback: DiagnosticText("no reader declares file relation broken") }
+query.answer_codec	bytes=333	roundtrip=true	key_head=7bc1	fk=15
+query.decode	emitted=3	projected=2	cols=3	skipped=1
+query.route	merged=4	shards=2	bins=[2];[0,1]	weight=1112	hosts=1
+query.load	groups=1	admitted=2	refused=0
+query.memory	budget_pos=true	resident_pos=true
+query.path_globs	matched=2	paths=src/vs/editor/common/model/textModel.ts,src/vs/workbench/services/editor/common/editorService.ts
+query.query_headings	queries=2	headings=0
+query.refusal	unspanned=true
+query.cache.discard	scopes=0
+query.cache.file	scopes=3	bytes=556	match=true
+query.cache.memory	scopes=3	bytes=556	match=true
+query.corpus.ignore	root_ok=true	files=3	bytes=556	stats=3	exec=0	present=3	observed=3	missing_nonempty=true	expected_files=3
+query.corpus.memory	root_usable=true	files=3	bytes=556	stats=3	exec=0	present=3	observed=0	missing_nonempty=true
+query.scheduler.rayon_over	owner_jobs=3	outputs=3	values=208,120,228
+query.scheduler.sequential	owner_jobs=3	outputs=3	values=208,120,228
+query.session_report.check_session_line	lines=2	has_live=true
+query.session_report.node_counters_event	requests=2	files=3
+query.session_report.off	requests=2	files=3

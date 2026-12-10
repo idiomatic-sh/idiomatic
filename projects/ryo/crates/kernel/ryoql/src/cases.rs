@@ -1,0 +1,66 @@
+//! The package's test-only composition with real collaborators and recorder.
+use crate::syntax::service::{
+    query_module_catalog_try_new, query_module_source_try_new, with_modules,
+};
+use crate::{
+    CheckEnv, CheckService, QueryModuleCatalog, QueryRequest, QuerySpan, SyntaxEnv, SyntaxService,
+};
+use instrumentation::Instruments;
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_relations::CatalogService;
+use std::marker::PhantomData;
+pub(crate) const ROOT: &str =
+    "let hits = select * from \"function\"; emit hits subject file key(file);";
+pub(crate) const IMPORT: &str =
+    "import pick from \"fragment\"; let hits=pick(); emit hits subject file key(file);";
+pub(crate) const FRAGMENT: &str = "output relation<file:file>; let hits=select file from \"function\" where kind=\"node\"; return hits;";
+pub(crate) struct Environment<I>(PhantomData<I>);
+impl<I: Instruments> SyntaxEnv for Environment<I> {
+    type Instruments = I;
+}
+impl<I: Instruments> CheckEnv for Environment<I> {
+    type Syntax = SyntaxService<Self>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<I>;
+    type Instruments = I;
+}
+pub(crate) fn checker<I>(kit: I) -> CheckService<Environment<I>>
+where
+    I: Instruments,
+{
+    CheckService::new(
+        SyntaxService::new(kit.clone()),
+        CatalogService,
+        OperatorCatalogService::new(kit.clone()),
+        kit,
+    )
+}
+pub(crate) fn catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
+    query_module_catalog_try_new(modules.iter().map(|&(id, source)| {
+        query_module_source_try_new(id.into(), source.into()).expect("named fixture module")
+    }))
+    .expect("distinct fixture module ids")
+}
+pub(crate) fn request(root: &str, modules: &QueryModuleCatalog) -> QueryRequest {
+    QueryRequest {
+        text: with_modules("<query>".into(), root.into(), modules).expect("named fixture root"),
+        observations: vec![],
+        hosted: vec![],
+        named: vec![],
+    }
+}
+pub(crate) fn span(start: usize, end: usize) -> QuerySpan {
+    QuerySpan {
+        start: start.into(),
+        end: end.into(),
+    }
+}
+
+pub(crate) fn parser() -> SyntaxService<Environment<instrumentation::Off>> {
+    SyntaxService::new(instrumentation::Off)
+}
+
+/// Compare the full half-open byte span produced by the front end with its independent oracle.
+pub(crate) fn check_span(actual: QuerySpan, expected: QuerySpan, case: &str) {
+    assert_eq!(actual, expected, "{case}");
+}

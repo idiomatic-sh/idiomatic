@@ -1,0 +1,401 @@
+//! Verify first-row identity and hosted table ownership through actual consumers.
+#![cfg(test)]
+use crate::cases::check;
+use crate::run::concepts::resources::service::{first_rows, membership};
+use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::test_dispatch::{hosted_rowset, numeric_shape};
+use crate::test_streams::{all_selected, column, number, project, select};
+use crate::test_tables::TestTable;
+use crate::{Comparator, PlanExpression, RowComparison};
+use ryo_table::{RowHit, TableColumns as _};
+use std::hash::Hasher as _;
+
+const SET: &str =
+    "crates/ryo/crates/operators/src/domain/physical_plan/types/row_set/value_test.rs";
+const BUFFERS: &str =
+    "crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value_test.rs";
+
+#[test]
+fn distinct_projection() {
+    let distinct = project(&["0"]);
+    let evaluate = |words: &[u64]| {
+        let stored = words.iter().map(std::slice::from_ref).collect::<Vec<_>>();
+        hosted_rowset(&distinct, &[(1, &stored)]).unwrap()
+    };
+    check(
+        SET,
+        "a_repeated_row_is_not_kept_twice",
+        &vec![vec![4]],
+        &evaluate(&[4, 4, 4]),
+    );
+    check(
+        SET,
+        "first_rows_keep_their_order",
+        &vec![vec![3], vec![1], vec![2]],
+        &evaluate(&[3, 1, 3, 2, 1]),
+    );
+    let input = (0..1_000).map(|n| n % 600).collect::<Vec<u64>>();
+    let expected = (0..600).map(|n| vec![n]).collect();
+    check(
+        SET,
+        "a_distinct_keeps_each_first_row_and_no_link",
+        &expected,
+        &evaluate(&input),
+    );
+}
+
+#[test]
+fn collision_keeps_both_rows() {
+    // Cancel the actual FxHasher prefix contribution in the second cell, on either word size.
+    #[cfg(target_pointer_width = "64")]
+    let correction = 0_u64.wrapping_sub(0xf135_7aea_2e62_a9c5);
+    #[cfg(target_pointer_width = "32")]
+    let correction = u64::from(0_u32.wrapping_sub(0x93d7_65dd_u32.wrapping_pow(2)));
+    let different = [1, correction];
+    let hash = |row: [u64; 2]| {
+        let mut hasher = rustc_hash::FxHasher::default();
+        for cell in row {
+            hasher.write_u64(cell);
+        }
+        hasher.finish()
+    };
+    assert_eq!(
+        hash([0, 0]),
+        hash(different),
+        "fixture must collide on the actual table hash"
+    );
+    let input: &[&[u64]] = &[&[0, 0], &different, &different, &[0, 0]];
+    check(
+        SET,
+        "equal_hash_unequal_rows_are_both_kept",
+        &vec![vec![0, 0], different.to_vec()],
+        &hosted_rowset(&project(&["0", "1"]), &[(2, input)]).unwrap(),
+    );
+}
+
+#[test]
+fn stored_side() {
+    let shape = numeric_shape(1);
+    let stored = TestTable::from_rows(&shape, &[&[5], &[6], &[5], &[7]]);
+    let asked = TestTable::from_rows(&shape, &[&[5], &[6], &[7], &[8]]);
+    let stored_read = stored.reader();
+    let left = [stored_read.column(0.into())];
+    let asked_read = asked.reader();
+    let right = [asked_read.column(0.into())];
+    let mut keys = DistinctRows::default();
+    let mut retained = Vec::new();
+    first_rows(&mut keys, &left, (0..4_u32).map(Into::into), &mut retained);
+    let answers = (0..4_u32)
+        .map(|n| membership(&keys, &left, &right, n.into()))
+        .collect::<Vec<_>>();
+    check(
+        SET,
+        "a_built_side_holds_each_of_its_rows",
+        &(
+            vec![0, 1, 3],
+            vec![RowHit::Hit, RowHit::Hit, RowHit::Hit, RowHit::Miss],
+        ),
+        &(retained.into_iter().map(u32::from).collect(), answers),
+    );
+}
+
+#[test]
+fn retained_order() {
+    let input: &[&[u64]] = &[&[1], &[2], &[3], &[2]];
+    check(
+        BUFFERS,
+        "retaining_every_row_keeps_every_row_in_order",
+        &vec![vec![1], vec![2], vec![3], vec![2]],
+        &hosted_rowset(&all_selected(), &[(1, input)]).unwrap(),
+    );
+    let predicate = PlanExpression::Compare(RowComparison {
+        comparator: Comparator::NotEqual,
+        left: Box::new(column("0")),
+        right: Box::new(PlanExpression::Literal(number(2))),
+    });
+    check(
+        BUFFERS,
+        "retaining_drops_the_rows_it_does_not_keep_and_keeps_the_others_in_order",
+        &vec![vec![1], vec![3]],
+        &hosted_rowset(&select(predicate), &[(1, input)]).unwrap(),
+    );
+}
+
+/// Reading a native input of a project uses two worker-local prepared shapes;
+/// the intermediate table returns to the pool as soon as its kernel returns.
+#[test]
+fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), crate::OperatorFault>
+{
+    use crate::test_tables::{PORTS, PortCall, Store};
+    use crate::{
+        NativeExtent, NodeTable, PlanInput, Run as _, TreeForm, TreeInput, test_worker as builder,
+    };
+    use instrumentation::Off;
+    use ryo_table::WorkerShare;
+    let keys = [0.into(), 1.into()];
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::Relation::SyntaxChild,
+        slot: 0.into(),
+        form: TreeForm::Edges,
+        columns: &keys,
+    });
+    let shape = numeric_shape(2);
+    let mut work = builder::restore_graph(&[(&project(&["1"]), &[source])], &[shape], vec![], Off)?;
+    work.input.tree = crate::test_probes::hierarchy().0;
+    let mut inputs = builder::Inputs::<true>::from(work.input);
+    let mut worker = crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+    for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
+        inputs.extent = extent;
+        let _previous = PORTS.replace(Some(vec![]));
+        let result = work.driver.run(
+            &work.plan,
+            work.node,
+            &mut worker,
+            &mut inputs,
+            &mut work.context,
+        );
+        let trace = PORTS.take().expect("started physical port trace");
+        result?;
+        let NodeTable::Materialized(output) = crate::run::service::table(&worker, work.node) else {
+            panic!("missing projected children")
+        };
+        assert_eq!(output.rows_as_words(), [[1], [2], [3]]);
+        let released: Vec<_> = trace.iter().filter_map(released_address).collect();
+        assert_eq!(released.len(), 1, "{trace:?}");
+        assert!(
+            trace.contains(&PortCall::Read(released[0])),
+            "temporary was never read"
+        );
+        assert_ne!(released[0], std::sync::Arc::as_ptr(output.as_ref()).addr());
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|call| **call == PortCall::Prepare)
+                .count(),
+            prepares
+        );
+        assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+        drop(output);
+        crate::run::service::ended(&mut worker);
+    }
+    Ok(())
+}
+
+/// The first output column can already contain a word when a later column faults.
+/// A rejected native projection returns one clean, still-reusable table per attempt.
+#[test]
+fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::OperatorFault> {
+    use crate::test_tables::{PORTS, PortCall, Store};
+    use crate::{
+        NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _, TreeForm,
+        TreeInput, test_worker,
+    };
+    let projection = [0.into(), 1.into()];
+    let input = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        catalog: ryo_relations::Relation::SyntaxTree,
+        columns: &projection,
+    });
+    let mut work = test_worker::restore_graph(
+        &[(&OperatorCall::Base(0.into()), &[input])],
+        &[numeric_shape(2)],
+        vec![],
+        instrumentation::Off,
+    )?;
+    work.input.tree = crate::test_probes::hierarchy().0;
+    work.input.extent = NativeExtent::Whole;
+    work.input.grammar_kinds = TestTable::vocabulary([]);
+    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut worker =
+        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    for prepares in [1, 0] {
+        let _old = PORTS.replace(Some(vec![]));
+        let outcome = work.driver.run(
+            &work.plan,
+            work.node,
+            &mut worker,
+            &mut inputs,
+            &mut work.context,
+        );
+        let trace = PORTS.take().expect("started table trace");
+        assert_eq!(outcome, Err(OperatorFault::Unbound));
+        assert!(matches!(
+            crate::run::service::table(&worker, work.node),
+            NodeTable::Absent
+        ));
+        assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|call| matches!(call, PortCall::Release(_)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|call| **call == PortCall::Prepare)
+                .count(),
+            prepares
+        );
+    }
+    Ok(())
+}
+/// A frame-gated Project reads the same opened Base relation for both its
+/// emptiness decision and its projected rows. Empty input never invokes Project.
+#[test]
+fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::OperatorFault> {
+    use crate::test_tables::{PORTS, PortCall, Store};
+    use crate::{NodeTable, OperatorCall, PlanInput, Run as _, test_worker};
+    let shape = numeric_shape(1);
+    for probe_before_frame in [false, true] {
+        for rows in [vec![], vec![&[3_u64][..], &[7][..], &[3][..]]] {
+            let table = TestTable::from_rows(&shape, &rows);
+            let address = std::sync::Arc::as_ptr(table.as_ref()).addr();
+            let mut work = test_worker::restore_graph(
+                &[
+                    (
+                        &OperatorCall::Base(0.into()),
+                        &[PlanInput::Relation(0.into())],
+                    ),
+                    (&project(&["0"]), &[PlanInput::Node(0.into())]),
+                ],
+                std::slice::from_ref(&shape),
+                vec![table],
+                instrumentation::Off,
+            )?;
+            let mut inputs = test_worker::Inputs::<true>::from(work.input);
+            let mut worker = crate::run::service::open(
+                &Store::<true>::default(),
+                ryo_table::WorkerShare(1.into()),
+            );
+            let _previous = PORTS.replace(Some(Vec::new()));
+            let result = if probe_before_frame {
+                work.driver.run(
+                    &work.plan,
+                    work.node,
+                    &mut worker,
+                    &mut inputs,
+                    &mut work.context,
+                )
+            } else {
+                crate::RunService::new(
+                    test_worker::kernels(instrumentation::Off),
+                    crate::test_dispatch::Proceed,
+                    instrumentation::Off,
+                )
+                .run(
+                    &work.plan,
+                    work.node,
+                    &mut worker,
+                    &mut inputs,
+                    &mut work.context,
+                )
+            };
+            let trace = PORTS.take().expect("started gated worker trace");
+            result?;
+            match crate::run::service::table(&worker, work.node) {
+                NodeTable::Empty => assert_eq!(rows.len(), 0),
+                NodeTable::Materialized(output) => assert_eq!(output.rows_as_words(), [[3], [7]]),
+                NodeTable::Absent => panic!("no gated result"),
+            }
+            assert!(matches!(
+                crate::run::service::table(&worker, 0.into()),
+                NodeTable::Absent
+            ));
+            assert_eq!(
+                trace
+                    .iter()
+                    .filter(|call| **call == PortCall::Read(address))
+                    .count(),
+                1 + usize::from(probe_before_frame && !rows.is_empty()),
+                "{trace:?}"
+            );
+            assert!(!trace.contains(&PortCall::Cell(address)));
+        }
+    }
+    Ok(())
+}
+
+/// The right input runs a nested kernel after Union has opened its native left
+/// input. Its temporary returns first while the outer reader remains live.
+#[test]
+fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::OperatorFault> {
+    use crate::test_tables::{PORTS, PortCall, Store};
+    use crate::{
+        NativeExtent, NodeTable, OperatorCall, PlanInput, Run as _, TreeForm, TreeInput,
+        UnionArguments, test_worker,
+    };
+    let columns = [0.into(), 1.into()];
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::Relation::SyntaxChild,
+        slot: 0.into(),
+        form: TreeForm::Edges,
+        columns: &columns,
+    });
+    let combination = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+    });
+    let mut work = test_worker::restore_graph(
+        &[
+            (&project(&["0", "1"]), &[source]),
+            (&combination, &[source, PlanInput::Node(0.into())]),
+        ],
+        &[numeric_shape(2)],
+        vec![],
+        instrumentation::Off,
+    )?;
+    work.input.tree = crate::test_probes::hierarchy().0;
+    work.input.extent = NativeExtent::Whole;
+    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut worker =
+        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let _old = PORTS.replace(Some(vec![]));
+    let result = work.driver.run(
+        &work.plan,
+        work.node,
+        &mut worker,
+        &mut inputs,
+        &mut work.context,
+    );
+    let calls = PORTS.take().expect("opened nested physical trace");
+    result?;
+    let NodeTable::Materialized(output) = crate::run::service::table(&worker, work.node) else {
+        panic!("missing combined edges")
+    };
+    assert_eq!(output.rows_as_words(), [[0, 1], [0, 2], [1, 3]]);
+    let releases = calls
+        .iter()
+        .filter_map(released_address)
+        .collect::<Vec<_>>();
+    let [inner, outer] = releases.as_slice() else {
+        panic!("expected two temporary releases: {calls:?}")
+    };
+    assert_ne!(inner, outer);
+    let outer_read = calls
+        .iter()
+        .position(|call| *call == PortCall::Read(*outer))
+        .expect("outer read");
+    let inner_read = calls
+        .iter()
+        .position(|call| *call == PortCall::Read(*inner))
+        .expect("inner read");
+    assert!(outer_read < inner_read, "{calls:?}");
+    assert_eq!(worker.as_ref().temporaries.len(), 0);
+    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+    Ok(())
+}
+
+/// Storage recycled during this trace, in observed release order.
+fn released_address(call: &crate::test_tables::PortCall) -> Option<usize> {
+    if let crate::test_tables::PortCall::Release(id) = call {
+        Some(*id)
+    } else {
+        None
+    }
+}

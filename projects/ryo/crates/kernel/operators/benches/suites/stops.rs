@@ -1,0 +1,125 @@
+//! Construct the observer-backed stop service.
+/// Construct the stop service with its observer.
+pub(crate) fn stops_new(bencher: divan::Bencher<'_, '_>, size: u32) {
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            ryo_operators::StopsService::new(std::hint::black_box(instrumentation::Off))
+        });
+    });
+}
+
+/// Observe known-empty and present producers through the same public stop service.
+pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
+    use ryo_operators::{self as ops, Stops as _};
+    let call = ops::OperatorCall::Project(ops::ProjectArguments {
+        from: 0.into(),
+        columns: vec!["node".to_owned().into()],
+    });
+    let schema = crate::test_operations::schema();
+    let row = [0; 10];
+    let populated = [row.as_slice()];
+    let data = crate::tables::TestTable::from_rows(&schema, if empty { &[] } else { &populated });
+    let ext = [ops::PlanInput::Relation(0.into())];
+    let node = [ops::PlanInput::Node(0.into())];
+    let mut work = crate::suites::checked(
+        crate::builder::restore_graph(
+            &[(&call, &ext), (&call, &node)],
+            &[schema],
+            vec![data],
+            instrumentation::Off,
+        ),
+        "two projections bind",
+    );
+    drop(crate::suites::checked(
+        crate::builder::at(&mut work, 0.into()),
+        "driver publishes producer rows",
+    ));
+    let service = ops::StopsService::new(instrumentation::Off);
+    let mut answer = || {
+        service.stopped(
+            &work.plan,
+            work.node,
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        )
+    };
+    assert_eq!(
+        answer(),
+        if empty {
+            ops::StopAnswer::Empty
+        } else {
+            ops::StopAnswer::Proceed
+        },
+        "stop decision agrees with the producer rows"
+    );
+    bencher.bench_local(|| crate::suites::repeat(size, &mut answer));
+}
+/// Read the stop decision for a known empty source.
+pub(crate) fn stops_empty(bencher: divan::Bencher<'_, '_>, size: u32) {
+    stopped(bencher, size, true);
+}
+/// Read the stop decision for a populated source.
+pub(crate) fn stops_proceed(bencher: divan::Bencher<'_, '_>, size: u32) {
+    stopped(bencher, size, false);
+}
+
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+
+/// The original projection produced fifteen rows, so its source must pass admission.
+pub(crate) struct StopsReplay;
+impl<I: Instruments> ReplayCase<I> for StopsReplay {
+    const OPERATION: OperationId = OperationId::new("stop-project");
+    type Prepared = (ryo_operators::StopsService<I>, crate::builder::Work<I>);
+    type Expected = ryo_operators::StopAnswer;
+    type Output<'a>
+        = ryo_operators::StopAnswer
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let result = crate::suites::prepare(
+            capture,
+            kit.clone(),
+            true,
+            <Self as ReplayCase<I>>::OPERATION,
+        )?;
+        let answer = if result.expected.rows == 0 {
+            return Err(crate::suites::err(
+                "the reference projection must have emitted rows",
+            ));
+        } else {
+            ryo_operators::StopAnswer::Proceed
+        };
+        Ok(Preparation {
+            prepared: (ryo_operators::StopsService::new(kit), result.prepared),
+            expected: answer,
+        })
+    }
+    fn run((service, work): &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_operators::Stops as _;
+        service.stopped(
+            &work.plan,
+            work.node,
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "original-nonempty-source-proceeds",
+            if &actual == expected {
+                Ok(())
+            } else {
+                Err(crate::suites::err("nonempty original was stopped"))
+            },
+        );
+    }
+}

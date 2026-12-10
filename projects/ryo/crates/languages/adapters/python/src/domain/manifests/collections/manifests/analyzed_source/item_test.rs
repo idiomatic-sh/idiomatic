@@ -1,0 +1,40 @@
+//! Unit tests for the `analyzed-source` manifest relation item.
+
+use super::item::AnalyzedSourceItem;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::projects::{IMPORTS, Reading, reading};
+
+/// Repository files fed into the manifest item.
+type Input = &'static [(&'static str, &'static str)];
+/// Expected rows and causes emitted by `AnalyzedSourceItem`.
+type Value = Reading;
+/// Infallible test subject.
+type Failure = ();
+
+/// Expected rows for `analyzed-source` over the `IMPORTS` repository.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("lists_every_analyzed_python_source_file"),
+    word: Word::Succeeds,
+    input: || IMPORTS,
+    expect: Expect::Value(Reading {
+        rows: &[
+            "app.py",
+            "ns/part.py",
+            "packages/lib_one/src/lib_one/__init__.py",
+            "packages/lib_one/src/lib_one/workers.py",
+            "tools/__init__.py",
+            "tools/cli.py",
+        ],
+        causes: &[],
+    }),
+}];
+
+/// Runs `AnalyzedSourceItem` over `files`.
+fn subject(files: Input) -> Value {
+    reading::<AnalyzedSourceItem>(files)
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

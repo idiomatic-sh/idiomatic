@@ -1,0 +1,25 @@
+description = "A closed relation role, scaffolded with its responsibility."
+why = "The catalog spec places its public interface, relation entries and shared tests."
+content = '''
+//! {{ purpose }}
+'''
+
+[params]
+purpose = { type = "string", description = "The responsibility of this role within the concept." }
+
+[given]
+file = "src/table/schema.rs"
+params = { purpose = "Table schemas and their operations." }
+
+[[scenarios]]
+id = "schema"
+scenario = "The role carries the concept's own documentation and definitions."
+given.files.'src/table/schema.rs' = '''
+//! Ordered table columns.
+pub struct Schema(pub Vec<String>);
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A required placement reports the missing file."
+then.findings = [{ rule = "#count", path = "." }]

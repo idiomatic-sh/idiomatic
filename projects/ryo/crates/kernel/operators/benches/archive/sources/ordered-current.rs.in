@@ -1,0 +1,98 @@
+//! The current public Prepare and Run services and the package's existing store/provider fixture.
+use crate::{
+    builder,
+    ordered_study::{Layout, Operation, Phase, SPELLINGS, Study},
+    tables::TestTable,
+    test_operations,
+};
+use instrumentation::Off;
+use ryo_operators::{
+    NodeTable, OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorName, PlanInput,
+};
+use ryo_symbols::{Dictionary, Intern as _};
+use ryo_table::StoredRead as _;
+use std::io;
+
+/// Restore the same three exact byte strings in both runs.
+fn dictionary() -> (Dictionary, [u64; 3]) {
+    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let ids = SPELLINGS.map(|spelling| u64::from(u32::from(words.intern(spelling.into()))));
+    (words, ids)
+}
+/// Run the current public preparation and execution against the common row oracle.
+pub(super) fn study(study: &Study) -> io::Result<()> {
+    let catalog = OperatorCatalogService::new(Off);
+    let operation = match study.operation {
+        Operation::Dfs => OperatorName::OrderedDfs,
+        Operation::Match => OperatorName::OrderedMatch,
+    };
+    let mut call = test_operations::calls()
+        .into_iter()
+        .find(|call| catalog.name(call) == operation)
+        .ok_or_else(|| io::Error::other("ordered operation absent from catalog"))?;
+    let keys = || {
+        study
+            .keys()
+            .iter()
+            .map(|name| (*name).to_owned().into())
+            .collect()
+    };
+    if let OperatorCall::OrderedDfs(args) = &mut call {
+        args.keys = keys();
+        args.edge = study.edge_column().to_owned().into();
+    } else if let OperatorCall::OrderedMatch(args) = &mut call {
+        args.left_on = keys();
+        args.right_on = keys();
+    } else {
+        return Err(io::Error::other("invalid ordered operation"));
+    }
+    let (_, symbols) = dictionary();
+    let shape = test_operations::schema();
+    let data = (0..study.size)
+        .map(|row| study.row(row, symbols))
+        .collect::<Vec<_>>();
+    let source = TestTable::from_rows(
+        &shape,
+        &data.iter().map(<[u64; 10]>::as_slice).collect::<Vec<_>>(),
+    );
+    let right = u32::from(study.layout != Layout::Rings);
+    let inputs = [
+        PlanInput::Relation(0.into()),
+        PlanInput::Relation(right.into()),
+    ];
+    let prepare = || {
+        let (words, ids) = dictionary();
+        assert_eq!(symbols, ids, "preparation changed symbol identities");
+        builder::using_dictionary(
+            &[(&call, &inputs)],
+            &[shape.clone(), shape.clone()],
+            vec![source.clone(), source.clone()],
+            Off,
+            words,
+        )
+        .map_err(io::Error::other)
+    };
+    let execute = |work: &mut builder::Work<Off>, verify: bool| {
+        let answer = builder::execute(work).map_err(io::Error::other)?;
+        let NodeTable::Materialized(table) = &answer else {
+            return Err(io::Error::other("ordered study returned no rows"));
+        };
+        if verify {
+            assert_eq!(
+                table.rows_as_words(),
+                study.expected(symbols),
+                "actual rows, in required semantic order"
+            );
+        }
+        let count = usize::from(table.rows());
+        drop(std::hint::black_box(answer));
+        ryo_operators::run::service::ended(&mut work.worker);
+        Ok(count)
+    };
+    let mut work = prepare()?;
+    let expected = execute(&mut work, true)?;
+    match study.phase {
+        Phase::Execute => study.measure(expected, || execute(&mut work, false)),
+        Phase::PrepareAndExecute => study.measure(expected, || execute(&mut prepare()?, false)),
+    }
+}

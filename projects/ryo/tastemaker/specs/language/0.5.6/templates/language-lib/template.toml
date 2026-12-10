@@ -1,0 +1,201 @@
+description = "The library root: the README as the crate's documentation, the inbound and outbound surfaces, and `linked` and `register`, which an edge calls to link the language."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+{%- set library = captures.library | default(["library"]) | first -%}
+{%- set walk_struct = "TypeScriptWalk" if lang == "typescript" else (lang | pascal ~ "Walk") -%}
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+
+/// Links {{ lang }} with the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if {{ lang }}'s fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I: ryo_language::Instruments>(
+    instruments: I,
+) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+    use crate::domain::file_view::types::{{ walk_struct }};
+    use crate::inbound::use_cases::project::use_case::ProjectContract;
+    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::outbound::syntax::factory::{{ library }};
+
+    let walk = {{ walk_struct }} {
+        ports: WalkPorts {
+            syntax: {{ library }}(),
+            instruments: instruments.clone(),
+        },
+    };
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers {{ lang }}'s concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if {{ lang }}'s fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(
+    instruments: I,
+    registrar: &mut R,
+) -> Result<R::Registered, ryo_language::FixedNamesError> {
+    use crate::domain::file_view::types::{{ walk_struct }};
+    use crate::inbound::use_cases::project::use_case::ProjectContract;
+    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::outbound::syntax::factory::{{ library }};
+
+    let walk = {{ walk_struct }} {
+        ports: WalkPorts {
+            syntax: {{ library }}(),
+            instruments: instruments.clone(),
+        },
+    };
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'src/lib.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+
+/// Links demo with the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I: ryo_language::Instruments>(
+    instruments: I,
+) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError> {
+    use crate::domain::file_view::types::DemoWalk;
+    use crate::inbound::use_cases::project::use_case::ProjectContract;
+    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::outbound::syntax::factory::library;
+
+    let walk = DemoWalk {
+        ports: WalkPorts {
+            syntax: library(),
+            instruments: instruments.clone(),
+        },
+    };
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers demo's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(
+    instruments: I,
+    registrar: &mut R,
+) -> Result<R::Registered, ryo_language::FixedNamesError> {
+    use crate::domain::file_view::types::DemoWalk;
+    use crate::inbound::use_cases::project::use_case::ProjectContract;
+    use crate::inbound::use_cases::walk::use_case::WalkPorts;
+    use crate::outbound::syntax::factory::library;
+
+    let walk = DemoWalk {
+        ports: WalkPorts {
+            syntax: library(),
+            instruments: instruments.clone(),
+        },
+    };
+    let project = ProjectContract::new();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template, including top-level imports and settings variants.'
+given.files.'src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+pub mod settings;
+
+use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
+
+pub fn linked<I: Instruments>(instruments: I) -> Result<LanguageConnection, FixedNamesError> {
+    let _ = instruments;
+    todo!()
+}
+
+pub fn register<I: Instruments, R: LanguageRegistration>(
+    instruments: I,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError> {
+    let _ = (instruments, registrar);
+    todo!()
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-lib#count', path = '.' },
+]

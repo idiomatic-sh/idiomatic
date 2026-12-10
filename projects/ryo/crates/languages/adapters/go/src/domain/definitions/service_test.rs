@@ -1,0 +1,60 @@
+//! Tests for `DefinitionsService`.
+
+use super::interface::Definitions as _;
+use super::service::DefinitionsService;
+use super::types::DeclarationShape;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::service::kinds;
+use crate::domain::syntax::types::Kind;
+use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, Position, finished, writer};
+
+type Input = Node;
+type Value = DeclarationShape;
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("func_decl_has_function_shape"),
+        word: Word::Succeeds,
+        input: || Node::FuncDecl,
+        expect: Expect::Value(DeclarationShape::Function),
+    },
+    Case {
+        name: CaseName("type_spec_has_type_shape"),
+        word: Word::Succeeds,
+        input: || Node::TypeSpec,
+        expect: Expect::Value(DeclarationShape::Type),
+    },
+    Case {
+        name: CaseName("block_stmt_has_nothing_shape"),
+        word: Word::Succeeds,
+        input: || Node::BlockStmt,
+        expect: Expect::Value(DeclarationShape::Nothing),
+    },
+];
+
+fn subject(node: Input) -> Value {
+    let mut table = FileTree::default();
+    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut out = GoTreeWriter {
+        builder: &mut builder,
+    };
+    out.enter(Kind::Node(node), Offset::from(0_u32));
+    out.leave(Offset::from(0_u32));
+    let built = finished(&mut builder);
+    let tree = WalkedTree {
+        table: built,
+        source: ByteSlice::from(b"".as_slice()),
+        file: FileId::from(0_u32),
+    };
+    DefinitionsService.shape(&tree, Position::from(0_u32))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

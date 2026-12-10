@@ -1,0 +1,31 @@
+project = "idiomatic-sh/idiomatic"
+corpus_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "9c98a1821a8160e9f9d0316bba49cab7c4fab130"
+source = "crates/ryo/languages/rust/tests/fixtures/relations/function/{input.rs,expected.rs}"
+query_source = "crates/ryo/crates/core/tests/fixtures/operators/project/input.ryoql"
+expected_source = "crates/ryo/crates/core/tests/fixtures/operators/project/expected.rs"
+scope = "One typed Select over four original Function facts for outer, inner, run, run. Dropping id, name and span produces one distinct file. Point names and stop counts cover this .8 worker call."
+workload = "One typed Select over four original Function facts for outer, inner, run, run. Dropping id, name and span produces one distinct file. Point names and stop counts cover this .8 worker call."
+
+[operations]
+function-file = 1
+
+[[files]]
+path = "query.ryoql"
+roles = ["input"]
+sha256 = "ccdf4a2e41016d45c64f5858b9889d27f09fa8788ea9062b05edc2446af65d22"
+
+[[files]]
+path = "files/function/input.rs"
+roles = ["input"]
+sha256 = "bde33da30daaf00823fd3c8b59c2637891692b007bf12696a892e3bbe4d0df8a"
+
+[[files]]
+path = "points"
+roles = ["expected"]
+sha256 = "d3becf824572121fbaa9119d635dcdbf137417bbab25ee104602ffaaf9162af5"
+
+[[files]]
+path = "stops.json"
+roles = ["expected"]
+sha256 = "83937ac5902b76e78ecb0cda61d7011d2e597a1fef1bab29ccadd964a10d5a59"

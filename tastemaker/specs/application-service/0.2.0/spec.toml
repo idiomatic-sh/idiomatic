@@ -1,0 +1,127 @@
+description = "A cohesive application operation over injected outbound contracts and pure domain functions."
+why = "A service owns one cohesive operation and the few related structures it needs, with explicit invocation, worker or session lifetimes for state. Plain #[test] proofs verify behavior against fakes; optional private sub-concepts sit one level under concepts/."
+specs = [
+  { spec = "idiomatic.arch/subconcept@0.1.0", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
+]
+templates = [
+  { template = "service", file = "service.rs", description = "One concrete operation holding injected ports and explicitly owned invocation state." },
+  { alias = "service-test", template = "idiomatic.arch/service-test@0.1.0", file = "service_test.rs", params = { kind = "application" }, description = "Plain #[test] behavioral proofs using injected fakes." },
+  { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Only data owned by this operation." },
+  { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Failures owned by this operation." },
+  { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Constants of this operation." },
+  { template = "fixtures", file = "fixtures.rs", count = { min = 0 }, description = "Behavioral test support under the fixtures gate." },
+  { alias = "fixture-files", template = "fixtures", file = "fixtures/{*fixture}", count = { min = 0 }, description = "A file of the operation's test support beneath `fixtures/`." },
+  { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
+  { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
+]
+rules = [
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "concepts/*/*_test.rs"], description = "Proofs execute a real subject." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "types.rs is plain data and trait impls." },
+  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs"], description = "types.rs declares at least one type." },
+  { rule = "idiomatic.arch/public-fields@0.3.0", include = ["types.rs"], description = "Every field of a struct in types.rs is public." },
+  { rule = "idiomatic.arch/no-domain-aliases@0.1.0", include = ["types.rs", "errors.rs"], description = "Types and errors are nominal types." },
+  { rule = "idiomatic.arch/error-name@0.1.0", include = ["errors.rs"], description = "errors.rs declares one <Name>Error enum." },
+  { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No file is hollow." },
+  { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs"], description = "Validation lives at edges." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["*.rs"], exclude = ["*_test.rs", "fixtures.rs"], description = "Only tests and fixtures read fixtures." },
+  { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["composition.rs", "fixtures.rs", "*_test.rs"], description = "Only edges and tests call factories." },
+  { alias = "subconcept-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "concepts-module" }, { placed-by = "subconcept-module" }], description = "Sub-concept module shells declare modules only." },
+]
+
+[given]
+at = 'src/short'
+files.'src/short/service.rs' = '''
+//! The `short` application operation.
+
+/// The operation, holding the scale it is given.
+pub struct ShortService {
+    scale: u8,
+}
+
+impl ShortService {
+    /// Builds `ShortService` with `scale`.
+    pub const fn new(scale: u8) -> Self {
+        Self { scale }
+    }
+
+    /// Multiplies `value` by the configured scale.
+    pub const fn apply(&self, value: u8) -> u8 {
+        value * self.scale
+    }
+}
+'''
+
+[[scenarios]]
+id = 'service-and-plain-test'
+scenario = 'An application operation with its service and plain #[test] behavioral proof has no finding.'
+given.files.'src/short/service_test.rs' = '''
+//! Behavioral proof of `short`.
+
+use super::service::ShortService;
+
+#[test]
+fn applies_configured_scale() {
+    let svc = ShortService::new(7);
+    assert_eq!(svc.apply(3), 21);
+}
+'''
+
+[[scenarios]]
+id = 'service-without-test'
+scenario = 'An application operation without its behavioral test is reported.'
+then.findings = [
+  { rule = 'idiomatic.arch/service-test(service-test)#count', path = 'src/short' },
+]
+
+[[scenarios]]
+id = 'single-level-subconcept'
+scenario = 'An application operation with a single-level private sub-concept under concepts/ passes cleanly.'
+given.files.'src/short/service_test.rs' = '''
+//! Behavioral proof of `short`.
+use super::service::ShortService;
+#[test]
+fn applies_unit_scale() { assert_eq!(ShortService::new(1).apply(5), 5); }
+'''
+given.files.'src/short/concepts.rs' = 'pub(crate) mod helper;'
+given.files.'src/short/concepts/helper.rs' = 'pub(crate) mod service;'
+given.files.'src/short/concepts/helper/service.rs' = '''
+//! Helper.
+pub(crate) fn one() -> u8 { 1 }
+'''
+
+[[scenarios]]
+id = 'rejects-inherent-impl-in-types'
+scenario = 'An inherent impl placed in types.rs is refused.'
+given.files.'src/short/service_test.rs' = '''
+//! Behavioral proof of `short`.
+use super::service::ShortService;
+#[test]
+fn applies_scale() { assert_eq!(ShortService::new(2).apply(4), 8); }
+'''
+given.files.'src/short/types.rs' = '''
+//! Plain data with misplaced behavior.
+pub struct Scale { pub factor: u8 }
+impl Scale { pub fn doubled(&self) -> u8 { self.factor * 2 } }
+'''
+then.only = ['idiomatic.arch/no-inherent-impls']
+then.findings = [
+  { rule = 'idiomatic.arch/no-inherent-impls', path = 'src/short/types.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'rejects-wrong-error-name'
+scenario = 'An errors.rs enum that does not end with Error is refused.'
+given.files.'src/short/service_test.rs' = '''
+//! Behavioral proof of `short`.
+use super::service::ShortService;
+#[test]
+fn applies_scale() { assert_eq!(ShortService::new(2).apply(4), 8); }
+'''
+given.files.'src/short/errors.rs' = '''
+//! Bad error enum name.
+pub enum ShortFailure { Overflow }
+'''
+then.only = ['idiomatic.arch/error-name']
+then.findings = [
+  { rule = 'idiomatic.arch/error-name', path = 'src/short/errors.rs', line = 2 },
+]

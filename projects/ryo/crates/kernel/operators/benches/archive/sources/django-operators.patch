@@ -1,0 +1,28 @@
+--- a/finish.rs
++++ b/finish.rs
+@@ -2102,4 +2102,10 @@
+                         seen.insert(inline_key::Key::of(&row));
+                         out.push_row(&row);
++                    }
++                }
++                if from.n > 0 && from.n <= 256 && !cols.is_empty() {
++                    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++                    if COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 128 {
++                        eprintln!("OBSERVED_PROJECT {}", serde_json::json!({"input_names": &*from.names, "input_columns": &from.cols, "input_rows": from.n, "selection": &cols, "result_names": &*out.names, "result_columns": &out.cols, "result_rows": out.n}));
+                     }
+                 }
+--- a/finish/union_kernel.rs
++++ b/finish/union_kernel.rs
+@@ -229,4 +229,12 @@
+         }
+         out.n = n;
++        if got.len() >= 2 && total > 0 && total <= 256 {
++            static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++            if COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 128 {
++                let inputs: Vec<_> = got.iter().map(|(table, index)| serde_json::json!({"names": &*table.names, "columns": &table.cols, "rows": table.n, "selection": &pr.leaves[*index as usize].map})).collect();
++                eprintln!("OBSERVED_UNION {}", serde_json::json!({"inputs": inputs, "result_names": &*out.names, "result_columns": &out.cols, "result_rows": n}));
++            }
++        }
++
+         super::recycle::rc(out)
+     })

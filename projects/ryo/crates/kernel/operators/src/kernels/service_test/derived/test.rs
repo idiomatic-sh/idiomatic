@@ -1,0 +1,225 @@
+//! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
+#![cfg(test)]
+use crate::{
+    Kernels as _, NodeTable, OperatorCatalog as _, OperatorCatalogService, OperatorFault,
+    OperatorName, PlanInput, Prepare as _, cases::check, prepare::service,
+    test_dispatch::numeric_shape, test_streams, test_tables::TestTable, test_worker,
+};
+use instrumentation::Off;
+use ryo_table::{TableRead as _, table::service::columns};
+
+const PREPARATION: &str = "crates/ryo/crates/derived/src/domain/preparation/service_test.rs";
+const METADATA: &str =
+    "crates/ryo/crates/derived/src/domain/contract/types/prepared_derived/value_test.rs";
+const PREPARE: &str =
+    "crates/ryo/crates/derived/src/inbound/use_cases/prepare_derived/use_case_test.rs";
+const BUILD: &str = "crates/ryo/crates/derived/src/inbound/use_cases/build/use_case_test.rs";
+const DISPATCH: &str = "crates/ryo/crates/derived/src/domain/dispatch/service_test.rs";
+const VIEW: &str = "crates/ryo/crates/derived/src/inbound/use_cases/view/use_case_test.rs";
+
+#[test]
+fn prepared_and_refused_metadata() {
+    let shape = numeric_shape(1);
+    let valid = test_streams::project(&["0"]);
+    let invalid = test_streams::project(&["3"]);
+    let binary = test_streams::join("0", "0", &[("left", "l", "0")]);
+    let relation = test_streams::relation();
+    let one = [relation];
+    let mut program = service::logical_program();
+    service::input(&mut program, relation, shape.clone());
+    let [first, second, _third] = [&valid, &invalid, &binary].map(|call| {
+        service::node(
+            &mut program,
+            crate::LogicalNode {
+                call,
+                inputs: crate::PlanInputList(&one),
+                scope: crate::StepScope::PerFile,
+            },
+        )
+    });
+    service::emit(&mut program, 0.into(), first, 0.into());
+    service::emit(&mut program, 1.into(), second, 0.into());
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
+        .prepare(&program, &[], &mut dictionary)
+        .unwrap();
+    let catalog = OperatorCatalogService::new(Off);
+    check(
+        PREPARATION,
+        "the_kind_names_the_request_variant",
+        &OperatorName::Project,
+        &catalog.name(service::call(&plan, first)),
+    );
+    assert_eq!(service::sources(&plan, first).len(), 1);
+    for (origin, label) in [
+        (PREPARATION, "a_request_on_a_present_column_prepares"),
+        (METADATA, "valid_metadata_answers_the_schemas"),
+        (PREPARE, "a_request_on_a_present_column_keeps_its_schema"),
+    ] {
+        check(origin, label, &shape, service::shape(&plan, first));
+    }
+    let stored = &service::refused(&plan)
+        .iter()
+        .find(|rule| u32::from(rule.rule) == 1)
+        .unwrap()
+        .fault;
+    let expected = OperatorFault::NoColumnNamed {
+        name: "3".to_owned().into(),
+        shape: shape.clone(),
+    };
+    for (origin, label) in [
+        (
+            METADATA,
+            "a_stored_metadata_fault_is_returned_by_validation",
+        ),
+        (
+            PREPARATION,
+            "a_request_on_an_absent_column_stores_the_fault",
+        ),
+        (
+            PREPARE,
+            "a_request_on_an_absent_column_is_refused_on_validation",
+        ),
+    ] {
+        check(origin, label, &expected, stored);
+    }
+    check(
+        PREPARATION,
+        "a_request_that_needs_two_inputs_refuses_with_one",
+        &Err(OperatorFault::MissingInput),
+        &catalog.shape(&binary, &[&shape]),
+    );
+}
+
+#[test]
+fn borrowed_equality_postings() {
+    let shape = numeric_shape(1);
+    let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
+    let call = test_streams::project(&["0"]);
+    let mut work = test_worker::restore(
+        &call,
+        [PlanInput::Relation(0.into())],
+        &[shape],
+        vec![input],
+        Off,
+    )
+    .unwrap();
+    let NodeTable::Materialized(output) = test_worker::execute(&mut work).unwrap() else {
+        panic!("expected both rows")
+    };
+    let reader = output.reader();
+    let postings = |word| {
+        reader
+            .rows_of(0.into(), word)
+            .0
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(postings(6.into()), Vec::<u32>::new());
+    assert!(std::ptr::eq(
+        reader.rows_of(0.into(), 4.into()).0,
+        reader.rows_of(0.into(), 4.into()).0
+    ));
+    check(
+        BUILD,
+        "an_equality_request_builds_a_payload",
+        &vec![0],
+        &postings(4.into()),
+    );
+    for (source, label) in [
+        (DISPATCH, "an_equality_build_is_viewed_as_its_index"),
+        (VIEW, "an_equality_payload_is_viewed_as_its_index"),
+    ] {
+        check(
+            source,
+            label,
+            &[vec![0], vec![1]],
+            &[postings(4.into()), postings(5.into())],
+        );
+    }
+}
+
+#[test]
+fn mismatched_recipe_preserves_the_output_slot() {
+    let (shape, first, last) = super::super::unary();
+    let one = [test_streams::relation()];
+    let two = [one[0], one[0]];
+    let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
+    let mut work =
+        test_worker::restore_graph(&[(&first, &one), (&last, &two)], &[shape], vec![input], Off)
+            .unwrap();
+    let binding = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
+    let frame_slots = [const { std::cell::OnceCell::new() }; 2];
+    let mut run = crate::KernelRun::from(crate::kernels::types::Evaluation {
+        driver: &work.driver,
+        program: &work.plan,
+        node: work.node,
+        buffers: &mut work.worker,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &frame_slots,
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    });
+    for (origin, label) in [
+        (DISPATCH, "inputs_of_another_kind_are_the_wrong_operation"),
+        (BUILD, "inputs_of_another_kind_are_the_wrong_operation"),
+        (VIEW, "a_payload_of_another_kind_is_the_wrong_operation"),
+    ] {
+        check(
+            origin,
+            label,
+            &Err(OperatorFault::WrongOperation),
+            &test_worker::kernels(Off).kernel(binding, &mut run),
+        );
+        assert!(matches!(run.as_ref().output, NodeTable::Absent));
+    }
+}
+
+#[test]
+fn positions_of_a_partition_stay_in_source_order() {
+    let order = crate::OperatorCall::Order(crate::OrderArguments {
+        from: 0.into(),
+        keys: vec!["0".to_owned().into()],
+        by: vec![crate::OrderComparison {
+            column: "1".to_owned().into(),
+            kind: crate::OrderKind::Number,
+            direction: crate::SortDirection::Ascending,
+        }],
+        position: "1".to_owned().into(),
+        rank: "rank".to_owned().into(),
+        step: "step".to_owned().into(),
+    });
+    let shape = numeric_shape(2);
+    let data = TestTable::from_rows(&shape, &[&[4, 9], &[9, 0], &[9, 1], &[9, 2], &[4, 3]]);
+    let mut work = test_worker::restore(
+        &order,
+        [test_streams::relation()],
+        &[shape],
+        vec![data],
+        Off,
+    )
+    .unwrap();
+    assert_eq!(columns(service::shape(&work.plan, work.node)).len(), 4);
+    let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap() else {
+        panic!("expected ordered rows")
+    };
+    let ranked = result
+        .rows_as_words()
+        .into_iter()
+        .enumerate()
+        .filter(|(_, row)| row[0] == 4)
+        .map(|(at, row)| (at, row[2]))
+        .collect::<Vec<_>>();
+    check(
+        "crates/ryo/crates/derived/src/domain/contract/types/derived_payload/value_test.rs",
+        "a_partition_order_payload_reports_the_capacity_of_its_order",
+        &vec![(0, 1), (4, 0)],
+        &ranked,
+    );
+}

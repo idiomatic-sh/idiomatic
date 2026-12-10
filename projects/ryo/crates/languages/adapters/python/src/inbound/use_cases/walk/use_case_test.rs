@@ -1,0 +1,648 @@
+//! The `walk` use case's cases: token coverage over every fixture source, kind count, vocabulary naming,
+//! file recognition, file numbering, linked walk parity, absent relation refusal, fixed names, linear growth,
+//! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
+
+use super::fixtures::{absent, fixed, growth, keys, render_named};
+use super::use_case::{PythonWalkScratch, is_identifier, source_kind};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::labels::interface::Labels as _;
+use crate::domain::labels::service::LabelsService;
+
+use crate::domain::syntax::service::{kind_name, kind_of, kinds};
+use crate::fixtures::contract::{EmptyProject, QuietKit};
+use crate::fixtures::contracts::walk as python_walk;
+use crate::fixtures::grown::GrownShape;
+use crate::fixtures::table_laws::broken_laws;
+use crate::fixtures::walking::walked_with;
+use crate::outbound::syntax::fixtures::library::fixture_sources;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    ByteSlice, Count, FactSource, FieldRequest, FileFacts, FileId, FileTree, FileVisit, KindBits,
+    LanguageNaming, NoteRequest, Offset, Relation, RelationNeeds, SourcePath, TreeRead as _,
+    VisitRequest, WalkError, WalkRequest, writer,
+};
+
+/// Input variants exercised by the `walk` use case case table.
+#[derive(Clone, Copy, Debug)]
+enum Given {
+    /// Source-coverage laws broken across every fixture source.
+    Laws,
+    /// Kind count parity against the language's kinds.
+    Kinds,
+    /// Vocabulary naming parity for kinds, fields, and the linked walk.
+    Names,
+    /// Walking a file at the given path.
+    Path(&'static str),
+    /// File numbering propagated to the lent `FileFacts`.
+    Numbered(FileId),
+    /// Direct walk parity against `ryo_python::linked`.
+    Linked,
+    /// `uses_project` returns `ProjectUse::Reads`.
+    UsesProject,
+    /// Ordered `render` requests and unsupported reason 24.
+    RenderOrder,
+    /// Ordered `named` relation fills with separate words and error isolation.
+    OrderedNamed,
+    /// Querying an unsupported relation returns `Refused(NotYetRead)`.
+    AbsentRelation(Relation),
+    /// Fixed names uniqueness and non-emptiness.
+    FixedChecked,
+    /// Fixed words reuse one cell across files.
+    FixedSameCell,
+    /// Every fixed word written across fixtures is declared.
+    FixedDeclared,
+    /// Linear scaling check for one generated shape.
+    GrowthShape(GrownShape),
+    /// Coverage across all shapes for filled catalog relations.
+    GrowthCoverage,
+    /// Element sizes at target scale for all shapes.
+    GrowthSizes,
+    /// Keyed-fill equivalence against whole fill.
+    KeyCheck(keys::KeyCheck),
+    /// XID identifier classification counterexamples.
+    XidIdentifiers,
+    /// `source_kind` edge cases (`pkg/.pyi`, `mod.pyi`, `mod.PYI`).
+    SourceKindEdgeCases,
+}
+
+type Input = Given;
+/// Findings formatted one per line; empty when everything matches.
+type Value = String;
+type Failure = WalkError;
+
+/// The rows of the contract's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_walked_table_keeps_the_laws_of_the_node_table"),
+        word: Word::Succeeds,
+        input: || Given::Laws,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
+        word: Word::Succeeds,
+        input: || Given::Kinds,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("the_walk_names_each_kind_and_each_field_at_its_code"),
+        word: Word::Succeeds,
+        input: || Given::Names,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_python_file_is_walked"),
+        word: Word::Succeeds,
+        input: || Given::Path("package/module.py"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("the_lent_file_says_the_number_the_run_gave_it"),
+        word: Word::Succeeds,
+        input: || Given::Numbered(FileId::from(7_u32)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("the_linked_language_carries_this_walk_for_the_engine"),
+        word: Word::Succeeds,
+        input: || Given::Linked,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("python_walk_answers_uses_project"),
+        word: Word::Succeeds,
+        input: || Given::UsesProject,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("render_in_request_order"),
+        word: Word::Succeeds,
+        input: || Given::RenderOrder,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("ordered_named_results_keep_partial_and_words_separate"),
+        word: Word::Succeeds,
+        input: || Given::OrderedNamed,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("xid_identifier_predicate_matches_python_rules"),
+        word: Word::Succeeds,
+        input: || Given::XidIdentifiers,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("source_kind_distinguishes_dotfiles_and_case"),
+        word: Word::Succeeds,
+        input: || Given::SourceKindEdgeCases,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_relation_the_walk_does_not_read_is_answered_as_not_read"),
+        word: Word::Succeeds,
+        input: || Given::AbsentRelation(Relation::FilesystemFile),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("every_fixed_name_is_unique_and_non_empty"),
+        word: Word::Succeeds,
+        input: || Given::FixedChecked,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("fixed_words_share_one_cell_across_files"),
+        word: Word::Succeeds,
+        input: || Given::FixedSameCell,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("every_fixed_word_written_is_declared"),
+        word: Word::Succeeds,
+        input: || Given::FixedDeclared,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("statements_grow_linearly"),
+        word: Word::Succeeds,
+        input: || Given::GrowthShape(GrownShape::Statements),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("scopes_in_scopes_grow_linearly"),
+        word: Word::Succeeds,
+        input: || Given::GrowthShape(GrownShape::Scopes),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("one_long_expression_grows_linearly"),
+        word: Word::Succeeds,
+        input: || Given::GrowthShape(GrownShape::Expression),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("many_names_in_one_scope_grow_linearly"),
+        word: Word::Succeeds,
+        input: || Given::GrowthShape(GrownShape::Names),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("refused_statements_grow_linearly"),
+        word: Word::Succeeds,
+        input: || Given::GrowthShape(GrownShape::Errors),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("every_filled_relation_is_exercised_across_shapes"),
+        word: Word::Succeeds,
+        input: || Given::GrowthCoverage,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("every_grown_source_reaches_requested_element_scale"),
+        word: Word::Succeeds,
+        input: || Given::GrowthSizes,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("binding_read_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::BindingRead)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("binding_shadow_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::BindingShadow)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("constant_key_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::ConstantKey)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("expression_shape_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::ExpressionShape)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("expression_type_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::ExpressionType)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("function_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::Function)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("inherits_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::Inherits)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("lookup_scope_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::LookupScope)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("raw_format_segment_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::RawFormatSegment)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("reference_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::Reference)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("resolves_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::Resolves)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("scope_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::Scope)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("token_link_by_key_matches_whole"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Relation(Relation::TokenLink)),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("undeclared_key_falls_back_to_whole_fill"),
+        word: Word::Succeeds,
+        input: || Given::KeyCheck(keys::KeyCheck::Undeclared),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_file_that_is_not_python_is_not_walked"),
+        word: Word::Refuses,
+        input: || Given::Path("notes.txt"),
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+];
+
+/// Visitor collecting token-coverage violations for one walked source.
+struct LawChecker<'a> {
+    /// Fixture folder name for reporting.
+    folder: &'a str,
+    /// Total kind count.
+    kinds: Count,
+    /// Source byte length.
+    length: Offset,
+    /// Accumulated error lines.
+    found: String,
+}
+
+use std::fmt::Write as _;
+
+impl FileVisit for LawChecker<'_> {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        self.found.clear();
+        for law in broken_laws(file.tree, self.kinds, self.length)
+            .iter()
+            .take(3_usize)
+        {
+            let _written: std::fmt::Result = writeln!(self.found, "{}: {law}", self.folder);
+        }
+    }
+}
+
+/// The laws the walked table of one source breaks.
+fn law_differences<W>(walk: &W, folder: &str, bytes: &[u8]) -> Result<String, WalkError>
+where
+    W: WalkUseCase,
+{
+    let (mut table, mut scratch) = (FileTree::default(), W::Scratch::default());
+    let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
+    let mut checker = LawChecker {
+        folder,
+        kinds: W::KIND_COUNT,
+        length,
+        found: String::new(),
+    };
+    walked_with(
+        walk,
+        "input.py",
+        bytes,
+        &[],
+        &mut table,
+        &mut scratch,
+        &mut checker,
+    )?;
+    Ok(checker.found)
+}
+
+/// The walk's kind count against the language's kinds.
+fn kind_difference<W>(_walk: &W) -> String
+where
+    W: WalkUseCase,
+{
+    if W::KIND_COUNT == Count::from(kinds().count()) {
+        String::new()
+    } else {
+        format!(
+            "the walk counts {} kinds, the language has {}",
+            usize::from(W::KIND_COUNT),
+            kinds().count()
+        )
+    }
+}
+
+/// Vocabulary consistency between the walk and the linked language.
+fn name_differences<W>(_walk: &W) -> String
+where
+    W: WalkUseCase,
+{
+    let names = W::vocabulary();
+    let mut found = String::new();
+    if names.kinds.0.len() != usize::from(W::KIND_COUNT) || names.kinds.0.is_empty() {
+        let _written: std::fmt::Result = writeln!(
+            found,
+            "{} kinds named, {} counted",
+            names.kinds.0.len(),
+            usize::from(W::KIND_COUNT)
+        );
+    }
+    for (code, stated) in names.kinds.0.iter().enumerate() {
+        let written = kind_name(kind_of(KindBits::from(
+            u16::try_from(code).unwrap_or(u16::MAX),
+        )));
+        if *stated != written {
+            let _written: std::fmt::Result = writeln!(
+                found,
+                "kind {code} is named {}, the table's is {}",
+                <&str>::from(*stated),
+                <&str>::from(written)
+            );
+        }
+    }
+    if names.fields.0.len() != LabelsService.fields().count() || names.fields.0.is_empty() {
+        let _written: std::fmt::Result = writeln!(
+            found,
+            "{} fields named, {} in the language",
+            names.fields.0.len(),
+            LabelsService.fields().count()
+        );
+    }
+    for field in LabelsService.fields() {
+        let code = usize::from(u16::from(LabelsService.field_bits(field)));
+        if names.fields.0.get(code) != Some(&LabelsService.field_name(field)) {
+            let _written: std::fmt::Result = writeln!(
+                found,
+                "field {code} is not named {}",
+                <&str>::from(LabelsService.field_name(field))
+            );
+        }
+    }
+    let linked = match crate::linked(QuietKit) {
+        Ok(connection) => connection,
+        Err(error) => return format!("linked failed: {error}\n"),
+    };
+    if linked.walk().vocabulary() != names {
+        found.push_str("the linked walk states other names\n");
+    }
+    found
+}
+
+/// Captures the `FileId` lent during a walk.
+struct Numbering(Option<FileId>);
+
+impl FileVisit for Numbering {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        self.0 = Some(file.file);
+    }
+}
+
+/// Verifies `FileId` propagation through `WalkUseCase::walk`.
+fn numbered<W>(walk: &W, number: FileId) -> Result<String, WalkError>
+where
+    W: WalkUseCase,
+{
+    let (mut table, mut numbering) = (FileTree::default(), Numbering(None));
+    let mut tree_writer = writer(&mut table, W::KIND_COUNT);
+    walk.walk(
+        WalkRequest {
+            path: SourcePath::from("module.py"),
+            file: number,
+            source: ByteSlice::from(b"x = 1\n".as_slice()),
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            fields: FieldRequest::Wanted,
+        },
+        RelationNeeds(&[]),
+        &mut tree_writer,
+        &mut W::Scratch::default(),
+        &mut numbering,
+    )?;
+    Ok(match numbering.0 {
+        Some(lent) if lent == number => String::new(),
+        lent => format!("the run gave the file {number:?}, the lent file says {lent:?}"),
+    })
+}
+
+/// Verifies direct walk parity against `ryo_python::linked`.
+fn linked<W>(walk: &W) -> Result<String, WalkError>
+where
+    W: WalkUseCase,
+{
+    const SOURCE: &[u8] = b"x = 1\n";
+    let request = WalkRequest {
+        path: SourcePath::from("module.py"),
+        file: FileId::from(3_u32),
+        source: ByteSlice::from(SOURCE),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
+    let (mut own, mut numbering) = (FileTree::default(), Numbering(None));
+    let mut tree_writer = writer(&mut own, W::KIND_COUNT);
+    walk.walk(
+        request,
+        RelationNeeds(&[]),
+        &mut tree_writer,
+        &mut W::Scratch::default(),
+        &mut numbering,
+    )?;
+    let connection = match crate::linked(QuietKit) {
+        Ok(connection) => connection,
+        Err(error) => return Ok(format!("linked failed: {error}\n")),
+    };
+    let engine = connection.walk();
+    let mut reader = engine.open();
+    let mut table = FileTree::default();
+    let mut symbols = ryo_language::Symbols::default();
+    let project = EmptyProject::default();
+    let mut lent_id = None;
+    let visit_request = VisitRequest {
+        request,
+        needs: RelationNeeds(&[]),
+        named: &[],
+        project: &project,
+    };
+    reader.visit(
+        visit_request,
+        &mut table,
+        &mut symbols,
+        &mut |file, _symbols| {
+            let _elements: Count = file.tree.element_count();
+            lent_id = Some(request.file);
+        },
+    )?;
+    let mut differences = String::new();
+    if engine.kind_count() != W::KIND_COUNT {
+        let _written: std::fmt::Result = writeln!(
+            differences,
+            "the linked walk has {} kinds, this walk {}",
+            usize::from(engine.kind_count()),
+            usize::from(W::KIND_COUNT)
+        );
+    }
+    if lent_id != Some(request.file) {
+        let _written: std::fmt::Result = writeln!(
+            differences,
+            "the linked walk lent the file as {}",
+            lent_id.map_or(u32::MAX, u32::from)
+        );
+    }
+    let elements = (table.element_count(), own.element_count());
+    if elements.0 != elements.1 || usize::from(elements.0) == 0_usize {
+        let _written: std::fmt::Result = writeln!(
+            differences,
+            "the linked walk wrote {} elements, this walk {}",
+            usize::from(elements.0),
+            usize::from(elements.1)
+        );
+    }
+    Ok(differences)
+}
+
+/// Counts visits during a path-recognition walk.
+struct VisitCounter(u32);
+
+impl FileVisit for VisitCounter {
+    fn visit<F>(&mut self, _file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        self.0 = self.0.saturating_add(1_u32);
+    }
+}
+
+fn subject(asked: Input) -> Result<Value, Failure> {
+    let walk = python_walk();
+    match asked {
+        Given::Linked => linked(&walk),
+        Given::Numbered(number) => numbered(&walk, number),
+        Given::Laws => fixture_sources()
+            .map_err(|_unread| WalkError::Library)?
+            .iter()
+            .map(|(path, bytes)| law_differences(&walk, path, bytes))
+            .collect(),
+        Given::Kinds => Ok(kind_difference(&walk)),
+        Given::Names => Ok(name_differences(&walk)),
+        Given::UsesProject => Ok(render_named::check_uses_project()),
+        Given::RenderOrder => render_named::check_render_in_request_order(),
+        Given::OrderedNamed => render_named::check_ordered_named_results(),
+        Given::AbsentRelation(relation) => absent::check_absent(relation),
+        Given::FixedChecked => Ok(fixed::checked(&walk)),
+        Given::FixedSameCell => fixed::same_cell(&walk),
+        Given::FixedDeclared => fixed::declared(),
+        Given::GrowthShape(shape) => growth::check_shape(shape),
+        Given::GrowthCoverage => growth::check_coverage(),
+        Given::GrowthSizes => growth::check_sizes(),
+        Given::KeyCheck(check) => keys::check_keys(check),
+        Given::XidIdentifiers => {
+            let mut mismatches = Vec::new();
+            let valid = [
+                "_",
+                "x",
+                "e\u{0301}",
+                "\u{2118}",
+                "a\u{00b7}b",
+                "a\u{203f}b",
+            ];
+            let invalid = ["", "1x", "a\u{00b2}", "x\u{2460}", "\u{24b6}", "\u{0345}a"];
+            for sample in valid {
+                if is_identifier(ryo_language::NameText::from(sample)) != ryo_language::Flag::Raised
+                {
+                    mismatches.push(format!("expected valid identifier: {sample:?}"));
+                }
+            }
+            for sample in invalid {
+                if is_identifier(ryo_language::NameText::from(sample))
+                    != ryo_language::Flag::Lowered
+                {
+                    mismatches.push(format!("expected invalid identifier: {sample:?}"));
+                }
+            }
+            Ok(mismatches.join("\n"))
+        }
+        Given::SourceKindEdgeCases => {
+            use crate::outbound::syntax::types::PythonSourceKind;
+            let mut mismatches = Vec::new();
+            let cases = [
+                ("pkg/mod.pyi", PythonSourceKind::Stub),
+                ("pkg/.pyi", PythonSourceKind::Python),
+                (".pyi", PythonSourceKind::Python),
+                ("pkg/mod.PYI", PythonSourceKind::Python),
+                ("pkg/mod.py", PythonSourceKind::Python),
+            ];
+            for (path, want) in cases {
+                let got = source_kind(SourcePath::from(path));
+                if got != want {
+                    mismatches.push(format!("{path}: got {got:?}, want {want:?}"));
+                }
+            }
+            Ok(mismatches.join("\n"))
+        }
+        Given::Path(path) => {
+            let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+            let mut visits = VisitCounter(0_u32);
+            walked_with(
+                &walk,
+                path,
+                b"x = 1\n",
+                &[],
+                &mut table,
+                &mut scratch,
+                &mut visits,
+            )?;
+            Ok(if visits.0 == 1_u32 {
+                String::new()
+            } else {
+                format!("visited {} times", visits.0)
+            })
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}

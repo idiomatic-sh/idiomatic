@@ -1,0 +1,3 @@
+rust/clippy/attribute-items	fragments/attribute-items.ryoql
+rust/clippy/lint-attributes	fragments/lint-attributes.ryoql
+rust/clippy/path-names	fragments/path-names.ryoql

@@ -1,0 +1,34 @@
+//! Run verified captures through production Ryo operations.
+mod arguments;
+mod artifacts;
+#[cfg(feature = "paired-inputs")]
+pub mod benches;
+mod capture;
+mod case;
+mod collector;
+#[cfg(test)]
+mod collector_test;
+mod composition;
+mod error;
+pub mod index_span;
+mod operation;
+mod outbound;
+mod recording;
+#[cfg(test)]
+mod registration_test;
+pub mod report;
+#[cfg(test)]
+mod report_test;
+mod suite;
+#[cfg(test)]
+mod suite_test;
+
+pub use artifacts::CorpusManifest;
+pub use capture::{Capture, standard_corpora};
+pub use case::{Preparation, ReplayCase};
+pub use collector::{Elapsed, Timed, sample};
+pub use error::ReplayError;
+pub use operation::{CorpusName, OperationId};
+pub use recording::{RecordingKit, RecordingStart, verify_snapshot};
+pub use report::checks::OracleChecks;
+pub use suite::ReplaySuite as Suite;

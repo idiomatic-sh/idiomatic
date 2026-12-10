@@ -1,0 +1,48 @@
+# Canonical multi-corpus replay catalog shared by idiomatic-sh-ryo-replay.
+# Adding a new [[corpora]] entry here automatically enforces it across every
+# multi-corpus replay subject and domain verification check.
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+
+[[corpora]]
+name = "django"
+project = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+corpus_subdir = "django/root"
+representative_file = "django/db/models/query.py"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+pack_rel = "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff"
+selected_rules = 413
+
+[[corpora]]
+name = "dagster"
+project = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+corpus_subdir = "dagster/root/dagster-176cae912b6531813f718d44bb7f2a1e06aed52f"
+representative_file = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+pack_rel = "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff"
+selected_rules = 413
+
+[[corpora]]
+name = "vscode"
+project = "microsoft/vscode"
+corpus_revision = "1c26ea33477847cb6ff3690a0821b9247a37098c"
+corpus_subdir = "vscode"
+representative_file = "src/vs/editor/common/model/textModel.ts"
+image = "vec_ts"
+image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d"
+pack_rel = "projects/ryo/crates/languages/adapters/typescript/benchmarks/linters/oxlint"
+selected_rules = 96
+
+[[corpora]]
+name = "ruff"
+project = "astral-sh/ruff"
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+corpus_subdir = "ruff"
+representative_file = "crates/ruff_python_parser/src/parser/expression.rs"
+image = "vec_rust"
+image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
+pack_rel = "projects/ryo/crates/languages/adapters/rust/benchmarks/linters/clippy"
+selected_rules = 70

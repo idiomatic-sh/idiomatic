@@ -1,0 +1,176 @@
+//! Run the authenticated single-file operator workloads.
+#[path = "../tests/support/run/builder.rs"]
+mod builder;
+#[path = "suites/kernels.rs"]
+mod kernels;
+#[path = "../tests/support/tables/fake.rs"]
+mod tables;
+#[path = "../tests/support/run/operations.rs"]
+mod test_operations;
+
+/// Current implementation of the optional paired graph study.
+#[path = "archive/sources/ordered-current.rs.in"]
+mod ordered_current;
+/// The same workload and oracle compiled into the archived and current binaries.
+#[path = "archive/sources/ordered-study.rs.in"]
+mod ordered_study;
+mod suites;
+
+/// Restore and check all six measured service boundaries across the standard four-corpus matrix.
+fn replay() -> Result<(), Box<dyn std::error::Error>> {
+    let run_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/run");
+    let mut suite = ryo_replay::Suite::from_env(std::io::stdout())?;
+    let scalar_manifest = ryo_replay::Capture::manifest(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare/affix"),
+    );
+    suite.run::<compare::CompareReplay>(&scalar_manifest)?;
+    suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<prepare::PrepareReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<kernels::ProjectReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
+    suite.finish()?;
+    Ok(())
+}
+
+#[path = "suites/compare.rs"]
+mod compare;
+#[path = "suites/operator_catalog.rs"]
+mod operator_catalog;
+#[path = "suites/prepare.rs"]
+mod prepare;
+#[path = "suites/run.rs"]
+mod run;
+#[path = "suites/stops.rs"]
+mod stops;
+
+/// Rows in the first growth input; the second contains four times as many.
+const SIZE: u32 = 256;
+/// Register each public service workload at both input sizes.
+macro_rules! benchmarks {
+    ($($suite:ident::$name:ident),+ $(,)?) => {
+        const SERVICE_SUBJECTS:&[&str]=&[$(stringify!($name)),+];
+        $(
+        #[divan::bench(args=[SIZE,SIZE*4])]
+        fn $name(bencher:divan::Bencher<'_,'_>,size:u32){ $suite::$name(bencher,size); }
+        )+
+    }
+}
+benchmarks!(
+    compare::compare_new,
+    compare::compare_bind,
+    compare::compare_bind_globs,
+    compare::compare_holds,
+    prepare::prepare_new,
+    prepare::kernels_new,
+    prepare::kernels_with,
+    prepare::swapped_with,
+    prepare::prepare_program,
+    prepare::kernel_prepare,
+    operator_catalog::catalog_new,
+    operator_catalog::catalog_operators,
+    operator_catalog::catalog_word,
+    operator_catalog::catalog_find,
+    operator_catalog::catalog_name,
+    operator_catalog::catalog_inputs,
+    operator_catalog::catalog_shape,
+    run::run_new,
+    stops::stops_new,
+    stops::stops_empty,
+    stops::stops_proceed,
+    run::run_project,
+    run::run_as_of_excluding,
+);
+/// Collect all required native Divan observations and verify their roster.
+fn growth(count: u32) -> std::io::Result<()> {
+    use std::{
+        io::Write as _,
+        process::{Command, Stdio},
+    };
+    let table = Command::new(std::env::current_exe()?)
+        .arg("--divan-samples")
+        .arg(count.to_string())
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !table.status.success() {
+        return Err(std::io::Error::other(format!(
+            "Divan exited {}",
+            table.status
+        )));
+    }
+    let rows = String::from_utf8(table.stdout).map_err(std::io::Error::other)?;
+    let mut out = std::io::stdout().lock();
+    out.write_all(rows.as_bytes())?;
+    let subjects = [SERVICE_SUBJECTS, KERNEL_SUBJECTS].concat();
+    ryo_replay::report::write(&subjects, &rows, SIZE, &mut out)
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = std::env::args()
+        .skip(1)
+        .filter(|arg| arg != "--bench")
+        .collect::<Vec<_>>();
+    match args.as_slice() {
+        [flag, ..] if flag == "--ordered-study" => {
+            ordered_current::study(&ordered_study::Study::parse(&args)?)?;
+        }
+        [flag, count] if flag == "--divan-samples" => divan::Divan::default()
+            .sample_count(count.parse()?)
+            .run_benches(),
+        [flag, count] if flag == "--sample-count" => growth(count.parse()?)?,
+        [] => {
+            replay()?;
+            growth(3)?;
+        }
+        _ => replay()?,
+    }
+    Ok(())
+}
+
+/// One full worker execution for each typed kernel over N and 4N input rows.
+macro_rules! kernel_subjects {
+    ($($name:ident => $variant:ident),+ $(,)?) => {
+        const KERNEL_SUBJECTS:&[&str]=&[$(stringify!($name)),+];
+        $(
+        #[divan::bench(args=[SIZE,SIZE*4])]
+        fn $name(bencher:divan::Bencher<'_,'_>,size:u32) {
+            kernels::measure(bencher,size,ryo_operators::OperatorName::$variant);
+        }
+        )+
+    }
+}
+kernel_subjects!(
+    kernel_antijoin => Antijoin,
+    kernel_as_of => AsOf,
+    kernel_axis => Axis,
+    kernel_base => Base,
+    kernel_capture => Capture,
+    kernel_closure => Closure,
+    kernel_cycles => Cycles,
+    kernel_difference => Difference,
+    kernel_extend => Extend,
+    kernel_fits_rendered => FitsRendered,
+    kernel_follow => Follow,
+    kernel_group_count => GroupCount,
+    kernel_group_digest => GroupDigest,
+    kernel_group_max => GroupMax,
+    kernel_group_min => GroupMin,
+    kernel_group_ordinal => GroupOrdinal,
+    kernel_intersection => Intersection,
+    kernel_order => Order,
+    kernel_ordered_dfs => OrderedDfs,
+    kernel_ordered_match => OrderedMatch,
+    kernel_prefixes => Prefixes,
+    kernel_project => Project,
+    kernel_rank => Rank,
+    kernel_render_syntax => RenderSyntax,
+    kernel_replace => Replace,
+    kernel_rows => Rows,
+    kernel_select => Select,
+    kernel_source_matches => SourceMatches,
+    kernel_span_between => SpanBetween,
+    kernel_span_bounds => SpanBounds,
+    kernel_subtree_class => SubtreeClass,
+    kernel_union => Union,
+    kernel_words => Words,
+    kernel_worklist => Worklist,
+);

@@ -1,0 +1,500 @@
+//! Implementation of `Roles`: `go/ast` field roles and `Field` name/type helpers.
+
+use super::interface::Roles;
+use super::types::{AstField, Holding};
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::nodes::types::Node;
+use crate::domain::siblings::interface::Siblings as _;
+use crate::domain::siblings::service::SiblingsService;
+use crate::domain::siblings::types::{Match, Standing, WantedSibling};
+use crate::domain::syntax::service::{is_root, is_token, kind, nodes, parent};
+use crate::domain::syntax::types::{Kind, Leaf, Rootness};
+use crate::domain::tokens::types::Token;
+use ryo_language::{Count, FieldCode, NameText, Position, field_code_from_le_bytes};
+use strum::IntoEnumIterator as _;
+
+/// Stateless service implementing `Roles`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RolesService;
+
+/// Which of two roles an element plays: `then` when `holding` holds of it, `other` else.
+const fn either(holding: Holding, then: AstField, other: AstField) -> AstField {
+    match holding {
+        Holding::Holds => then,
+        Holding::Fails => other,
+    }
+}
+
+/// Whether `count` is none.
+fn none(count: Count) -> Holding {
+    if usize::from(count) == 0 {
+        Holding::Holds
+    } else {
+        Holding::Fails
+    }
+}
+
+/// Whether the element at `at` is a node of kind `wanted`.
+fn is(tree: &WalkedTree<'_>, at: Position, wanted: Node) -> Holding {
+    if kind(tree, at) == Kind::Node(wanted) {
+        Holding::Holds
+    } else {
+        Holding::Fails
+    }
+}
+
+/// Whether no node comes before `at` among its siblings.
+fn leading(tree: &WalkedTree<'_>, at: Position) -> Holding {
+    none(SiblingsService.before(tree, at, WantedSibling::Node))
+}
+
+/// Whether no token `wanted` comes before `at` among its siblings.
+fn ahead_of(tree: &WalkedTree<'_>, at: Position, wanted: Token) -> Holding {
+    none(SiblingsService.before(tree, at, WantedSibling::Token(wanted)))
+}
+
+/// The role of the token `spelled` at `at` under a node of kind `holder`.
+fn token_role(tree: &WalkedTree<'_>, at: Position, holder: Node, spelled: Token) -> AstField {
+    let assigns =
+        SiblingsService.matching(WantedSibling::Assigning, Kind::Token(spelled)) == Match::Wanted;
+    match (holder, spelled) {
+        (Node::Ident, _) => AstField::Name,
+        (Node::BasicLit, _) => AstField::Value,
+        (Node::BinaryExpr | Node::UnaryExpr, _) => AstField::Op,
+        (Node::AssignStmt, _) if assigns => AstField::Tok,
+        (Node::BranchStmt, Token::Break | Token::Continue | Token::Goto | Token::Fallthrough)
+        | (Node::GenDecl, Token::Import | Token::Const | Token::Type | Token::Var)
+        | (Node::IncDecStmt, Token::Inc | Token::Dec)
+        | (Node::RangeStmt, Token::Define | Token::Assign) => AstField::Tok,
+        (Node::BlockStmt | Node::CompositeLit, Token::Lbrace) => AstField::Lbrace,
+        (Node::BlockStmt | Node::CompositeLit, Token::Rbrace) => AstField::Rbrace,
+        (
+            Node::CallExpr | Node::GenDecl | Node::ParenExpr | Node::TypeAssertExpr,
+            Token::Lparen,
+        ) => AstField::Lparen,
+        (
+            Node::CallExpr | Node::GenDecl | Node::ParenExpr | Node::TypeAssertExpr,
+            Token::Rparen,
+        ) => AstField::Rparen,
+        (
+            Node::ArrayType | Node::IndexExpr | Node::IndexListExpr | Node::SliceExpr,
+            Token::Lbrack,
+        ) => AstField::Lbrack,
+        (Node::IndexExpr | Node::IndexListExpr | Node::SliceExpr, Token::Rbrack) => {
+            AstField::Rbrack
+        }
+        (Node::CallExpr | Node::Ellipsis, Token::Ellipsis) => AstField::Ellipsis,
+        (Node::CaseClause | Node::CommClause, Token::Case | Token::Default) => AstField::Case,
+        (
+            Node::CaseClause | Node::CommClause | Node::KeyValueExpr | Node::LabeledStmt,
+            Token::Colon,
+        ) => AstField::Colon,
+        (Node::ChanType, Token::Chan | Token::Arrow)
+            if SiblingsService.first(tree, at) == Standing::Edge =>
+        {
+            AstField::Begin
+        }
+        (Node::ChanType | Node::SendStmt, Token::Arrow) => AstField::Arrow,
+        (Node::FieldList, Token::Lparen | Token::Lbrace | Token::Lbrack)
+            if SiblingsService.first(tree, at) == Standing::Edge =>
+        {
+            AstField::Opening
+        }
+        (Node::FieldList, Token::Rparen | Token::Rbrace | Token::Rbrack)
+            if SiblingsService.last(tree, at) == Standing::Edge =>
+        {
+            AstField::Closing
+        }
+        (Node::DeferStmt, Token::Defer) => AstField::Defer,
+        (Node::GoStmt, Token::Go) => AstField::Go,
+        (Node::File, Token::Package) => AstField::Package,
+        (Node::ForStmt | Node::RangeStmt, Token::For) => AstField::For,
+        (Node::RangeStmt, Token::Range) => AstField::Range,
+        (Node::FuncType, Token::Func) => AstField::Func,
+        (Node::IfStmt, Token::If) => AstField::If,
+        (Node::InterfaceType, Token::Interface) => AstField::Interface,
+        (Node::StructType, Token::Struct) => AstField::Struct,
+        (Node::MapType, Token::Map) => AstField::Map,
+        (Node::ReturnStmt, Token::Return) => AstField::Return,
+        (Node::SelectStmt, Token::Select) => AstField::Select,
+        (Node::SwitchStmt | Node::TypeSwitchStmt, Token::Switch) => AstField::Switch,
+        (Node::StarExpr, Token::Mul) => AstField::Star,
+        (Node::TypeSpec, Token::Assign) => AstField::Assign,
+        (Node::EmptyStmt, Token::Semicolon) => AstField::Semicolon,
+        _ => AstField::None,
+    }
+}
+
+/// The role of a node of a function type.
+fn signature_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    let named =
+        usize::from(SiblingsService.among(tree, at, WantedSibling::NodeOf(Node::Ident))) > 0;
+    if is(tree, at, Node::Ident) == Holding::Holds {
+        return AstField::Name;
+    }
+    if named
+        && usize::from(SiblingsService.before(tree, at, WantedSibling::NodeOf(Node::Ident))) == 0
+    {
+        return AstField::Recv;
+    }
+    if SiblingsService.opening(tree, at) == Some(Token::Lbrack) {
+        return AstField::TypeParams;
+    }
+    let unbracketed = |each: &Position| {
+        kind(tree, *each) == Kind::Node(Node::FieldList)
+            && SiblingsService.opening(tree, *each) != Some(Token::Lbrack)
+    };
+    let lists = SiblingsService
+        .siblings(tree, at)
+        .take_while(|each| *each != at)
+        .filter(unbracketed)
+        .count();
+    let receivers = SiblingsService
+        .siblings(tree, at)
+        .take_while(|each| named && kind(tree, *each) != Kind::Node(Node::Ident))
+        .filter(unbracketed)
+        .count();
+    if lists <= receivers {
+        AstField::Params
+    } else {
+        AstField::Results
+    }
+}
+
+/// The role of a node of a field: its names, then its type, then a tag.
+fn field_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    let tagged = SiblingsService
+        .siblings(tree, at)
+        .filter(|each| is_token(tree, *each) == Leaf::Node)
+        .last()
+        .is_some_and(|each| kind(tree, each) == Kind::Node(Node::BasicLit))
+        && usize::from(SiblingsService.among(tree, at, WantedSibling::Node)) > 1;
+    match (usize::from(SiblingsService.nodes_after(tree, at)), tagged) {
+        (0, true) => AstField::Tag,
+        (0, false) | (1, true) => AstField::Type,
+        (_, _) => AstField::Names,
+    }
+}
+
+/// The role of a part of the header of an `if` or a switch.
+fn header_role(tree: &WalkedTree<'_>, at: Position, then: AstField) -> AstField {
+    let parted =
+        usize::from(SiblingsService.among(tree, at, WantedSibling::Token(Token::Semicolon))) > 0;
+    if parted && ahead_of(tree, at, Token::Semicolon) == Holding::Holds {
+        AstField::Init
+    } else {
+        then
+    }
+}
+
+/// The role of a node of a `for`.
+fn loop_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    if none(SiblingsService.nodes_after(tree, at)) == Holding::Holds {
+        return AstField::Body;
+    }
+    if usize::from(SiblingsService.among(tree, at, WantedSibling::Token(Token::Semicolon))) == 0 {
+        return AstField::Cond;
+    }
+    match usize::from(SiblingsService.before(tree, at, WantedSibling::Token(Token::Semicolon))) {
+        0 => AstField::Init,
+        1 => AstField::Cond,
+        _ => AstField::Post,
+    }
+}
+
+/// The role of a node of an `if`.
+fn if_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    if ahead_of(tree, at, Token::Else) == Holding::Fails {
+        return AstField::Else;
+    }
+    let body = SiblingsService
+        .siblings(tree, at)
+        .skip_while(|each| *each != at)
+        .skip(1)
+        .find(|each| {
+            is_token(tree, *each) == Leaf::Node || kind(tree, *each) == Kind::Token(Token::Else)
+        })
+        .is_none_or(|each| kind(tree, each) == Kind::Token(Token::Else));
+    if body {
+        AstField::Body
+    } else {
+        header_role(tree, at, AstField::Cond)
+    }
+}
+
+/// The role of a node of a slice expression.
+fn slice_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    if leading(tree, at) == Holding::Holds {
+        return AstField::FieldX;
+    }
+    match usize::from(SiblingsService.before(tree, at, WantedSibling::Token(Token::Colon))) {
+        0 => AstField::Low,
+        1 => AstField::High,
+        _ => AstField::Max,
+    }
+}
+
+/// The role of a node of a `range` statement.
+fn range_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    if ahead_of(tree, at, Token::Range) == Holding::Holds {
+        either(leading(tree, at), AstField::Key, AstField::Value)
+    } else {
+        either(
+            none(SiblingsService.nodes_after(tree, at)),
+            AstField::Body,
+            AstField::FieldX,
+        )
+    }
+}
+
+/// The role of a node of a switch or a type switch.
+fn switch_role(tree: &WalkedTree<'_>, at: Position, then: AstField) -> AstField {
+    either(
+        none(SiblingsService.nodes_after(tree, at)),
+        AstField::Body,
+        header_role(tree, at, then),
+    )
+}
+
+/// The role of a node of a value spec.
+fn value_spec_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    if ahead_of(tree, at, Token::Assign) == Holding::Fails {
+        return AstField::Values;
+    }
+    let named = leading(tree, at) == Holding::Holds
+        || SiblingsService.previous(tree, at) == Some(Kind::Token(Token::Comma));
+    if named {
+        AstField::Names
+    } else {
+        AstField::Type
+    }
+}
+
+/// The role of a node of a type spec.
+fn type_spec_role(tree: &WalkedTree<'_>, at: Position) -> AstField {
+    match (leading(tree, at), is(tree, at, Node::FieldList)) {
+        (Holding::Holds, _) => AstField::Name,
+        (Holding::Fails, Holding::Holds) => AstField::TypeParams,
+        (Holding::Fails, Holding::Fails) => AstField::Type,
+    }
+}
+
+/// The role of the node at `at` under a node of kind `holder`.
+fn node_role(tree: &WalkedTree<'_>, at: Position, holder: Node) -> AstField {
+    match holder {
+        Node::ArrayType | Node::Ellipsis => either(
+            none(SiblingsService.nodes_after(tree, at)),
+            AstField::Elt,
+            AstField::Len,
+        ),
+        Node::BinaryExpr => either(leading(tree, at), AstField::FieldX, AstField::FieldY),
+        Node::CallExpr => either(leading(tree, at), AstField::Fun, AstField::Args),
+        Node::ChanType => AstField::Value,
+        Node::CompositeLit => either(
+            ahead_of(tree, at, Token::Lbrace),
+            AstField::Type,
+            AstField::Elts,
+        ),
+        Node::IndexExpr => either(leading(tree, at), AstField::FieldX, AstField::Index),
+        Node::IndexListExpr => either(leading(tree, at), AstField::FieldX, AstField::Indices),
+        Node::SelectorExpr => either(leading(tree, at), AstField::FieldX, AstField::Sel),
+        Node::SliceExpr => slice_role(tree, at),
+        Node::InterfaceType => AstField::Methods,
+        Node::StructType => AstField::Fields,
+        Node::KeyValueExpr => either(
+            ahead_of(tree, at, Token::Colon),
+            AstField::Key,
+            AstField::Value,
+        ),
+        Node::MapType => either(leading(tree, at), AstField::Key, AstField::Value),
+        Node::TypeAssertExpr => either(
+            ahead_of(tree, at, Token::Lparen),
+            AstField::FieldX,
+            AstField::Type,
+        ),
+        Node::FuncType => signature_role(tree, at),
+        Node::FuncDecl | Node::FuncLit => {
+            either(is(tree, at, Node::FuncType), AstField::Type, AstField::Body)
+        }
+        Node::ExprStmt | Node::IncDecStmt | Node::ParenExpr | Node::StarExpr | Node::UnaryExpr => {
+            AstField::FieldX
+        }
+        Node::AssignStmt => either(
+            none(SiblingsService.before(tree, at, WantedSibling::Assigning)),
+            AstField::Lhs,
+            AstField::Rhs,
+        ),
+        Node::BlockStmt | Node::FieldList => AstField::List,
+        Node::BranchStmt => AstField::Label,
+        Node::LabeledStmt => either(leading(tree, at), AstField::Label, AstField::Stmt),
+        Node::CaseClause => either(
+            ahead_of(tree, at, Token::Colon),
+            AstField::List,
+            AstField::Body,
+        ),
+        Node::CommClause => either(
+            ahead_of(tree, at, Token::Colon),
+            AstField::Comm,
+            AstField::Body,
+        ),
+        Node::SelectStmt => AstField::Body,
+        Node::DeclStmt => AstField::Decl,
+        Node::DeferStmt | Node::GoStmt => AstField::Call,
+        Node::ForStmt => loop_role(tree, at),
+        Node::IfStmt => if_role(tree, at),
+        Node::SwitchStmt => switch_role(tree, at, AstField::Tag),
+        Node::TypeSwitchStmt => switch_role(tree, at, AstField::Assign),
+        Node::RangeStmt => range_role(tree, at),
+        Node::ReturnStmt => AstField::Results,
+        Node::SendStmt => either(leading(tree, at), AstField::Chan, AstField::Value),
+        Node::Field => field_role(tree, at),
+        Node::File => either(is(tree, at, Node::Ident), AstField::Name, AstField::Decls),
+        Node::ImportSpec => either(is(tree, at, Node::Ident), AstField::Name, AstField::Path),
+        Node::GenDecl => AstField::Specs,
+        Node::TypeSpec => type_spec_role(tree, at),
+        Node::ValueSpec => value_spec_role(tree, at),
+        Node::BadDecl
+        | Node::BadExpr
+        | Node::BadStmt
+        | Node::BasicLit
+        | Node::Comment
+        | Node::CommentGroup
+        | Node::EmptyStmt
+        | Node::Ident
+        | Node::Package => AstField::None,
+    }
+}
+
+impl Roles for RolesService {
+    fn field_bits(&self, field: AstField) -> FieldCode {
+        let ordinal: u16 = match field {
+            AstField::None => 0,
+            AstField::Args => 1,
+            AstField::Arrow => 2,
+            AstField::Assign => 3,
+            AstField::Begin => 4,
+            AstField::Body => 5,
+            AstField::Call => 6,
+            AstField::Case => 7,
+            AstField::Chan => 8,
+            AstField::Closing => 9,
+            AstField::Colon => 10,
+            AstField::Comm => 11,
+            AstField::Cond => 12,
+            AstField::Decl => 13,
+            AstField::Decls => 14,
+            AstField::Defer => 15,
+            AstField::Ellipsis => 16,
+            AstField::Else => 17,
+            AstField::Elt => 18,
+            AstField::Elts => 19,
+            AstField::Fields => 20,
+            AstField::For => 21,
+            AstField::Fun => 22,
+            AstField::Func => 23,
+            AstField::Go => 24,
+            AstField::High => 25,
+            AstField::If => 26,
+            AstField::Index => 27,
+            AstField::Indices => 28,
+            AstField::Init => 29,
+            AstField::Interface => 30,
+            AstField::Key => 31,
+            AstField::Label => 32,
+            AstField::Lbrace => 33,
+            AstField::Lbrack => 34,
+            AstField::Len => 35,
+            AstField::Lhs => 36,
+            AstField::List => 37,
+            AstField::Low => 38,
+            AstField::Lparen => 39,
+            AstField::Map => 40,
+            AstField::Max => 41,
+            AstField::Methods => 42,
+            AstField::Name => 43,
+            AstField::Names => 44,
+            AstField::Op => 45,
+            AstField::Opening => 46,
+            AstField::Package => 47,
+            AstField::Params => 48,
+            AstField::Path => 49,
+            AstField::Post => 50,
+            AstField::Range => 51,
+            AstField::Rbrace => 52,
+            AstField::Rbrack => 53,
+            AstField::Recv => 54,
+            AstField::Results => 55,
+            AstField::Return => 56,
+            AstField::Rhs => 57,
+            AstField::Rparen => 58,
+            AstField::Select => 59,
+            AstField::Sel => 60,
+            AstField::Semicolon => 61,
+            AstField::Specs => 62,
+            AstField::Star => 63,
+            AstField::Stmt => 64,
+            AstField::Struct => 65,
+            AstField::Switch => 66,
+            AstField::Tag => 67,
+            AstField::Tok => 68,
+            AstField::Type => 69,
+            AstField::TypeParams => 70,
+            AstField::Value => 71,
+            AstField::Values => 72,
+            AstField::FieldX => 73,
+            AstField::FieldY => 74,
+        };
+        field_code_from_le_bytes(ordinal.to_le_bytes())
+    }
+
+    fn field_name(&self, field: AstField) -> NameText<'static> {
+        NameText::from(<&'static str>::from(field))
+    }
+
+    fn fields(&self) -> impl Iterator<Item = AstField> {
+        AstField::iter()
+    }
+
+    fn field_of(&self, tree: &WalkedTree<'_>, at: Position) -> AstField {
+        if is_root(tree, at) == Rootness::Root {
+            return AstField::None;
+        }
+        let Kind::Node(holder) = kind(tree, parent(tree, at)) else {
+            return AstField::None;
+        };
+        match kind(tree, at) {
+            Kind::Token(Token::Comment) | Kind::Extra(_) => AstField::None,
+            Kind::Token(spelled) => token_role(tree, at, holder, spelled),
+            Kind::Node(_) => node_role(tree, at, holder),
+        }
+    }
+
+    fn role_of(&self, tree: &WalkedTree<'_>, at: Position) -> FieldCode {
+        self.field_bits(self.field_of(tree, at))
+    }
+
+    fn field_type(&self, tree: &WalkedTree<'_>, field: Position) -> Option<Position> {
+        let (mut last, mut before) = (None, None);
+        for each in nodes(tree, field) {
+            before = last;
+            last = Some(each);
+        }
+        match last {
+            Some(tag) if kind(tree, tag) == Kind::Node(Node::BasicLit) && before.is_some() => {
+                before
+            }
+            other => other,
+        }
+    }
+
+    fn field_names<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        field: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        let declared = self.field_type(tree, field);
+        nodes(tree, field)
+            .take_while(move |each| Some(*each) != declared)
+            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
+    }
+}

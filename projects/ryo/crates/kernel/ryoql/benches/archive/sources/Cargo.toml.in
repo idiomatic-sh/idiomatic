@@ -1,0 +1,27 @@
+[package]
+name = "ryoql-build139-growth"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[[bench]]
+name = "performance"
+path = "growth_reference.rs"
+harness = false
+[profile.release]
+lto = "fat"
+codegen-units = 1
+[profile.bench]
+debug = "line-tables-only"
+[dependencies]
+divan = "=0.1.21"
+ryo_query_language = {package="idiomatic-sh-ryo-query_language",path="../crates/ryo/crates/query_language"}
+ryo_values = {package="idiomatic-sh-ryo-values",path="../crates/ryo/crates/values"}
+ryo_relations = {package="idiomatic-sh-ryo-relations",path="../crates/ryo/crates/relations"}
+ryo_replay = {package="idiomatic-sh-ryo-replay",path=REPLAY_CRATE,features=["paired-inputs"]}
+
+[[bin]]
+name = "admission"
+path = "admission.rs"
+[[bin]]
+name = "phases"
+path = "phases.rs"

@@ -1,0 +1,902 @@
+// ignore: idiomatic.arch/file-length - Cohesive per-file evaluation service combining EvaluationService, project layout population, named relation reads, carry/frontier flushing, and scoped lazy-fill refusal propagation.
+
+//! Constructed [`EvaluationService`] driving per-file screening, project layout population,
+//! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
+
+use super::types::{DispatchedRules, EvalFileView};
+use crate::scan::concepts::answers::types::AbsentWord;
+use crate::scan::concepts::crossing_origins::interface::ProjectTables;
+use crate::scan::concepts::crossing_origins::types::{
+    BatchPopulation, CarriedBlock, CarryBatch, CarrySource, CutFrontier, FileTablesRequest,
+    SinkCallback, SinkEvent,
+};
+use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::file_inputs::types::LazyFillState;
+use crate::scan::concepts::file_relations::service::{
+    copy_table_across_groups, named_shape, read_named_tables,
+};
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, ExtentBounds, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext,
+    NamedReadResult,
+};
+use crate::scan::concepts::file_visit::types::{
+    FileDemand, FrozenScan, GroupKey, ScanScratch, ScanScratchCore,
+};
+use crate::scan::concepts::outcomes::types::{
+    FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
+};
+use crate::scan::concepts::rule_dispatch::service::{RuleDispatchService, flush_buffer_counts};
+use crate::scan::concepts::rule_dispatch::types::{
+    GroupLayoutKey, PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState,
+    RuleLoopContext,
+};
+use crate::scan::concepts::rule_eval::types::LentFile;
+use crate::scan::concepts::screening_pass::interface::ScreeningPass;
+use crate::scan::concepts::screening_pass::types::FileLend;
+use crate::scan::concepts::upfront_fill::service::sync_group_fact_cache;
+use crate::scan::errors::{FileRefusal, ScanError};
+use crate::scan::types::{
+    BindingLayout, EnabledRule, FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes,
+    ScanFile, ScanPoint,
+};
+use crate::screen::types::Verdict;
+use instrumentation::Instruments;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::{
+    ByteSlice, Bytes, FieldRequest, FileProject, ManifestText, NoteRequest, SyntaxCompleteness,
+    WalkRequest,
+};
+use ryo_operators::{FileBuffers, OperatorCatalog, Run};
+use ryo_relations::{FileId, LanguageName, Relation, RelationName, RowScope};
+use ryo_symbols::Lookup as _;
+use ryo_table::{Count, Tables};
+use ryo_tree::{Locate, Presence, TreeRead as _};
+use std::collections::BTreeMap;
+
+/// Resolves the producing language name for `language` from the frozen scan state.
+fn resolve_active_language_name<S, L, H>(
+    language: FileLanguage,
+    core: &ScanScratchCore<'_, S, L, H>,
+) -> LanguageName
+where
+    S: Tables,
+{
+    match language {
+        FileLanguage::Claimed(lang_num) => core
+            .shared
+            .state()
+            .languages
+            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+            .map_or_else(
+                || LanguageName::from(String::new()),
+                |lang| lang.connection.name().clone(),
+            ),
+        FileLanguage::Unclaimed => LanguageName::from(String::new()),
+    }
+}
+
+/// Releases already-populated project tables back to their owning group buffers.
+fn release_populated_tables<S, L, H>(
+    tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) where
+    S: Tables,
+{
+    for (table_key, rel_entries) in tables {
+        if let Some(worker_group) = core.groups.get_mut(&table_key.group) {
+            for entry in rel_entries {
+                ryo_operators::run::service::release(&mut worker_group.buffers, entry.value);
+            }
+        }
+    }
+}
+
+/// Releases every newly materialized (`Owned`) carried table in `group_batches` back to its
+/// owning group buffers after `flush_carried_frontiers` has streamed all blocks.
+fn release_carried_tables<S, L, H>(
+    group_batches: BTreeMap<GroupKey, CarryBatch<S>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) where
+    S: Tables,
+{
+    for (key, batch) in group_batches {
+        if let Some(worker_group) = core.groups.get_mut(&key) {
+            batch.release_owned(&mut worker_group.buffers);
+        }
+    }
+}
+
+/// Releases named relation tables back to their owning group buffers.
+fn release_named_tables<S, L, H>(
+    group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) where
+    S: Tables,
+{
+    for (key, named_res) in group_named {
+        if let Some(worker_group) = core.groups.get_mut(&key) {
+            for entry in named_res.tables {
+                ryo_operators::run::service::release(&mut worker_group.buffers, entry.value);
+            }
+        }
+    }
+}
+
+/// Validates and binds all filled project tables for one layout, releasing partial results on error.
+fn finish_layout_fillers<S>(
+    catalog: &CatalogSnapshot,
+    wanted: Vec<Relation>,
+    fillers: Vec<S::Filler>,
+    buffers: &mut FileBuffers<S>,
+) -> Result<Vec<NamedEntry<S::Table>>, FileRefusal>
+where
+    S: Tables,
+{
+    let mut tables_list: Vec<NamedEntry<S::Table>> = Vec::with_capacity(wanted.len());
+    for (rel, filler) in wanted.into_iter().zip(fillers) {
+        let rel_name = catalog
+            .name(rel)
+            .unwrap_or_else(|| RelationName::from(String::new()));
+        match ryo_operators::run::service::filled(buffers, filler) {
+            Ok(validated) => {
+                let table = ryo_operators::run::service::bound(buffers, &validated);
+                tables_list.push(NamedEntry {
+                    relation: rel_name,
+                    value: table,
+                });
+            }
+            Err(error) => {
+                for entry in tables_list {
+                    ryo_operators::run::service::release(buffers, entry.value);
+                }
+                return Err(FileRefusal::Fill {
+                    relation: rel_name,
+                    error,
+                });
+            }
+        }
+    }
+    Ok(tables_list)
+}
+
+/// Populates each live `(group, layout)` pair once per file visit, propagating any `TableError`.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal`] when a layout read or table validation fails (which aborts the file).
+pub(crate) fn populate_project_layouts<S, L, H, P, O>(
+    file: &ScanFile<'_, P, O>,
+    verdicts: &[Verdict],
+    initial_refusals: &FxHashMap<Count, FileRefusal>,
+    notes: &Bytes,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) -> Result<PopulatedLayouts<S::Table>, FileRefusal>
+where
+    S: Tables,
+    P: ProjectTables,
+    O: FileProject,
+{
+    let mut tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>> = BTreeMap::new();
+    let mut partials: FxHashMap<GroupLayoutKey, Vec<PartialRead>> = FxHashMap::default();
+    let mut visit_projects = 0_usize;
+
+    for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
+        if initial_refusals.contains_key(&Count::from(rule_idx)) {
+            continue;
+        }
+        if verdicts.get(rule_idx).copied() == Some(Verdict::Skip) {
+            continue;
+        }
+        let shared = core.shared.state();
+        let Some(spec) = shared.bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        let BindingLayout::Selected(layout_idx) = spec.layout else {
+            continue;
+        };
+        let key = GroupKey {
+            load: spec.load,
+            language: file.language,
+        };
+        let table_key = GroupLayoutKey {
+            group: key,
+            layout: layout_idx,
+        };
+        if tables.contains_key(&table_key) {
+            continue;
+        }
+        let Some(project_tables) = file.project_tables.get(usize::from(layout_idx)) else {
+            continue;
+        };
+        let Some(worker_group) = core.groups.get_mut(&key) else {
+            continue;
+        };
+        let catalog = &shared.catalog;
+        let wanted: Vec<Relation> = catalog
+            .all
+            .iter()
+            .copied()
+            .filter(|&rel| catalog.scope_of(rel) == RowScope::Project)
+            .collect();
+        let mut fillers = Vec::with_capacity(wanted.len());
+        for &rel in &wanted {
+            let Some(shape) = catalog.shape(rel) else {
+                continue;
+            };
+            let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, shape);
+            fillers.push(ryo_operators::run::service::write_filled(
+                &mut worker_group.buffers,
+                &prepared,
+            ));
+        }
+        let read_res = match project_tables.file_tables(FileTablesRequest {
+            file: file.file,
+            path: file.path,
+            observe: file.observe,
+            notes,
+            language: file.language,
+            wanted: &wanted,
+            words: &mut worker_group.dictionary,
+            fills: &mut fillers,
+        }) {
+            Ok(res) => res,
+            Err(err) => {
+                release_populated_tables(tables, core);
+                return Err(err);
+            }
+        };
+        visit_projects = visit_projects.saturating_add(usize::from(read_res.visit_projects));
+        let _old_partial = partials.insert(table_key, read_res.partial);
+        let tables_map =
+            match finish_layout_fillers(catalog, wanted, fillers, &mut worker_group.buffers) {
+                Ok(map) => map,
+                Err(err) => {
+                    release_populated_tables(tables, core);
+                    return Err(err);
+                }
+            };
+        let _old_tables = tables.insert(table_key, tables_map);
+    }
+
+    Ok(PopulatedLayouts {
+        tables,
+        partials,
+        visit_projects: Count::from(visit_projects),
+    })
+}
+
+/// Streams all staged carried blocks in one `SinkEvent::Carry` per active group, isolating any
+/// group carry failure to only that group's frontiers while continuing subsequent groups.
+pub(crate) fn flush_carried_frontiers<S, L, H>(
+    file_id: FileId,
+    language: FileLanguage,
+    group_batches: &BTreeMap<GroupKey, CarryBatch<S>>,
+    queued_frontiers: &[QueuedFrontier],
+    core: &mut ScanScratchCore<'_, S, L, H>,
+    sink: SinkCallback<'_, S>,
+) where
+    S: Tables,
+{
+    let mut carry_refusals: FxHashMap<GroupKey, FileRefusal> = FxHashMap::default();
+    for (key, batch) in group_batches {
+        if batch.population() == BatchPopulation::Empty {
+            continue;
+        }
+        if let (Some(group), Some(worker_group)) = (
+            core.shared.state().groups.get(key),
+            core.groups.get_mut(key),
+        ) {
+            let tables = batch.as_carry_tables();
+            let source = CarrySource {
+                paths: core.shared.state().paths,
+                symbols: &worker_group.dictionary,
+                reserved: &group.reserved_ids,
+                absent: group.absent,
+                language,
+            };
+            if let Err(table_err) = sink(SinkEvent::Carry {
+                source,
+                buffers: &mut worker_group.buffers,
+                file: file_id,
+                tables: &tables,
+            }) {
+                let _old = carry_refusals.insert(*key, FileRefusal::Table(table_err));
+            }
+        }
+    }
+    for queued in queued_frontiers {
+        let group_refusal = queued.group.and_then(|key| carry_refusals.get(&key));
+        let part = if let Some(refusal) = group_refusal {
+            CutFrontier::Refused(refusal)
+        } else {
+            match &queued.kind {
+                QueuedFrontierKind::Rows { inputs, partial } => {
+                    CutFrontier::Rows { inputs, partial }
+                }
+                QueuedFrontierKind::Empty { partial } => CutFrontier::Empty { partial },
+                QueuedFrontierKind::SyntaxRejected => CutFrontier::SyntaxRejected,
+                QueuedFrontierKind::Refused(refusal) => CutFrontier::Refused(refusal),
+            }
+        };
+        let _res = sink(SinkEvent::Frontier {
+            file: file_id,
+            binding: queued.binding,
+            request: queued.request,
+            part,
+        });
+    }
+}
+
+/// Applies `FileRefusal::IncompleteFill` ONLY to non-certified, non-`SyntaxRejected`,
+/// non-`Refused` rules whose group suffered a hard lazy fill failure on a relation the rule reads.
+pub(crate) fn apply_scoped_lazy_failures<S, H>(
+    failed_by_group: &FxHashMap<GroupKey, Vec<Relation>>,
+    file_language: FileLanguage,
+    rules: &[EnabledRule],
+    certified_rules: &FxHashSet<Count>,
+    shared: &FrozenScan<'_, H>,
+    findings: &mut FileAnswers<S>,
+    first_finding_idx: Count,
+) where
+    S: Tables,
+{
+    if failed_by_group.is_empty() {
+        return;
+    }
+    for (rule_idx, (enabled, outcome)) in rules
+        .iter()
+        .zip(
+            findings
+                .rules
+                .iter_mut()
+                .skip(usize::from(first_finding_idx)),
+        )
+        .enumerate()
+    {
+        if certified_rules.contains(&Count::from(rule_idx))
+            || matches!(
+                outcome.answer,
+                RuleAnswer::SyntaxRejected | RuleAnswer::Refused(_)
+            )
+        {
+            continue;
+        }
+        let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
+            continue;
+        };
+        let key = GroupKey {
+            load: spec.load,
+            language: file_language,
+        };
+        let Some(failed_rels) = failed_by_group.get(&key) else {
+            continue;
+        };
+        let Some(group) = shared.state().groups.get(&key) else {
+            continue;
+        };
+        let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
+            continue;
+        };
+        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
+            continue;
+        };
+        if reads
+            .filled
+            .iter()
+            .any(|filled| failed_rels.contains(&filled.relation))
+        {
+            outcome.answer = RuleAnswer::Refused(FileRefusal::IncompleteFill);
+        }
+    }
+}
+
+/// Forwards requested per-file project notes and manifest text through `sink`.
+fn emit_requested_notes<S, P, O, F>(
+    file: &ScanFile<'_, P, O>,
+    source_bytes: FileBytes<'_>,
+    lent: Option<&LentFile<'_, F>>,
+    sink: SinkCallback<'_, S>,
+) where
+    S: Tables,
+    F: FactAccess,
+{
+    let ProjectNotes::Wanted { manifest } = file.project else {
+        return;
+    };
+    if let FileLanguage::Claimed(lang_num) = file.language {
+        let notes = match lent {
+            Some(lent_file) => lent_file.notes.clone(),
+            None => Bytes::default(),
+        };
+        let _res = sink(SinkEvent::Notes {
+            file: file.file,
+            language: lang_num,
+            notes,
+        });
+    }
+    let raw_bytes: &[u8] = source_bytes.into();
+    if manifest == ManifestRole::Manifest
+        && matches!(file.read, FileRead::Available { .. })
+        && let Ok(text) = core::str::from_utf8(raw_bytes)
+    {
+        let _res = sink(SinkEvent::Manifest {
+            file: file.file,
+            text: ManifestText::from(text.to_owned()),
+        });
+    }
+}
+
+/// Reads all surviving language-declared named tables for every active group matching `file.language`.
+fn read_group_named_tables<S, L, H, P, O, F>(
+    file: &ScanFile<'_, P, O>,
+    demand: &FileDemand,
+    source_bytes: FileBytes<'_>,
+    language_name: &LanguageName,
+    lent: &mut Option<LentFile<'_, F>>,
+    core: &mut ScanScratchCore<'_, S, L, H>,
+) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
+where
+    S: Tables,
+    O: FileProject,
+    F: FactAccess,
+{
+    let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
+    let Some(lent_file) = lent else {
+        return group_named;
+    };
+    if demand.named.is_empty() {
+        return group_named;
+    }
+    let raw_bytes: &[u8] = source_bytes.into();
+    let bounds = ExtentBounds {
+        home: file.file,
+        elements: Count::from(usize::from(lent_file.tree.element_count())),
+        bytes: Count::from(raw_bytes.len()),
+    };
+    let walk = WalkRequest {
+        path: file.path,
+        file: file.file,
+        source: ByteSlice::from(raw_bytes),
+        naming: file.naming,
+        notes: NoteRequest::Unwanted,
+        fields: if demand.needs_fields == Presence::Present {
+            FieldRequest::Wanted
+        } else {
+            FieldRequest::Unwanted
+        },
+    };
+    let named_ctx = NamedReadContext {
+        language: language_name,
+        schemas: &demand.named,
+        tree: lent_file.tree,
+        walk,
+        observe: file.observe,
+        bounds,
+    };
+    let matching_keys: Vec<GroupKey> = core
+        .groups
+        .keys()
+        .copied()
+        .filter(|key| key.language == file.language)
+        .collect();
+    let Some(&first_key) = matching_keys.first() else {
+        return group_named;
+    };
+    let Some(first_group) = core.groups.get_mut(&first_key) else {
+        return group_named;
+    };
+    let mut buffers = NamedReadBuffers {
+        named_words: lent_file.named_words,
+        symbols: lent_file.symbols,
+        run_words: &mut first_group.dictionary,
+        reserved: &first_group.reserved,
+        named_cache: &mut first_group.named_word_cache,
+        buffers: &mut first_group.buffers,
+    };
+    let first_res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
+    let _old = group_named.insert(first_key, first_res);
+
+    if let Some(peer_keys) = matching_keys.get(1_usize..)
+        && !peer_keys.is_empty()
+    {
+        copy_named_results_to_peers(first_key, peer_keys, &demand.named, core, &mut group_named);
+    }
+    group_named
+}
+
+/// Copies read named tables, errors, and partials from `first_key` into peer groups sharing the same language.
+fn copy_named_results_to_peers<S, L, H>(
+    first_key: GroupKey,
+    peer_keys: &[GroupKey],
+    schemas: &[&ryo_language::FileRelation],
+    core: &mut ScanScratchCore<'_, S, L, H>,
+    group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
+) where
+    S: Tables,
+{
+    let src_absent = core
+        .shared
+        .state()
+        .groups
+        .get(&first_key)
+        .map_or(AbsentWord::Missing, |group| group.absent);
+    let shapes: FxHashMap<RelationName, ryo_table::Shape> = schemas
+        .iter()
+        .map(|schema| {
+            (
+                RelationName::from(<&str>::from(schema.name).to_owned()),
+                named_shape(schema),
+            )
+        })
+        .collect();
+    for &peer_key in peer_keys {
+        let Some(mut peer_group) = core.groups.remove(&peer_key) else {
+            continue;
+        };
+        if let (Some(src_group), Some(src_res)) =
+            (core.groups.get(&first_key), group_named.get(&first_key))
+        {
+            let dst_absent = core
+                .shared
+                .state()
+                .groups
+                .get(&peer_key)
+                .map_or(AbsentWord::Missing, |group| group.absent);
+            let mut copied = NamedReadResult {
+                tables: Vec::with_capacity(src_res.tables.len()),
+                errors: src_res
+                    .errors
+                    .iter()
+                    .map(|entry| NamedEntry {
+                        relation: entry.relation.clone(),
+                        value: entry.value.clone(),
+                    })
+                    .collect(),
+                partials: src_res
+                    .partials
+                    .iter()
+                    .map(|entry| NamedEntry {
+                        relation: entry.relation.clone(),
+                        value: entry.value.clone(),
+                    })
+                    .collect(),
+            };
+            for entry in &src_res.tables {
+                if let Some(shape) = shapes.get(&entry.relation) {
+                    let copy = GroupTableCopy {
+                        reader_store: &core.reader_store,
+                        src_table: &entry.value,
+                        shape,
+                        src_dict: &src_group.dictionary,
+                        src_absent,
+                        dst_absent,
+                    };
+                    let table = copy_table_across_groups(
+                        &copy,
+                        &mut peer_group.buffers,
+                        &mut peer_group.dictionary,
+                    );
+                    copied.tables.push(NamedEntry {
+                        relation: entry.relation.clone(),
+                        value: table,
+                    });
+                }
+            }
+            let _old_peer = group_named.insert(peer_key, copied);
+        }
+        let _restored = core.groups.insert(peer_key, peer_group);
+    }
+}
+
+/// Releases all per-file tables, resets word translation caches and operator buffers, and
+/// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
+fn reset_group_file_state<S, L, H>(
+    core: &mut ScanScratchCore<'_, S, L, H>,
+    counters: &mut ScanCounters,
+) -> FxHashMap<GroupKey, Vec<Relation>>
+where
+    S: Tables,
+{
+    let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
+    for (&key, worker_group) in &mut core.groups {
+        if worker_group.fact_cache.lazy_state() == LazyFillState::Failed {
+            let failed = worker_group.fact_cache.lazy_failed_snapshot();
+            if !failed.is_empty() {
+                let _old = failed_by_group.insert(key, failed);
+            }
+        }
+        flush_buffer_counts(&worker_group.buffers, counters);
+        worker_group
+            .fact_cache
+            .release_all(&mut worker_group.buffers);
+        let base_count = ryo_symbols::intern::service::base(&worker_group.dictionary).count();
+        if worker_group.lines_interned == Presence::Present
+            || worker_group.dictionary.count() > base_count
+        {
+            ryo_symbols::intern::service::clear(&mut worker_group.dictionary);
+            worker_group.file_word_cache.clear_all();
+            worker_group.named_word_cache.clear_all();
+            worker_group
+                .screen_scratch
+                .clear_ephemeral_words(base_count);
+            worker_group.lines_interned = Presence::Absent;
+        } else {
+            worker_group.file_word_cache.clear_file();
+            worker_group.named_word_cache.clear_file();
+        }
+        ryo_operators::run::service::ended(&mut worker_group.buffers);
+    }
+    failed_by_group
+}
+
+/// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
+pub(crate) struct EvaluationService<Pass, Runner, Op, L, I> {
+    /// Two-pass per-file screening collaborator.
+    pass: Pass,
+    /// Per-rule dispatch child service.
+    dispatch: RuleDispatchService<Runner, Op, I>,
+    /// Measuring adapter.
+    instruments: I,
+    /// Marker tying this evaluation service to its scan environment's `Locate` type.
+    _locate: core::marker::PhantomData<fn() -> L>,
+}
+
+impl<Pass, Runner, Op, L, I> core::fmt::Debug for EvaluationService<Pass, Runner, Op, L, I> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct(stringify!(EvaluationService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<Pass, Runner, Op, L, I> EvaluationService<Pass, Runner, Op, L, I>
+where
+    Op: OperatorCatalog,
+    L: Locate,
+    I: Instruments,
+{
+    /// Constructs an [`EvaluationService`] owning `pass`, `runner`, `operators`, and `instruments`.
+    #[must_use = "Store EvaluationService inside FileLendService."]
+    pub(crate) fn new(pass: Pass, runner: Runner, operators: Op, instruments: I) -> Self {
+        let dispatch = RuleDispatchService::new(runner, operators, instruments.clone());
+        Self {
+            pass,
+            dispatch,
+            instruments,
+            _locate: core::marker::PhantomData,
+        }
+    }
+
+    /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
+    pub(crate) fn evaluate_file_body<S, H, P, O, F>(
+        &self,
+        file: &ScanFile<'_, P, O>,
+        demand: &FileDemand,
+        mut lent: Option<LentFile<'_, F>>,
+        scratch: &mut ScanScratch<'_, S, L, H>,
+        findings: &mut FileAnswers<S>,
+        sink: SinkCallback<'_, S>,
+    ) -> ScanResult
+    where
+        S: Tables,
+        P: ProjectTables,
+        O: FileProject,
+        Pass: ScreeningPass<S, L, H, P>,
+        Runner: Run<S>,
+        F: FactAccess,
+    {
+        let mut counters = ScanCounters::default();
+        if lent.is_some() {
+            counters.files_lent = Count::from(1_usize);
+        }
+        let source_bytes = match file.read {
+            FileRead::Available { bytes, .. } => bytes,
+            FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
+        };
+        emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
+
+        let screened = {
+            let file_lend = match &mut lent {
+                Some(lent_file) => FileLend::Lent(lent_file.as_walk()),
+                None => FileLend::NotLent,
+            };
+            self.pass.pass(file, file_lend, scratch)
+        };
+        let Some(core) = scratch.core_mut() else {
+            return ScanResult {
+                counters,
+                status: Ok(()),
+            };
+        };
+        counters.distinct_pairs = core.last_distinct_pairs;
+        counters.literal_positions = core.last_literal_positions;
+
+        let eval_start = self.instruments.enter(ScanPoint::ScanEvaluation.into());
+        let verdicts: Vec<Verdict> = screened.rules().iter().map(|rule| rule.verdict).collect();
+        let view = EvalFileView {
+            file,
+            demand,
+            source_bytes,
+            verdicts: &verdicts,
+        };
+        let status =
+            self.run_evaluation_phase(&view, &mut lent, core, findings, sink, &mut counters);
+        self.instruments.leave(eval_start, &[]);
+        ScanResult { counters, status }
+    }
+
+    /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
+    fn run_evaluation_phase<S, H, P, O, F>(
+        &self,
+        view: &EvalFileView<'_, P, O>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
+        findings: &mut FileAnswers<S>,
+        sink: SinkCallback<'_, S>,
+        counters: &mut ScanCounters,
+    ) -> Result<(), ScanError>
+    where
+        S: Tables,
+        P: ProjectTables,
+        O: FileProject,
+        Runner: Run<S>,
+        F: FactAccess,
+    {
+        let syntax_rejected = if lent
+            .as_ref()
+            .is_some_and(|lf| lf.completeness.syntax == SyntaxCompleteness::Incomplete)
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let language_name = resolve_active_language_name(view.file.language, core);
+        let initial_refusal_map: FxHashMap<Count, FileRefusal> = view
+            .demand
+            .initial_refusals
+            .iter()
+            .map(|item| (item.rule_index, item.refusal.clone()))
+            .collect();
+        let proj_start = self.instruments.enter(ScanPoint::ScanProjectTables.into());
+        let default_notes = Bytes::default();
+        let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.notes);
+        let populated = match populate_project_layouts(
+            view.file,
+            view.verdicts,
+            &initial_refusal_map,
+            notes_ref,
+            core,
+        ) {
+            Ok(res) => res,
+            Err(refusal) => {
+                self.instruments.leave(proj_start, &[]);
+                let _failed = reset_group_file_state(core, counters);
+                return Err(ScanError::ProjectTables(refusal));
+            }
+        };
+        counters.visit_projects = populated.visit_projects;
+        self.instruments.leave(proj_start, &[]);
+
+        let next_start = self.instruments.enter(ScanPoint::ScanNextFile.into());
+        core.locator.next_file();
+        self.instruments.leave(next_start, &[]);
+
+        let named_start = self.instruments.enter(ScanPoint::ScanNamed.into());
+        let group_named = read_group_named_tables(
+            view.file,
+            view.demand,
+            view.source_bytes,
+            &language_name,
+            lent,
+            core,
+        );
+        self.instruments.leave(named_start, &[]);
+
+        let first_finding_idx = Count::from(findings.rules.len());
+        let loop_ctx = RuleLoopContext {
+            file: view.file,
+            source_bytes: view.source_bytes,
+            syntax_rejected,
+            language_name: &language_name,
+            initial_refusals: &initial_refusal_map,
+            verdicts: view.verdicts,
+            populated: &populated,
+            group_named: &group_named,
+        };
+        let dispatched = self.dispatch_enabled_rules(&loop_ctx, lent, core, findings, counters);
+        flush_carried_frontiers(
+            view.file.file,
+            view.file.language,
+            &dispatched.group_batches,
+            &dispatched.queued_frontiers,
+            core,
+            sink,
+        );
+        release_carried_tables(dispatched.group_batches, core);
+        release_populated_tables(populated.tables, core);
+        release_named_tables(group_named, core);
+        let failed_by_group = reset_group_file_state(core, counters);
+        apply_scoped_lazy_failures(
+            &failed_by_group,
+            view.file.language,
+            view.file.rules.rules,
+            &dispatched.certified_rules,
+            core.shared,
+            findings,
+            first_finding_idx,
+        );
+        Ok(())
+    }
+
+    /// Evaluates every enabled rule for the open file, returning staged carry batches, frontiers,
+    /// and the set of screen-certified rule ordinals.
+    fn dispatch_enabled_rules<S, H, P, O, F>(
+        &self,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+        lent: &mut Option<LentFile<'_, F>>,
+        core: &mut ScanScratchCore<'_, S, L, H>,
+        findings: &mut FileAnswers<S>,
+        counters: &mut ScanCounters,
+    ) -> DispatchedRules<S>
+    where
+        S: Tables,
+        Runner: Run<S>,
+        F: FactAccess,
+    {
+        let (mut group_batches, mut queued_frontiers, mut certified_rules) =
+            (BTreeMap::new(), Vec::new(), FxHashSet::default());
+        let mut next_block = CarriedBlock::from(0_u32);
+        let locator = &mut core.locator;
+        let mut state = RuleDispatchState {
+            shared: core.shared,
+            groups: &mut core.groups,
+            empty_tree: &core.empty_tree,
+            reader_store: &core.reader_store,
+            group_host_tables: &core.group_host_tables,
+            empty_hosts: &core.empty_hosts,
+            group_batches: &mut group_batches,
+            next_block: &mut next_block,
+            queued_frontiers: &mut queued_frontiers,
+            findings,
+            counters,
+        };
+        let multi_load = state
+            .groups
+            .keys()
+            .filter(|key| key.language == loop_ctx.file.language)
+            .count()
+            > 1_usize;
+        let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
+        for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
+            if multi_load
+                && let Some(spec) = state
+                    .shared
+                    .state()
+                    .bindings
+                    .get(usize::from(enabled.binding.0))
+            {
+                let key = GroupKey {
+                    load: spec.load,
+                    language: loop_ctx.file.language,
+                };
+                sync_group_fact_cache(key, state.shared, state.reader_store, state.groups);
+            }
+            let before_certified = state.counters.certified;
+            self.dispatch.evaluate_enabled_rule(
+                Count::from(rule_idx),
+                enabled,
+                loop_ctx,
+                lent,
+                &mut state,
+                &mut locate,
+            );
+            if state.counters.certified != before_certified {
+                let _inserted = certified_rules.insert(Count::from(rule_idx));
+            }
+        }
+        DispatchedRules {
+            group_batches,
+            queued_frontiers,
+            certified_rules,
+        }
+    }
+}

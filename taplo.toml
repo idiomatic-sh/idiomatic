@@ -7,25 +7,23 @@ exclude = [
   # Held byte for byte.
   "**/snapshots/**",
   "**/resources/**",
-  # The domain-linters fixture reads a deliberately malformed document, to prove the linter reports it.
-  "projects/ryo/crates/query_language/query_language/tests/fixtures/domain-linters/fixtures/document-malformed.toml",
   # A provider's fixture inputs are what its cases feed its parser, malformed or not UTF-8 on purpose.
-  "projects/ryo/languages/*/src/**/fixtures/*/input/**/*.toml",
-  # A language's syntax_error input is the broken file its conformance reads.
-  "projects/ryo/languages/*/tests/fixtures/relations/syntax_error/input.toml",
-  "projects/ryo/languages/*/tests/fixtures/refusals/unreadable/Cargo.toml",
+  "projects/ryo/crates/languages/adapters/*/src/**/fixtures/*/input/**/*.toml",
+  # A language's syntax_error or broken input is the malformed file its conformance or adapter tests read.
+  "projects/ryo/crates/languages/adapters/*/tests/fixtures/relations/syntax_error/input.toml",
+  "projects/ryo/crates/languages/adapters/toml/tests/fixtures/spelled/broken.toml",
+  "projects/ryo/crates/languages/adapters/*/tests/fixtures/refusals/unreadable/Cargo.toml",
   # A manifests fixture that is malformed on purpose: the manifests tests prove the provider refuses it.
-  "projects/ryo/languages/*/tests/fixtures/manifests/invalid-*/**",
+  "projects/ryo/crates/languages/adapters/*/tests/fixtures/manifests/invalid-*/**",
   # An allocation fixture is a standard's own file, pinned byte for byte (toml's cargo-lock.toml is the standard's tree).
-  "projects/ryo/languages/*/tests/fixtures/allocation/**",
+  "projects/ryo/crates/languages/adapters/*/tests/fixtures/allocation/**",
   # A language's pinned suite and corpus are the language's own test files, invalid on purpose and held byte for byte.
-  "projects/ryo/languages/*/tests/fixtures/suite/**",
-  "projects/ryo/languages/*/tests/fixtures/corpus/**",
+  "projects/ryo/crates/languages/adapters/*/tests/fixtures/suite/**",
+  "projects/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**",
   # The Ruff benchmark's rule inputs and profiles are sealed by their sha256: each rule's cases record the digest of every evidence
-  # file they declare. The shared benchmark's fixture rules are copies of them.
-  "projects/ryo/languages/python/benchmarks/linters/ruff/rules/**",
-  "projects/ryo/languages/python/benchmarks/linters/ruff/profiles/**",
-  "projects/ryo/crates/benchmark/tests/fixtures/*/rules/**",
+  # file they declare.
+  "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/rules/**",
+  "projects/ryo/crates/languages/adapters/python/benchmarks/linters/ruff/profiles/**",
   # Frozen asset versions: a pinned version never changes, so a formatter or speller finding in it is recorded here instead of fixed.
   "tastemaker/rules/collection-members/0.2.0/**",
   "tastemaker/rules/no-reexports/0.6.0/**",

@@ -1,0 +1,54 @@
+description = "A behavior-owning value keeps its implementation, module and proof together: `<value>/value.rs` has `<value>/value_test.rs` beside it and its module file `<value>.rs` beside its directory, wherever the value directory sits."
+why = "Optional value directories do not make any one value's proof optional. 0.1.0 found values under `types/`; a domain concept keeps them as directories of the concept itself (`intern/dictionary/value.rs`, module file `intern/dictionary.rs`), so the value is found by its `value.rs`, not by its parent's name. A module file alone is not read as a value: beside a directory it may be a collection's, a group's or the concept's own."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let bodies = capture(from=files, path="path", pattern="{*root}/{value}/value.rs", captures=["root", "value"]);
+let tests = capture(from=files, path="path", pattern="{*root}/{value}/value_test.rs", captures=["root", "value"]);
+let modules = capture(from=files, path="path", pattern="{*root}/{value}.rs", captures=["root", "value"]);
+let absent-proof = antijoin(left=bodies, right=tests, left-on=["root", "value"], right-on=["root", "value"]);
+let absent-module = antijoin(left=bodies, right=modules, left-on=["root", "value"], right-on=["root", "value"]);
+let orphan-proof = antijoin(left=tests, right=bodies, left-on=["root", "value"], right-on=["root", "value"]);
+let first = union(left=absent-proof, right=absent-module);
+let missing = union(left=first, right=orphan-proof);
+emit missing subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+message = "value module, implementation and proof must exist together"
+help = "Keep <value>.rs, <value>/value.rs and <value>/value_test.rs together."
+[given]
+include = ["**"]
+[[scenarios]]
+id = "complete"
+scenario = "All three value artifacts exist, directly under a concept, and a module file of another directory beside them."
+given.files.'src/intern/dictionary.rs' = ''
+given.files.'src/intern/dictionary/value.rs' = ''
+given.files.'src/intern/dictionary/value_test.rs' = ''
+given.files.'src/intern/collections.rs' = ''
+given.files.'src/intern/collections/words/interface.rs' = ''
+[[scenarios]]
+id = "missing-proof"
+scenario = "The implementation has no proof."
+given.files.'src/intern/dictionary.rs' = ''
+given.files.'src/intern/dictionary/value.rs' = ''
+then.findings = [{ path = 'src/intern/dictionary/value.rs' }]
+[[scenarios]]
+id = "missing-module"
+scenario = "An implementation and proof cannot silently omit their module."
+given.files.'src/intern/dictionary/value.rs' = ''
+given.files.'src/intern/dictionary/value_test.rs' = ''
+then.findings = [{ path = 'src/intern/dictionary/value.rs' }]
+[[scenarios]]
+id = "orphan-proof"
+scenario = "A proof with no implementation is not a value."
+given.files.'src/intern/dictionary/value_test.rs' = ''
+then.findings = [{ path = 'src/intern/dictionary/value_test.rs' }]
+[[scenarios]]
+id = "other-value-proof-does-not-count"
+scenario = "A different value's proof cannot satisfy the missing proof."
+given.files.'src/intern/dictionary.rs' = ''
+given.files.'src/intern/dictionary/value.rs' = ''
+given.files.'src/intern/other.rs' = ''
+given.files.'src/intern/other/value.rs' = ''
+given.files.'src/intern/other/value_test.rs' = ''
+then.findings = [{ path = 'src/intern/dictionary/value.rs' }]

@@ -1,0 +1,19 @@
+//! Shared behavioral contract every `refusal` adapter and fake must pass.
+
+use super::super::interface::RefusalPort;
+use ryo_ryoql::{QueryView, RyoQlQuery};
+
+/// Verifies that any `RefusalPort` deterministically answers a `Refusal` for a query.
+pub(crate) fn check(adapter: &impl RefusalPort) {
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let rows = select * from \"no-such-relation\";\nemit rows subject id key(id);",
+    ))
+    .expect("query text parses into RyoQlQuery");
+
+    let first = adapter.refusal(&query, &[]);
+    let second = adapter.refusal(&query, &[]);
+    assert_eq!(
+        first, second,
+        "RefusalPort::refusal must answer deterministically for identical inputs"
+    );
+}

@@ -1,0 +1,24 @@
+corpus_matrix = true
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+project = "dagster-io/dagster"
+file = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+file_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+selected_rules = 413
+workers = 1
+reference_image = "vec"
+reference_image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+workload = "Cold file scan. Build-139 Python Ruff pack, certified Dagster request restricted to the named file, pack-default modules, 1 worker."
+producer = "Direct build-139 observation of the first FileWords instance at facts::service::intern. Read ordered base and own slots at entry. Record byte arguments and returned ordinary IDs for every intern call on the same store."
+schema = "RYS1 followed by five u32 LE counts (base, own, calls, lookup_start, lookup_count), length-prefixed base and own bytes, then returned u32 LE ID and length-prefixed input for each call."
+base_count = 306
+initial_own_count = 0
+call_count = 27981
+lookup_start = 3408
+lookup_count = 3995
+lookup_selection = "Longest consecutive interval of ordinary hits from this trace, ties resolved by first occurrence. Restore earlier inserts before measuring find. The returned IDs are reference observations."
+
+[[files]]
+path = "words.bin"
+roles = ["input", "expected"]
+sha256 = "3540a7fce73bd1dbcaa054fcc64c27f70856b40aba8b5e35dd238823394d4664"

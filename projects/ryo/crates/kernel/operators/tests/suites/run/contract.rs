@@ -1,0 +1,270 @@
+//! Independent call, measurement and output expectations at the public service boundary.
+use crate::{builder, tables::TestTable};
+use instrumentation::{Instruments, Off, recording::Recorder};
+use ops::{Compare as _, OperatorCatalog as _};
+use ryo_operators as ops;
+use ryo_table::{CellKind, Shape, ShapeColumn};
+
+fn schema(names: &[&str]) -> Shape {
+    names
+        .iter()
+        .map(|name| ShapeColumn {
+            name: (*name).to_owned().into(),
+            kind: CellKind::Node,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+fn select(probe: ops::ProbeMark) -> ops::OperatorCall {
+    let column = |name: &str| {
+        ops::PlanExpression::Column(ops::ExpressionColumn {
+            column: name.to_owned().into(),
+            alias: ops::SourceAlias::Unwritten,
+        })
+    };
+    ops::OperatorCall::Select(ops::SelectArguments {
+        sources: [0, 1]
+            .map(|step| ops::SelectSource {
+                alias: ops::SourceAlias::Unwritten,
+                step: step.into(),
+            })
+            .to_vec(),
+        columns: ops::SelectedColumns::All,
+        condition: ops::RowCondition::Tested(
+            ops::PlanExpression::Compare(ops::RowComparison {
+                comparator: ops::Comparator::Equal,
+                left: Box::new(column("root")),
+                right: Box::new(column("parent")),
+            })
+            .into(),
+        ),
+        count: ops::CountMark::Unmarked,
+        probe,
+    })
+}
+fn observe(kit: &impl Instruments) {
+    let roots = schema(&["root"]);
+    let edges = schema(&["parent", "child"]);
+    let inputs = [roots.clone(), edges.clone()];
+    let tables = || {
+        vec![
+            TestTable::from_rows(&roots, &[&[11]]),
+            TestTable::from_rows(&edges, &[&[11, 17], &[17, 19]]),
+        ]
+    };
+    let graph = ops::OperatorCall::Closure(ops::EdgeArguments {
+        edges: 0.into(),
+        source: "parent".to_owned().into(),
+        destination: "child".to_owned().into(),
+        keys: ops::EdgeKeys::Unwritten,
+    });
+    let relation = ops::PlanInput::Relation;
+    let mut seed = builder::restore_graph(
+        &[
+            (&graph, &[relation(1.into())]),
+            (
+                &select(ops::ProbeMark::Unmarked),
+                &[relation(0.into()), ops::PlanInput::Node(0.into())],
+            ),
+        ],
+        &inputs,
+        tables(),
+        kit.clone(),
+    )
+    .unwrap();
+    let ops::NodeTable::Materialized(seed) = builder::execute(&mut seed).unwrap() else {
+        panic!("missing reachable rows")
+    };
+    assert!(
+        seed.names().eq(["root", "parent", "child"]),
+        "join retains root and ordered edge fields"
+    );
+    assert_eq!(
+        seed.rows_as_words(),
+        [vec![11, 11, 17], vec![11, 11, 19]],
+        "the seed reaches both descendants"
+    );
+    let probed = select(ops::ProbeMark::Probed(1.into()));
+    let catalog = ops::OperatorCatalogService::new(kit.clone());
+    assert_eq!(
+        catalog.shape(&probed, &[&roots, &edges]).unwrap(),
+        schema(&["root", "parent", "child"]),
+        "catalog shape of the probed select"
+    );
+    let mut probed = builder::restore(
+        &probed,
+        [relation(0.into()), relation(1.into())],
+        &inputs,
+        tables(),
+        kit.clone(),
+    )
+    .unwrap();
+    let ops::NodeTable::Materialized(result) = builder::execute(&mut probed).unwrap() else {
+        panic!("missing probed rows")
+    };
+    assert_eq!(
+        result.rows_as_words(),
+        [vec![11, 11, 17]],
+        "the probe emits only its direct match"
+    );
+    let anti = ops::OperatorCall::Antijoin(ops::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["root".to_owned().into()],
+        right_on: vec!["parent".to_owned().into()],
+    });
+    let mut anti = builder::restore(
+        &anti,
+        [relation(0.into()), relation(1.into())],
+        &inputs,
+        tables(),
+        kit.clone(),
+    )
+    .unwrap();
+    assert!(
+        matches!(builder::execute(&mut anti).unwrap(), ops::NodeTable::Empty),
+        "the matching root is excluded"
+    );
+    observe_render(kit, &inputs, tables());
+    observe_compare(kit);
+}
+
+/// An unsupported render context yields an empty result through the actual worker.
+fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTable>) {
+    let render = ops::OperatorCall::RenderSyntax(ops::RenderSyntaxArguments {
+        from: 0.into(),
+        node: "root".to_owned().into(),
+        context: "source".to_owned().into(),
+        output: "text".to_owned().into(),
+    });
+    let mut render = builder::restore(
+        &render,
+        [ops::PlanInput::Relation(0.into())],
+        inputs,
+        tables,
+        kit.clone(),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            builder::execute(&mut render).unwrap(),
+            ops::NodeTable::Empty
+        ),
+        "the renderer declined the unsupported node"
+    );
+}
+
+/// Compare uses the same observer as the file worker.
+fn observe_compare(kit: &impl Instruments) {
+    let compare = ops::CompareService::new(kit.clone());
+    let starts = compare
+        .bind(ops::Function::StartsWith, b"d".as_slice().into())
+        .unwrap();
+    assert_eq!(
+        ops::compare::service::holds(&starts, b"django".as_slice().into()),
+        ops::PredicateOutcome::Holds,
+        "the bound prefix matches the input"
+    );
+}
+
+#[test]
+fn operators_enters_every_point() {
+    crate::recorder::operations_observed();
+    crate::recorder::bindings_observed();
+    crate::recorder::empty_observed();
+    observe(&Off);
+    let recorded = Recorder::default();
+    observe(&recorded);
+    let snapshot = recorded.snapshot().expect("all spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    for (name, calls) in [
+        ("operators.prepare", 4),
+        ("operators.prepare.closure", 1),
+        ("operators.prepare.select", 2),
+        ("operators.compare.bind.starts_with", 1),
+        ("operators.catalog.shape", 1),
+        ("operators.run", 4),
+        ("operators.stop", 4),
+        ("operators.fill", 7),
+        ("operators.kernel.select", 2),
+        ("operators.kernel.antijoin", 1),
+        ("operators.kernel.render-syntax", 1),
+        ("operators.kernel.antijoin.probe", 1),
+        ("operators.kernel.select.band", 1),
+        ("operators.kernel.closure.adjacency", 1),
+        ("operators.render", 1),
+    ] {
+        assert_eq!(
+            points.get(name).map(|point| point.calls),
+            Some(calls),
+            "{name}"
+        );
+    }
+    assert_eq!(points["operators.prepare"].counts["rows_in"], 5);
+    assert_eq!(points["operators.prepare"].counts["rows_out"], 5);
+    assert_eq!(points["operators.run"].counts["rows_out"], 3);
+    assert_eq!(points["operators.stop"].outcomes["Proceed"], 4);
+}
+
+#[test]
+fn run_enters_its_points() {
+    let recorded = Recorder::default();
+    let roots = schema(&["root"]);
+    let edges = schema(&["parent", "child"]);
+    let inputs = [roots.clone(), edges.clone()];
+    let tables = vec![
+        TestTable::from_rows(&roots, &[&[11]]),
+        TestTable::from_rows(&edges, &[&[11, 17], &[17, 19]]),
+    ];
+    let graph = ops::OperatorCall::Closure(ops::EdgeArguments {
+        edges: 0.into(),
+        source: "parent".to_owned().into(),
+        destination: "child".to_owned().into(),
+        keys: ops::EdgeKeys::Unwritten,
+    });
+    let relation = ops::PlanInput::Relation;
+    let mut work = builder::restore_graph(
+        &[
+            (&graph, &[relation(1.into())]),
+            (
+                &select(ops::ProbeMark::Unmarked),
+                &[relation(0.into()), ops::PlanInput::Node(0.into())],
+            ),
+        ],
+        &inputs,
+        tables,
+        recorded.clone(),
+    )
+    .unwrap();
+    let ops::NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+        panic!("missing reachable rows")
+    };
+    assert_eq!(result.rows_as_words(), [vec![11, 11, 17], vec![11, 11, 19]]);
+    let snapshot = recorded.snapshot().expect("all spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.run"].calls, 1);
+    assert_eq!(points["operators.stop"].calls, 1);
+    assert_eq!(points["operators.kernel.select"].calls, 1);
+    assert_eq!(points["operators.kernel.closure.adjacency"].calls, 1);
+    assert_eq!(points["operators.run"].counts["rows_out"], 2);
+    assert_eq!(points["operators.kernel.select"].counts["rows_out"], 2);
+}
+
+/// Interning during capture may outlive the reader that originally supplied this exact path.
+#[test]
+fn capture_handle_keeps_the_original_path_bytes_until_the_last_owner_drops() {
+    use std::{path::Path, sync::Arc};
+    let native = Arc::<Path>::from(Path::new("workspace/query.ryoql"));
+    let lease = Arc::downgrade(&native);
+    let address = native.as_os_str().as_encoded_bytes().as_ptr();
+    let handle = ops::run::service::capture_path(native);
+    let bytes: &[u8] = ops::run::service::bytes(&handle).into();
+    assert_eq!(bytes, b"workspace/query.ryoql");
+    assert_eq!(bytes.as_ptr(), address);
+    assert_eq!(lease.strong_count(), 1);
+    let retained = handle.clone();
+    drop(handle);
+    assert_eq!(lease.strong_count(), 1);
+    drop(retained);
+    assert_eq!(lease.strong_count(), 0);
+}

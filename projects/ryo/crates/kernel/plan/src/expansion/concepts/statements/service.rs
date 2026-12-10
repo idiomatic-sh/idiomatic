@@ -1,0 +1,120 @@
+//! Pure statement lowering helpers: argument deduplication, fragment lookup, and fragment scoping.
+
+use crate::expansion::concepts::filters::service::lower_constant;
+use crate::expansion::concepts::state::service::{
+    arg_key_ref, collect_imports, parameter_name, step_binding,
+};
+use crate::expansion::concepts::state::types::{
+    ArgKeyRef, FragmentInstance, ModuleRef, ProgramScope,
+};
+use crate::expansion::types::ExpandedFailure;
+use crate::lower::types::{PlanLoweringError, WrittenText};
+use ryo_operators::PlanConstant;
+use ryo_ryoql::syntax::service::{argument_name_text, written_name_text, written_parameter_text};
+use ryo_ryoql::{Argument, ArgumentValue, FragmentProgram, QuerySourceId, QueryView};
+use std::collections::BTreeMap;
+
+/// Find the last argument with `arg_name`, if present.
+pub(crate) fn find_named_arg<'a>(
+    arguments: &'a [Argument],
+    arg_name: ArgKeyRef<'_>,
+) -> Option<&'a ArgumentValue> {
+    arguments
+        .iter()
+        .rev()
+        .find(|arg| arg_key_ref(argument_name_text(&arg.name)) == arg_name)
+        .map(|arg| &arg.value)
+}
+
+/// Find the last argument with `arg_name` or return a `NotGiven` lowering failure.
+pub(crate) fn require_named_arg<'a>(
+    arguments: &'a [Argument],
+    arg_name: ArgKeyRef<'_>,
+) -> Result<&'a ArgumentValue, ExpandedFailure> {
+    find_named_arg(arguments, arg_name).ok_or_else(|| {
+        ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
+            arg_name.0.to_owned(),
+        )))
+    })
+}
+
+/// Lower every declared parameter argument of a fragment invocation against `caller`.
+pub(crate) fn lower_fragment_parameters(
+    fragment: &FragmentProgram,
+    arguments: &[Argument],
+    caller: &ProgramScope<'_>,
+) -> Result<Vec<PlanConstant>, ExpandedFailure> {
+    let mut values = Vec::with_capacity(fragment.parameters.len());
+    for declared in &fragment.parameters {
+        let param_name = arg_key_ref(written_parameter_text(&declared.parameter));
+        let value = match find_named_arg(arguments, param_name) {
+            Some(arg) => {
+                lower_constant(arg, &caller.parameters).map_err(ExpandedFailure::Lowering)?
+            }
+            None => PlanConstant::Absent,
+        };
+        values.push(value);
+    }
+    Ok(values)
+}
+
+/// Deduplicate call arguments keeping each name at its first position with its last value.
+pub(crate) fn deduplicate_args(arguments: &[Argument]) -> Vec<&Argument> {
+    let mut kept: Vec<&Argument> = Vec::with_capacity(arguments.len());
+    for arg in arguments {
+        let arg_name = arg_key_ref(argument_name_text(&arg.name));
+        if let Some(existing) = kept
+            .iter_mut()
+            .find(|earlier| arg_key_ref(argument_name_text(&earlier.name)) == arg_name)
+        {
+            *existing = arg;
+        } else {
+            kept.push(arg);
+        }
+    }
+    kept
+}
+
+/// Resolve an imported fragment by exact module id or final path stem.
+pub(crate) fn lookup_fragment<'f>(
+    fragments: &'f BTreeMap<QuerySourceId, FragmentProgram>,
+    fragment_id: ModuleRef<'_>,
+) -> Result<&'f FragmentProgram, ExpandedFailure> {
+    let full = QuerySourceId::from(QueryView::from(fragment_id.0));
+    if let Some(program) = fragments.get(&full) {
+        return Ok(program);
+    }
+    if let Some((_, stem)) = fragment_id.0.rsplit_once('/') {
+        let short = QuerySourceId::from(QueryView::from(stem));
+        if let Some(program) = fragments.get(&short) {
+            return Ok(program);
+        }
+    }
+    Err(ExpandedFailure::Lowering(
+        PlanLoweringError::UnknownFragment(WrittenText::from(fragment_id.0.to_owned())),
+    ))
+}
+
+/// Build the inner [`ProgramScope`] for an instantiated fragment.
+pub(crate) fn build_fragment_scope<'p>(
+    fragment: &'p FragmentProgram,
+    instance: &FragmentInstance,
+) -> ProgramScope<'p> {
+    let mut inner_scope = ProgramScope {
+        imports: collect_imports(&fragment.imports),
+        steps: hashbrown::HashMap::new(),
+        parameters: hashbrown::HashMap::new(),
+    };
+    for (input, &step_num) in fragment.inputs.iter().zip(&instance.inputs) {
+        let _prev = inner_scope
+            .steps
+            .insert(step_binding(written_name_text(&input.name)), step_num);
+    }
+    for (declared, value) in fragment.parameters.iter().zip(&instance.values) {
+        drop(inner_scope.parameters.insert(
+            parameter_name(written_parameter_text(&declared.parameter)),
+            value.clone(),
+        ));
+    }
+    inner_scope
+}

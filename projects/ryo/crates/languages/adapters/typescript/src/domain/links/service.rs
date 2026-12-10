@@ -1,0 +1,278 @@
+//! Implementation of `Links`: resolves relative, `paths`, and `baseUrl` TypeScript module imports.
+
+use super::constants::{
+    CONFIGURATION, CURRENT, EXTENDS_DEPTH, EXTENSIONS, INDEX, PACKAGE_IMPORT, PARENT, REWRITES,
+    ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
+};
+use super::interface::Links;
+use super::types::{
+    Candidate, Cause, FilePlace, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink,
+    Unresolved,
+};
+use crate::domain::fact_notes::types::{Note, Specifier};
+use crate::domain::packages::interface::Packages as _;
+use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::types::{
+    AliasPattern, Directory, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
+};
+use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+
+/// Stateless service implementing `Links`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinksService;
+
+/// Binary-searches `files` for `path`.
+fn listed(files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+    match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
+        Ok(place) => Some(LinksService.file_id(FilePlace(place))),
+        Err(_) => None,
+    }
+}
+
+/// Nearest enclosing `tsconfig.json` above `path`.
+fn configuration_of<'a>(packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package> {
+    packages
+        .entries
+        .iter()
+        .filter(|package| {
+            let (place, name) = package
+                .manifest
+                .0
+                .rsplit_once(SEPARATOR)
+                .unwrap_or((ROOT, &package.manifest.0));
+            name == CONFIGURATION
+                && (place.is_empty()
+                    || path
+                        .0
+                        .strip_prefix(place)
+                        .is_some_and(|rest| rest.starts_with(SEPARATOR)))
+        })
+        .max_by_key(|package| package.manifest.0.len())
+}
+
+/// Looks up the configuration at exact `path`.
+fn configuration_at<'a>(packages: &'a PackageSet, path: &ManifestPath) -> Option<&'a Package> {
+    packages
+        .entries
+        .iter()
+        .find(|package| package.manifest == *path)
+}
+
+/// Effective `paths` and `baseUrl` following `extends` chains up to `EXTENDS_DEPTH`.
+fn options_of<'a>(packages: &'a PackageSet, configuration: &'a Package) -> Options<'a> {
+    let mut aliases: Option<&[PathAlias]> = None;
+    let mut base: Option<&ManifestPath> = None;
+    let mut pending = vec![configuration];
+    let mut followed = 0;
+    while let Some(each) = pending.pop() {
+        if followed == EXTENDS_DEPTH || (aliases.is_some() && base.is_some()) {
+            break;
+        }
+        followed += 1;
+        if aliases.is_none() && !each.declared.aliases.is_empty() {
+            aliases = Some(&each.declared.aliases);
+        }
+        base = base.or(each.declared.base_url.as_ref());
+        pending.extend(
+            each.declared
+                .extends
+                .iter()
+                .filter_map(|path| configuration_at(packages, path)),
+        );
+    }
+    Options {
+        aliases: aliases.unwrap_or_default(),
+        base,
+    }
+}
+
+/// Matches `specifier` against a `paths` alias pattern containing at most one `*`.
+fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Matched<'a>> {
+    match pattern.0.split_once(WILDCARD) {
+        Some((prefix, suffix)) => specifier
+            .0
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .map(Matched),
+        None => (*pattern.0 == *specifier.0).then_some(Matched(ROOT)),
+    }
+}
+
+/// Resolves a bare specifier through `paths` aliases then `baseUrl`.
+fn bare(
+    files: &[FilePath],
+    packages: &PackageSet,
+    path: RepositoryPath<'_>,
+    specifier: &Specifier,
+) -> ImportOutcome {
+    let Some(configuration) = configuration_of(packages, path) else {
+        return ImportOutcome::Outside;
+    };
+    let options = options_of(packages, configuration);
+    let best = options
+        .aliases
+        .iter()
+        .filter_map(|alias| matched(&alias.pattern, specifier).map(|text| (alias, text)))
+        .max_by_key(|(alias, _)| {
+            alias
+                .pattern
+                .0
+                .split_once(WILDCARD)
+                .map_or(alias.pattern.0.len(), |(prefix, _)| prefix.len())
+        });
+    if let Some((alias, text)) = best {
+        return alias
+            .targets
+            .iter()
+            .filter_map(|target| {
+                LinksService.normalized(
+                    Directory(ROOT),
+                    RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
+                )
+            })
+            .find_map(|target| LinksService.probed(files, RepositoryPath(&target.0)))
+            .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
+    }
+    options
+        .base
+        .and_then(|base| LinksService.normalized(Directory(&base.0), RepositoryPath(&specifier.0)))
+        .and_then(|target| LinksService.probed(files, RepositoryPath(&target.0)))
+        .map_or(ImportOutcome::Outside, ImportOutcome::File)
+}
+
+impl Links for LinksService {
+    fn file_id(&self, place: FilePlace) -> FileId {
+        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+    }
+
+    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
+        ByteSpan {
+            start: link.start,
+            end: link.end,
+        }
+    }
+
+    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
+        Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.specifier.0).into())
+    }
+
+    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
+        input.derived.clone()
+    }
+
+    fn packages_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a PackageSet {
+        &input.derived.packages
+    }
+
+    fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
+        let mut parts: Vec<&str> = base
+            .0
+            .split(SEPARATOR)
+            .filter(|part| !part.is_empty())
+            .collect();
+        for part in path.0.split(SEPARATOR) {
+            match part {
+                PARENT => {
+                    let _: &str = parts.pop()?;
+                }
+                _ if part.is_empty() || part == CURRENT => {}
+                _ => parts.push(part),
+            }
+        }
+        Some(Candidate(parts.join(&SEPARATOR.to_string()).into()))
+    }
+
+    fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+        if let Some(file) = listed(files, path) {
+            return Some(file);
+        }
+        for (ending, endings) in REWRITES {
+            if let Some(stem) = path.0.strip_suffix(ending) {
+                for each in endings {
+                    if let Some(file) = listed(files, RepositoryPath(&format!("{stem}{each}"))) {
+                        return Some(file);
+                    }
+                }
+            }
+        }
+        let index = if path.0.is_empty() {
+            INDEX.to_owned()
+        } else {
+            format!("{}{SEPARATOR}{INDEX}", path.0)
+        };
+        EXTENSIONS
+            .iter()
+            .find_map(|each| listed(files, RepositoryPath(&format!("{}{each}", path.0))))
+            .or_else(|| {
+                EXTENSIONS
+                    .iter()
+                    .find_map(|each| listed(files, RepositoryPath(&format!("{index}{each}"))))
+            })
+    }
+
+    fn outcome(
+        &self,
+        files: &[FilePath],
+        packages: &PackageSet,
+        path: RepositoryPath<'_>,
+        specifier: &Specifier,
+    ) -> ImportOutcome {
+        let written = &*specifier.0;
+        let relative = written == CURRENT
+            || written == PARENT
+            || written.starts_with(&format!("{CURRENT}{SEPARATOR}"))
+            || written.starts_with(&format!("{PARENT}{SEPARATOR}"));
+        if relative {
+            return self
+                .normalized(PackagesService.directory(path), RepositoryPath(written))
+                .and_then(|target| self.probed(files, RepositoryPath(&target.0)))
+                .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
+        }
+        if written.starts_with(PACKAGE_IMPORT) {
+            return ImportOutcome::Unresolved;
+        }
+        if written.starts_with(SEPARATOR) {
+            return ImportOutcome::Outside;
+        }
+        bare(files, packages, path, specifier)
+    }
+
+    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+        let mut found = Linked::default();
+        for (place, (file, note)) in files.iter().zip(notes).enumerate() {
+            let Some(note) = note else {
+                continue;
+            };
+            let source = self.file_id(FilePlace(place));
+            found.analyzed.push(source);
+            for import in &note.imports {
+                match self.outcome(
+                    files,
+                    &packages,
+                    RepositoryPath(file.as_ref()),
+                    &import.specifier,
+                ) {
+                    ImportOutcome::File(target) if target != source => {
+                        found.dependencies.push(TypeScriptImportLink {
+                            source,
+                            target,
+                            start: import.start,
+                            end: import.end,
+                            written: import.text.clone(),
+                        });
+                    }
+                    ImportOutcome::Unresolved => found.unresolved.push(Unresolved {
+                        file: source,
+                        specifier: import.specifier.clone(),
+                    }),
+                    ImportOutcome::File(_) | ImportOutcome::Outside => {}
+                }
+            }
+        }
+        found
+            .dependencies
+            .sort_by_key(|link| (link.source, link.start, link.target));
+        found.packages = packages;
+        found
+    }
+}

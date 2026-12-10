@@ -1,0 +1,114 @@
+description = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct carrying `E::Instruments`."
+why = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct whose fields include `*::Instruments`."
+query = '''
+let ctors = select id, file, span from "defines" where name = "new" and glob_any(kind, "{function,method}");
+let kits-direct = select p.owner as id from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{I,K,*::Instruments}");
+let nodes = select id, kind, file from "syntax-tree" where text = "";
+let ctor-children = select l.id as ctor, l.file as file, r.child as child from ctors as l join "syntax-child" as r on l.id = r.parent;
+let param-lists = select l.ctor as ctor, l.file as file, r.id as list from ctor-children as l join nodes as r on l.child = r.id where r.kind = "param-list";
+let param-edges = select l.ctor as ctor, l.file as file, r.child as child from param-lists as l join "syntax-child" as r on l.list = r.parent;
+let ctor-params = select l.ctor as ctor, l.file as file, r.id as param from param-edges as l join nodes as r on l.child = r.id where r.kind = "param";
+let param-children = select l.ctor as ctor, l.file as file, r.child as child from ctor-params as l join "syntax-child" as r on l.param = r.parent;
+let param-ptypes = select l.ctor as ctor, l.file as file, r.id as ptype from param-children as l join nodes as r on l.child = r.id where r.kind = "path-type";
+let ptype-edges = select l.ctor as ctor, l.file as file, r.child as child from param-ptypes as l join "syntax-child" as r on l.ptype = r.parent;
+let ptype-refs = select l.ctor as ctor, l.file as file, r.target as target from ptype-edges as l join "reference" as r on l.child = r.occurrence;
+let parts-param-refs = select l.ctor as ctor, l.file as file, l.target as target from ptype-refs as l where glob_any(l.target, "{*Parts,*::*Parts}");
+let parts-param-leaf = replace(from=parts-param-refs, text="target", pattern="^.*::", replacement="", output="sname");
+let parts-structs = select l.id as sid, l.file as file, l.name as sname from "defines" as l where l.kind = "struct" and glob_any(l.name, "*Parts");
+let parts-struct-children = select l.sid as sid, r.child as child from parts-structs as l join "syntax-child" as r on l.sid = r.parent;
+let parts-field-lists = select l.sid as sid, r.id as list from parts-struct-children as l join nodes as r on l.child = r.id where r.kind = "record-field-list";
+let parts-field-edges = select l.sid as sid, r.child as child from parts-field-lists as l join "syntax-child" as r on l.list = r.parent;
+let parts-fields = select l.sid as sid, r.id as field from parts-field-edges as l join nodes as r on l.child = r.id where r.kind = "record-field";
+let parts-field-children = select l.sid as sid, r.child as child from parts-fields as l join "syntax-child" as r on l.field = r.parent;
+let parts-field-ptypes = select l.sid as sid, r.id as ptype from parts-field-children as l join nodes as r on l.child = r.id where r.kind = "path-type";
+let parts-field-ptype-edges = select l.sid as sid, r.child as child from parts-field-ptypes as l join "syntax-child" as r on l.ptype = r.parent;
+let parts-struct-refs = select l.sid as sid, r.target as target from parts-field-ptype-edges as l join "reference" as r on l.child = r.occurrence;
+let parts-with-kit = select l.sid as sid from parts-struct-refs as l where glob_any(l.target, "{I,K,*::Instruments}");
+let valid-parts = select l.file as file, l.sname as sname from parts-structs as l join parts-with-kit as r on l.sid = r.sid;
+let kits-parts = select l.ctor as id from parts-param-leaf as l join valid-parts as r on l.file = r.file and l.sname = r.sname;
+let kits = union(left=kits-direct, right=kits-parts);
+let found = antijoin(left=ctors, right=kits, left-on=["id"], right-on=["id"]);
+emit found subject "file" key("span");
+'''
+[diagnostic]
+primary = 'span'
+message = "Inject the measured constructor’s kit as a generic or an environment associated type."
+help = "Inject the measured constructor’s kit as a generic, an environment associated type, or a Form B `*Parts<E>` struct carrying `E::Instruments`."
+[given]
+include = ['**/*.rs']
+
+[[scenarios]]
+id = 'direct-kit'
+scenario = 'direct kit.'
+given.files.'src/service.rs' = "impl<I: Instruments> Service<I> { fn new(kit: I) -> Self { Self(kit) } }"
+
+[[scenarios]]
+id = 'environment-kit'
+scenario = 'environment kit.'
+given.files.'src/service.rs' = "impl<E: WorkEnv> Service<E> { fn new(kit: E::Instruments) -> Self { Self(kit) } }"
+
+[[scenarios]]
+id = 'parts-struct-kit'
+scenario = 'Form B Parts<E> constructor destructuring a Parts struct carrying E::Instruments passes.'
+given.files.'src/service.rs' = '''
+pub trait WorkEnv: Send + Sync {
+    type Instruments: Instruments;
+}
+pub struct WorkParts<E: WorkEnv> {
+    pub instruments: E::Instruments,
+}
+pub struct WorkService<E: WorkEnv> {
+    instruments: E::Instruments,
+}
+impl<E: WorkEnv> WorkService<E> {
+    pub fn new(WorkParts { instruments }: WorkParts<E>) -> Self {
+        Self { instruments }
+    }
+}
+'''
+
+[[scenarios]]
+id = 'parts-struct-without-kit-flagged'
+scenario = 'A Parts struct that does not carry Instruments is reported.'
+given.files.'src/service.rs' = '''
+pub struct WorkParts {
+    pub count: usize,
+}
+pub struct WorkService {
+    count: usize,
+}
+impl WorkService {
+    pub fn new(WorkParts { count }: WorkParts) -> Self {
+        Self { count }
+    }
+}
+'''
+then.findings = [{ path = 'src/service.rs', line = 8 }]
+
+[[scenarios]]
+id = 'parts-struct-phantom-kit-flagged'
+scenario = 'A Parts struct with only PhantomData<E::Instruments> is not a real kit field and is reported.'
+given.files.'src/service.rs' = '''
+use core::marker::PhantomData;
+pub trait WorkEnv: Send + Sync {
+    type Instruments: Instruments;
+}
+pub struct WorkParts<E: WorkEnv> {
+    pub marker: PhantomData<E::Instruments>,
+}
+pub struct WorkService<E: WorkEnv> {
+    marker: PhantomData<E::Instruments>,
+}
+impl<E: WorkEnv> WorkService<E> {
+    pub fn new(WorkParts { marker }: WorkParts<E>) -> Self {
+        Self { marker }
+    }
+}
+'''
+then.findings = [{ path = 'src/service.rs', line = 12 }]
+
+[[scenarios]]
+id = 'missing-kit'
+scenario = 'missing kit.'
+given.files.'src/service.rs' = "impl Service { fn new() -> Self { Self } }"
+then.findings = [{ path = 'src/service.rs', line = 1 }]

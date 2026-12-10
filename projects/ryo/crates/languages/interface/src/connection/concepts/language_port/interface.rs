@@ -1,0 +1,44 @@
+//! Outbound `LanguagePort` trait consumed by engine project, lint, and validation paths.
+
+use super::errors::LanguageError;
+use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{FilePath, ProjectEntries};
+use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use ryo_relations::{KindVocabularies, RowWriter};
+
+/// Outbound contract exposing all linked languages to the engine.
+pub trait LanguagePort: Send + Sync {
+    /// Returns every linked language in link order.
+    fn connections(&self) -> &[LanguageConnection];
+
+    /// Returns the static kind, field, and fixed-name vocabularies of all linked languages.
+    fn kind_vocabularies(&self) -> KindVocabularies;
+
+    /// Returns the display names and build versions of all linked languages.
+    fn linked(&self) -> LinkedNames;
+
+    /// Reads one repository project through every linked language in link order.
+    ///
+    /// # Errors
+    ///
+    /// Returns `LanguageError::Manifest` when a language fails to resolve, alters the
+    /// observation receipt, or conflicts with another language's unlisted manifests.
+    fn project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut Symbols,
+        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
+        rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError>;
+
+    /// Returns deduplicated candidate project entries requested by all linked languages.
+    fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries;
+
+    /// Reports whether any linked language reads `path` as a manifest.
+    fn reads_manifest(&self, path: &FilePath) -> ManifestReading;
+
+    /// Returns deduplicated unknown-name reasons declared across all linked languages.
+    fn unknown_reasons(&self) -> UnknownReasons;
+}

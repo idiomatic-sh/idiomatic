@@ -1,0 +1,2 @@
+let bad = select id, kind from "syntax-tree" where kind = "no_such_syntax_kind";
+emit bad subject id key(id);

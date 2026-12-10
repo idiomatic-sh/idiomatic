@@ -1,0 +1,11 @@
+error: no rules expected `{`
+  --> tests/ui/fail_each_without_an_item.rs:15:31
+   |
+15 |         each (entries.iter()) {
+   |                               ^ no rules expected this token in macro call
+   |
+note: while trying to match keyword `as`
+  --> src/project/service.rs
+   |
+   |         each ($list:expr) as ($ordinal:ident, $item:ident) { $($body:tt)* }
+   |                           ^^

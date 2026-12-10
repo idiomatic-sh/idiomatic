@@ -1,0 +1,13 @@
+LOAD_SUMMARY	admitted=2	refused=0	absent=57
+LOAD_RULE	0	self_assignment	bases=7	hosted=0	cut=file-local	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=167	emit_subject=file	reads=attribute-path,decorates,expression-shape,numeric-literal,semantic-child,syntax-child,syntax-tree
+LOAD_RULE	1	deprecated_cfg_attr	bases=5	hosted=0	cut=file-local	file_cells=unkeyed	sliced_host=unsliced	inventory=unneeded	layout=unproved	emit_step=179	emit_subject=file	reads=attribute-path,decorates,semantic-child,syntax-child,syntax-tree
+BIND_SUMMARY	bound=2	refused=0
+BIND_RULE	0	self_assignment	cut=file-local	filled=expression-shape,numeric-literal,decorates,attribute-path	declared=	tree=fields,words	hosted=0	crossings=0	emit_col=1
+BIND_RULE	1	deprecated_cfg_attr	cut=file-local	filled=decorates,attribute-path	declared=	tree=fields,words	hosted=0	crossings=0	emit_col=1
+BIND_INPUT	0	absent
+BIND_INPUT	1	absent
+BIND_INPUT	2	filled:expression-shape
+BIND_INPUT	3	filled:numeric-literal
+BIND_INPUT	4	filled:decorates
+BIND_INPUT	5	filled:attribute-path
+BIND_INPUT	6	absent

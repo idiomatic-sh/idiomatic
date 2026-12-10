@@ -1,0 +1,2 @@
+oxc.bad-match-all-arg	rule.ryoql	fragments.list
+eslint.no-debugger	controls/eslint.no-debugger.ryoql	controls/fragments.list

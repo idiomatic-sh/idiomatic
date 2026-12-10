@@ -1,0 +1,17 @@
+//! Plain data types for `syntax_reading`: the per-file word sink holding a mutable dictionary and scratch buffer.
+
+use crate::domain::model::types::WordBuffer;
+use ryo_language::Dictionary;
+
+/// Position inside `WordSink`'s scratch buffer where a composite name began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NameMark(pub usize);
+
+/// The words of a file the fillers write cells into, and the reusable buffer for names built from parts.
+#[derive(Debug)]
+pub(crate) struct WordSink<'w> {
+    /// The file's dictionary layer.
+    pub words: &'w mut Dictionary,
+    /// Scratch buffer for assembling composite names without reallocating.
+    pub built: &'w mut WordBuffer,
+}

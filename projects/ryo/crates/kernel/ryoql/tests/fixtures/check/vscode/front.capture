@@ -1,0 +1,858 @@
+checking	oxc.bad-match-all-arg	typescript/oxlint/constant-values	reference=node,file=file,value=node,keyword=symbol,pattern=symbol
+checking	oxc.bad-match-all-arg	typescript/oxlint/eslint-directives	id=node,file=file,span=span
+checking	oxc.bad-match-all-arg	typescript/oxlint/parenthesized	id=node,file=file,span=span,level=number,wrap=span
+checking	oxc.bad-match-all-arg	typescript/oxlint/regexp-without-global	id=node,file=file
+checking	oxc.bad-match-all-arg	typescript/oxlint/unique-bindings	reference=node,file=file,binding=node,kind=symbol
+program_line	oxc.bad-match-all-arg	violations	file	id	2964	3001
+query_syntax	oxc.bad-match-all-arg	tokens	select	false	1
+query_syntax	oxc.bad-match-all-arg	identifiers	select	false	1
+query_syntax	oxc.bad-match-all-arg	names	select	true	0
+query_syntax	oxc.bad-match-all-arg	computed	select	true	2
+query_syntax	oxc.bad-match-all-arg	arguments	select	false	1
+query_syntax	oxc.bad-match-all-arg	first_arguments	call	group-min
+query_tokens	oxc.bad-match-all-arg	group-min	from
+query_tokens	oxc.bad-match-all-arg	group-min	keys
+query_tokens	oxc.bad-match-all-arg	group-min	order
+query_syntax	oxc.bad-match-all-arg	callees	select	true	1
+query_syntax	oxc.bad-match-all-arg	callee_rows	select	false	0
+query_syntax	oxc.bad-match-all-arg	wrapped_callees	call	parenthesized
+query_tokens	oxc.bad-match-all-arg	parenthesized	candidates
+query_syntax	oxc.bad-match-all-arg	bare_callees	call	antijoin
+query_tokens	oxc.bad-match-all-arg	antijoin	left
+query_tokens	oxc.bad-match-all-arg	antijoin	right
+query_tokens	oxc.bad-match-all-arg	antijoin	left-on
+query_tokens	oxc.bad-match-all-arg	antijoin	right-on
+query_syntax	oxc.bad-match-all-arg	calls	select	false	1
+query_syntax	oxc.bad-match-all-arg	method_callees	select	true	1
+query_syntax	oxc.bad-match-all-arg	method_properties	select	true	1
+query_syntax	oxc.bad-match-all-arg	static_methods	call	antijoin
+query_tokens	oxc.bad-match-all-arg	antijoin	left
+query_tokens	oxc.bad-match-all-arg	antijoin	right
+query_tokens	oxc.bad-match-all-arg	antijoin	left-on
+query_tokens	oxc.bad-match-all-arg	antijoin	right-on
+query_syntax	oxc.bad-match-all-arg	static_named	select	true	1
+query_syntax	oxc.bad-match-all-arg	computed_methods	select	true	0
+query_syntax	oxc.bad-match-all-arg	string_named	select	true	1
+query_syntax	oxc.bad-match-all-arg	named	call	union
+query_tokens	oxc.bad-match-all-arg	union	left
+query_tokens	oxc.bad-match-all-arg	union	right
+query_syntax	oxc.bad-match-all-arg	patterns	select	true	0
+query_syntax	oxc.bad-match-all-arg	pattern_rows	select	true	0
+query_syntax	oxc.bad-match-all-arg	missing	call	regexp_without_global
+query_tokens	oxc.bad-match-all-arg	regexp_without_global	patterns
+query_syntax	oxc.bad-match-all-arg	hits	select	true	0
+query_syntax	oxc.bad-match-all-arg	found	select	true	0
+query_syntax	oxc.bad-match-all-arg	violations	call	directives
+query_tokens	oxc.bad-match-all-arg	directives	candidates
+query_tokens	oxc.bad-match-all-arg	directives	names
+program	oxc.bad-match-all-arg	24	8	5
+program	oxc.bad-match-all-arg	119	112	4
+program	oxc.bad-match-all-arg	119	68	5
+program	oxc.bad-match-all-arg	120	82	5
+program	oxc.bad-match-all-arg	66	20	2
+program	oxc.bad-match-all-arg	162	23	3
+binding	oxc.bad-match-all-arg	24	8	candidates	0	61
+binding	oxc.bad-match-all-arg	119	112	references	0	56
+binding	oxc.bad-match-all-arg	119	68	references	65	121
+binding	oxc.bad-match-all-arg	120	82	candidates	0	61
+binding	oxc.bad-match-all-arg	66	20	patterns	126	173
+binding	oxc.bad-match-all-arg	162	23	candidates	0	61
+expanding	oxc.bad-match-all-arg	tokens
+remapping	oxc.bad-match-all-arg	tokens	0
+expanding	oxc.bad-match-all-arg	identifiers
+remapping	oxc.bad-match-all-arg	identifiers	1
+expanding	oxc.bad-match-all-arg	names
+remapping	oxc.bad-match-all-arg	names	2
+expanding	oxc.bad-match-all-arg	computed
+remapping	oxc.bad-match-all-arg	computed	3
+expanding	oxc.bad-match-all-arg	arguments
+remapping	oxc.bad-match-all-arg	arguments	4
+expanding	oxc.bad-match-all-arg	first_arguments
+remapping	oxc.bad-match-all-arg	first_arguments	5
+expanding	oxc.bad-match-all-arg	callees
+remapping	oxc.bad-match-all-arg	callees	6
+expanding	oxc.bad-match-all-arg	callee_rows
+remapping	oxc.bad-match-all-arg	callee_rows	7
+expanding	oxc.bad-match-all-arg	parents
+remapping	oxc.bad-match-all-arg	parents	24
+expanding	oxc.bad-match-all-arg	parent_rows
+remapping	oxc.bad-match-all-arg	parent_rows	25
+expanding	oxc.bad-match-all-arg	parent_children
+remapping	oxc.bad-match-all-arg	parent_children	26
+expanding	oxc.bad-match-all-arg	child_rows
+remapping	oxc.bad-match-all-arg	child_rows	27
+expanding	oxc.bad-match-all-arg	child_bounds
+remapping	oxc.bad-match-all-arg	child_bounds	28
+expanding	oxc.bad-match-all-arg	statement_opens
+remapping	oxc.bad-match-all-arg	statement_opens	29
+expanding	oxc.bad-match-all-arg	callee_ends
+remapping	oxc.bad-match-all-arg	callee_ends	30
+expanding	oxc.bad-match-all-arg	call_opens_all
+remapping	oxc.bad-match-all-arg	call_opens_all	31
+expanding	oxc.bad-match-all-arg	call_opens
+remapping	oxc.bad-match-all-arg	call_opens	32
+expanding	oxc.bad-match-all-arg	syntax_opens_all
+remapping	oxc.bad-match-all-arg	syntax_opens_all	33
+expanding	oxc.bad-match-all-arg	later_opens
+remapping	oxc.bad-match-all-arg	later_opens	34
+expanding	oxc.bad-match-all-arg	syntax_opens
+remapping	oxc.bad-match-all-arg	syntax_opens	35
+expanding	oxc.bad-match-all-arg	syntax_owners
+remapping	oxc.bad-match-all-arg	syntax_owners	36
+expanding	oxc.bad-match-all-arg	closes_all
+remapping	oxc.bad-match-all-arg	closes_all	37
+expanding	oxc.bad-match-all-arg	syntax_closes
+remapping	oxc.bad-match-all-arg	syntax_closes	38
+expanding	oxc.bad-match-all-arg	syntax_open_ids
+remapping	oxc.bad-match-all-arg	syntax_open_ids	39
+expanding	oxc.bad-match-all-arg	syntax_close_ids
+remapping	oxc.bad-match-all-arg	syntax_close_ids	40
+expanding	oxc.bad-match-all-arg	syntax
+remapping	oxc.bad-match-all-arg	syntax	41
+expanding	oxc.bad-match-all-arg	siblings
+remapping	oxc.bad-match-all-arg	siblings	42
+expanding	oxc.bad-match-all-arg	sibling_rows
+remapping	oxc.bad-match-all-arg	sibling_rows	43
+expanding	oxc.bad-match-all-arg	sibling_starts
+remapping	oxc.bad-match-all-arg	sibling_starts	44
+expanding	oxc.bad-match-all-arg	sibling_bounds
+remapping	oxc.bad-match-all-arg	sibling_bounds	45
+expanding	oxc.bad-match-all-arg	before
+remapping	oxc.bad-match-all-arg	before	46
+expanding	oxc.bad-match-all-arg	after
+remapping	oxc.bad-match-all-arg	after	47
+expanding	oxc.bad-match-all-arg	open_tokens
+remapping	oxc.bad-match-all-arg	open_tokens	48
+expanding	oxc.bad-match-all-arg	opens
+remapping	oxc.bad-match-all-arg	opens	49
+expanding	oxc.bad-match-all-arg	open_others
+remapping	oxc.bad-match-all-arg	open_others	50
+expanding	oxc.bad-match-all-arg	open_blockers
+remapping	oxc.bad-match-all-arg	open_blockers	51
+expanding	oxc.bad-match-all-arg	blocked_opens
+remapping	oxc.bad-match-all-arg	blocked_opens	52
+expanding	oxc.bad-match-all-arg	open_run
+remapping	oxc.bad-match-all-arg	open_run	53
+expanding	oxc.bad-match-all-arg	open_ranks
+remapping	oxc.bad-match-all-arg	open_ranks	54
+expanding	oxc.bad-match-all-arg	open_levels
+remapping	oxc.bad-match-all-arg	open_levels	55
+expanding	oxc.bad-match-all-arg	close_tokens
+remapping	oxc.bad-match-all-arg	close_tokens	56
+expanding	oxc.bad-match-all-arg	closes
+remapping	oxc.bad-match-all-arg	closes	57
+expanding	oxc.bad-match-all-arg	close_others
+remapping	oxc.bad-match-all-arg	close_others	58
+expanding	oxc.bad-match-all-arg	close_blockers
+remapping	oxc.bad-match-all-arg	close_blockers	59
+expanding	oxc.bad-match-all-arg	blocked_closes
+remapping	oxc.bad-match-all-arg	blocked_closes	60
+expanding	oxc.bad-match-all-arg	close_run
+remapping	oxc.bad-match-all-arg	close_run	61
+expanding	oxc.bad-match-all-arg	close_ranks
+remapping	oxc.bad-match-all-arg	close_ranks	62
+expanding	oxc.bad-match-all-arg	close_levels
+remapping	oxc.bad-match-all-arg	close_levels	63
+expanding	oxc.bad-match-all-arg	paired
+remapping	oxc.bad-match-all-arg	paired	64
+expanding	oxc.bad-match-all-arg	spanned
+remapping	oxc.bad-match-all-arg	spanned	65
+expanding	oxc.bad-match-all-arg	wrapped_callees
+remapping	oxc.bad-match-all-arg	wrapped_callees	8
+expanding	oxc.bad-match-all-arg	bare_callees
+remapping	oxc.bad-match-all-arg	bare_callees	9
+expanding	oxc.bad-match-all-arg	calls
+remapping	oxc.bad-match-all-arg	calls	10
+expanding	oxc.bad-match-all-arg	method_callees
+remapping	oxc.bad-match-all-arg	method_callees	11
+expanding	oxc.bad-match-all-arg	method_properties
+remapping	oxc.bad-match-all-arg	method_properties	12
+expanding	oxc.bad-match-all-arg	static_methods
+remapping	oxc.bad-match-all-arg	static_methods	13
+expanding	oxc.bad-match-all-arg	static_named
+remapping	oxc.bad-match-all-arg	static_named	14
+expanding	oxc.bad-match-all-arg	computed_methods
+remapping	oxc.bad-match-all-arg	computed_methods	15
+expanding	oxc.bad-match-all-arg	string_named
+remapping	oxc.bad-match-all-arg	string_named	16
+expanding	oxc.bad-match-all-arg	named
+remapping	oxc.bad-match-all-arg	named	17
+expanding	oxc.bad-match-all-arg	patterns
+remapping	oxc.bad-match-all-arg	patterns	18
+expanding	oxc.bad-match-all-arg	pattern_rows
+remapping	oxc.bad-match-all-arg	pattern_rows	19
+expanding	oxc.bad-match-all-arg	reads
+remapping	oxc.bad-match-all-arg	reads	66
+expanding	oxc.bad-match-all-arg	references
+remapping	oxc.bad-match-all-arg	references	67
+expanding	oxc.bad-match-all-arg	uses
+remapping	oxc.bad-match-all-arg	uses	119
+expanding	oxc.bad-match-all-arg	bound
+remapping	oxc.bad-match-all-arg	bound	112
+expanding	oxc.bad-match-all-arg	declared
+remapping	oxc.bad-match-all-arg	declared	113
+expanding	oxc.bad-match-all-arg	initialized
+remapping	oxc.bad-match-all-arg	initialized	114
+expanding	oxc.bad-match-all-arg	patterns
+remapping	oxc.bad-match-all-arg	patterns	115
+expanding	oxc.bad-match-all-arg	shaped
+remapping	oxc.bad-match-all-arg	shaped	116
+expanding	oxc.bad-match-all-arg	keywords
+remapping	oxc.bad-match-all-arg	keywords	117
+expanding	oxc.bad-match-all-arg	declarations
+remapping	oxc.bad-match-all-arg	declarations	118
+expanding	oxc.bad-match-all-arg	values
+remapping	oxc.bad-match-all-arg	values	68
+expanding	oxc.bad-match-all-arg	value_edges
+remapping	oxc.bad-match-all-arg	value_edges	69
+expanding	oxc.bad-match-all-arg	followed
+remapping	oxc.bad-match-all-arg	followed	70
+expanding	oxc.bad-match-all-arg	tokens
+remapping	oxc.bad-match-all-arg	tokens	71
+expanding	oxc.bad-match-all-arg	identifiers
+remapping	oxc.bad-match-all-arg	identifiers	72
+expanding	oxc.bad-match-all-arg	names
+remapping	oxc.bad-match-all-arg	names	73
+expanding	oxc.bad-match-all-arg	computed
+remapping	oxc.bad-match-all-arg	computed	74
+expanding	oxc.bad-match-all-arg	optional
+remapping	oxc.bad-match-all-arg	optional	75
+expanding	oxc.bad-match-all-arg	arguments
+remapping	oxc.bad-match-all-arg	arguments	76
+expanding	oxc.bad-match-all-arg	earlier
+remapping	oxc.bad-match-all-arg	earlier	77
+expanding	oxc.bad-match-all-arg	earlier_counts
+remapping	oxc.bad-match-all-arg	earlier_counts	78
+expanding	oxc.bad-match-all-arg	second_arguments
+remapping	oxc.bad-match-all-arg	second_arguments	79
+expanding	oxc.bad-match-all-arg	callees
+remapping	oxc.bad-match-all-arg	callees	80
+expanding	oxc.bad-match-all-arg	callee_rows
+remapping	oxc.bad-match-all-arg	callee_rows	81
+expanding	oxc.bad-match-all-arg	parents
+remapping	oxc.bad-match-all-arg	parents	120
+expanding	oxc.bad-match-all-arg	parent_rows
+remapping	oxc.bad-match-all-arg	parent_rows	121
+expanding	oxc.bad-match-all-arg	parent_children
+remapping	oxc.bad-match-all-arg	parent_children	122
+expanding	oxc.bad-match-all-arg	child_rows
+remapping	oxc.bad-match-all-arg	child_rows	123
+expanding	oxc.bad-match-all-arg	child_bounds
+remapping	oxc.bad-match-all-arg	child_bounds	124
+expanding	oxc.bad-match-all-arg	statement_opens
+remapping	oxc.bad-match-all-arg	statement_opens	125
+expanding	oxc.bad-match-all-arg	callee_ends
+remapping	oxc.bad-match-all-arg	callee_ends	126
+expanding	oxc.bad-match-all-arg	call_opens_all
+remapping	oxc.bad-match-all-arg	call_opens_all	127
+expanding	oxc.bad-match-all-arg	call_opens
+remapping	oxc.bad-match-all-arg	call_opens	128
+expanding	oxc.bad-match-all-arg	syntax_opens_all
+remapping	oxc.bad-match-all-arg	syntax_opens_all	129
+expanding	oxc.bad-match-all-arg	later_opens
+remapping	oxc.bad-match-all-arg	later_opens	130
+expanding	oxc.bad-match-all-arg	syntax_opens
+remapping	oxc.bad-match-all-arg	syntax_opens	131
+expanding	oxc.bad-match-all-arg	syntax_owners
+remapping	oxc.bad-match-all-arg	syntax_owners	132
+expanding	oxc.bad-match-all-arg	closes_all
+remapping	oxc.bad-match-all-arg	closes_all	133
+expanding	oxc.bad-match-all-arg	syntax_closes
+remapping	oxc.bad-match-all-arg	syntax_closes	134
+expanding	oxc.bad-match-all-arg	syntax_open_ids
+remapping	oxc.bad-match-all-arg	syntax_open_ids	135
+expanding	oxc.bad-match-all-arg	syntax_close_ids
+remapping	oxc.bad-match-all-arg	syntax_close_ids	136
+expanding	oxc.bad-match-all-arg	syntax
+remapping	oxc.bad-match-all-arg	syntax	137
+expanding	oxc.bad-match-all-arg	siblings
+remapping	oxc.bad-match-all-arg	siblings	138
+expanding	oxc.bad-match-all-arg	sibling_rows
+remapping	oxc.bad-match-all-arg	sibling_rows	139
+expanding	oxc.bad-match-all-arg	sibling_starts
+remapping	oxc.bad-match-all-arg	sibling_starts	140
+expanding	oxc.bad-match-all-arg	sibling_bounds
+remapping	oxc.bad-match-all-arg	sibling_bounds	141
+expanding	oxc.bad-match-all-arg	before
+remapping	oxc.bad-match-all-arg	before	142
+expanding	oxc.bad-match-all-arg	after
+remapping	oxc.bad-match-all-arg	after	143
+expanding	oxc.bad-match-all-arg	open_tokens
+remapping	oxc.bad-match-all-arg	open_tokens	144
+expanding	oxc.bad-match-all-arg	opens
+remapping	oxc.bad-match-all-arg	opens	145
+expanding	oxc.bad-match-all-arg	open_others
+remapping	oxc.bad-match-all-arg	open_others	146
+expanding	oxc.bad-match-all-arg	open_blockers
+remapping	oxc.bad-match-all-arg	open_blockers	147
+expanding	oxc.bad-match-all-arg	blocked_opens
+remapping	oxc.bad-match-all-arg	blocked_opens	148
+expanding	oxc.bad-match-all-arg	open_run
+remapping	oxc.bad-match-all-arg	open_run	149
+expanding	oxc.bad-match-all-arg	open_ranks
+remapping	oxc.bad-match-all-arg	open_ranks	150
+expanding	oxc.bad-match-all-arg	open_levels
+remapping	oxc.bad-match-all-arg	open_levels	151
+expanding	oxc.bad-match-all-arg	close_tokens
+remapping	oxc.bad-match-all-arg	close_tokens	152
+expanding	oxc.bad-match-all-arg	closes
+remapping	oxc.bad-match-all-arg	closes	153
+expanding	oxc.bad-match-all-arg	close_others
+remapping	oxc.bad-match-all-arg	close_others	154
+expanding	oxc.bad-match-all-arg	close_blockers
+remapping	oxc.bad-match-all-arg	close_blockers	155
+expanding	oxc.bad-match-all-arg	blocked_closes
+remapping	oxc.bad-match-all-arg	blocked_closes	156
+expanding	oxc.bad-match-all-arg	close_run
+remapping	oxc.bad-match-all-arg	close_run	157
+expanding	oxc.bad-match-all-arg	close_ranks
+remapping	oxc.bad-match-all-arg	close_ranks	158
+expanding	oxc.bad-match-all-arg	close_levels
+remapping	oxc.bad-match-all-arg	close_levels	159
+expanding	oxc.bad-match-all-arg	paired
+remapping	oxc.bad-match-all-arg	paired	160
+expanding	oxc.bad-match-all-arg	spanned
+remapping	oxc.bad-match-all-arg	spanned	161
+expanding	oxc.bad-match-all-arg	wrapped_callees
+remapping	oxc.bad-match-all-arg	wrapped_callees	82
+expanding	oxc.bad-match-all-arg	bare_callees
+remapping	oxc.bad-match-all-arg	bare_callees	83
+expanding	oxc.bad-match-all-arg	literal_nodes
+remapping	oxc.bad-match-all-arg	literal_nodes	84
+expanding	oxc.bad-match-all-arg	regex_tokens
+remapping	oxc.bad-match-all-arg	regex_tokens	85
+expanding	oxc.bad-match-all-arg	literals
+remapping	oxc.bad-match-all-arg	literals	86
+expanding	oxc.bad-match-all-arg	constructors
+remapping	oxc.bad-match-all-arg	constructors	87
+expanding	oxc.bad-match-all-arg	plain_constructors
+remapping	oxc.bad-match-all-arg	plain_constructors	88
+expanding	oxc.bad-match-all-arg	constructor_callees
+remapping	oxc.bad-match-all-arg	constructor_callees	89
+expanding	oxc.bad-match-all-arg	global_reads
+remapping	oxc.bad-match-all-arg	global_reads	90
+expanding	oxc.bad-match-all-arg	named_constructors
+remapping	oxc.bad-match-all-arg	named_constructors	91
+expanding	oxc.bad-match-all-arg	member_constructors
+remapping	oxc.bad-match-all-arg	member_constructors	92
+expanding	oxc.bad-match-all-arg	member_objects
+remapping	oxc.bad-match-all-arg	member_objects	93
+expanding	oxc.bad-match-all-arg	global_members
+remapping	oxc.bad-match-all-arg	global_members	94
+expanding	oxc.bad-match-all-arg	member_properties
+remapping	oxc.bad-match-all-arg	member_properties	95
+expanding	oxc.bad-match-all-arg	static_members
+remapping	oxc.bad-match-all-arg	static_members	96
+expanding	oxc.bad-match-all-arg	static_constructors
+remapping	oxc.bad-match-all-arg	static_constructors	97
+expanding	oxc.bad-match-all-arg	computed_members
+remapping	oxc.bad-match-all-arg	computed_members	98
+expanding	oxc.bad-match-all-arg	string_constructors
+remapping	oxc.bad-match-all-arg	string_constructors	99
+expanding	oxc.bad-match-all-arg	regexp_a
+remapping	oxc.bad-match-all-arg	regexp_a	100
+expanding	oxc.bad-match-all-arg	regexp_calls
+remapping	oxc.bad-match-all-arg	regexp_calls	101
+expanding	oxc.bad-match-all-arg	flagged_arguments
+remapping	oxc.bad-match-all-arg	flagged_arguments	102
+expanding	oxc.bad-match-all-arg	flagless
+remapping	oxc.bad-match-all-arg	flagless	103
+expanding	oxc.bad-match-all-arg	flag_arguments
+remapping	oxc.bad-match-all-arg	flag_arguments	104
+expanding	oxc.bad-match-all-arg	string_flags
+remapping	oxc.bad-match-all-arg	string_flags	105
+expanding	oxc.bad-match-all-arg	without_global
+remapping	oxc.bad-match-all-arg	without_global	106
+expanding	oxc.bad-match-all-arg	constructed
+remapping	oxc.bad-match-all-arg	constructed	107
+expanding	oxc.bad-match-all-arg	missing_global
+remapping	oxc.bad-match-all-arg	missing_global	108
+expanding	oxc.bad-match-all-arg	direct
+remapping	oxc.bad-match-all-arg	direct	109
+expanding	oxc.bad-match-all-arg	reached
+remapping	oxc.bad-match-all-arg	reached	110
+expanding	oxc.bad-match-all-arg	indirect
+remapping	oxc.bad-match-all-arg	indirect	111
+expanding	oxc.bad-match-all-arg	missing
+remapping	oxc.bad-match-all-arg	missing	20
+expanding	oxc.bad-match-all-arg	hits
+remapping	oxc.bad-match-all-arg	hits	21
+expanding	oxc.bad-match-all-arg	found
+remapping	oxc.bad-match-all-arg	found	22
+expanding	oxc.bad-match-all-arg	directive_comments
+remapping	oxc.bad-match-all-arg	directive_comments	162
+expanding	oxc.bad-match-all-arg	directive_heads
+remapping	oxc.bad-match-all-arg	directive_heads	163
+expanding	oxc.bad-match-all-arg	directive_bodies
+remapping	oxc.bad-match-all-arg	directive_bodies	164
+expanding	oxc.bad-match-all-arg	directives
+remapping	oxc.bad-match-all-arg	directives	165
+expanding	oxc.bad-match-all-arg	named
+remapping	oxc.bad-match-all-arg	named	166
+expanding	oxc.bad-match-all-arg	blanket
+remapping	oxc.bad-match-all-arg	blanket	167
+expanding	oxc.bad-match-all-arg	applying
+remapping	oxc.bad-match-all-arg	applying	168
+expanding	oxc.bad-match-all-arg	candidate_starts
+remapping	oxc.bad-match-all-arg	candidate_starts	169
+expanding	oxc.bad-match-all-arg	candidate_bounds
+remapping	oxc.bad-match-all-arg	candidate_bounds	170
+expanding	oxc.bad-match-all-arg	next_line
+remapping	oxc.bad-match-all-arg	next_line	171
+expanding	oxc.bad-match-all-arg	next_line_ends
+remapping	oxc.bad-match-all-arg	next_line_ends	172
+expanding	oxc.bad-match-all-arg	next_line_bounds
+remapping	oxc.bad-match-all-arg	next_line_bounds	173
+expanding	oxc.bad-match-all-arg	next_line_pairs
+remapping	oxc.bad-match-all-arg	next_line_pairs	174
+expanding	oxc.bad-match-all-arg	next_line_gaps
+remapping	oxc.bad-match-all-arg	next_line_gaps	175
+expanding	oxc.bad-match-all-arg	next_line_hits
+remapping	oxc.bad-match-all-arg	next_line_hits	176
+expanding	oxc.bad-match-all-arg	next_line_suppressed
+remapping	oxc.bad-match-all-arg	next_line_suppressed	177
+expanding	oxc.bad-match-all-arg	same_line
+remapping	oxc.bad-match-all-arg	same_line	178
+expanding	oxc.bad-match-all-arg	same_line_starts
+remapping	oxc.bad-match-all-arg	same_line_starts	179
+expanding	oxc.bad-match-all-arg	same_line_ends
+remapping	oxc.bad-match-all-arg	same_line_ends	180
+expanding	oxc.bad-match-all-arg	same_line_bounds
+remapping	oxc.bad-match-all-arg	same_line_bounds	181
+expanding	oxc.bad-match-all-arg	leading_pairs
+remapping	oxc.bad-match-all-arg	leading_pairs	182
+expanding	oxc.bad-match-all-arg	leading_gaps
+remapping	oxc.bad-match-all-arg	leading_gaps	183
+expanding	oxc.bad-match-all-arg	leading_hits
+remapping	oxc.bad-match-all-arg	leading_hits	184
+expanding	oxc.bad-match-all-arg	leading_suppressed
+remapping	oxc.bad-match-all-arg	leading_suppressed	185
+expanding	oxc.bad-match-all-arg	trailing_pairs
+remapping	oxc.bad-match-all-arg	trailing_pairs	186
+expanding	oxc.bad-match-all-arg	trailing_gaps
+remapping	oxc.bad-match-all-arg	trailing_gaps	187
+expanding	oxc.bad-match-all-arg	trailing_hits
+remapping	oxc.bad-match-all-arg	trailing_hits	188
+expanding	oxc.bad-match-all-arg	trailing_suppressed
+remapping	oxc.bad-match-all-arg	trailing_suppressed	189
+expanding	oxc.bad-match-all-arg	range_marks
+remapping	oxc.bad-match-all-arg	range_marks	190
+expanding	oxc.bad-match-all-arg	disable_marks
+remapping	oxc.bad-match-all-arg	disable_marks	191
+expanding	oxc.bad-match-all-arg	enable_marks
+remapping	oxc.bad-match-all-arg	enable_marks	192
+expanding	oxc.bad-match-all-arg	blanket_disables
+remapping	oxc.bad-match-all-arg	blanket_disables	193
+expanding	oxc.bad-match-all-arg	blanket_enables
+remapping	oxc.bad-match-all-arg	blanket_enables	194
+expanding	oxc.bad-match-all-arg	named_disables
+remapping	oxc.bad-match-all-arg	named_disables	195
+expanding	oxc.bad-match-all-arg	named_enables
+remapping	oxc.bad-match-all-arg	named_enables	196
+expanding	oxc.bad-match-all-arg	blanket_blocks
+remapping	oxc.bad-match-all-arg	blanket_blocks	197
+expanding	oxc.bad-match-all-arg	named_blocks
+remapping	oxc.bad-match-all-arg	named_blocks	198
+expanding	oxc.bad-match-all-arg	closed_blocks
+remapping	oxc.bad-match-all-arg	closed_blocks	199
+expanding	oxc.bad-match-all-arg	all_disables
+remapping	oxc.bad-match-all-arg	all_disables	200
+expanding	oxc.bad-match-all-arg	open_disables
+remapping	oxc.bad-match-all-arg	open_disables	201
+expanding	oxc.bad-match-all-arg	open_starts
+remapping	oxc.bad-match-all-arg	open_starts	202
+expanding	oxc.bad-match-all-arg	open_blocks
+remapping	oxc.bad-match-all-arg	open_blocks	203
+expanding	oxc.bad-match-all-arg	blocks
+remapping	oxc.bad-match-all-arg	blocks	204
+expanding	oxc.bad-match-all-arg	block_hits
+remapping	oxc.bad-match-all-arg	block_hits	205
+expanding	oxc.bad-match-all-arg	line_suppressed
+remapping	oxc.bad-match-all-arg	line_suppressed	206
+expanding	oxc.bad-match-all-arg	near_suppressed
+remapping	oxc.bad-match-all-arg	near_suppressed	207
+expanding	oxc.bad-match-all-arg	suppressed
+remapping	oxc.bad-match-all-arg	suppressed	208
+expanding	oxc.bad-match-all-arg	violations
+remapping	oxc.bad-match-all-arg	violations	23
+linking	oxc.bad-match-all-arg	0	oxc.bad-match-all-arg	200	292	0
+linking	oxc.bad-match-all-arg	1	oxc.bad-match-all-arg	293	382	0
+linking	oxc.bad-match-all-arg	2	oxc.bad-match-all-arg	383	507	0
+linking	oxc.bad-match-all-arg	3	oxc.bad-match-all-arg	508	663	0
+linking	oxc.bad-match-all-arg	4	oxc.bad-match-all-arg	664	778	0
+linking	oxc.bad-match-all-arg	5	oxc.bad-match-all-arg	779	859	0
+linking	oxc.bad-match-all-arg	6	oxc.bad-match-all-arg	860	1060	0
+linking	oxc.bad-match-all-arg	7	oxc.bad-match-all-arg	1061	1124	0
+linking	oxc.bad-match-all-arg	8	typescript/oxlint/parenthesized	5694	5756	2
+linking	oxc.bad-match-all-arg	9	oxc.bad-match-all-arg	1186	1288	0
+linking	oxc.bad-match-all-arg	10	oxc.bad-match-all-arg	1289	1365	0
+linking	oxc.bad-match-all-arg	11	oxc.bad-match-all-arg	1366	1520	0
+linking	oxc.bad-match-all-arg	12	oxc.bad-match-all-arg	1521	1710	0
+linking	oxc.bad-match-all-arg	13	oxc.bad-match-all-arg	1711	1818	0
+linking	oxc.bad-match-all-arg	14	oxc.bad-match-all-arg	1819	1972	0
+linking	oxc.bad-match-all-arg	15	oxc.bad-match-all-arg	1973	2108	0
+linking	oxc.bad-match-all-arg	16	oxc.bad-match-all-arg	2109	2284	0
+linking	oxc.bad-match-all-arg	17	oxc.bad-match-all-arg	2285	2342	0
+linking	oxc.bad-match-all-arg	18	oxc.bad-match-all-arg	2343	2467	0
+linking	oxc.bad-match-all-arg	19	oxc.bad-match-all-arg	2468	2583	0
+linking	oxc.bad-match-all-arg	20	typescript/oxlint/regexp-without-global	5487	5537	2
+linking	oxc.bad-match-all-arg	21	oxc.bad-match-all-arg	2644	2737	0
+linking	oxc.bad-match-all-arg	22	oxc.bad-match-all-arg	2738	2864	0
+linking	oxc.bad-match-all-arg	23	typescript/oxlint/eslint-directives	5439	5543	2
+linking	oxc.bad-match-all-arg	24	typescript/oxlint/parenthesized	140	290	2
+linking	oxc.bad-match-all-arg	25	typescript/oxlint/parenthesized	291	416	2
+linking	oxc.bad-match-all-arg	26	typescript/oxlint/parenthesized	417	589	2
+linking	oxc.bad-match-all-arg	27	typescript/oxlint/parenthesized	590	811	2
+linking	oxc.bad-match-all-arg	28	typescript/oxlint/parenthesized	812	916	2
+linking	oxc.bad-match-all-arg	29	typescript/oxlint/parenthesized	917	1236	2
+linking	oxc.bad-match-all-arg	30	typescript/oxlint/parenthesized	1237	1406	2
+linking	oxc.bad-match-all-arg	31	typescript/oxlint/parenthesized	1407	1633	2
+linking	oxc.bad-match-all-arg	32	typescript/oxlint/parenthesized	1634	1718	2
+linking	oxc.bad-match-all-arg	33	typescript/oxlint/parenthesized	1719	1788	2
+linking	oxc.bad-match-all-arg	34	typescript/oxlint/parenthesized	1789	1952	2
+linking	oxc.bad-match-all-arg	35	typescript/oxlint/parenthesized	1953	2082	2
+linking	oxc.bad-match-all-arg	36	typescript/oxlint/parenthesized	2083	2135	2
+linking	oxc.bad-match-all-arg	37	typescript/oxlint/parenthesized	2136	2336	2
+linking	oxc.bad-match-all-arg	38	typescript/oxlint/parenthesized	2337	2416	2
+linking	oxc.bad-match-all-arg	39	typescript/oxlint/parenthesized	2417	2476	2
+linking	oxc.bad-match-all-arg	40	typescript/oxlint/parenthesized	2477	2538	2
+linking	oxc.bad-match-all-arg	41	typescript/oxlint/parenthesized	2539	2604	2
+linking	oxc.bad-match-all-arg	42	typescript/oxlint/parenthesized	2605	2758	2
+linking	oxc.bad-match-all-arg	43	typescript/oxlint/parenthesized	2759	3038	2
+linking	oxc.bad-match-all-arg	44	typescript/oxlint/parenthesized	3039	3147	2
+linking	oxc.bad-match-all-arg	45	typescript/oxlint/parenthesized	3148	3261	2
+linking	oxc.bad-match-all-arg	46	typescript/oxlint/parenthesized	3262	3392	2
+linking	oxc.bad-match-all-arg	47	typescript/oxlint/parenthesized	3393	3523	2
+linking	oxc.bad-match-all-arg	48	typescript/oxlint/parenthesized	3524	3650	2
+linking	oxc.bad-match-all-arg	49	typescript/oxlint/parenthesized	3651	3742	2
+linking	oxc.bad-match-all-arg	50	typescript/oxlint/parenthesized	3743	3851	2
+linking	oxc.bad-match-all-arg	51	typescript/oxlint/parenthesized	3852	3917	2
+linking	oxc.bad-match-all-arg	52	typescript/oxlint/parenthesized	3918	4059	2
+linking	oxc.bad-match-all-arg	53	typescript/oxlint/parenthesized	4060	4170	2
+linking	oxc.bad-match-all-arg	54	typescript/oxlint/parenthesized	4171	4378	2
+linking	oxc.bad-match-all-arg	55	typescript/oxlint/parenthesized	4379	4481	2
+linking	oxc.bad-match-all-arg	56	typescript/oxlint/parenthesized	4482	4596	2
+linking	oxc.bad-match-all-arg	57	typescript/oxlint/parenthesized	4597	4690	2
+linking	oxc.bad-match-all-arg	58	typescript/oxlint/parenthesized	4691	4800	2
+linking	oxc.bad-match-all-arg	59	typescript/oxlint/parenthesized	4801	4870	2
+linking	oxc.bad-match-all-arg	60	typescript/oxlint/parenthesized	4871	5015	2
+linking	oxc.bad-match-all-arg	61	typescript/oxlint/parenthesized	5016	5129	2
+linking	oxc.bad-match-all-arg	62	typescript/oxlint/parenthesized	5130	5308	2
+linking	oxc.bad-match-all-arg	63	typescript/oxlint/parenthesized	5309	5397	2
+linking	oxc.bad-match-all-arg	64	typescript/oxlint/parenthesized	5398	5605	2
+linking	oxc.bad-match-all-arg	65	typescript/oxlint/parenthesized	5606	5693	2
+linking	oxc.bad-match-all-arg	66	typescript/oxlint/regexp-without-global	213	281	2
+linking	oxc.bad-match-all-arg	67	typescript/oxlint/regexp-without-global	282	333	2
+linking	oxc.bad-match-all-arg	68	typescript/oxlint/constant-values	1325	1513	4
+linking	oxc.bad-match-all-arg	69	typescript/oxlint/regexp-without-global	387	441	2
+linking	oxc.bad-match-all-arg	70	typescript/oxlint/regexp-without-global	442	525	2
+linking	oxc.bad-match-all-arg	71	typescript/oxlint/regexp-without-global	526	618	2
+linking	oxc.bad-match-all-arg	72	typescript/oxlint/regexp-without-global	619	708	2
+linking	oxc.bad-match-all-arg	73	typescript/oxlint/regexp-without-global	709	833	2
+linking	oxc.bad-match-all-arg	74	typescript/oxlint/regexp-without-global	834	989	2
+linking	oxc.bad-match-all-arg	75	typescript/oxlint/regexp-without-global	990	1146	2
+linking	oxc.bad-match-all-arg	76	typescript/oxlint/regexp-without-global	1147	1261	2
+linking	oxc.bad-match-all-arg	77	typescript/oxlint/regexp-without-global	1262	1431	2
+linking	oxc.bad-match-all-arg	78	typescript/oxlint/regexp-without-global	1432	1523	2
+linking	oxc.bad-match-all-arg	79	typescript/oxlint/regexp-without-global	1524	1705	2
+linking	oxc.bad-match-all-arg	80	typescript/oxlint/regexp-without-global	1706	1906	2
+linking	oxc.bad-match-all-arg	81	typescript/oxlint/regexp-without-global	1907	1970	2
+linking	oxc.bad-match-all-arg	82	typescript/oxlint/parenthesized	5694	5756	4
+linking	oxc.bad-match-all-arg	83	typescript/oxlint/regexp-without-global	2032	2134	2
+linking	oxc.bad-match-all-arg	84	typescript/oxlint/regexp-without-global	2135	2223	2
+linking	oxc.bad-match-all-arg	85	typescript/oxlint/regexp-without-global	2224	2352	2
+linking	oxc.bad-match-all-arg	86	typescript/oxlint/regexp-without-global	2353	2472	2
+linking	oxc.bad-match-all-arg	87	typescript/oxlint/regexp-without-global	2473	2583	2
+linking	oxc.bad-match-all-arg	88	typescript/oxlint/regexp-without-global	2584	2686	2
+linking	oxc.bad-match-all-arg	89	typescript/oxlint/regexp-without-global	2687	2840	2
+linking	oxc.bad-match-all-arg	90	typescript/oxlint/regexp-without-global	2841	2939	2
+linking	oxc.bad-match-all-arg	91	typescript/oxlint/regexp-without-global	2940	3116	2
+linking	oxc.bad-match-all-arg	92	typescript/oxlint/regexp-without-global	3117	3221	2
+linking	oxc.bad-match-all-arg	93	typescript/oxlint/regexp-without-global	3222	3409	2
+linking	oxc.bad-match-all-arg	94	typescript/oxlint/regexp-without-global	3410	3617	2
+linking	oxc.bad-match-all-arg	95	typescript/oxlint/regexp-without-global	3618	3807	2
+linking	oxc.bad-match-all-arg	96	typescript/oxlint/regexp-without-global	3808	3915	2
+linking	oxc.bad-match-all-arg	97	typescript/oxlint/regexp-without-global	3916	4050	2
+linking	oxc.bad-match-all-arg	98	typescript/oxlint/regexp-without-global	4051	4186	2
+linking	oxc.bad-match-all-arg	99	typescript/oxlint/regexp-without-global	4187	4343	2
+linking	oxc.bad-match-all-arg	100	typescript/oxlint/regexp-without-global	4344	4417	2
+linking	oxc.bad-match-all-arg	101	typescript/oxlint/regexp-without-global	4418	4485	2
+linking	oxc.bad-match-all-arg	102	typescript/oxlint/regexp-without-global	4486	4554	2
+linking	oxc.bad-match-all-arg	103	typescript/oxlint/regexp-without-global	4555	4660	2
+linking	oxc.bad-match-all-arg	104	typescript/oxlint/regexp-without-global	4661	4797	2
+linking	oxc.bad-match-all-arg	105	typescript/oxlint/regexp-without-global	4798	4959	2
+linking	oxc.bad-match-all-arg	106	typescript/oxlint/regexp-without-global	4960	5022	2
+linking	oxc.bad-match-all-arg	107	typescript/oxlint/regexp-without-global	5023	5079	2
+linking	oxc.bad-match-all-arg	108	typescript/oxlint/regexp-without-global	5080	5141	2
+linking	oxc.bad-match-all-arg	109	typescript/oxlint/regexp-without-global	5142	5248	2
+linking	oxc.bad-match-all-arg	110	typescript/oxlint/regexp-without-global	5249	5375	2
+linking	oxc.bad-match-all-arg	111	typescript/oxlint/regexp-without-global	5376	5486	2
+linking	oxc.bad-match-all-arg	112	typescript/oxlint/unique-bindings	337	498	6
+linking	oxc.bad-match-all-arg	113	typescript/oxlint/constant-values	267	360	4
+linking	oxc.bad-match-all-arg	114	typescript/oxlint/constant-values	361	560	4
+linking	oxc.bad-match-all-arg	115	typescript/oxlint/constant-values	561	716	4
+linking	oxc.bad-match-all-arg	116	typescript/oxlint/constant-values	717	906	4
+linking	oxc.bad-match-all-arg	117	typescript/oxlint/constant-values	907	1182	4
+linking	oxc.bad-match-all-arg	118	typescript/oxlint/constant-values	1183	1324	4
+linking	oxc.bad-match-all-arg	119	typescript/oxlint/unique-bindings	132	336	6
+linking	oxc.bad-match-all-arg	120	typescript/oxlint/parenthesized	140	290	4
+linking	oxc.bad-match-all-arg	121	typescript/oxlint/parenthesized	291	416	4
+linking	oxc.bad-match-all-arg	122	typescript/oxlint/parenthesized	417	589	4
+linking	oxc.bad-match-all-arg	123	typescript/oxlint/parenthesized	590	811	4
+linking	oxc.bad-match-all-arg	124	typescript/oxlint/parenthesized	812	916	4
+linking	oxc.bad-match-all-arg	125	typescript/oxlint/parenthesized	917	1236	4
+linking	oxc.bad-match-all-arg	126	typescript/oxlint/parenthesized	1237	1406	4
+linking	oxc.bad-match-all-arg	127	typescript/oxlint/parenthesized	1407	1633	4
+linking	oxc.bad-match-all-arg	128	typescript/oxlint/parenthesized	1634	1718	4
+linking	oxc.bad-match-all-arg	129	typescript/oxlint/parenthesized	1719	1788	4
+linking	oxc.bad-match-all-arg	130	typescript/oxlint/parenthesized	1789	1952	4
+linking	oxc.bad-match-all-arg	131	typescript/oxlint/parenthesized	1953	2082	4
+linking	oxc.bad-match-all-arg	132	typescript/oxlint/parenthesized	2083	2135	4
+linking	oxc.bad-match-all-arg	133	typescript/oxlint/parenthesized	2136	2336	4
+linking	oxc.bad-match-all-arg	134	typescript/oxlint/parenthesized	2337	2416	4
+linking	oxc.bad-match-all-arg	135	typescript/oxlint/parenthesized	2417	2476	4
+linking	oxc.bad-match-all-arg	136	typescript/oxlint/parenthesized	2477	2538	4
+linking	oxc.bad-match-all-arg	137	typescript/oxlint/parenthesized	2539	2604	4
+linking	oxc.bad-match-all-arg	138	typescript/oxlint/parenthesized	2605	2758	4
+linking	oxc.bad-match-all-arg	139	typescript/oxlint/parenthesized	2759	3038	4
+linking	oxc.bad-match-all-arg	140	typescript/oxlint/parenthesized	3039	3147	4
+linking	oxc.bad-match-all-arg	141	typescript/oxlint/parenthesized	3148	3261	4
+linking	oxc.bad-match-all-arg	142	typescript/oxlint/parenthesized	3262	3392	4
+linking	oxc.bad-match-all-arg	143	typescript/oxlint/parenthesized	3393	3523	4
+linking	oxc.bad-match-all-arg	144	typescript/oxlint/parenthesized	3524	3650	4
+linking	oxc.bad-match-all-arg	145	typescript/oxlint/parenthesized	3651	3742	4
+linking	oxc.bad-match-all-arg	146	typescript/oxlint/parenthesized	3743	3851	4
+linking	oxc.bad-match-all-arg	147	typescript/oxlint/parenthesized	3852	3917	4
+linking	oxc.bad-match-all-arg	148	typescript/oxlint/parenthesized	3918	4059	4
+linking	oxc.bad-match-all-arg	149	typescript/oxlint/parenthesized	4060	4170	4
+linking	oxc.bad-match-all-arg	150	typescript/oxlint/parenthesized	4171	4378	4
+linking	oxc.bad-match-all-arg	151	typescript/oxlint/parenthesized	4379	4481	4
+linking	oxc.bad-match-all-arg	152	typescript/oxlint/parenthesized	4482	4596	4
+linking	oxc.bad-match-all-arg	153	typescript/oxlint/parenthesized	4597	4690	4
+linking	oxc.bad-match-all-arg	154	typescript/oxlint/parenthesized	4691	4800	4
+linking	oxc.bad-match-all-arg	155	typescript/oxlint/parenthesized	4801	4870	4
+linking	oxc.bad-match-all-arg	156	typescript/oxlint/parenthesized	4871	5015	4
+linking	oxc.bad-match-all-arg	157	typescript/oxlint/parenthesized	5016	5129	4
+linking	oxc.bad-match-all-arg	158	typescript/oxlint/parenthesized	5130	5308	4
+linking	oxc.bad-match-all-arg	159	typescript/oxlint/parenthesized	5309	5397	4
+linking	oxc.bad-match-all-arg	160	typescript/oxlint/parenthesized	5398	5605	4
+linking	oxc.bad-match-all-arg	161	typescript/oxlint/parenthesized	5606	5693	4
+linking	oxc.bad-match-all-arg	162	typescript/oxlint/eslint-directives	134	305	2
+linking	oxc.bad-match-all-arg	163	typescript/oxlint/eslint-directives	306	446	2
+linking	oxc.bad-match-all-arg	164	typescript/oxlint/eslint-directives	447	565	2
+linking	oxc.bad-match-all-arg	165	typescript/oxlint/eslint-directives	566	673	2
+linking	oxc.bad-match-all-arg	166	typescript/oxlint/eslint-directives	674	779	2
+linking	oxc.bad-match-all-arg	167	typescript/oxlint/eslint-directives	780	860	2
+linking	oxc.bad-match-all-arg	168	typescript/oxlint/eslint-directives	861	909	2
+linking	oxc.bad-match-all-arg	169	typescript/oxlint/eslint-directives	910	1009	2
+linking	oxc.bad-match-all-arg	170	typescript/oxlint/eslint-directives	1010	1124	2
+linking	oxc.bad-match-all-arg	171	typescript/oxlint/eslint-directives	1125	1248	2
+linking	oxc.bad-match-all-arg	172	typescript/oxlint/eslint-directives	1249	1344	2
+linking	oxc.bad-match-all-arg	173	typescript/oxlint/eslint-directives	1345	1459	2
+linking	oxc.bad-match-all-arg	174	typescript/oxlint/eslint-directives	1460	1670	2
+linking	oxc.bad-match-all-arg	175	typescript/oxlint/eslint-directives	1671	1770	2
+linking	oxc.bad-match-all-arg	176	typescript/oxlint/eslint-directives	1771	1884	2
+linking	oxc.bad-match-all-arg	177	typescript/oxlint/eslint-directives	1885	1954	2
+linking	oxc.bad-match-all-arg	178	typescript/oxlint/eslint-directives	1955	2073	2
+linking	oxc.bad-match-all-arg	179	typescript/oxlint/eslint-directives	2074	2172	2
+linking	oxc.bad-match-all-arg	180	typescript/oxlint/eslint-directives	2173	2275	2
+linking	oxc.bad-match-all-arg	181	typescript/oxlint/eslint-directives	2276	2390	2
+linking	oxc.bad-match-all-arg	182	typescript/oxlint/eslint-directives	2391	2599	2
+linking	oxc.bad-match-all-arg	183	typescript/oxlint/eslint-directives	2600	2695	2
+linking	oxc.bad-match-all-arg	184	typescript/oxlint/eslint-directives	2696	2797	2
+linking	oxc.bad-match-all-arg	185	typescript/oxlint/eslint-directives	2798	2863	2
+linking	oxc.bad-match-all-arg	186	typescript/oxlint/eslint-directives	2864	3073	2
+linking	oxc.bad-match-all-arg	187	typescript/oxlint/eslint-directives	3074	3172	2
+linking	oxc.bad-match-all-arg	188	typescript/oxlint/eslint-directives	3173	3276	2
+linking	oxc.bad-match-all-arg	189	typescript/oxlint/eslint-directives	3277	3344	2
+linking	oxc.bad-match-all-arg	190	typescript/oxlint/eslint-directives	3345	3448	2
+linking	oxc.bad-match-all-arg	191	typescript/oxlint/eslint-directives	3449	3584	2
+linking	oxc.bad-match-all-arg	192	typescript/oxlint/eslint-directives	3585	3718	2
+linking	oxc.bad-match-all-arg	193	typescript/oxlint/eslint-directives	3719	3808	2
+linking	oxc.bad-match-all-arg	194	typescript/oxlint/eslint-directives	3809	3896	2
+linking	oxc.bad-match-all-arg	195	typescript/oxlint/eslint-directives	3897	4011	2
+linking	oxc.bad-match-all-arg	196	typescript/oxlint/eslint-directives	4012	4124	2
+linking	oxc.bad-match-all-arg	197	typescript/oxlint/eslint-directives	4125	4362	2
+linking	oxc.bad-match-all-arg	198	typescript/oxlint/eslint-directives	4363	4594	2
+linking	oxc.bad-match-all-arg	199	typescript/oxlint/eslint-directives	4595	4662	2
+linking	oxc.bad-match-all-arg	200	typescript/oxlint/eslint-directives	4663	4733	2
+linking	oxc.bad-match-all-arg	201	typescript/oxlint/eslint-directives	4734	4836	2
+linking	oxc.bad-match-all-arg	202	typescript/oxlint/eslint-directives	4837	4907	2
+linking	oxc.bad-match-all-arg	203	typescript/oxlint/eslint-directives	4908	4978	2
+linking	oxc.bad-match-all-arg	204	typescript/oxlint/eslint-directives	4979	5037	2
+linking	oxc.bad-match-all-arg	205	typescript/oxlint/eslint-directives	5038	5214	2
+linking	oxc.bad-match-all-arg	206	typescript/oxlint/eslint-directives	5215	5296	2
+linking	oxc.bad-match-all-arg	207	typescript/oxlint/eslint-directives	5297	5374	2
+linking	oxc.bad-match-all-arg	208	typescript/oxlint/eslint-directives	5375	5438	2
+rooting	oxc.bad-match-all-arg	oxc.bad-match-all-arg	2964	3001
+conditions	oxc.bad-match-all-arg	identifier-token	unlocated
+conditions	oxc.bad-match-all-arg	identifier	unlocated
+conditions	oxc.bad-match-all-arg	punctuator	unlocated
+conditions	oxc.bad-match-all-arg	no-such-kind	unlocated
+binding	refusal	missing scalar parameter `names` (from `typescript/oxlint/eslint-directives` at byte 2882)
+checking	refusal	relation column `id` is declared more than once (from `typescript/oxlint/eslint-directives` at byte 37)
+operation_shapes	oxc.bad-match-all-arg	select,join,group-min,span-bounds,project,union,antijoin,group-max,group-count,span-between,closure,replace,source-matches,ordered-match,extend
+checking	eslint.no-debugger	typescript/oxlint/eslint-directives	id=node,file=file,span=span
+program_line	eslint.no-debugger	violations	file	id	257	294
+query_syntax	eslint.no-debugger	statements	select	false	1
+query_syntax	eslint.no-debugger	violations	call	directives
+query_tokens	eslint.no-debugger	directives	candidates
+query_tokens	eslint.no-debugger	directives	names
+program	eslint.no-debugger	2	1	3
+binding	eslint.no-debugger	2	1	candidates	0	61
+expanding	eslint.no-debugger	statements
+remapping	eslint.no-debugger	statements	0
+expanding	eslint.no-debugger	directive_comments
+remapping	eslint.no-debugger	directive_comments	2
+expanding	eslint.no-debugger	directive_heads
+remapping	eslint.no-debugger	directive_heads	3
+expanding	eslint.no-debugger	directive_bodies
+remapping	eslint.no-debugger	directive_bodies	4
+expanding	eslint.no-debugger	directives
+remapping	eslint.no-debugger	directives	5
+expanding	eslint.no-debugger	named
+remapping	eslint.no-debugger	named	6
+expanding	eslint.no-debugger	blanket
+remapping	eslint.no-debugger	blanket	7
+expanding	eslint.no-debugger	applying
+remapping	eslint.no-debugger	applying	8
+expanding	eslint.no-debugger	candidate_starts
+remapping	eslint.no-debugger	candidate_starts	9
+expanding	eslint.no-debugger	candidate_bounds
+remapping	eslint.no-debugger	candidate_bounds	10
+expanding	eslint.no-debugger	next_line
+remapping	eslint.no-debugger	next_line	11
+expanding	eslint.no-debugger	next_line_ends
+remapping	eslint.no-debugger	next_line_ends	12
+expanding	eslint.no-debugger	next_line_bounds
+remapping	eslint.no-debugger	next_line_bounds	13
+expanding	eslint.no-debugger	next_line_pairs
+remapping	eslint.no-debugger	next_line_pairs	14
+expanding	eslint.no-debugger	next_line_gaps
+remapping	eslint.no-debugger	next_line_gaps	15
+expanding	eslint.no-debugger	next_line_hits
+remapping	eslint.no-debugger	next_line_hits	16
+expanding	eslint.no-debugger	next_line_suppressed
+remapping	eslint.no-debugger	next_line_suppressed	17
+expanding	eslint.no-debugger	same_line
+remapping	eslint.no-debugger	same_line	18
+expanding	eslint.no-debugger	same_line_starts
+remapping	eslint.no-debugger	same_line_starts	19
+expanding	eslint.no-debugger	same_line_ends
+remapping	eslint.no-debugger	same_line_ends	20
+expanding	eslint.no-debugger	same_line_bounds
+remapping	eslint.no-debugger	same_line_bounds	21
+expanding	eslint.no-debugger	leading_pairs
+remapping	eslint.no-debugger	leading_pairs	22
+expanding	eslint.no-debugger	leading_gaps
+remapping	eslint.no-debugger	leading_gaps	23
+expanding	eslint.no-debugger	leading_hits
+remapping	eslint.no-debugger	leading_hits	24
+expanding	eslint.no-debugger	leading_suppressed
+remapping	eslint.no-debugger	leading_suppressed	25
+expanding	eslint.no-debugger	trailing_pairs
+remapping	eslint.no-debugger	trailing_pairs	26
+expanding	eslint.no-debugger	trailing_gaps
+remapping	eslint.no-debugger	trailing_gaps	27
+expanding	eslint.no-debugger	trailing_hits
+remapping	eslint.no-debugger	trailing_hits	28
+expanding	eslint.no-debugger	trailing_suppressed
+remapping	eslint.no-debugger	trailing_suppressed	29
+expanding	eslint.no-debugger	range_marks
+remapping	eslint.no-debugger	range_marks	30
+expanding	eslint.no-debugger	disable_marks
+remapping	eslint.no-debugger	disable_marks	31
+expanding	eslint.no-debugger	enable_marks
+remapping	eslint.no-debugger	enable_marks	32
+expanding	eslint.no-debugger	blanket_disables
+remapping	eslint.no-debugger	blanket_disables	33
+expanding	eslint.no-debugger	blanket_enables
+remapping	eslint.no-debugger	blanket_enables	34
+expanding	eslint.no-debugger	named_disables
+remapping	eslint.no-debugger	named_disables	35
+expanding	eslint.no-debugger	named_enables
+remapping	eslint.no-debugger	named_enables	36
+expanding	eslint.no-debugger	blanket_blocks
+remapping	eslint.no-debugger	blanket_blocks	37
+expanding	eslint.no-debugger	named_blocks
+remapping	eslint.no-debugger	named_blocks	38
+expanding	eslint.no-debugger	closed_blocks
+remapping	eslint.no-debugger	closed_blocks	39
+expanding	eslint.no-debugger	all_disables
+remapping	eslint.no-debugger	all_disables	40
+expanding	eslint.no-debugger	open_disables
+remapping	eslint.no-debugger	open_disables	41
+expanding	eslint.no-debugger	open_starts
+remapping	eslint.no-debugger	open_starts	42
+expanding	eslint.no-debugger	open_blocks
+remapping	eslint.no-debugger	open_blocks	43
+expanding	eslint.no-debugger	blocks
+remapping	eslint.no-debugger	blocks	44
+expanding	eslint.no-debugger	block_hits
+remapping	eslint.no-debugger	block_hits	45
+expanding	eslint.no-debugger	line_suppressed
+remapping	eslint.no-debugger	line_suppressed	46
+expanding	eslint.no-debugger	near_suppressed
+remapping	eslint.no-debugger	near_suppressed	47
+expanding	eslint.no-debugger	suppressed
+remapping	eslint.no-debugger	suppressed	48
+expanding	eslint.no-debugger	violations
+remapping	eslint.no-debugger	violations	1
+linking	eslint.no-debugger	0	eslint.no-debugger	62	158	0
+linking	eslint.no-debugger	1	typescript/oxlint/eslint-directives	5439	5543	2
+linking	eslint.no-debugger	2	typescript/oxlint/eslint-directives	134	305	2
+linking	eslint.no-debugger	3	typescript/oxlint/eslint-directives	306	446	2
+linking	eslint.no-debugger	4	typescript/oxlint/eslint-directives	447	565	2
+linking	eslint.no-debugger	5	typescript/oxlint/eslint-directives	566	673	2
+linking	eslint.no-debugger	6	typescript/oxlint/eslint-directives	674	779	2
+linking	eslint.no-debugger	7	typescript/oxlint/eslint-directives	780	860	2
+linking	eslint.no-debugger	8	typescript/oxlint/eslint-directives	861	909	2
+linking	eslint.no-debugger	9	typescript/oxlint/eslint-directives	910	1009	2
+linking	eslint.no-debugger	10	typescript/oxlint/eslint-directives	1010	1124	2
+linking	eslint.no-debugger	11	typescript/oxlint/eslint-directives	1125	1248	2
+linking	eslint.no-debugger	12	typescript/oxlint/eslint-directives	1249	1344	2
+linking	eslint.no-debugger	13	typescript/oxlint/eslint-directives	1345	1459	2
+linking	eslint.no-debugger	14	typescript/oxlint/eslint-directives	1460	1670	2
+linking	eslint.no-debugger	15	typescript/oxlint/eslint-directives	1671	1770	2
+linking	eslint.no-debugger	16	typescript/oxlint/eslint-directives	1771	1884	2
+linking	eslint.no-debugger	17	typescript/oxlint/eslint-directives	1885	1954	2
+linking	eslint.no-debugger	18	typescript/oxlint/eslint-directives	1955	2073	2
+linking	eslint.no-debugger	19	typescript/oxlint/eslint-directives	2074	2172	2
+linking	eslint.no-debugger	20	typescript/oxlint/eslint-directives	2173	2275	2
+linking	eslint.no-debugger	21	typescript/oxlint/eslint-directives	2276	2390	2
+linking	eslint.no-debugger	22	typescript/oxlint/eslint-directives	2391	2599	2
+linking	eslint.no-debugger	23	typescript/oxlint/eslint-directives	2600	2695	2
+linking	eslint.no-debugger	24	typescript/oxlint/eslint-directives	2696	2797	2
+linking	eslint.no-debugger	25	typescript/oxlint/eslint-directives	2798	2863	2
+linking	eslint.no-debugger	26	typescript/oxlint/eslint-directives	2864	3073	2
+linking	eslint.no-debugger	27	typescript/oxlint/eslint-directives	3074	3172	2
+linking	eslint.no-debugger	28	typescript/oxlint/eslint-directives	3173	3276	2
+linking	eslint.no-debugger	29	typescript/oxlint/eslint-directives	3277	3344	2
+linking	eslint.no-debugger	30	typescript/oxlint/eslint-directives	3345	3448	2
+linking	eslint.no-debugger	31	typescript/oxlint/eslint-directives	3449	3584	2
+linking	eslint.no-debugger	32	typescript/oxlint/eslint-directives	3585	3718	2
+linking	eslint.no-debugger	33	typescript/oxlint/eslint-directives	3719	3808	2
+linking	eslint.no-debugger	34	typescript/oxlint/eslint-directives	3809	3896	2
+linking	eslint.no-debugger	35	typescript/oxlint/eslint-directives	3897	4011	2
+linking	eslint.no-debugger	36	typescript/oxlint/eslint-directives	4012	4124	2
+linking	eslint.no-debugger	37	typescript/oxlint/eslint-directives	4125	4362	2
+linking	eslint.no-debugger	38	typescript/oxlint/eslint-directives	4363	4594	2
+linking	eslint.no-debugger	39	typescript/oxlint/eslint-directives	4595	4662	2
+linking	eslint.no-debugger	40	typescript/oxlint/eslint-directives	4663	4733	2
+linking	eslint.no-debugger	41	typescript/oxlint/eslint-directives	4734	4836	2
+linking	eslint.no-debugger	42	typescript/oxlint/eslint-directives	4837	4907	2
+linking	eslint.no-debugger	43	typescript/oxlint/eslint-directives	4908	4978	2
+linking	eslint.no-debugger	44	typescript/oxlint/eslint-directives	4979	5037	2
+linking	eslint.no-debugger	45	typescript/oxlint/eslint-directives	5038	5214	2
+linking	eslint.no-debugger	46	typescript/oxlint/eslint-directives	5215	5296	2
+linking	eslint.no-debugger	47	typescript/oxlint/eslint-directives	5297	5374	2
+linking	eslint.no-debugger	48	typescript/oxlint/eslint-directives	5375	5438	2
+rooting	eslint.no-debugger	eslint.no-debugger	257	294
+conditions	eslint.no-debugger	identifier-token	unlocated
+conditions	eslint.no-debugger	identifier	unlocated
+conditions	eslint.no-debugger	punctuator	unlocated
+conditions	eslint.no-debugger	no-such-kind	unlocated
+operation_shapes	eslint.no-debugger	select,replace,union,source-matches,span-bounds,join,span-between,ordered-match,antijoin,extend
+observation_inputs	eslint.no-debugger	invalid observation inputs: observation input `function` repeats or shadows an existing source
+validation	eslint.no-debugger	no relation named `unregistered-capture-source` (from `eslint.no-debugger` at byte 62)
+program_text	eslint.no-debugger	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 62

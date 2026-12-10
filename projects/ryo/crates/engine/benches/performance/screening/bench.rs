@@ -1,0 +1,214 @@
+//! engine's screening workload.
+
+use instrumentation::{Instruments, Off};
+use ryo_engine::{
+    Availability, ClausesService, Numbering, Offered, Price, PriceService, RelationOffer,
+    ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram, WitnessRunService,
+};
+use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
+    StopsService,
+};
+use ryo_plan::LowerService;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_programs::bind::service::{BindEnv, BindService};
+use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
+use ryo_relations::{
+    CatalogService, DescriptionService, Expansions, KindVocabulary, LanguageName, Relation,
+    TermsService,
+};
+use ryo_tree::Presence;
+use std::marker::PhantomData;
+
+/// Production [`LowerEnv`] with zero-cost instrumentation.
+pub(crate) struct BenchLowerEnv;
+impl LowerEnv for BenchLowerEnv {
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<Off>;
+    type Passes = PassesService<Off>;
+    type Partition = PartitionService<Off>;
+    type Instruments = Off;
+}
+
+/// Production [`BindEnv`] over measuring adapter `I`.
+pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
+impl<I> BindEnv for BenchBindEnv<I>
+where
+    I: Instruments,
+{
+    type Lower = LowerService<BenchLowerEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Catalog = CatalogService;
+    type Instruments = I;
+}
+
+/// Builds the production [`LowerService`].
+pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
+    LowerService::new(LowerParts {
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
+}
+
+/// Builds the production [`BindService`] over `kit`.
+pub(crate) fn build_binder<I>(kit: I) -> BindService<BenchBindEnv<I>>
+where
+    I: Instruments,
+{
+    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    BindService::new(build_lower(), prepare, CatalogService, kit)
+}
+
+/// Builds the production [`RunService`].
+pub(crate) fn build_run_service()
+-> RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off> {
+    RunService::new(
+        KernelsService::new(CompareService::new(Off), Off),
+        StopsService::new(Off),
+        Off,
+    )
+}
+
+/// Builds a linked language supplying `function` and `token-link`.
+pub(crate) fn bench_linked_language() -> LinkedLanguage {
+    let vocab = KindVocabulary {
+        language: LanguageName::from("corpus".to_owned()),
+        kinds: Vec::new(),
+        fields: Vec::new(),
+        fixed: Vec::new(),
+    };
+    let sup = |rel| RelationSupply {
+        relation: rel,
+        supply: Supply::Filled,
+    };
+    LinkedLanguage {
+        vocabulary: vocab,
+        supplies: vec![sup(Relation::Function), sup(Relation::TokenLink)],
+        declares: Vec::new(),
+    }
+}
+
+/// Builds one [`RelationOffer`] entry for the corpus language.
+const fn offer(relation: Relation, numbered: Numbering) -> RelationOffer {
+    let offered = Offered {
+        numbered,
+        expands: Expansions::Excluded,
+        available: Availability::Available,
+        absent: Presence::Absent,
+    };
+    RelationOffer { relation, offered }
+}
+
+/// Relation offers advertised by the corpus language for screening.
+const SCREEN_OFFERS: [RelationOffer; 2] = [
+    offer(Relation::Function, Numbering::Numbered),
+    offer(Relation::TokenLink, Numbering::Unnumbered),
+];
+
+/// Identifier classifier accepting every non-empty word for word-clause screening.
+struct AllIdentifiers;
+impl IdentifierTest for AllIdentifiers {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out.iter_mut()) {
+            *slot = if <&str>::from(*text).is_empty() {
+                WordForm::NotIdentifier
+            } else {
+                WordForm::Identifier
+            };
+        }
+    }
+}
+
+/// Static identifier classifier reference for `SourceWords::Declared`.
+static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
+
+/// Thin `Price` forwarding wrapper exercising `Price::arrange` directly in replays.
+pub(crate) struct BenchPrice<I>(PriceService<I>);
+impl<I> Price for BenchPrice<I>
+where
+    I: Instruments,
+{
+    fn arrange(&self, program: &mut WitnessProgram) {
+        self.0.arrange(program);
+    }
+}
+
+/// Production [`ScreenEnv`] wired over measuring adapter `I`.
+pub(crate) struct BenchScreenEnv<I>(PhantomData<I>);
+impl<I> ScreenEnv for BenchScreenEnv<I>
+where
+    I: Instruments,
+{
+    type Price = BenchPrice<I>;
+    type Clauses = ClausesService<I>;
+    type WitnessRun = WitnessRunService<I>;
+    type Compare = CompareService<Off>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Off>;
+    type Instruments = I;
+}
+
+/// Builds the production [`ScreenService`] over measuring adapter `kit`.
+pub(crate) fn build_screen_service<I>(kit: I) -> ScreenService<BenchScreenEnv<I>>
+where
+    I: Instruments,
+{
+    let (price, clauses, witness) = (
+        BenchPrice(PriceService::new(kit.clone())),
+        ClausesService::new(kit.clone()),
+        WitnessRunService::new(kit.clone()),
+    );
+    ScreenService::new(ScreenParts {
+        price,
+        clauses,
+        witness_run: witness,
+        compare: CompareService::new(Off),
+        catalog: CatalogService,
+        description: DescriptionService,
+        operators: OperatorCatalogService::new(Off),
+        instruments: kit,
+    })
+}
+
+/// Returns the static kind and field name arrays for `bench_screen_language`.
+pub(crate) fn screen_vocab() -> ([NameText<'static>; 3], [NameText<'static>; 1]) {
+    (
+        [
+            NameText::from("root"),
+            NameText::from("expr"),
+            NameText::from("ident"),
+        ],
+        [NameText::from("")],
+    )
+}
+
+/// Builds a [`ScreenLanguage`] describing the corpus language for `ScreenService`.
+pub(crate) fn bench_screen_language<'a>(
+    kinds: &'a [NameText<'static>],
+    fields: &'a [NameText<'static>],
+) -> ScreenLanguage<'a> {
+    let words = SourceWords::Declared {
+        identifier: &ALL_IDENTIFIERS,
+        columns: &[],
+    };
+    ScreenLanguage {
+        language: LanguageNumber::from(0),
+        kinds,
+        fields,
+        words,
+        relations: &SCREEN_OFFERS,
+    }
+}

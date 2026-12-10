@@ -1,0 +1,356 @@
+//! Program and input construction for executable worker examples.
+use crate::tables::{Store, TestTable};
+use instrumentation::Instruments;
+use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
+use ryo_table::{CellWord, Shape, WorkerShare};
+
+/// Inject the same observer into scalar comparison and kernel execution.
+pub(crate) fn kernels<I>(
+    kit: I,
+) -> ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I>
+where
+    I: Instruments,
+{
+    ops::kernels::service::KernelsService::new(
+        ops::compare::service::CompareService::new(kit.clone()),
+        kit,
+    )
+}
+/// File-local resources lent to the evaluation worker.
+pub(crate) struct Inputs<const COUNTED: bool = false> {
+    /// Supplied tables indexed by relation or input ordinal.
+    pub tables: Vec<TestTable>,
+    /// Output tables published by earlier hosted nodes.
+    pub hosted: Vec<TestTable>,
+    /// Whether this worker has reached the end of the file stream.
+    pub closed: bool,
+    /// Identity of the current input file.
+    pub file: CellWord,
+    /// Request one refused fill from the relation provider.
+    pub fail_next_fill: bool,
+    /// Native tree for the current file.
+    pub tree: ryo_tree::FileTree,
+    /// Interned tree-syntax kind names.
+    pub grammar_kinds: TestTable,
+    /// Interned tree-syntax field names.
+    pub grammar_fields: TestTable,
+    /// Carriage policy for native text cells.
+    pub text_policy: Vec<ops::TextCarriage>,
+    /// Whether a native relation has already been filled.
+    pub extent: ops::NativeExtent,
+}
+/// Replay the same physical input against the counted store without changing any rows or resources.
+impl From<Inputs> for Inputs<true> {
+    fn from(input: Inputs) -> Self {
+        let Inputs {
+            tables,
+            hosted,
+            closed,
+            file,
+            fail_next_fill,
+            tree,
+            grammar_kinds,
+            grammar_fields,
+            text_policy,
+            extent,
+        } = input;
+        Self {
+            tables,
+            hosted,
+            closed,
+            file,
+            fail_next_fill,
+            tree,
+            grammar_kinds,
+            grammar_fields,
+            text_policy,
+            extent,
+        }
+    }
+}
+impl<const COUNTED: bool> PlanInputs<Store<COUNTED>> for Inputs<COUNTED> {
+    type Tree = ryo_tree::FileTree;
+    fn facts(&self, relation: ops::RelationInput) -> ops::FactRows<TestTable> {
+        match usize::try_from(u32::from(relation))
+            .ok()
+            .and_then(|index| self.tables.get(index))
+        {
+            Some(table) => ops::FactRows::Lent(table.clone()),
+            None => ops::FactRows::Refused(ops::OperatorFault::NotRun),
+        }
+    }
+    fn fill(
+        &mut self,
+        relation: ops::RelationInput,
+        _: &ops::Demand,
+        _: &mut ops::FileBuffers<Store<COUNTED>>,
+        _: &mut ryo_symbols::Dictionary,
+    ) -> Result<(), ops::OperatorFault> {
+        if std::mem::take(&mut self.fail_next_fill) {
+            return Err(ops::OperatorFault::Fill(
+                String::from("relation provider refused").into(),
+            ));
+        }
+        usize::try_from(u32::from(relation))
+            .ok()
+            .and_then(|index| self.tables.get(index))
+            .map(|_| ())
+            .ok_or(ops::OperatorFault::NotRun)
+    }
+    fn frontier(&self, _: ops::FrontierPlace) -> ops::HeldRows<TestTable> {
+        ops::HeldRows::Withheld(0.into())
+    }
+    fn hosted(&self, number: ops::HostedNumber) -> ops::HeldRows<TestTable> {
+        usize::try_from(u32::from(number))
+            .ok()
+            .and_then(|index| self.hosted.get(index))
+            .cloned()
+            .map_or(ops::HeldRows::Withheld(0.into()), ops::HeldRows::Held)
+    }
+    fn supplied(&self, number: ops::InputNumber) -> ops::HeldRows<TestTable> {
+        self.tables
+            .get(usize::from(number))
+            .cloned()
+            .map_or(ops::HeldRows::Withheld(0.into()), ops::HeldRows::Held)
+    }
+    fn observation(&self, _: ops::BoundObservationPlace) -> ops::HeldRows<TestTable> {
+        ops::HeldRows::Withheld(0.into())
+    }
+    fn tree(&self) -> &Self::Tree {
+        &self.tree
+    }
+    fn phase(&self) -> ops::RunPhase<'_> {
+        if self.closed {
+            ops::RunPhase::AfterLastFile(ops::AdmittedSubjects(&[]))
+        } else {
+            ops::RunPhase::File(self.file)
+        }
+    }
+    fn kind_words(&self) -> &[CellWord] {
+        self.grammar_kinds.vocabulary_words()
+    }
+    fn field_words(&self) -> ops::FieldWords<'_> {
+        ops::FieldWords::File(self.grammar_fields.vocabulary_words())
+    }
+    fn native_extent(&self, _: ops::RelationInput) -> ops::NativeExtent {
+        self.extent
+    }
+    fn text_kinds(&self) -> &[ops::TextCarriage] {
+        &self.text_policy
+    }
+}
+/// Source bytes and the dictionary used for rendering and interning.
+pub(crate) struct Context {
+    /// Per-worker interned text.
+    pub dictionary: ryo_symbols::Dictionary,
+    /// Contents of the open source file.
+    pub bytes: Vec<u8>,
+}
+impl ops::RenderRows for &mut Context {
+    fn render<'a>(
+        &mut self,
+        requests: impl Iterator<Item = ops::RenderRequest<'a>>,
+        mut each: impl FnMut(ops::RenderOutcome) -> Result<(), ops::OperatorFault>,
+    ) -> Result<(), ops::OperatorFault> {
+        for _ in requests {
+            each(ops::RenderOutcome::NotApplicable)?;
+        }
+        Ok(())
+    }
+}
+impl Resources for Context {
+    type Render<'a> = &'a mut Self;
+    fn path(&self, _: CellWord) -> ryo_symbols::TextBytes<'_> {
+        b"django/input.py".as_slice().into()
+    }
+    fn capture_path(&self, _: CellWord) -> Result<ops::CapturePath, ops::OperatorFault> {
+        Ok(ops::run::service::capture_path(
+            std::path::Path::new("django/input.py").into(),
+        ))
+    }
+    fn absent_word(&self) -> ryo_symbols::TextId {
+        u32::MAX.into()
+    }
+    fn renderer(&mut self) -> Self::Render<'_> {
+        self
+    }
+    fn source(&self) -> ops::OpenFileBytes<'_> {
+        self.bytes.as_slice().into()
+    }
+    fn symbols(&mut self) -> &mut ryo_symbols::Dictionary {
+        &mut self.dictionary
+    }
+}
+/// Compile the caller's real operation and run it on its borrowed tables using an injected observer.
+pub(crate) fn restore<I>(
+    op: &ops::OperatorCall,
+    inputs: impl IntoIterator<Item = ops::PlanInput<'static>>,
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+) -> Result<Work<I>, ops::OperatorFault>
+where
+    I: Instruments,
+{
+    let sources = inputs.into_iter().collect::<Vec<_>>();
+    restore_graph(&[(op, sources.as_slice())], shapes, tables, kit)
+}
+/// Prepare a genuine multi-node graph; call sites may hold or release intermediate results.
+pub(crate) fn restore_graph<'plan, I>(
+    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+) -> Result<Work<I>, ops::OperatorFault>
+where
+    I: Instruments,
+{
+    using_dictionary(
+        steps,
+        shapes,
+        tables,
+        kit,
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+    )
+}
+/// Prepare operations using the same dictionary that supplied the fixture's stored word IDs.
+pub(crate) fn using_dictionary<'plan, I>(
+    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+    dictionary: ryo_symbols::Dictionary,
+) -> Result<Work<I>, ops::OperatorFault>
+where
+    I: Instruments,
+{
+    use ops::{prepare::service as preparing, run::service as running};
+    let mut logical = preparing::logical_program();
+    for (index, shape) in shapes.iter().enumerate() {
+        preparing::input(
+            &mut logical,
+            ops::PlanInput::Supplied(index.into()),
+            shape.clone(),
+        );
+        preparing::input(
+            &mut logical,
+            ops::PlanInput::Relation(
+                u32::try_from(index)
+                    .map_err(|_too_large| ops::OperatorFault::MissingInput)?
+                    .into(),
+            ),
+            shape.clone(),
+        );
+    }
+    for (_, inputs) in steps {
+        for &source in *inputs {
+            let number = match source {
+                ops::PlanInput::Tree(tree) => tree.relation,
+                ops::PlanInput::Hosted(number) => u32::from(number).into(),
+                ops::PlanInput::Observation(place) => u32::from(place.input).into(),
+                ops::PlanInput::Catalog { input, .. } => input,
+                ops::PlanInput::Frontier(place) => u32::try_from(usize::from(place.input))
+                    .map_err(|_too_large| ops::OperatorFault::MissingInput)?
+                    .into(),
+                ops::PlanInput::Supplied(_)
+                | ops::PlanInput::Node(_)
+                | ops::PlanInput::Relation(_) => continue,
+            };
+            if let Some(shape) = shapes.get(
+                usize::try_from(u32::from(number))
+                    .map_err(|_too_large| ops::OperatorFault::MissingInput)?,
+            ) {
+                preparing::input(&mut logical, source, shape.clone());
+            }
+        }
+    }
+    let nodes = steps.iter().map(|&(call, inputs)| {
+        preparing::node(
+            &mut logical,
+            ops::LogicalNode {
+                call,
+                inputs: ops::PlanInputList(inputs),
+                scope: ops::StepScope::PerFile,
+            },
+        )
+    });
+    let node = nodes.last().ok_or(ops::OperatorFault::MissingInput)?;
+    let mut context = Context {
+        dictionary,
+        bytes: b"fixture text".to_vec(),
+    };
+    let kernels = kernels(kit.clone());
+    let plan = preparing::PrepareService::new(kernels.clone(), kit.clone()).prepare(
+        &logical,
+        &[],
+        context.symbols(),
+    )?;
+    Ok(Work {
+        driver: running::RunService::new(
+            kernels,
+            ops::stops::service::StopsService::new(kit.clone()),
+            kit,
+        ),
+        plan,
+        worker: running::open(&Store::<false>::default(), WorkerShare(1.into())),
+        input: Inputs {
+            tables,
+            hosted: Vec::new(),
+            closed: false,
+            file: 0.into(),
+            fail_next_fill: false,
+            tree: ryo_tree::FileTree::default(),
+            grammar_kinds: TestTable::vocabulary([]),
+            grammar_fields: TestTable::vocabulary([]),
+            text_policy: Vec::new(),
+            extent: ops::NativeExtent::Filled,
+        },
+        context,
+        node,
+    })
+}
+/// Prepared graph, physical worker and file inputs for a single invocation.
+pub(crate) struct Work<I: Instruments> {
+    /// Execution services built with the caller’s observer.
+    pub driver: ops::run::service::RunService<
+        ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I>,
+        ops::stops::service::StopsService<I>,
+        I,
+    >,
+    /// Retained file-local tables and intermediate results.
+    pub worker: ops::FileBuffers<Store>,
+    /// Compiled logical program.
+    pub plan: ops::PreparedProgram,
+    /// Physical sources visible to this invocation.
+    pub input: Inputs,
+    /// Render and dictionary resources for this file.
+    pub context: Context,
+    /// Final requested output node.
+    pub node: ops::PlanNodeId,
+}
+/// Evaluate the last node and read its recorded table.
+pub(crate) fn execute<I>(
+    work: &mut Work<I>,
+) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
+where
+    I: Instruments,
+{
+    at(work, work.node)
+}
+/// Evaluate the requested node in the existing worker.
+pub(crate) fn at<I>(
+    work: &mut Work<I>,
+    node: ops::PlanNodeId,
+) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
+where
+    I: Instruments,
+{
+    work.driver.run(
+        &work.plan,
+        node,
+        &mut work.worker,
+        &mut work.input,
+        &mut work.context,
+    )?;
+    Ok(ops::run::service::table(&work.worker, node))
+}

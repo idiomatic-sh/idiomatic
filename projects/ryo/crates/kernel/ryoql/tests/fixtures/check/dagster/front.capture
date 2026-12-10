@@ -1,0 +1,834 @@
+checking	LOG015	python/ruff/calls	id=node,file=file,span=span
+checking	LOG015	python/ruff/candidate-locations	id=node,file=file,span=span,line=number
+checking	LOG015	python/ruff/directive-active-file	file=file
+checking	LOG015	python/ruff/directive-comment-seed	id=node,file=file,span=span,text=symbol
+checking	LOG015	python/ruff/noqa-blankets	id=node,file=file,line=number,scope=number,span=span
+checking	LOG015	python/ruff/noqa-codes	id=node,file=file,line=number,scope=number,code=symbol,code_span=span,marker=span,codes_span=span
+checking	LOG015	python/ruff/noqa-directive-index	directive=node,file=file,scope=number,code=symbol,line=number,through=number,first=number,final=number,begin=number,last=number,bound=number,excluded=number
+checking	LOG015	python/ruff/noqa-heads	id=node,file=file,line=number,scope=number,marker=span,suffix=symbol,suffix_span=span
+checking	LOG015	python/ruff/noqa-line-map	id=node,file=file,line=number,endline=number
+checking	LOG015	python/ruff/noqa-probe	id=node,file=file,span=span,directive=node,scope=number
+checking	LOG015	python/ruff/noqa-ranges	directive=node,file=file,code=symbol,begin=number,last=number,bound=number,excluded=number
+checking	LOG015	python/ruff/suppress-matches	id=node,file=file,span=span,directive=node,scope=number
+checking	LOG015	python/ruff/suppression-catalog	canonical=symbol
+checking	LOG015	python/ruff/suppression-code-aliases	code=symbol,canonical=symbol
+program_line	LOG015	violations	file	id	1210	1247
+query_syntax	LOG015	calls	call	call_syntax
+query_syntax	LOG015	functions	select	false	1
+query_syntax	LOG015	qualified	select	false	1
+query_syntax	LOG015	matching_calls	select	true	0
+query_syntax	LOG015	reportable	select	true	0
+query_syntax	LOG015	candidate_locations	call	line_located
+query_tokens	LOG015	line_located	candidates
+query_syntax	LOG015	suppression_candidates	select	true	0
+query_syntax	LOG015	suppression_found	call	observation_matches
+query_tokens	LOG015	observation_matches	candidates
+query_tokens	LOG015	observation_matches	code
+query_syntax	LOG015	violations	call	antijoin
+query_tokens	LOG015	antijoin	left
+query_tokens	LOG015	antijoin	right
+query_tokens	LOG015	antijoin	left-on
+query_tokens	LOG015	antijoin	right-on
+query_syntax	LOG015	ruf100_used	select	false	1
+program	LOG015	0	0	3
+program	LOG015	5	5	4
+program	LOG015	61	61	4
+program	LOG015	61	58	7
+program	LOG015	61	12	8
+program	LOG015	14	14	2
+program	LOG015	84	84	4
+program	LOG015	84	76	7
+program	LOG015	84	18	5
+program	LOG015	29	29	1
+program	LOG015	99	35	4
+program	LOG015	110	110	4
+program	LOG015	110	47	7
+program	LOG015	249	57	1
+program	LOG015	61	10	12
+program	LOG015	251	7	5
+program	LOG015	61	7	5
+binding	LOG015	5	5	candidates	0	61
+binding	LOG015	251	7	candidates	0	72
+binding	LOG015	251	7	windows	73	238
+binding	LOG015	61	7	candidates	108	180
+expanding	LOG015	calls
+remapping	LOG015	calls	0
+expanding	LOG015	functions
+remapping	LOG015	functions	1
+expanding	LOG015	qualified
+remapping	LOG015	qualified	2
+expanding	LOG015	matching_calls
+remapping	LOG015	matching_calls	3
+expanding	LOG015	reportable
+remapping	LOG015	reportable	4
+expanding	LOG015	candidate_locations
+remapping	LOG015	candidate_locations	5
+expanding	LOG015	suppression_candidates
+remapping	LOG015	suppression_candidates	6
+expanding	LOG015	seeds
+remapping	LOG015	seeds	61
+expanding	LOG015	comments
+remapping	LOG015	comments	62
+expanding	LOG015	located
+remapping	LOG015	located	63
+expanding	LOG015	directive_files
+remapping	LOG015	directive_files	64
+expanding	LOG015	roots
+remapping	LOG015	roots	65
+expanding	LOG015	line_hashes
+remapping	LOG015	line_hashes	66
+expanding	LOG015	hash_bounds
+remapping	LOG015	hash_bounds	67
+expanding	LOG015	own_line_starts
+remapping	LOG015	own_line_starts	68
+expanding	LOG015	inline_found
+remapping	LOG015	inline_found	69
+expanding	LOG015	inline_heads
+remapping	LOG015	inline_heads	70
+expanding	LOG015	file_found
+remapping	LOG015	file_found	71
+expanding	LOG015	standalone_file
+remapping	LOG015	standalone_file	72
+expanding	LOG015	file_heads
+remapping	LOG015	file_heads	73
+expanding	LOG015	inline_shaped
+remapping	LOG015	inline_shaped	74
+expanding	LOG015	file_shaped
+remapping	LOG015	file_shaped	75
+expanding	LOG015	heads
+remapping	LOG015	heads	58
+expanding	LOG015	lists
+remapping	LOG015	lists	59
+expanding	LOG015	tokens
+remapping	LOG015	tokens	60
+expanding	LOG015	tokens
+remapping	LOG015	tokens	12
+expanding	LOG015	coded
+remapping	LOG015	coded	13
+expanding	LOG015	aliases
+remapping	LOG015	aliases	14
+expanding	LOG015	renamed
+remapping	LOG015	renamed	15
+expanding	LOG015	plain
+remapping	LOG015	plain	16
+expanding	LOG015	canonical
+remapping	LOG015	canonical	17
+expanding	LOG015	seeds
+remapping	LOG015	seeds	84
+expanding	LOG015	comments
+remapping	LOG015	comments	85
+expanding	LOG015	located
+remapping	LOG015	located	86
+expanding	LOG015	directive_files
+remapping	LOG015	directive_files	87
+expanding	LOG015	roots
+remapping	LOG015	roots	88
+expanding	LOG015	line_hashes
+remapping	LOG015	line_hashes	89
+expanding	LOG015	hash_bounds
+remapping	LOG015	hash_bounds	90
+expanding	LOG015	own_line_starts
+remapping	LOG015	own_line_starts	91
+expanding	LOG015	inline_found
+remapping	LOG015	inline_found	92
+expanding	LOG015	inline_heads
+remapping	LOG015	inline_heads	93
+expanding	LOG015	file_found
+remapping	LOG015	file_found	94
+expanding	LOG015	standalone_file
+remapping	LOG015	standalone_file	95
+expanding	LOG015	file_heads
+remapping	LOG015	file_heads	96
+expanding	LOG015	inline_shaped
+remapping	LOG015	inline_shaped	97
+expanding	LOG015	file_shaped
+remapping	LOG015	file_shaped	98
+expanding	LOG015	heads
+remapping	LOG015	heads	76
+expanding	LOG015	blanket_heads
+remapping	LOG015	blanket_heads	77
+expanding	LOG015	inline_blanket
+remapping	LOG015	inline_blanket	78
+expanding	LOG015	file_blanket
+remapping	LOG015	file_blanket	79
+expanding	LOG015	inline_short
+remapping	LOG015	inline_short	80
+expanding	LOG015	file_short
+remapping	LOG015	file_short	81
+expanding	LOG015	inline_shaped
+remapping	LOG015	inline_shaped	82
+expanding	LOG015	file_shaped
+remapping	LOG015	file_shaped	83
+expanding	LOG015	blankets
+remapping	LOG015	blankets	18
+expanding	LOG015	blanket_heads
+remapping	LOG015	blanket_heads	19
+expanding	LOG015	blanket
+remapping	LOG015	blanket	20
+expanding	LOG015	heads
+remapping	LOG015	heads	21
+expanding	LOG015	file_heads
+remapping	LOG015	file_heads	22
+expanding	LOG015	file_blankets
+remapping	LOG015	file_blankets	23
+expanding	LOG015	file_codes
+remapping	LOG015	file_codes	24
+expanding	LOG015	inline
+remapping	LOG015	inline	25
+expanding	LOG015	enabled
+remapping	LOG015	enabled	26
+expanding	LOG015	mixed
+remapping	LOG015	mixed	27
+expanding	LOG015	ordinary
+remapping	LOG015	ordinary	28
+expanding	LOG015	catalog
+remapping	LOG015	catalog	29
+expanding	LOG015	mixed_keyed
+remapping	LOG015	mixed_keyed	30
+expanding	LOG015	catalog_keyed
+remapping	LOG015	catalog_keyed	31
+expanding	LOG015	mixed_codes
+remapping	LOG015	mixed_codes	32
+expanding	LOG015	alternatives
+remapping	LOG015	alternatives	33
+expanding	LOG015	lines
+remapping	LOG015	lines	34
+expanding	LOG015	quoted
+remapping	LOG015	quoted	99
+expanding	LOG015	continued
+remapping	LOG015	continued	100
+expanding	LOG015	mapped_tokens
+remapping	LOG015	mapped_tokens	101
+expanding	LOG015	mapping_ranges
+remapping	LOG015	mapping_ranges	102
+expanding	LOG015	mapping_edges
+remapping	LOG015	mapping_edges	103
+expanding	LOG015	mapping_paths
+remapping	LOG015	mapping_paths	104
+expanding	LOG015	reachable_ranges
+remapping	LOG015	reachable_ranges	105
+expanding	LOG015	initial_ranges
+remapping	LOG015	initial_ranges	106
+expanding	LOG015	all_ranges
+remapping	LOG015	all_ranges	107
+expanding	LOG015	last_ranges
+remapping	LOG015	last_ranges	108
+expanding	LOG015	mappings
+remapping	LOG015	mappings	109
+expanding	LOG015	mappings
+remapping	LOG015	mappings	35
+expanding	LOG015	nearest
+remapping	LOG015	nearest	36
+expanding	LOG015	inside
+remapping	LOG015	inside	37
+expanding	LOG015	outside
+remapping	LOG015	outside	38
+expanding	LOG015	direct
+remapping	LOG015	direct	39
+expanding	LOG015	endpoints
+remapping	LOG015	endpoints	40
+expanding	LOG015	interior
+remapping	LOG015	interior	41
+expanding	LOG015	physical_only
+remapping	LOG015	physical_only	42
+expanding	LOG015	mapped
+remapping	LOG015	mapped	43
+expanding	LOG015	all_lines
+remapping	LOG015	all_lines	44
+expanding	LOG015	line_windows
+remapping	LOG015	line_windows	45
+expanding	LOG015	file_windows
+remapping	LOG015	file_windows	46
+expanding	LOG015	seeds
+remapping	LOG015	seeds	110
+expanding	LOG015	supp_range_comments
+remapping	LOG015	supp_range_comments	111
+expanding	LOG015	nested_candidates
+remapping	LOG015	nested_candidates	112
+expanding	LOG015	supp_nested_ignore_comments
+remapping	LOG015	supp_nested_ignore_comments	113
+expanding	LOG015	supp_nested_ignore_heads
+remapping	LOG015	supp_nested_ignore_heads	114
+expanding	LOG015	supp_range_tools
+remapping	LOG015	supp_range_tools	115
+expanding	LOG015	supp_range_tool
+remapping	LOG015	supp_range_tool	116
+expanding	LOG015	supp_range_with_reason
+remapping	LOG015	supp_range_with_reason	117
+expanding	LOG015	supp_range_without_reason
+remapping	LOG015	supp_range_without_reason	118
+expanding	LOG015	supp_range_reason_parts
+remapping	LOG015	supp_range_reason_parts	119
+expanding	LOG015	supp_range_plain_parts
+remapping	LOG015	supp_range_plain_parts	120
+expanding	LOG015	supp_range_parts
+remapping	LOG015	supp_range_parts	121
+expanding	LOG015	supp_range_valid
+remapping	LOG015	supp_range_valid	122
+expanding	LOG015	supp_range_compact
+remapping	LOG015	supp_range_compact	123
+expanding	LOG015	supp_range_normalized
+remapping	LOG015	supp_range_normalized	124
+expanding	LOG015	supp_range_actions
+remapping	LOG015	supp_range_actions	125
+expanding	LOG015	supp_range_selected
+remapping	LOG015	supp_range_selected	126
+expanding	LOG015	supp_range_positions
+remapping	LOG015	supp_range_positions	127
+expanding	LOG015	supp_range_comment_files
+remapping	LOG015	supp_range_comment_files	128
+expanding	LOG015	supp_nested_head_files
+remapping	LOG015	supp_nested_head_files	129
+expanding	LOG015	supp_marker_file_rows
+remapping	LOG015	supp_marker_file_rows	130
+expanding	LOG015	supp_marker_file_counts
+remapping	LOG015	supp_marker_file_counts	131
+expanding	LOG015	supp_marker_files
+remapping	LOG015	supp_marker_files	132
+expanding	LOG015	supp_token_anchor_files
+remapping	LOG015	supp_token_anchor_files	133
+expanding	LOG015	supp_all_source_tokens
+remapping	LOG015	supp_all_source_tokens	134
+expanding	LOG015	supp_anchored_source_tokens
+remapping	LOG015	supp_anchored_source_tokens	135
+expanding	LOG015	supp_source_tokens
+remapping	LOG015	supp_source_tokens	136
+expanding	LOG015	supp_significant
+remapping	LOG015	supp_significant	137
+expanding	LOG015	supp_code_ranges
+remapping	LOG015	supp_code_ranges	138
+expanding	LOG015	supp_trailing_directives
+remapping	LOG015	supp_trailing_directives	139
+expanding	LOG015	supp_ownline_directives
+remapping	LOG015	supp_ownline_directives	140
+expanding	LOG015	supp_prefix_tokens
+remapping	LOG015	supp_prefix_tokens	141
+expanding	LOG015	supp_prefixed_directives
+remapping	LOG015	supp_prefixed_directives	142
+expanding	LOG015	supp_raw_prefixes
+remapping	LOG015	supp_raw_prefixes	143
+expanding	LOG015	supp_nonempty_prefixes
+remapping	LOG015	supp_nonempty_prefixes	144
+expanding	LOG015	supp_zero_prefixes
+remapping	LOG015	supp_zero_prefixes	145
+expanding	LOG015	supp_empty_prefixes
+remapping	LOG015	supp_empty_prefixes	146
+expanding	LOG015	supp_prefixes
+remapping	LOG015	supp_prefixes	147
+expanding	LOG015	supp_indented_directives
+remapping	LOG015	supp_indented_directives	148
+expanding	LOG015	supp_next_candidates
+remapping	LOG015	supp_next_candidates	149
+expanding	LOG015	supp_later_next
+remapping	LOG015	supp_later_next	150
+expanding	LOG015	supp_next_tokens
+remapping	LOG015	supp_next_tokens	151
+expanding	LOG015	supp_next_boundaries
+remapping	LOG015	supp_next_boundaries	152
+expanding	LOG015	supp_regions
+remapping	LOG015	supp_regions	153
+expanding	LOG015	supp_nested_regions
+remapping	LOG015	supp_nested_regions	154
+expanding	LOG015	supp_nested_widths
+remapping	LOG015	supp_nested_widths	155
+expanding	LOG015	supp_root_regions
+remapping	LOG015	supp_root_regions	156
+expanding	LOG015	supp_root_widths
+remapping	LOG015	supp_root_widths	157
+expanding	LOG015	supp_region_widths
+remapping	LOG015	supp_region_widths	158
+expanding	LOG015	supp_containing_regions
+remapping	LOG015	supp_containing_regions	159
+expanding	LOG015	supp_outer_regions
+remapping	LOG015	supp_outer_regions	160
+expanding	LOG015	supp_current_regions
+remapping	LOG015	supp_current_regions	161
+expanding	LOG015	supp_current_indentation
+remapping	LOG015	supp_current_indentation	162
+expanding	LOG015	supp_aligned_directives
+remapping	LOG015	supp_aligned_directives	163
+expanding	LOG015	supp_valid_blocks
+remapping	LOG015	supp_valid_blocks	164
+expanding	LOG015	supp_valid_block_directives
+remapping	LOG015	supp_valid_block_directives	165
+expanding	LOG015	supp_region_events
+remapping	LOG015	supp_region_events	166
+expanding	LOG015	supp_eligible_regions
+remapping	LOG015	supp_eligible_regions	167
+expanding	LOG015	supp_later_regions
+remapping	LOG015	supp_later_regions	168
+expanding	LOG015	supp_governing_regions
+remapping	LOG015	supp_governing_regions	169
+expanding	LOG015	supp_scoped_directives
+remapping	LOG015	supp_scoped_directives	170
+expanding	LOG015	supp_disables
+remapping	LOG015	supp_disables	171
+expanding	LOG015	supp_enables
+remapping	LOG015	supp_enables	172
+expanding	LOG015	supp_paired_blocks
+remapping	LOG015	supp_paired_blocks	173
+expanding	LOG015	supp_unmatched_disables
+remapping	LOG015	supp_unmatched_disables	174
+expanding	LOG015	supp_implicit_blocks
+remapping	LOG015	supp_implicit_blocks	175
+expanding	LOG015	supp_block_ranges
+remapping	LOG015	supp_block_ranges	176
+expanding	LOG015	supp_file_ignores
+remapping	LOG015	supp_file_ignores	177
+expanding	LOG015	supp_ignore_directives
+remapping	LOG015	supp_ignore_directives	178
+expanding	LOG015	supp_ownline_ignores
+remapping	LOG015	supp_ownline_ignores	179
+expanding	LOG015	supp_ordinary_trailing_ignores
+remapping	LOG015	supp_ordinary_trailing_ignores	180
+expanding	LOG015	supp_nested_ignore_tools
+remapping	LOG015	supp_nested_ignore_tools	181
+expanding	LOG015	supp_nested_ignore_reason
+remapping	LOG015	supp_nested_ignore_reason	182
+expanding	LOG015	supp_nested_ignore_plain
+remapping	LOG015	supp_nested_ignore_plain	183
+expanding	LOG015	supp_nested_reason_codes
+remapping	LOG015	supp_nested_reason_codes	184
+expanding	LOG015	supp_nested_plain_codes
+remapping	LOG015	supp_nested_plain_codes	185
+expanding	LOG015	supp_nested_ignore_parts
+remapping	LOG015	supp_nested_ignore_parts	186
+expanding	LOG015	supp_nested_ignore_valid
+remapping	LOG015	supp_nested_ignore_valid	187
+expanding	LOG015	supp_nested_ignore_compact
+remapping	LOG015	supp_nested_ignore_compact	188
+expanding	LOG015	supp_nested_ignore_selected
+remapping	LOG015	supp_nested_ignore_selected	189
+expanding	LOG015	supp_nested_trailing_ignores
+remapping	LOG015	supp_nested_trailing_ignores	190
+expanding	LOG015	supp_trailing_ignores
+remapping	LOG015	supp_trailing_ignores	191
+expanding	LOG015	supp_prior_significant
+remapping	LOG015	supp_prior_significant	192
+expanding	LOG015	supp_earlier_significant
+remapping	LOG015	supp_earlier_significant	193
+expanding	LOG015	supp_nearest_significant
+remapping	LOG015	supp_nearest_significant	194
+expanding	LOG015	supp_inner_comments
+remapping	LOG015	supp_inner_comments	195
+expanding	LOG015	supp_inner_ignores
+remapping	LOG015	supp_inner_ignores	196
+expanding	LOG015	supp_outer_ignores
+remapping	LOG015	supp_outer_ignores	197
+expanding	LOG015	supp_logical_newlines
+remapping	LOG015	supp_logical_newlines	198
+expanding	LOG015	supp_physical_newlines
+remapping	LOG015	supp_physical_newlines	199
+expanding	LOG015	supp_logical_endings
+remapping	LOG015	supp_logical_endings	200
+expanding	LOG015	supp_later_logical_endings
+remapping	LOG015	supp_later_logical_endings	201
+expanding	LOG015	supp_logical_ignores
+remapping	LOG015	supp_logical_ignores	202
+expanding	LOG015	supp_unterminated_outer
+remapping	LOG015	supp_unterminated_outer	203
+expanding	LOG015	supp_source_roots
+remapping	LOG015	supp_source_roots	204
+expanding	LOG015	supp_outer_eof
+remapping	LOG015	supp_outer_eof	205
+expanding	LOG015	supp_outer_ranges
+remapping	LOG015	supp_outer_ranges	206
+expanding	LOG015	supp_following_code
+remapping	LOG015	supp_following_code	207
+expanding	LOG015	supp_later_code
+remapping	LOG015	supp_later_code	208
+expanding	LOG015	supp_next_code
+remapping	LOG015	supp_next_code	209
+expanding	LOG015	supp_physical_endings
+remapping	LOG015	supp_physical_endings	210
+expanding	LOG015	supp_later_physical_endings
+remapping	LOG015	supp_later_physical_endings	211
+expanding	LOG015	supp_physical_ignores
+remapping	LOG015	supp_physical_ignores	212
+expanding	LOG015	supp_unterminated_inner
+remapping	LOG015	supp_unterminated_inner	213
+expanding	LOG015	supp_inner_eof
+remapping	LOG015	supp_inner_eof	214
+expanding	LOG015	supp_inner_ranges
+remapping	LOG015	supp_inner_ranges	215
+expanding	LOG015	supp_preceding_newlines
+remapping	LOG015	supp_preceding_newlines	216
+expanding	LOG015	supp_earlier_newlines
+remapping	LOG015	supp_earlier_newlines	217
+expanding	LOG015	supp_trailing_ranges
+remapping	LOG015	supp_trailing_ranges	218
+expanding	LOG015	supp_first_line_ignores
+remapping	LOG015	supp_first_line_ignores	219
+expanding	LOG015	supp_first_line_ends
+remapping	LOG015	supp_first_line_ends	220
+expanding	LOG015	supp_first_line_ranges
+remapping	LOG015	supp_first_line_ranges	221
+expanding	LOG015	supp_all_trailing_ranges
+remapping	LOG015	supp_all_trailing_ranges	222
+expanding	LOG015	supp_ownline_ranges
+remapping	LOG015	supp_ownline_ranges	223
+expanding	LOG015	supp_ordinary_lists
+remapping	LOG015	supp_ordinary_lists	224
+expanding	LOG015	supp_ordinary_paths
+remapping	LOG015	supp_ordinary_paths	225
+expanding	LOG015	supp_nested_lists
+remapping	LOG015	supp_nested_lists	226
+expanding	LOG015	supp_nested_paths
+remapping	LOG015	supp_nested_paths	227
+expanding	LOG015	supp_lists
+remapping	LOG015	supp_lists	228
+expanding	LOG015	supp_list_opened
+remapping	LOG015	supp_list_opened	229
+expanding	LOG015	supp_list_wrapped
+remapping	LOG015	supp_list_wrapped	230
+expanding	LOG015	supp_list_splits
+remapping	LOG015	supp_list_splits	231
+expanding	LOG015	supp_list_codes
+remapping	LOG015	supp_list_codes	232
+expanding	LOG015	supp_ordinary_codes
+remapping	LOG015	supp_ordinary_codes	233
+expanding	LOG015	supp_nested_codes
+remapping	LOG015	supp_nested_codes	234
+expanding	LOG015	supp_ordinary_trailing_codes
+remapping	LOG015	supp_ordinary_trailing_codes	235
+expanding	LOG015	supp_trailing_codes
+remapping	LOG015	supp_trailing_codes	236
+expanding	LOG015	supp_block_codes
+remapping	LOG015	supp_block_codes	237
+expanding	LOG015	supp_block_rows
+remapping	LOG015	supp_block_rows	238
+expanding	LOG015	supp_file_codes
+remapping	LOG015	supp_file_codes	239
+expanding	LOG015	supp_file_rows
+remapping	LOG015	supp_file_rows	240
+expanding	LOG015	supp_ownline_codes
+remapping	LOG015	supp_ownline_codes	241
+expanding	LOG015	supp_trailing_range_codes
+remapping	LOG015	supp_trailing_range_codes	242
+expanding	LOG015	supp_ignore_codes
+remapping	LOG015	supp_ignore_codes	243
+expanding	LOG015	supp_ignore_bounded
+remapping	LOG015	supp_ignore_bounded	244
+expanding	LOG015	supp_ignore_rows
+remapping	LOG015	supp_ignore_rows	245
+expanding	LOG015	supp_block_shaped
+remapping	LOG015	supp_block_shaped	246
+expanding	LOG015	supp_file_shaped
+remapping	LOG015	supp_file_shaped	247
+expanding	LOG015	supp_block_or_file
+remapping	LOG015	supp_block_or_file	248
+expanding	LOG015	ranges
+remapping	LOG015	ranges	47
+expanding	LOG015	renamed_ranges
+remapping	LOG015	renamed_ranges	48
+expanding	LOG015	plain_ranges
+remapping	LOG015	plain_ranges	49
+expanding	LOG015	canonical_ranges
+remapping	LOG015	canonical_ranges	50
+expanding	LOG015	range_windows
+remapping	LOG015	range_windows	51
+expanding	LOG015	line_rows
+remapping	LOG015	line_rows	52
+expanding	LOG015	file_rows
+remapping	LOG015	file_rows	53
+expanding	LOG015	range_rows
+remapping	LOG015	range_rows	54
+expanding	LOG015	simple
+remapping	LOG015	simple	55
+expanding	LOG015	indexed
+remapping	LOG015	indexed	56
+expanding	LOG015	seeds
+remapping	LOG015	seeds	249
+expanding	LOG015	files
+remapping	LOG015	files	250
+expanding	LOG015	needed
+remapping	LOG015	needed	57
+expanding	LOG015	indexed
+remapping	LOG015	indexed	10
+expanding	LOG015	windows
+remapping	LOG015	windows	11
+expanding	LOG015	applicable
+remapping	LOG015	applicable	251
+expanding	LOG015	bounds
+remapping	LOG015	bounds	252
+expanding	LOG015	suppression_found
+remapping	LOG015	suppression_found	7
+expanding	LOG015	violations
+remapping	LOG015	violations	8
+expanding	LOG015	ruf100_used
+remapping	LOG015	ruf100_used	9
+linking	LOG015	0	python/ruff/calls	51	128	2
+linking	LOG015	1	LOG015	196	276	0
+linking	LOG015	2	LOG015	277	416	0
+linking	LOG015	3	LOG015	417	518	0
+linking	LOG015	4	LOG015	519	642	0
+linking	LOG015	5	python/ruff/candidate-locations	127	299	2
+linking	LOG015	6	LOG015	706	873	0
+linking	LOG015	7	python/ruff/noqa-probe	556	857	4
+linking	LOG015	8	LOG015	969	1066	0
+linking	LOG015	9	LOG015	1067	1172	0
+linking	LOG015	10	python/ruff/noqa-directive-index	4641	4928	4
+linking	LOG015	11	python/ruff/suppress-matches	313	429	2
+linking	LOG015	12	python/ruff/noqa-codes	647	737	6
+linking	LOG015	13	python/ruff/noqa-directive-index	608	676	4
+linking	LOG015	14	python/ruff/suppression-code-aliases	50	1610	6
+linking	LOG015	15	python/ruff/noqa-directive-index	707	871	4
+linking	LOG015	16	python/ruff/noqa-directive-index	872	950	4
+linking	LOG015	17	python/ruff/noqa-directive-index	951	999	4
+linking	LOG015	18	python/ruff/noqa-blankets	836	896	6
+linking	LOG015	19	python/ruff/noqa-directive-index	1032	1105	4
+linking	LOG015	20	python/ruff/noqa-directive-index	1106	1164	4
+linking	LOG015	21	python/ruff/noqa-directive-index	1165	1213	4
+linking	LOG015	22	python/ruff/noqa-directive-index	1214	1289	4
+linking	LOG015	23	python/ruff/noqa-directive-index	1290	1352	4
+linking	LOG015	24	python/ruff/noqa-directive-index	1353	1418	4
+linking	LOG015	25	python/ruff/noqa-directive-index	1419	1495	4
+linking	LOG015	26	python/ruff/noqa-directive-index	1496	1583	4
+linking	LOG015	27	python/ruff/noqa-directive-index	1584	1762	4
+linking	LOG015	28	python/ruff/noqa-directive-index	1763	1864	4
+linking	LOG015	29	python/ruff/suppression-catalog	36	10071	6
+linking	LOG015	30	python/ruff/noqa-directive-index	1898	1951	4
+linking	LOG015	31	python/ruff/noqa-directive-index	1952	2009	4
+linking	LOG015	32	python/ruff/noqa-directive-index	2010	2190	4
+linking	LOG015	33	python/ruff/noqa-directive-index	2191	2249	4
+linking	LOG015	34	python/ruff/noqa-directive-index	2250	2348	4
+linking	LOG015	35	python/ruff/noqa-line-map	1418	1503	6
+linking	LOG015	36	python/ruff/noqa-directive-index	2381	2662	4
+linking	LOG015	37	python/ruff/noqa-directive-index	2663	2757	4
+linking	LOG015	38	python/ruff/noqa-directive-index	2758	2867	4
+linking	LOG015	39	python/ruff/noqa-directive-index	2868	2976	4
+linking	LOG015	40	python/ruff/noqa-directive-index	2977	3088	4
+linking	LOG015	41	python/ruff/noqa-directive-index	3089	3187	4
+linking	LOG015	42	python/ruff/noqa-directive-index	3188	3255	4
+linking	LOG015	43	python/ruff/noqa-directive-index	3256	3304	4
+linking	LOG015	44	python/ruff/noqa-directive-index	3305	3360	4
+linking	LOG015	45	python/ruff/noqa-directive-index	3361	3473	4
+linking	LOG015	46	python/ruff/noqa-directive-index	3474	3638	4
+linking	LOG015	47	python/ruff/noqa-ranges	19468	19536	6
+linking	LOG015	48	python/ruff/noqa-directive-index	3667	3879	4
+linking	LOG015	49	python/ruff/noqa-directive-index	3880	3966	4
+linking	LOG015	50	python/ruff/noqa-directive-index	3967	4036	4
+linking	LOG015	51	python/ruff/noqa-directive-index	4037	4155	4
+linking	LOG015	52	python/ruff/noqa-directive-index	4156	4274	4
+linking	LOG015	53	python/ruff/noqa-directive-index	4275	4393	4
+linking	LOG015	54	python/ruff/noqa-directive-index	4394	4514	4
+linking	LOG015	55	python/ruff/noqa-directive-index	4515	4566	4
+linking	LOG015	56	python/ruff/noqa-directive-index	4567	4617	4
+linking	LOG015	57	python/ruff/directive-active-file	325	359	6
+linking	LOG015	58	python/ruff/noqa-heads	2100	2157	8
+linking	LOG015	59	python/ruff/noqa-codes	206	464	6
+linking	LOG015	60	python/ruff/noqa-codes	465	646	6
+linking	LOG015	61	python/ruff/directive-comment-seed	62	267	10
+linking	LOG015	62	python/ruff/noqa-heads	210	285	8
+linking	LOG015	63	python/ruff/noqa-heads	286	497	8
+linking	LOG015	64	python/ruff/noqa-heads	498	560	8
+linking	LOG015	65	python/ruff/noqa-heads	561	716	8
+linking	LOG015	66	python/ruff/noqa-heads	717	886	8
+linking	LOG015	67	python/ruff/noqa-heads	887	1006	8
+linking	LOG015	68	python/ruff/noqa-heads	1007	1073	8
+linking	LOG015	69	python/ruff/noqa-heads	1074	1285	8
+linking	LOG015	70	python/ruff/noqa-heads	1286	1350	8
+linking	LOG015	71	python/ruff/noqa-heads	1351	1596	8
+linking	LOG015	72	python/ruff/noqa-heads	1597	1843	8
+linking	LOG015	73	python/ruff/noqa-heads	1844	1909	8
+linking	LOG015	74	python/ruff/noqa-heads	1910	2006	8
+linking	LOG015	75	python/ruff/noqa-heads	2007	2099	8
+linking	LOG015	76	python/ruff/noqa-heads	2100	2157	8
+linking	LOG015	77	python/ruff/noqa-blankets	155	245	6
+linking	LOG015	78	python/ruff/noqa-blankets	246	311	6
+linking	LOG015	79	python/ruff/noqa-blankets	312	375	6
+linking	LOG015	80	python/ruff/noqa-blankets	376	501	6
+linking	LOG015	81	python/ruff/noqa-blankets	502	659	6
+linking	LOG015	82	python/ruff/noqa-blankets	660	749	6
+linking	LOG015	83	python/ruff/noqa-blankets	750	835	6
+linking	LOG015	84	python/ruff/directive-comment-seed	62	267	10
+linking	LOG015	85	python/ruff/noqa-heads	210	285	8
+linking	LOG015	86	python/ruff/noqa-heads	286	497	8
+linking	LOG015	87	python/ruff/noqa-heads	498	560	8
+linking	LOG015	88	python/ruff/noqa-heads	561	716	8
+linking	LOG015	89	python/ruff/noqa-heads	717	886	8
+linking	LOG015	90	python/ruff/noqa-heads	887	1006	8
+linking	LOG015	91	python/ruff/noqa-heads	1007	1073	8
+linking	LOG015	92	python/ruff/noqa-heads	1074	1285	8
+linking	LOG015	93	python/ruff/noqa-heads	1286	1350	8
+linking	LOG015	94	python/ruff/noqa-heads	1351	1596	8
+linking	LOG015	95	python/ruff/noqa-heads	1597	1843	8
+linking	LOG015	96	python/ruff/noqa-heads	1844	1909	8
+linking	LOG015	97	python/ruff/noqa-heads	1910	2006	8
+linking	LOG015	98	python/ruff/noqa-heads	2007	2099	8
+linking	LOG015	99	python/ruff/noqa-line-map	70	242	6
+linking	LOG015	100	python/ruff/noqa-line-map	243	352	6
+linking	LOG015	101	python/ruff/noqa-line-map	353	409	6
+linking	LOG015	102	python/ruff/noqa-line-map	410	617	6
+linking	LOG015	103	python/ruff/noqa-line-map	618	826	6
+linking	LOG015	104	python/ruff/noqa-line-map	827	920	6
+linking	LOG015	105	python/ruff/noqa-line-map	921	1061	6
+linking	LOG015	106	python/ruff/noqa-line-map	1062	1122	6
+linking	LOG015	107	python/ruff/noqa-line-map	1123	1191	6
+linking	LOG015	108	python/ruff/noqa-line-map	1192	1267	6
+linking	LOG015	109	python/ruff/noqa-line-map	1268	1417	6
+linking	LOG015	110	python/ruff/directive-comment-seed	62	267	8
+linking	LOG015	111	python/ruff/noqa-ranges	215	329	6
+linking	LOG015	112	python/ruff/noqa-ranges	330	423	6
+linking	LOG015	113	python/ruff/noqa-ranges	424	576	6
+linking	LOG015	114	python/ruff/noqa-ranges	577	726	6
+linking	LOG015	115	python/ruff/noqa-ranges	727	879	6
+linking	LOG015	116	python/ruff/noqa-ranges	880	969	6
+linking	LOG015	117	python/ruff/noqa-ranges	970	1141	6
+linking	LOG015	118	python/ruff/noqa-ranges	1142	1297	6
+linking	LOG015	119	python/ruff/noqa-ranges	1298	1393	6
+linking	LOG015	120	python/ruff/noqa-ranges	1394	1491	6
+linking	LOG015	121	python/ruff/noqa-ranges	1492	1581	6
+linking	LOG015	122	python/ruff/noqa-ranges	1582	1843	6
+linking	LOG015	123	python/ruff/noqa-ranges	1844	1963	6
+linking	LOG015	124	python/ruff/noqa-ranges	1964	2092	6
+linking	LOG015	125	python/ruff/noqa-ranges	2093	2215	6
+linking	LOG015	126	python/ruff/noqa-ranges	2216	2275	6
+linking	LOG015	127	python/ruff/noqa-ranges	2276	2555	6
+linking	LOG015	128	python/ruff/noqa-ranges	2556	2624	6
+linking	LOG015	129	python/ruff/noqa-ranges	2625	2696	6
+linking	LOG015	130	python/ruff/noqa-ranges	2697	2792	6
+linking	LOG015	131	python/ruff/noqa-ranges	2793	2900	6
+linking	LOG015	132	python/ruff/noqa-ranges	2901	2966	6
+linking	LOG015	133	python/ruff/noqa-ranges	2967	3032	6
+linking	LOG015	134	python/ruff/noqa-ranges	3033	3145	6
+linking	LOG015	135	python/ruff/noqa-ranges	3146	3332	6
+linking	LOG015	136	python/ruff/noqa-ranges	3333	3603	6
+linking	LOG015	137	python/ruff/noqa-ranges	3604	3726	6
+linking	LOG015	138	python/ruff/noqa-ranges	3727	3913	6
+linking	LOG015	139	python/ruff/noqa-ranges	3914	4087	6
+linking	LOG015	140	python/ruff/noqa-ranges	4088	4219	6
+linking	LOG015	141	python/ruff/noqa-ranges	4220	4304	6
+linking	LOG015	142	python/ruff/noqa-ranges	4305	4496	6
+linking	LOG015	143	python/ruff/noqa-ranges	4497	4638	6
+linking	LOG015	144	python/ruff/noqa-ranges	4639	4757	6
+linking	LOG015	145	python/ruff/noqa-ranges	4758	4839	6
+linking	LOG015	146	python/ruff/noqa-ranges	4840	4924	6
+linking	LOG015	147	python/ruff/noqa-ranges	4925	5007	6
+linking	LOG015	148	python/ruff/noqa-ranges	5008	5278	6
+linking	LOG015	149	python/ruff/noqa-ranges	5279	5483	6
+linking	LOG015	150	python/ruff/noqa-ranges	5484	5671	6
+linking	LOG015	151	python/ruff/noqa-ranges	5672	5819	6
+linking	LOG015	152	python/ruff/noqa-ranges	5820	5927	6
+linking	LOG015	153	python/ruff/noqa-ranges	5928	6050	6
+linking	LOG015	154	python/ruff/noqa-ranges	6051	6123	6
+linking	LOG015	155	python/ruff/noqa-ranges	6124	6265	6
+linking	LOG015	156	python/ruff/noqa-ranges	6266	6336	6
+linking	LOG015	157	python/ruff/noqa-ranges	6337	6410	6
+linking	LOG015	158	python/ruff/noqa-ranges	6411	6491	6
+linking	LOG015	159	python/ruff/noqa-ranges	6492	6706	6
+linking	LOG015	160	python/ruff/noqa-ranges	6707	6905	6
+linking	LOG015	161	python/ruff/noqa-ranges	6906	7065	6
+linking	LOG015	162	python/ruff/noqa-ranges	7066	7232	6
+linking	LOG015	163	python/ruff/noqa-ranges	7233	7414	6
+linking	LOG015	164	python/ruff/noqa-ranges	7415	7503	6
+linking	LOG015	165	python/ruff/noqa-ranges	7504	7835	6
+linking	LOG015	166	python/ruff/noqa-ranges	7836	8018	6
+linking	LOG015	167	python/ruff/noqa-ranges	8019	8263	6
+linking	LOG015	168	python/ruff/noqa-ranges	8264	8505	6
+linking	LOG015	169	python/ruff/noqa-ranges	8506	8665	6
+linking	LOG015	170	python/ruff/noqa-ranges	8666	8954	6
+linking	LOG015	171	python/ruff/noqa-ranges	8955	9035	6
+linking	LOG015	172	python/ruff/noqa-ranges	9036	9114	6
+linking	LOG015	173	python/ruff/noqa-ranges	9115	9409	6
+linking	LOG015	174	python/ruff/noqa-ranges	9410	9528	6
+linking	LOG015	175	python/ruff/noqa-ranges	9529	9704	6
+linking	LOG015	176	python/ruff/noqa-ranges	9705	9788	6
+linking	LOG015	177	python/ruff/noqa-ranges	9789	9907	6
+linking	LOG015	178	python/ruff/noqa-ranges	9908	10016	6
+linking	LOG015	179	python/ruff/noqa-ranges	10017	10126	6
+linking	LOG015	180	python/ruff/noqa-ranges	10127	10263	6
+linking	LOG015	181	python/ruff/noqa-ranges	10264	10429	6
+linking	LOG015	182	python/ruff/noqa-ranges	10430	10613	6
+linking	LOG015	183	python/ruff/noqa-ranges	10614	10777	6
+linking	LOG015	184	python/ruff/noqa-ranges	10778	10877	6
+linking	LOG015	185	python/ruff/noqa-ranges	10878	10975	6
+linking	LOG015	186	python/ruff/noqa-ranges	10976	11075	6
+linking	LOG015	187	python/ruff/noqa-ranges	11076	11356	6
+linking	LOG015	188	python/ruff/noqa-ranges	11357	11492	6
+linking	LOG015	189	python/ruff/noqa-ranges	11493	11584	6
+linking	LOG015	190	python/ruff/noqa-ranges	11585	11784	6
+linking	LOG015	191	python/ruff/noqa-ranges	11785	11892	6
+linking	LOG015	192	python/ruff/noqa-ranges	11893	12101	6
+linking	LOG015	193	python/ruff/noqa-ranges	12102	12304	6
+linking	LOG015	194	python/ruff/noqa-ranges	12305	12471	6
+linking	LOG015	195	python/ruff/noqa-ranges	12472	12569	6
+linking	LOG015	196	python/ruff/noqa-ranges	12570	12750	6
+linking	LOG015	197	python/ruff/noqa-ranges	12751	12879	6
+linking	LOG015	198	python/ruff/noqa-ranges	12880	12964	6
+linking	LOG015	199	python/ruff/noqa-ranges	12965	13065	6
+linking	LOG015	200	python/ruff/noqa-ranges	13066	13270	6
+linking	LOG015	201	python/ruff/noqa-ranges	13271	13445	6
+linking	LOG015	202	python/ruff/noqa-ranges	13446	13596	6
+linking	LOG015	203	python/ruff/noqa-ranges	13597	13722	6
+linking	LOG015	204	python/ruff/noqa-ranges	13723	13803	6
+linking	LOG015	205	python/ruff/noqa-ranges	13804	13978	6
+linking	LOG015	206	python/ruff/noqa-ranges	13979	14058	6
+linking	LOG015	207	python/ruff/noqa-ranges	14059	14310	6
+linking	LOG015	208	python/ruff/noqa-ranges	14311	14508	6
+linking	LOG015	209	python/ruff/noqa-ranges	14509	14653	6
+linking	LOG015	210	python/ruff/noqa-ranges	14654	14869	6
+linking	LOG015	211	python/ruff/noqa-ranges	14870	15047	6
+linking	LOG015	212	python/ruff/noqa-ranges	15048	15201	6
+linking	LOG015	213	python/ruff/noqa-ranges	15202	15328	6
+linking	LOG015	214	python/ruff/noqa-ranges	15329	15503	6
+linking	LOG015	215	python/ruff/noqa-ranges	15504	15584	6
+linking	LOG015	216	python/ruff/noqa-ranges	15585	15798	6
+linking	LOG015	217	python/ruff/noqa-ranges	15799	15970	6
+linking	LOG015	218	python/ruff/noqa-ranges	15971	16117	6
+linking	LOG015	219	python/ruff/noqa-ranges	16118	16246	6
+linking	LOG015	220	python/ruff/noqa-ranges	16247	16327	6
+linking	LOG015	221	python/ruff/noqa-ranges	16328	16410	6
+linking	LOG015	222	python/ruff/noqa-ranges	16411	16505	6
+linking	LOG015	223	python/ruff/noqa-ranges	16506	16587	6
+linking	LOG015	224	python/ruff/noqa-ranges	16588	16669	6
+linking	LOG015	225	python/ruff/noqa-ranges	16670	16747	6
+linking	LOG015	226	python/ruff/noqa-ranges	16748	16832	6
+linking	LOG015	227	python/ruff/noqa-ranges	16833	16906	6
+linking	LOG015	228	python/ruff/noqa-ranges	16907	16981	6
+linking	LOG015	229	python/ruff/noqa-ranges	16982	17091	6
+linking	LOG015	230	python/ruff/noqa-ranges	17092	17211	6
+linking	LOG015	231	python/ruff/noqa-ranges	17212	17374	6
+linking	LOG015	232	python/ruff/noqa-ranges	17375	17472	6
+linking	LOG015	233	python/ruff/noqa-ranges	17473	17551	6
+linking	LOG015	234	python/ruff/noqa-ranges	17552	17628	6
+linking	LOG015	235	python/ruff/noqa-ranges	17629	17784	6
+linking	LOG015	236	python/ruff/noqa-ranges	17785	17877	6
+linking	LOG015	237	python/ruff/noqa-ranges	17878	18086	6
+linking	LOG015	238	python/ruff/noqa-ranges	18087	18170	6
+linking	LOG015	239	python/ruff/noqa-ranges	18171	18323	6
+linking	LOG015	240	python/ruff/noqa-ranges	18324	18452	6
+linking	LOG015	241	python/ruff/noqa-ranges	18453	18668	6
+linking	LOG015	242	python/ruff/noqa-ranges	18669	18896	6
+linking	LOG015	243	python/ruff/noqa-ranges	18897	18985	6
+linking	LOG015	244	python/ruff/noqa-ranges	18986	19071	6
+linking	LOG015	245	python/ruff/noqa-ranges	19072	19179	6
+linking	LOG015	246	python/ruff/noqa-ranges	19180	19284	6
+linking	LOG015	247	python/ruff/noqa-ranges	19285	19387	6
+linking	LOG015	248	python/ruff/noqa-ranges	19388	19467	6
+linking	LOG015	249	python/ruff/directive-active-file	29	263	6
+linking	LOG015	250	python/ruff/directive-active-file	264	324	6
+linking	LOG015	251	python/ruff/noqa-probe	338	462	4
+linking	LOG015	252	python/ruff/noqa-probe	463	555	4
+rooting	LOG015	LOG015	1210	1247
+conditions	LOG015	func	unlocated
+conditions	LOG015	indent	unlocated
+conditions	LOG015	whitespace	unlocated
+conditions	LOG015	no-such-kind	unlocated
+binding	refusal	missing scalar parameter `code` (from `python/ruff/suppress-matches` at byte 898)
+checking	refusal	relation column `id` is declared more than once (from `python/ruff/noqa-line-map` at byte 26)
+operation_shapes	LOG015	select,join,project,source-matches,span-bounds,extend,union,rows,antijoin,closure,group-max,group-min,as-of,capture,replace,group-count,ordered-match
+program_line	RUF200	diagnostics	file	file	132	172
+query_syntax	RUF200	diagnostics	select	false	1
+expanding	RUF200	diagnostics
+remapping	RUF200	diagnostics	0
+linking	RUF200	0	RUF200	0	131	0
+rooting	RUF200	RUF200	132	172
+conditions	RUF200	func	unlocated
+conditions	RUF200	indent	unlocated
+conditions	RUF200	whitespace	unlocated
+conditions	RUF200	no-such-kind	unlocated
+operation_shapes	RUF200	select
+observation_inputs	RUF200	invalid observation inputs: observation input `function` repeats or shadows an existing source
+validation	RUF200	no relation named `unregistered-capture-source` (from `RUF200` at byte 0)
+program_text	RUF200	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0

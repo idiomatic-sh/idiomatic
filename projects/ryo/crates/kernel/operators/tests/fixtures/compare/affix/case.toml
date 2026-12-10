@@ -1,0 +1,24 @@
+corpus_revision = "f4ae3bd802f030ef4a65e593c979723a1962d564"
+workload = "Two historical scalar cases. The original public operator fixture supplies the left and right UTF-8 spellings; the restored build-139 executor evaluates each pair through finish::call on two symbol cells."
+source = "f4ae3bd802:crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/affix/item_test.rs"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+operator = "starts_with"
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "2b983440066f8f15b72c819eb017422747a5d756a582b56ed239a4d06bc1e197"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "e1f763f5f68fe0ba6bb2b1ace18aae210b7d24691aeb03c1458823da64e71b86"
+
+[operations]
+compare-prefix = 2
+
+[[points]]
+operation = "compare-prefix"
+point = "operators.compare.bind.starts_with"
+calls = 2
+counts = {}

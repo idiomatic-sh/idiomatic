@@ -1,0 +1,394 @@
+//! Typed positions and scope in a logical operator graph.
+
+mod conversions;
+pub use crate::prepare::concepts::steps::types::{PlanNodeId, RelationInput, StepNumber};
+
+/// Where a step runs: in the worker that has the file, or once after the workers on the rows they
+/// handed over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum StepScope {
+    /// On the frontier rows of every file.
+    CrossFile,
+    /// On one file's rows, in the worker.
+    PerFile,
+}
+
+/// What one input of a node reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanInput<'p> {
+    /// What the files handed over for an entry of a rule's frontier.
+    Frontier(FrontierPlace),
+    /// Rows provided by a host declaration.
+    Hosted(HostedNumber),
+    /// Rows supplied at this invocation.
+    Supplied(InputNumber),
+    /// An earlier node's rows.
+    Node(PlanNodeId),
+    /// The rows a bound observation of a rule answers.
+    Observation(BoundObservationPlace),
+    /// A relation's rows for the open file, lent by the facts.
+    Relation(RelationInput),
+    /// Rows corresponding to a known relation in the catalog.
+    Catalog {
+        /// Input in the owning plan.
+        input: RelationInput,
+        /// Relation supplying these facts.
+        relation: ryo_relations::Relation,
+        /// Position of this relation in the caller’s input set.
+        slot: ryo_table::Count,
+    },
+    /// A projected relation backed by the current tree.
+    Tree(TreeInput<'p>),
+}
+
+/// Which relation the rows of a tree stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TreeForm {
+    /// `syntax-child`: a row for each element but the root.
+    Edges,
+    /// `syntax-tree`: a row for each element.
+    Elements,
+    /// Element location rows.
+    Places,
+    /// Links between tokens and their owner.
+    TokenLinks,
+}
+
+/// One node of a logical program: the operation it is, borrowed from its rule's plan, what it reads,
+/// the bindings it reads and the scope it runs in.
+#[derive(Debug)]
+pub struct LogicalNode<'p> {
+    /// Operation borrowed from the caller’s plan.
+    pub call: &'p crate::operator_catalog::types::OperatorCall,
+    /// What its inputs read.
+    pub inputs: PlanInputList<'p>,
+    /// Whether it runs on one file's rows or after the files.
+    pub scope: StepScope,
+}
+
+/// The inputs of a node, in the order its kind reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanInputList<'p>(pub &'p [PlanInput<'p>]);
+
+/// A catalog relation read through the current semantic tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeInput<'p> {
+    /// Relation supplying these facts.
+    pub relation: RelationInput,
+    /// Catalog identity used to resolve the native relation.
+    pub catalog: ryo_relations::Relation,
+    /// Position of this relation in the caller’s input set.
+    pub slot: ryo_table::Count,
+    /// Native tree traversal used to produce these rows.
+    pub form: TreeForm,
+    /// Column ordinals or origins in projection order.
+    pub columns: &'p [ryo_table::ColumnNumber],
+}
+
+/// Input availability needed before a step may yield rows.
+#[derive(Clone, Debug)]
+pub enum Gate {
+    /// Every listed input must contribute.
+    AllOf(InputSet),
+    /// At least one listed input must contribute.
+    AnyOf(InputSet),
+    /// No input-availability condition.
+    Always,
+}
+
+/// Provenance retained for a prepared producer.
+#[derive(Clone, Debug)]
+pub enum BoundSource {
+    /// Output of an earlier prepared node.
+    Node(PlanNodeId),
+    /// Rows corresponding to a known relation in the catalog.
+    Catalog {
+        /// Relation supplying these facts.
+        relation: ryo_relations::Relation,
+        /// Position of this relation in the caller’s input set.
+        slot: ryo_table::Count,
+    },
+    /// A projected relation backed by the current tree.
+    Tree {
+        /// Relation supplying these facts.
+        relation: ryo_relations::Relation,
+        /// Position of this relation in the caller’s input set.
+        slot: ryo_table::Count,
+        /// Native tree traversal used to produce these rows.
+        form: TreeForm,
+        /// Column ordinals or origins in projection order.
+        columns: Box<[ryo_table::ColumnNumber]>,
+    },
+    /// An externally held producer.
+    Other,
+}
+
+/// Which subjects can yield rows after the file phase.
+#[derive(Clone, Copy, Debug)]
+pub enum SubjectScope {
+    /// Every subject can participate.
+    AllRows,
+    /// The subject must be admitted by the named output column.
+    AdmittedBy(ryo_table::ColumnNumber),
+}
+
+/// Positions of inputs used by one step.
+#[derive(Clone, Debug)]
+pub struct InputSet(pub Box<[InputNumber]>);
+
+/// Smallest read a consumer asks of a relation.
+#[derive(Clone, Debug)]
+pub struct InputDemand {
+    /// Input in the owning plan.
+    pub input: RelationInput,
+    /// Kind of read the operator needs.
+    pub demand: Demand,
+}
+
+/// Preparation failure attributed to a rule.
+#[derive(Clone, Debug)]
+pub struct RuleFault {
+    /// Rule owning this input or fault.
+    pub rule: RuleOrdinal,
+    /// Underlying operator failure.
+    pub fault: crate::operator_catalog::errors::OperatorFault,
+}
+
+/// Provenance of one output column.
+#[derive(Clone, Debug, Copy)]
+pub enum ColumnOrigin {
+    /// Value copied from an input column.
+    Input {
+        /// Input in the owning plan.
+        input: InputNumber,
+        /// Column to read on this input.
+        column: ryo_table::ColumnNumber,
+    },
+    /// Value constructed by this step.
+    Made,
+}
+
+/// Condition under which execution may fail.
+#[derive(Clone, Debug)]
+pub enum RowFailure {
+    /// This operation cannot fault on a row.
+    Never,
+    /// A row from the listed inputs can cause a fault.
+    OnRows(InputSet),
+    /// A missing location can cause a fault.
+    UnlessLocated(ryo_table::ColumnNumber),
+}
+
+/// A bound predicate over one input column.
+#[derive(Clone, Debug)]
+pub struct StepTest {
+    /// Input in the owning plan.
+    pub input: InputNumber,
+    /// Column to read on this input.
+    pub column: ryo_table::ColumnNumber,
+    /// Bound scalar predicate.
+    pub function: crate::compare::types::Function,
+    /// Literal words in the owner dictionary.
+    pub literals: Box<[ryo_symbols::TextId]>,
+}
+
+/// Input requirements and provenance for a prepared step.
+#[derive(Clone, Debug)]
+pub struct StepSummary {
+    /// Input availability needed to produce rows.
+    pub gate: Gate,
+    /// Row-dependent failure condition.
+    pub fails: RowFailure,
+    /// Column ordinals or origins in projection order.
+    pub columns: Box<[ColumnOrigin]>,
+    /// Static predicates bound at this step.
+    pub tests: Box<[StepTest]>,
+}
+
+/// A rule’s bound observation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundObservationPlace {
+    /// Rule owning this input or fault.
+    pub rule: RuleOrdinal,
+    /// Input in the owning plan.
+    pub input: ObservationBindingId,
+}
+
+/// The rows a rule receives from the per-file frontier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrontierPlace {
+    /// Rule owning this input or fault.
+    pub rule: RuleOrdinal,
+    /// Input in the owning plan.
+    pub input: InputNumber,
+}
+
+/// A relation the host declared, by its place among the ones declared with the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HostedNumber(u32);
+
+/// An input of a plan's frontier, by its place among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InputNumber(usize);
+
+/// A bound input's stable local position within one compiled consumer plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObservationBindingId(u32);
+
+/// Stable position of a rule in the prepared program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RuleOrdinal(u32);
+
+/// How a consumer needs to read a relation.
+#[derive(Clone, Debug)]
+pub enum Demand {
+    /// Read the listed columns.
+    Columns(ColumnSet),
+    /// Only whether a row exists is needed.
+    Exists,
+    /// Rows matching one equality operand.
+    Key {
+        /// Column to read on this input.
+        column: ryo_table::ColumnNumber,
+        /// Value matched in the chosen column.
+        key: ryo_table::CellWord,
+    },
+}
+
+/// Ordered column ordinals requested from a producer.
+#[derive(Clone, Debug)]
+pub struct ColumnSet(pub Box<[ryo_table::ColumnNumber]>);
+
+/// Borrowed graph compiled for the rules and relations of one language.
+#[derive(Default, Debug)]
+pub struct LogicalProgram<'p>(LogicalGraph<'p>);
+
+/// Input and shape declared together by the plan author.
+#[derive(Debug)]
+pub(crate) struct DeclaredInput<'p> {
+    /// Provider or plan step supplying this input.
+    pub source: PlanInput<'p>,
+    /// Schema available before the first row is requested.
+    pub shape: ryo_table::Shape,
+}
+
+/// The node and column a rule emits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RuleOutput {
+    /// Rule that owns the emitted rows.
+    pub rule: RuleOrdinal,
+    /// Node producing the rows.
+    pub node: PlanNodeId,
+    /// Column containing the emitted subject.
+    pub column: ryo_table::ColumnNumber,
+}
+
+/// Mutable node declarations accumulated by the plan builder.
+#[derive(Default, Debug)]
+pub(crate) struct LogicalGraph<'p> {
+    /// Registered operator nodes in their numeric order.
+    pub nodes: Vec<LogicalNode<'p>>,
+    /// Input sources in the order seen by this node or logical plan.
+    pub sources: Vec<DeclaredInput<'p>>,
+    /// Output node and column declared for each rule.
+    pub emits: Vec<RuleOutput>,
+    /// Declared scope of each subject.
+    pub subjects: Vec<SubjectScope>,
+}
+
+/// The immutable graph shared by all workers executing this program.
+///
+/// Only preparation can construct the graph and its validated metadata.
+///
+/// ```compile_fail,E0423
+/// use ryo_operators::PreparedProgram;
+/// fn forged() -> PreparedProgram { PreparedProgram(todo!()) }
+/// ```
+#[derive(Default, Debug)]
+pub struct PreparedProgram(BoundGraph);
+
+/// Whether the logical program declared explicit rule emissions (`emit()`), making
+/// `Consumers::Single` safe to release immediately after its sole consumer finishes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EmissionMode {
+    /// Ad-hoc graph without declared emissions; retain intermediate tables in the file frame.
+    #[default]
+    AdHoc,
+    /// Program declared explicit rule outputs; release single-consumer intermediates once read.
+    Declared,
+}
+
+/// Resolved node records and demand indexes shared by workers.
+#[derive(Default, Debug)]
+pub(crate) struct BoundGraph {
+    /// Registered operator nodes in their numeric order.
+    pub nodes: Vec<BoundNode>,
+    /// Physical input columns required across rules.
+    pub demands: Vec<InputDemand>,
+    /// Physical demands by authored rule number, including sparse rule numbers.
+    pub rule_demands: rustc_hash::FxHashMap<RuleOrdinal, Vec<InputDemand>>,
+    /// Rules whose output cannot be bound.
+    pub refused: Vec<RuleFault>,
+    /// Emission declaration mode governing single-consumer intermediate table release.
+    pub emission: EmissionMode,
+    /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
+    /// cleared to `None` before preparation returns.
+    pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
+}
+
+/// Metadata for one numbered operator with resolved producer references.
+#[derive(Debug)]
+pub(crate) struct BoundNode {
+    /// Immutable argument values for this operator.
+    pub call: crate::operator_catalog::types::OperatorCall,
+    /// Shared output schema.
+    pub shape: ryo_table::Shape,
+    /// Referenced upstream node IDs.
+    pub inputs: Vec<PlanNodeId>,
+    /// Input sources in the order seen by this node or logical plan.
+    pub sources: Vec<BoundSource>,
+    /// Subject scope bound for this node.
+    pub scope: SubjectScope,
+    /// Row-free presence, failure and column-origin information.
+    pub summary: StepSummary,
+    /// Whether exactly one reader can safely request a narrowed result.
+    pub consumers: Consumers,
+    /// All sources in authored input order.
+    pub producers: Vec<Producer>,
+    /// Resolved schemas in producer order.
+    pub source_shapes: Vec<ryo_table::Shape>,
+    /// Shared prepared recipe when binding succeeds without actual rows.
+    pub binding: Option<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>>,
+    /// First schema or dependency error discovered while binding.
+    pub fault: Option<crate::operator_catalog::errors::OperatorFault>,
+    /// Worker phase in which this node may be evaluated.
+    pub lifetime: StepScope,
+}
+
+/// Graph requests and emitted findings may each retain a prepared node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Consumers {
+    /// No node or rule requests this result.
+    Unused,
+    /// A sole consumer can restrict its input.
+    Single,
+    /// Multiple readers may independently need the complete result.
+    Shared,
+}
+
+/// Runtime source kept by a worker graph, without borrowing the input plan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Producer {
+    /// Pull another operator in this prepared graph.
+    Node(PlanNodeId),
+    /// Borrow or fill relation rows through the worker input.
+    Relation(RelationInput),
+    /// Read the current rule frontier.
+    Frontier(FrontierPlace),
+    /// Read rows owned by the hosted provider.
+    Hosted(HostedNumber),
+    /// Read rows passed to the current invocation.
+    Supplied(InputNumber),
+    /// Read the bound observation at its declared place.
+    Observation(BoundObservationPlace),
+}

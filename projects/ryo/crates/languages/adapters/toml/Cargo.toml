@@ -1,0 +1,66 @@
+[package]
+name = "idiomatic-sh-ryo-toml"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "TOML language provider for Ryo"
+keywords = ["toml", "parser", "static-analysis", "language-provider", "ryo"]
+categories = ["development-tools", "parser-implementations"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_toml"
+
+[dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0" }
+strum.workspace = true
+toml_parser = "=1.1.7"
+# The `toml` crate's recoverable parse is what says a document's errors of meaning: the parser above leaves them to its consumer.
+toml.workspace = true
+
+[dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
+sha2.workspace = true
+
+[[test]]
+name = "allocation"
+harness = false
+
+[[test]]
+name = "conformance"
+harness = false
+
+[[test]]
+name = "growth"
+harness = true
+
+[[test]]
+name = "numbered"
+harness = false
+
+[[test]]
+name = "points"
+harness = true
+
+[[test]]
+name = "routes"
+harness = false
+
+[[bench]]
+name = "provider"
+path = "benchmarks/provider/bench.rs"
+harness = false
+
+[lints]
+workspace = true
+
+# Established generated parser timing identities; native CPU/RSS are not inferred from Divan.
+[package.metadata.ryo.performance]
+schema = "divan-timing/v1"
+workloads = { generated_every_relation = [2500, 10000] }
+metrics = ["median-ns"]

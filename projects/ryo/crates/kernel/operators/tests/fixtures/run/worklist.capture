@@ -1,0 +1,15 @@
+[
+  {"name":"each_partition_and_root_runs_alone_from_the_least_state","keyed":true,"words":["a","b","u"],"roots":[[10,1,0],[10,5,0],[11,1,0]],"edges":[[10,1,2,0,0,1],[10,5,2,0,0,0],[11,1,3,0,0,0]],"lattice":[[2,0],[0,1]],"rows":[[10,1,1,2,0,0,1],[10,5,5,2,0,0,0],[11,1,1,3,0,0,0]]},
+  {"name":"a_source_popped_twice_in_one_state_writes_a_row_for_each_destination_state","keyed":false,"words":["a","b","u"],"roots":[[0,1,0]],"edges":[[0,1,2,0,0,0],[0,1,3,1,0,0],[0,1,2,2,0,1],[0,2,4,0,1,2],[0,3,4,0,0,1]],"lattice":[[2,0],[0,1]],"rows":[[1,1,2,0,0,0],[1,1,3,1,0,0],[1,1,2,2,0,1],[1,2,4,0,1,2],[1,3,4,0,0,1],[1,2,4,0,1,1]]},
+  {"name":"an_unchanged_destination_is_not_queued_again","keyed":false,"words":["a","b","u"],"roots":[[0,1,0]],"edges":[[0,1,2,0,0,0],[0,1,3,1,0,0],[0,2,4,0,0,2],[0,3,4,0,0,1],[0,3,2,1,0,0]],"lattice":[[2,0],[0,1]],"rows":[[1,1,2,0,0,0],[1,1,3,1,0,0],[1,2,4,0,0,2],[1,3,4,0,0,1],[1,3,2,1,0,0]]},
+  {"name":"an_edge_is_followed_only_in_its_before_state","keyed":false,"words":["a","b","u"],"roots":[[0,1,0]],"edges":[[0,1,2,0,0,0],[0,1,3,1,1,1]],"lattice":[[2,0],[0,1]],"rows":[[1,1,2,0,0,0]]},
+  {"name":"lattice_rows_whose_order_has_a_cycle_are_refused","keyed":false,"words":["a","b","u"],"roots":[[0,1,0]],"edges":[],"lattice":[[2,0],[0,1],[1,0]],"error":"NotALattice"},
+  {"name":"lattice_rows_with_two_least_states_are_refused","keyed":false,"words":["a","u","v"],"roots":[[0,1,0]],"edges":[],"lattice":[[1,0],[2,0]],"error":"NotALattice"},
+  {"name":"lattice_rows_with_two_least_upper_bounds_are_refused","keyed":false,"words":["a","b","c","d","t","u"],"roots":[[0,1,0]],"edges":[[0,1,2,0,0,0],[0,1,2,1,0,1]],"lattice":[[5,0],[5,1],[0,2],[1,2],[0,3],[1,3],[2,4],[3,4]],"error":"NotALattice"},
+  {"name":"a_root_state_the_lattice_does_not_hold_is_refused","keyed":false,"words":["a","b","u","z"],"roots":[[0,1,3]],"edges":[],"lattice":[[2,0],[0,1]],"error":"NotALattice"},
+  {"name":"two_least_upper_bounds_no_run_joins_are_refused","keyed":false,"words":["a","b","c","d","t","u"],"roots":[[0,1,0]],"edges":[],"lattice":[[5,0],[5,1],[0,2],[1,2],[0,3],[1,3],[2,4],[3,4]],"error":"NotALattice"},
+  {"name":"two_edges_of_one_source_and_before_state_with_one_order_are_refused","keyed":false,"words":["a","b","u"],"roots":[[0,1,0]],"edges":[[0,1,2,0,0,0],[0,1,3,0,0,1]],"lattice":[[2,0],[0,1]],"error":"DuplicateOrder"},
+  {"name":"one_order_in_two_before_states_is_accepted","keyed":false,"words":["a","b","u"],"roots":[[0,1,0]],"edges":[[0,1,2,0,0,1],[0,1,3,0,1,1]],"lattice":[[2,0],[0,1]],"rows":[[1,1,2,0,0,1]]},
+  {"name":"a_lattice_with_no_state_and_no_rows_answers_no_rows","keyed":false,"words":[],"roots":[],"edges":[],"lattice":[],"rows":[]},
+  {"name":"an_edge_state_an_empty_lattice_does_not_hold_is_refused","keyed":false,"words":["a"],"roots":[],"edges":[[0,1,2,0,0,0]],"lattice":[],"error":"NotALattice"}
+]

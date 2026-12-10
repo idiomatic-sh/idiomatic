@@ -1,0 +1,43 @@
+//! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
+
+use crate::domain::node::types::WalkBuffers;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use crate::settings::parser_settings::value::PythonParserSettings;
+use ryo_language::{FileTreeWriter, Position};
+
+/// The `ruff_python_parser` syntax adapter.
+#[derive(Debug, Default)]
+pub(crate) struct SyntaxRuffPythonParserAdapter {
+    /// The settings the factory injects: the target version the parser reads under.
+    pub(crate) settings: PythonParserSettings,
+    /// Actual whole-file parses, observed per adapter only in tests.
+    #[cfg(test)]
+    pub(crate) file_parses: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl SyntaxPort for SyntaxRuffPythonParserAdapter {
+    fn read(
+        &self,
+        text: SyntaxSource<'_>,
+        source_kind: PythonSourceKind,
+        reported: ReportedSyntax,
+        builder: &mut FileTreeWriter<'_>,
+        buffers: WalkBuffers,
+        on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>, &mut Vec<Position>),
+    ) -> WalkBuffers {
+        #[cfg(test)]
+        let _previous = self
+            .file_parses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        super::walk::service::walked(
+            self.settings,
+            text,
+            source_kind,
+            reported,
+            builder,
+            buffers,
+            on_walked,
+        )
+    }
+}

@@ -1,0 +1,197 @@
+//! Primary `Connection` contract and its handles: `Fillers`, `FactSource`, `FillItem`, and `KeyedFillItem`.
+
+use super::concepts::vocabulary::types::WalkVocabulary;
+use super::errors::WalkError;
+use super::types::{
+    Coverage, FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, NamedRequest,
+};
+use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
+use instrumentation::Instruments;
+use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
+use ryo_relations::syntax_error::SyntaxErrorRow;
+use ryo_relations::{CatalogMembership, Column, FileId, Relation, RelationsItem, Rows};
+use ryo_symbols::{Dictionary, TextId};
+use ryo_table::{CellWord, TableFill};
+use ryo_tree::{FileTree, KindBits};
+
+/// Helper operations called by language crates and macro expansions.
+pub trait Connection {
+    /// Wraps a language's per-file state and instruments into the lent `FactSource`.
+    fn file_source<'a, 'f, W, I>(
+        &self,
+        file: &'a mut W::File<'f>,
+        instruments: &'a I,
+    ) -> impl FactSource + 'a
+    where
+        W: Fillers,
+        I: Instruments,
+        'f: 'a;
+
+    /// Returns the `TextId` of a language's fixed word (its place after the empty text).
+    fn fixed(&self, names: &FixedNames, word: FixedWord) -> TextId;
+
+    /// Emits `syntax-error` rows for every diagnostic recorded on `tree`.
+    fn syntax_error_rows(
+        &self,
+        tree: &FileTree,
+        file: FileId,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<SyntaxErrorRow>,
+    );
+
+    /// Runs an unkeyed `FillItem` whole, reporting `Asked` or `Whole` per `demand`.
+    fn filled<I>(
+        &self,
+        file: &mut <I::Walk as Fillers>::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
+    ) -> Fill
+    where
+        I: FillItem,
+        CatalogMembership: From<[I::Relation; 0]>;
+
+    /// Runs a `KeyedFillItem`, dispatching to `fill_key` when `demand` names a declared key.
+    fn filled_keyed<I>(
+        &self,
+        file: &mut <I::Walk as Fillers>::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<<I::Relation as RelationsItem>::Row>,
+    ) -> Fill
+    where
+        I: KeyedFillItem,
+        CatalogMembership: From<[I::Relation; 0]>;
+}
+
+/// Expands one `Fillers` method for every `Filled` relation of the catalog.
+macro_rules! filler_methods {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!($crate::filler_method, $module); )* )*
+    };
+}
+
+/// Per-relation fills and per-file metadata implemented by every language walk.
+pub trait Fillers: Send + Sync + 'static {
+    /// Language's per-file state lent for the duration of a file visit.
+    type File<'f>: Send
+    where
+        Self: 'f;
+
+    ryo_relations::each_relation!(filler_methods);
+
+    /// Reports whether the language read the file's syntax and lexical stream completely.
+    fn completeness(file: &Self::File<'_>) -> FileCompleteness;
+
+    /// Answers statically whether the language fills `relation`, never does, or defers elsewhere.
+    fn coverage(relation: Relation) -> Coverage;
+
+    /// Reports whether every filled relation of this file is guaranteed complete.
+    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness;
+
+    /// Fills each ordered named relation into its corresponding sink.
+    fn named(
+        file: &mut Self::File<'_>,
+        request: NamedRequest<'_, '_>,
+        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
+        out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>>;
+
+    /// Appends per-file project notes into `out`.
+    fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
+
+    /// Renders one requested node in the given syntax context into `words`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WalkError` if rendering fails due to a parser or language refusal.
+    fn render(
+        file: &mut Self::File<'_>,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError>;
+
+    /// Reports whether tokens of `kind` carry their source text.
+    fn spells(kind: KindBits) -> TextCarriage;
+
+    /// Returns the language's static kinds, fields, and fixed names.
+    fn vocabulary() -> WalkVocabulary;
+}
+
+/// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
+pub trait FactSource {
+    /// Reports syntax and lexical completeness of the walked file.
+    fn completeness(&self) -> FileCompleteness;
+
+    /// Fills one catalog relation column-by-column into `out`.
+    fn fill(
+        &mut self,
+        relation: Relation,
+        demand: &Demand,
+        words: &mut Dictionary,
+        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
+        out: &mut dyn TableFill,
+    ) -> FactAnswer;
+
+    /// Reports whether every fill of this file was complete.
+    fn fills_are_complete(&mut self) -> FillCompleteness;
+
+    /// Writes each requested named relation into its matching sink.
+    fn named(
+        &mut self,
+        request: NamedRequest<'_, '_>,
+        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
+        out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>>;
+
+    /// Writes per-file notes into `out`.
+    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
+
+    /// Renders one requested node into `words`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WalkError` if rendering fails due to a language error.
+    fn render(
+        &mut self,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError>;
+}
+
+/// Collection-member item implemented by `fills!` for a whole-relation filler.
+pub trait FillItem
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Catalog relation filled by this item.
+    type Relation: RelationsItem;
+
+    /// Language walk whose per-file state this filler reads.
+    type Walk: Fillers;
+
+    /// Writes every row of `Self::Relation` for the open file.
+    fn fill(
+        file: &mut <Self::Walk as Fillers>::File<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    );
+}
+
+/// Collection-member item implemented by `fills!` when one or more key clauses are present.
+pub trait KeyedFillItem: FillItem
+where
+    CatalogMembership: From<[Self::Relation; 0]>,
+{
+    /// Columns for which this item provides a dedicated keyed fill body.
+    const KEYS: &'static [Column];
+
+    /// Writes only the rows whose `column` equals `key`.
+    fn fill_key(
+        file: &mut <Self::Walk as Fillers>::File<'_>,
+        words: &mut Dictionary,
+        column: Column,
+        key: CellWord,
+        rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+    );
+}

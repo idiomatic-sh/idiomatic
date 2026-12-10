@@ -1,0 +1,218 @@
+//! Replay multi-corpus query execution across all 24 components and measure Divan growth and provider variants.
+
+#![expect(
+    clippy::inline_modules,
+    clippy::expect_used,
+    reason = "hex-replays and variants-benched place bench modules under benches/{inbound,application,domain,outbound,performance}"
+)]
+
+/// Shared fake `Tables` / `StoreFactory` double for replay benches.
+#[path = "../tests/support/tables/fake.rs"]
+pub(crate) mod fake_store;
+
+#[path = "inbound"]
+mod inbound {
+    //! Inbound use-case replay modules.
+    pub(crate) mod use_cases {
+        //! Colocated use-case replay modules.
+        pub(crate) mod query;
+        pub(crate) mod rows;
+    }
+}
+
+#[path = "application"]
+mod application {
+    //! Application service replay modules.
+    pub(crate) mod budget;
+    pub(crate) mod pipeline;
+    pub(crate) mod spread;
+}
+
+#[path = "domain"]
+mod domain {
+    //! Domain service replay modules.
+    pub(crate) mod admit;
+    pub(crate) mod answer_codec;
+    pub(crate) mod decode;
+    pub(crate) mod route;
+}
+
+#[path = "outbound"]
+mod outbound {
+    //! Outbound port adapter replay modules.
+    pub(crate) mod cache {
+        //! Cache adapter replays.
+        pub(crate) mod discard;
+        pub(crate) mod file;
+        pub(crate) mod memory;
+    }
+    pub(crate) mod corpus {
+        //! Corpus adapter replays.
+        pub(crate) mod ignore;
+        pub(crate) mod memory;
+    }
+    pub(crate) mod load;
+    pub(crate) mod memory;
+    pub(crate) mod path_globs;
+    pub(crate) mod query_headings;
+    pub(crate) mod refusal;
+    pub(crate) mod scheduler {
+        //! Scheduler adapter replays.
+        pub(crate) mod rayon_over;
+        pub(crate) mod sequential;
+    }
+    pub(crate) mod session_report {
+        //! Session report adapter replays.
+        pub(crate) mod check_session_line;
+        pub(crate) mod node_counters_event;
+        pub(crate) mod off;
+    }
+}
+
+/// Cache provider variant benchmark.
+#[path = "performance/cache/bench.rs"]
+mod cache;
+/// Corpus provider variant benchmark.
+#[path = "performance/corpus/bench.rs"]
+mod corpus;
+/// Scheduler provider variant benchmark.
+#[path = "performance/scheduler/bench.rs"]
+mod scheduler;
+/// Session report provider variant benchmark.
+#[path = "performance/session_report/bench.rs"]
+mod session_report;
+
+use application::budget::BudgetReplay;
+use application::pipeline::PipelineReplay;
+use application::spread::SpreadReplay;
+use domain::admit::AdmitReplay;
+use domain::answer_codec::AnswerCodecReplay;
+use domain::decode::DecodeReplay;
+use domain::route::RouteReplay;
+use inbound::use_cases::query::{BASE_INPUTS, QueryReplay, query_growth};
+use inbound::use_cases::rows::{RowsReplay, rows_growth};
+use outbound::cache::discard::DiscardReplay;
+use outbound::cache::file::FileReplay;
+use outbound::cache::memory::MemoryCacheReplay;
+use outbound::corpus::ignore::IgnoreReplay;
+use outbound::corpus::memory::MemoryCorpusReplay;
+use outbound::corpus::memory::subject_dir;
+use outbound::load::LoadReplay;
+use outbound::memory::MemoryReplay;
+use outbound::path_globs::PathGlobsReplay;
+use outbound::query_headings::QueryHeadingsReplay;
+use outbound::refusal::RefusalReplay;
+use outbound::scheduler::rayon_over::RayonOverReplay;
+use outbound::scheduler::sequential::SequentialReplay;
+use outbound::session_report::check_session_line::CheckSessionLineReplay;
+use outbound::session_report::node_counters_event::NodeCountersEventReplay;
+use outbound::session_report::off::OffReplay;
+use ryo_replay::RecordingKit;
+use std::io::{self, Write as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Public operations measured in Divan growth benchmarks.
+const SUBJECTS: &[&str] = &["query", "rows"];
+
+/// Measure `QueryUseCase::query` at `BASE_INPUTS` and `4 * BASE_INPUTS`.
+#[divan::bench(args = [BASE_INPUTS, 4_u16 * BASE_INPUTS])]
+fn query(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let measured = query_growth(bencher, size);
+    assert!(measured.is_ok(), "could not measure query at {size} inputs");
+}
+
+/// Measure `RowsUseCase::rows` at `BASE_INPUTS` and `4 * BASE_INPUTS`.
+#[divan::bench(args = [BASE_INPUTS, 4_u16 * BASE_INPUTS])]
+fn rows(bencher: divan::Bencher<'_, '_>, size: u16) {
+    let measured = rows_growth(bencher, size);
+    assert!(measured.is_ok(), "could not measure rows at {size} inputs");
+}
+
+/// Run all 24 component replay cases across the standard four-corpus matrix.
+fn replay() -> Result<(), ryo_replay::ReplayError> {
+    let dir = subject_dir();
+    let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
+    suite.run_corpus_matrix::<QueryReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<RowsReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<BudgetReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<PipelineReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<SpreadReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<AdmitReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<AnswerCodecReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<DecodeReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<RouteReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<LoadReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<MemoryReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<PathGlobsReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<QueryHeadingsReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<RefusalReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<DiscardReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<FileReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<MemoryCacheReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<IgnoreReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<MemoryCorpusReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<RayonOverReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<SequentialReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<CheckSessionLineReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<NodeCountersEventReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<OffReplay<RecordingKit>>(&dir)?;
+    suite.finish()
+}
+
+/// Run the Divan growth kernel in a child process and return its formatted table.
+fn divan_report(program: &Path, samples: u32) -> io::Result<String> {
+    let child = Command::new(program)
+        .arg("--divan-samples")
+        .arg(samples.to_string())
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !child.status.success() {
+        return Err(io::Error::other(format!(
+            "{} failed: {}",
+            program.display(),
+            child.status
+        )));
+    }
+    String::from_utf8(child.stdout).map_err(io::Error::other)
+}
+
+/// Print both the Divan table and its normalized per-input growth report.
+fn growth(samples: u32) -> io::Result<()> {
+    let table = divan_report(&std::env::current_exe()?, samples)?;
+    let mut output = io::stdout().lock();
+    output.write_all(table.as_bytes())?;
+    ryo_replay::report::write(SUBJECTS, &table, u32::from(BASE_INPUTS), &mut output)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|arg| arg != "--bench")
+        .collect();
+    match args.as_slice() {
+        [flag, count] if flag == "--divan-samples" => {
+            divan::Divan::default()
+                .sample_count(count.parse()?)
+                .run_benches();
+        }
+        [flag] if flag == "--stock-worker" => {
+            ryo_replay::benches::worker::run(
+                SUBJECTS,
+                u32::from(BASE_INPUTS),
+                env!("CARGO_CRATE_NAME"),
+                io::stdin().lock(),
+            )?;
+        }
+        [flag, count] if flag == "--growth" || flag == "--sample-count" => {
+            growth(count.parse()?)?;
+        }
+        [] => {
+            let cases = replay().map_err(io::Error::other);
+            let measurements = growth(3_u32);
+            cases.and(measurements)?;
+        }
+        _ => replay()?,
+    }
+    Ok(())
+}

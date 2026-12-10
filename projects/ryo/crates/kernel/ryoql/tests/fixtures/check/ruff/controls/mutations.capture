@@ -1,0 +1,6 @@
+binding_needle	, names="(?:^|,)\s*(?:clippy::(?:self_assignment|correctness|all))\s*(?:,|$)"
+checking_fragment	lint-attributes
+checking_from	id: node, file: file
+checking_to	id: node, id: file
+conditions_words	attr,literal,ident,no-such-kind
+validation_relation	syntax-tree

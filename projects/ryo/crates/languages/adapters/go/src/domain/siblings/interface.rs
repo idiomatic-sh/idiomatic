@@ -1,0 +1,35 @@
+//! Contract for the `siblings` domain concept.
+
+use super::types::{Match, Standing, Triviality, WantedSibling};
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::{Count, Position};
+
+/// Operations for inspecting non-trivia siblings of a walked Go syntax tree element.
+pub(crate) trait Siblings {
+    /// Classifies `each` as trivia or significant.
+    fn triviality(&self, each: Kind) -> Triviality;
+    /// Classifies whether `each` matches `wanted`.
+    fn matching(&self, wanted: WantedSibling, each: Kind) -> Match;
+    /// Iterates non-trivia siblings of `at` (including `at`).
+    fn siblings<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a;
+    /// Counts non-trivia siblings before `at` matching `wanted`.
+    fn before(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count;
+    /// Counts all non-trivia siblings of `at` matching `wanted`.
+    fn among(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count;
+    /// Counts non-trivia node siblings after `at`.
+    fn nodes_after(&self, tree: &WalkedTree<'_>, at: Position) -> Count;
+    /// Returns the kind of the immediately preceding non-trivia sibling of `at`.
+    fn previous(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Kind>;
+    /// Reports whether `at` is the first non-trivia sibling.
+    fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
+    /// Reports whether `at` is the last non-trivia sibling.
+    fn last(&self, tree: &WalkedTree<'_>, at: Position) -> Standing;
+    /// Returns the opening delimiter token of a field list, if any.
+    fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token>;
+}

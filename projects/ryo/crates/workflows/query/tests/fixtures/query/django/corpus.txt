@@ -1,0 +1,7 @@
+MODE	edit_invalidation
+GLOB	**/*.py
+RULE	django_lines	filesystem.line-count
+FILE	django/db/models/query.py	6	class QuerySet: pass
+FILE	django/db/models/sql/compiler.py	4	class SQLCompiler: pass
+FILE	django/core/handlers/base.py	2	class BaseHandler: pass
+EDIT	django/db/models/query.py	9

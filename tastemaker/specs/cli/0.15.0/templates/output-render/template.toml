@@ -1,0 +1,21 @@
+description = "Hexagonal presentation render module under `src/output/render`."
+why = "Allows an injected CLI to organize its format-specific rendering adapters (`json`, `markdown`, `terminal`, `quiet`) behind `src/output/render/interface.rs` and `factory.rs`."
+content = '''
+//! Presentation render module.
+'''
+
+[[scenarios]]
+id = 'render-module-passes'
+scenario = 'A presentation render file passes.'
+given.file = 'src/output/render.rs'
+given.files.'src/output/render.rs' = '''
+//! Presentation render port and adapters.
+'''
+
+[[scenarios]]
+id = 'render-module-missing'
+scenario = 'A missing render file fails count.'
+given.file = 'src/output/render.rs'
+then.findings = [
+  { rule = 'output-render#count', path = '.' },
+]

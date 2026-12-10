@@ -1,0 +1,7 @@
+id	Node
+parent	Node
+indentation	Symbol
+start-byte	Number
+end-byte	Number
+file	File
+span	Span

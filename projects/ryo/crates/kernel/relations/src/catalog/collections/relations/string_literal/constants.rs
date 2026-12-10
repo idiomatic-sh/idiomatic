@@ -1,0 +1,20 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::StringLiteralColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("string-literal");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: StringLiteralColumn) -> NameRef<'static> {
+    match column {
+        StringLiteralColumn::Occurrence => constants::OCCURRENCE,
+        StringLiteralColumn::Owner => constants::OWNER,
+        StringLiteralColumn::Value => constants::VALUE,
+        StringLiteralColumn::File => constants::FILE,
+        StringLiteralColumn::Span => constants::SPAN,
+        StringLiteralColumn::Import => wrap_name_ref("import"),
+    }
+}

@@ -1,0 +1,252 @@
+//! Replay the `rows` inbound use case across all four corpora and measure paired N/4N growth.
+
+use crate::application::pipeline::{
+    ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
+};
+use crate::outbound::corpus::memory::{
+    CorpusFixture, InnerOff, expected_lines, load_corpus, make_query, matches_rows,
+    materialize_corpus,
+};
+use instrumentation::Instruments;
+use ryo_language::RootPath;
+use ryo_query::RunRequest;
+use ryo_query::domain::decode::types::RowLimit;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
+use ryo_query::inbound::use_cases::rows::use_case::{RowsEnv, RowsPorts, RowsUseCaseImpl};
+use ryo_query::outbound::cache::factory::{discard as discard_cache, file as file_cache};
+use ryo_query::outbound::cache::interface::CachePort;
+use ryo_query::outbound::cache::types::{BuildIdentity, CacheBuild, CacheDirectory, CacheLocation};
+use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
+use ryo_query::outbound::corpus::interface::CorpusPort;
+use ryo_query::outbound::corpus::types::SkippedDirectories;
+use ryo_query::outbound::load::factory::programs as programs_load;
+use ryo_query::outbound::load::interface::LoadPort;
+use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
+use ryo_query::outbound::memory::interface::MemoryPort;
+use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget};
+use ryo_query::outbound::path_globs::factory::globset as globset_globs;
+use ryo_query::outbound::path_globs::interface::PathGlobsPort;
+use ryo_query::outbound::query_headings::factory::empty as empty_headings;
+use ryo_query::outbound::query_headings::interface::QueryHeadingsPort;
+use ryo_query::outbound::refusal::factory::unspanned as unspanned_refusal;
+use ryo_query::outbound::refusal::interface::RefusalPort;
+use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
+use ryo_query::outbound::scheduler::interface::SchedulerPort;
+use ryo_query::outbound::session_report::factory::{
+    CheckSessionLineConnection, check_session_line,
+};
+use ryo_query::outbound::session_report::interface::SessionReportPort;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use std::marker::PhantomData;
+use std::path::Path;
+use tempfile::TempDir;
+
+/// Grouped phantom marker for [`ReplayRowsEnv`].
+type RowsEnvMarker<L, C, G, K, R, F, S, M, H, I> =
+    PhantomData<(fn() -> (L, C, G, K, R), fn() -> (F, S, M, H, I))>;
+
+/// Concrete `RowsEnv` over replay doubles and real adapters.
+struct ReplayRowsEnv<L, C, G, K, R, F, S, M, H, I>(RowsEnvMarker<L, C, G, K, R, F, S, M, H, I>);
+
+impl<L, C, G, K, R, F, S, M, H, I> RowsEnv for ReplayRowsEnv<L, C, G, K, R, F, S, M, H, I>
+where
+    L: LoadPort + 'static,
+    C: CorpusPort + 'static,
+    G: PathGlobsPort + 'static,
+    K: CachePort + 'static,
+    R: SessionReportPort + 'static,
+    F: RefusalPort + 'static,
+    S: SchedulerPort + 'static,
+    M: MemoryPort + 'static,
+    H: QueryHeadingsPort + 'static,
+    I: Instruments,
+{
+    type Scan = ReplayScan;
+    type CrossFile = ReplayCrossFile;
+    type Language = ReplayLanguage;
+    type Load = L;
+    type Corpus = C;
+    type PathGlobs = G;
+    type Cache = K;
+    type SessionReport = R;
+    type Refusal = F;
+    type Scheduler = S;
+    type Memory = M;
+    type Headings = H;
+    type Instruments = I;
+}
+
+/// Builds a `RowsUseCaseImpl` over `root` for `RowsReplay` and `rows_growth`.
+fn make_rows_use_case<I>(
+    root: &Path,
+    cache_dir: &Path,
+    kit: I,
+) -> impl ryo_query::inbound::use_cases::rows::interface::RowsUseCase
+where
+    I: Instruments + 'static,
+{
+    let root_str = root.to_string_lossy().into_owned();
+    let conn = CheckSessionLineConnection::new();
+    RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
+        RowsPorts {
+            scan: ReplayScan::default(),
+            cross_file: ReplayCrossFile,
+            language: ReplayLanguage,
+            load: programs_load(ReplayProgramsLoad, kit.clone()),
+            corpus: ignore_corpus(
+                RootPath::from(root_str),
+                Vec::new(),
+                SkippedDirectories::default(),
+                kit.clone(),
+            ),
+            path_globs: globset_globs(kit.clone()),
+            cache: file_cache(
+                CacheLocation {
+                    directory: CacheDirectory::from(cache_dir.to_path_buf()),
+                    build: CacheBuild::Explicit(BuildIdentity::from("replay-rows")),
+                },
+                kit.clone(),
+            ),
+            session_report: check_session_line(conn, kit.clone()),
+            refusal: unspanned_refusal(kit.clone()),
+            scheduler: sequential_scheduler(kit.clone()),
+            memory: sysinfo_memory(
+                MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
+                kit.clone(),
+            ),
+            headings: empty_headings(kit.clone()),
+        },
+        kit,
+    )
+}
+
+/// Prepared state for [`RowsReplay`].
+pub(crate) struct RowsState<I> {
+    /// Decoded corpus fixture.
+    fixture: CorpusFixture,
+    /// Materialized repository directory.
+    repo_dir: TempDir,
+    /// Temporary cache directory.
+    cache_dir: TempDir,
+    /// Recording measurement kit.
+    kit: I,
+}
+
+/// Replay case for `RowsUseCase::rows` across all four corpora.
+pub(crate) struct RowsReplay<I>(PhantomData<I>);
+
+impl<I> ReplayCase<I> for RowsReplay<I>
+where
+    I: Instruments + 'static,
+{
+    const OPERATION: OperationId = OperationId::new("query.rows");
+    type Prepared = RowsState<I>;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = Result<Vec<String>, ReplayError>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture = load_corpus(capture)?;
+        let expected = expected_lines(capture, "query.rows\t")?;
+        let repo_dir = materialize_corpus(&fixture)?;
+        let cache_dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+        Ok(Preparation {
+            prepared: RowsState {
+                fixture,
+                repo_dir,
+                cache_dir,
+                kit,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let uc = make_rows_use_case(
+            state.repo_dir.path(),
+            state.cache_dir.path(),
+            state.kit.clone(),
+        );
+        let queries: Vec<_> = state
+            .fixture
+            .rules
+            .iter()
+            .filter(|spec| !spec.query.contains("???"))
+            .map(|spec| make_query(&spec.query))
+            .collect();
+        let report = uc
+            .rows(RunRequest {
+                root: state.repo_dir.path().to_path_buf(),
+                queries,
+                limit: RowLimit::from(2_usize),
+            })
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        Ok(vec![format!(
+            "query.rows\trows={}\tcolumns={}",
+            report.rows.len(),
+            report.columns.len()
+        )])
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(rows) => matches_rows(checks, "query.rows summary", expected, &rows),
+            Err(err) => checks.check("query.rows summary", Err(err)),
+        }
+    }
+}
+
+/// Measure `RowsUseCase::rows` cold execution growth at `size` files on disk (using `discard_cache`
+/// so every benchmark iteration executes the full pipeline rather than hitting a warm cache).
+pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
+    let dir = TempDir::new().map_err(|err| ReplayError::new(err.to_string()))?;
+    for ix in 0..usize::from(size) {
+        let path = dir.path().join(format!("mod_{ix:04}.txt"));
+        std::fs::write(path, format!("line_a_{ix}\nline_b_{ix}\n"))
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+    }
+    let root_str = dir.path().to_string_lossy().into_owned();
+    let conn = CheckSessionLineConnection::new();
+    let uc = RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
+        RowsPorts {
+            scan: ReplayScan::default(),
+            cross_file: ReplayCrossFile,
+            language: ReplayLanguage,
+            load: programs_load(ReplayProgramsLoad, InnerOff),
+            corpus: ignore_corpus(
+                RootPath::from(root_str),
+                Vec::new(),
+                SkippedDirectories::default(),
+                InnerOff,
+            ),
+            path_globs: globset_globs(InnerOff),
+            cache: discard_cache(InnerOff),
+            session_report: check_session_line(conn, InnerOff),
+            refusal: unspanned_refusal(InnerOff),
+            scheduler: sequential_scheduler(InnerOff),
+            memory: sysinfo_memory(
+                MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(9999_u16)),
+                InnerOff,
+            ),
+            headings: empty_headings(InnerOff),
+        },
+        InnerOff,
+    );
+    let request = RunRequest {
+        root: dir.path().to_path_buf(),
+        queries: vec![make_query("filesystem.line-count")],
+        limit: RowLimit::from(usize::from(size)),
+    };
+    bencher
+        .with_inputs(|| request.clone())
+        .bench_local_values(|req| uc.rows(req).map_or(0, |report| report.rows.len()));
+    Ok(())
+}

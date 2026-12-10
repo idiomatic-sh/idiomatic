@@ -1,0 +1,125 @@
+description = "A crate does not depend on any concrete adapter package across `[dependencies]`, `[dev-dependencies]`, or `[build-dependencies]`."
+why = "Library and domain crates depend only on contracts and interfaces (using local fakes in tests), never on concrete adapter crates; only composition and edge roots wire concrete adapters. Checked against `package-dependency.package` across every dependency kind and origin (including renamed bindings, workspace inheritance, and target-conditional tables), permitting only self-dependency."
+
+query = '''
+param adapter-packages: set<string>;
+let adapter-deps = select source, target, package from "package-dependency" where package in $adapter-packages;
+let own-manifest = select source, target, package from adapter-deps as l where l.source = l.target;
+let denied = antijoin(left=adapter-deps, right=own-manifest, left-on=["source", "target", "package"], right-on=["source", "target", "package"]);
+let documents = select file, span from "syntax-tree" where kind = "toml" and text = "";
+let located = select l.source as file, r.span as span, l.package as package from denied as l join documents as r on l.source = r.file;
+emit located subject "file" key("file", "package");
+'''
+
+[params.adapter-packages]
+type = "set<string>"
+description = "Exact internal package identities whose own role is a concrete adapter implementation."
+
+[diagnostic]
+primary = "span"
+message = "crate depends on concrete adapter package `{package}`"
+help = "Library and domain crates must depend only on contracts/interfaces (and use local fakes in tests), never on concrete adapter crates; wire concrete adapters only at composition/edge roots."
+
+[given]
+include = ['crates/domain/Cargo.toml']
+params = { adapter-packages = ['demo-store-adapter', 'demo-fs-adapter'] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+'''
+files.'crates/contracts/Cargo.toml' = '''
+[package]
+name = "demo-contracts"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/contracts/src/lib.rs' = ''
+files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store-adapter"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/store/src/lib.rs' = ''
+files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-contracts = { path = "../contracts" }
+'''
+files.'crates/domain/src/lib.rs' = ''
+
+[[scenarios]]
+id = 'contract-dependency-passes'
+scenario = 'Depending only on contract packages passes.'
+
+[[scenarios]]
+id = 'self-dependency-on-adapter-passes'
+scenario = 'An adapter package referencing itself in dev-dependencies passes.'
+given.include = ['crates/store/Cargo.toml']
+given.files.'crates/store/Cargo.toml' = '''
+[package]
+name = "demo-store-adapter"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+fixtures = []
+
+[dev-dependencies]
+demo-store-adapter = { path = ".", features = ["fixtures"] }
+'''
+
+[[scenarios]]
+id = 'normal-adapter-dependency-flagged'
+scenario = 'A normal dependency on an adapter package is reported.'
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store-adapter = { path = "../store" }
+'''
+then.findings = [
+  { path = 'crates/domain/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'dev-and-build-and-renamed-adapter-dependencies-flagged'
+scenario = 'Dev, build, and renamed dependencies on adapter packages are all reported.'
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+backend = { package = "demo-store-adapter", path = "../store" }
+
+[build-dependencies]
+demo-fs-adapter = "0.1"
+'''
+then.findings = [
+  { path = 'crates/domain/Cargo.toml', line = 1 },
+  { path = 'crates/domain/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'empty-adapter-packages-passes'
+scenario = 'An empty adapter-packages set reports nothing.'
+given.params = { adapter-packages = [] }
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "demo-domain"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+demo-store-adapter = { path = "../store" }
+'''

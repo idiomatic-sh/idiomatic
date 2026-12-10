@@ -1,0 +1,118 @@
+//! Unit tests for `FileViewService`.
+
+use super::interface::FileView as _;
+use super::service::FileViewService;
+use super::types::{Decodings, Syntax};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
+use crate::domain::relations::collections::relations::comment::item::CommentItem;
+use crate::domain::relations::collections::relations::fixtures::contract::check;
+use crate::domain::syntax::service::{field_bits, kind_bits};
+use crate::domain::syntax::types::{Field, Kind};
+use crate::fixtures::reading::reading;
+use ryo_language::{
+    ByteSlice, Count, FactAnswer, FileId, FileTree, FrozenDictionary, Lookup as _, NameText,
+    Offset, Position, TextId, TreeWrite as _, finished, layer, writer,
+};
+
+/// Scenarios exercising `FileViewService`.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Records and reads back decoded token text, written slice, and node structure.
+    ReadTreeAndDecodings,
+    /// Interns a word into the per-file dictionary and verifies lookup matches.
+    InternWord,
+}
+
+/// Case input type.
+type Input = Scenario;
+/// Case value type.
+type Value = &'static str;
+/// Infallible unit test.
+type Failure = ();
+
+/// Unit test cases for `file_view`.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("reads_tree_and_recorded_decodings"),
+        word: Word::Succeeds,
+        input: || Scenario::ReadTreeAndDecodings,
+        expect: Expect::Value("ok"),
+    },
+    Case {
+        name: CaseName("interns_word_into_file_dictionary"),
+        word: Word::Succeeds,
+        input: || Scenario::InternWord,
+        expect: Expect::Value("hello"),
+    },
+];
+
+/// Runs one `file_view` scenario.
+fn subject(scenario: Input) -> Value {
+    match scenario {
+        Scenario::ReadTreeAndDecodings => {
+            let text = b"/* hi */";
+            let mut tree = FileTree::default();
+            let mut decodings = Decodings::default();
+            let mut sink = writer(&mut tree, Count::from(64_usize));
+            let none = field_bits(Field::None);
+            sink.enter_node(
+                kind_bits(Kind::Node(Node::Stylesheet)),
+                none,
+                Offset::from(0_u32),
+            );
+            sink.token(
+                kind_bits(Kind::Extra(Extra::Comment)),
+                none,
+                Offset::from(0_u32),
+                Offset::from(8_u32),
+            );
+            sink.leave_node(Offset::from(8_u32));
+            FileViewService.record(
+                &mut decodings,
+                Offset::from(0_u32),
+                Offset::from(8_u32),
+                NameText::from(" hi "),
+            );
+            let built = finished(&mut sink);
+            let syntax = Syntax {
+                table: built,
+                text: ByteSlice::from(text.as_slice()),
+                file: FileId::from(0_u32),
+                decodings: &decodings,
+            };
+            let root = Position::from(0_u32);
+            let child = Position::from(1_u32);
+            let ok = FileViewService.kind(&syntax, root) == Kind::Node(Node::Stylesheet)
+                && FileViewService.children(&syntax, root).collect::<Vec<_>>() == vec![child]
+                && FileViewService.parent(&syntax, child) == root
+                && FileViewService.written(&syntax, child) == NameText::from("/* hi */")
+                && FileViewService.decoded(&syntax, child) == Some(NameText::from(" hi "))
+                && FileViewService.span_at(&syntax, child).end == Offset::from(8_u32);
+            check::<CommentItem>();
+            let answer = reading::<CommentItem>("/* hi */");
+            if ok && matches!(answer, FactAnswer::Answered(_)) {
+                "ok"
+            } else {
+                "mismatch"
+            }
+        }
+        Scenario::InternWord => {
+            let mut words = layer(&FrozenDictionary::default());
+            let sym = FileViewService.word(&mut words, NameText::from("hello"));
+            let frozen = ryo_language::share(&words);
+            let bytes: &[u8] = frozen.text(TextId::from(u32::from(sym))).into();
+            if bytes == b"hello" {
+                "hello"
+            } else {
+                "mismatch"
+            }
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

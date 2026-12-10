@@ -1,0 +1,20 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail_filler_writes_another_relation.rs:69:13
+   |
+67 |           write_row(
+   |           --------- arguments to this function are incorrect
+68 |               rows,
+69 | /             ScopeRow {
+70 | |                 child: NodeId::from(0_u64),
+71 | |                 parent: NodeId::from(0_u64),
+72 | |                 file: FileId::from(0_u32),
+...  |
+76 | |                 },
+77 | |             },
+   | |_____________^ expected `FunctionRow`, found `ScopeRow`
+   |
+note: function defined here
+  --> tests/ui/fail_filler_writes_another_relation.rs:10:4
+   |
+10 | fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
+   |    ^^^^^^^^^                             ------

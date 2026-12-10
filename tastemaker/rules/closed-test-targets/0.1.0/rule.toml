@@ -1,0 +1,216 @@
+description = "Every integration test target (`tests/<stem>.rs`, `tests/<stem>/main.rs`, and every `[[test]]` entry in `Cargo.toml`) uses an allowed target stem and is explicitly declared by a `[[test]]` entry in that crate's `Cargo.toml`."
+why = "Cargo implicitly auto-discovers any `tests/*.rs` and `tests/*/main.rs` file (unless `autotests = false`), which lets near-duplicate test targets (such as `allocation.rs` alongside `allocations.rs`) or undeclared integration suites slip in silently. Closing the set of integration test target stems across files and `[[test]]` declarations and requiring an explicit `[[test]]` entry in `Cargo.toml` (exempting helper modules `tests/<stem>.rs` beside `tests/<stem>/` only when `Cargo.toml` sets `autotests = false` and `<stem>` is not a `[[test]]`) keeps every crate's integration test surface explicit and consistent."
+
+query = '''
+param allowed-targets: set<string>;
+let all-files = select l."path" as "path" from "filesystem.file" as l where not glob_any(l."path", "{**/tests/fixtures/**,tests/fixtures/**,**/tests/ui/**,tests/ui/**}");
+let nested-manifests-raw = capture(from=all-files, path="path", pattern="{*pkg}/Cargo.toml", captures=["pkg"]);
+let nested-manifests = project(from=nested-manifests-raw, columns=["pkg"]);
+let root-manifests-raw = select l."path" as "path" from all-files as l where l."path" = "Cargo.toml";
+let root-manifests-ext = extend(from=root-manifests-raw, values={"pkg": ""});
+let root-manifests = project(from=root-manifests-ext, columns=["pkg"]);
+let manifests = union(left=nested-manifests, right=root-manifests);
+let nested-top-raw = capture(from=all-files, path="path", pattern="{*pkg}/tests/{stem}.rs", captures=["pkg", "stem"]);
+let nested-top = select l."path" as "file", l."pkg" as "pkg", l."stem" as "stem", concat("tests/", l."stem", ".rs") as "rel_path" from nested-top-raw as l;
+let root-top-raw = capture(from=all-files, path="path", pattern="tests/{stem}.rs", captures=["stem"]);
+let root-top-ext = extend(from=root-top-raw, values={"pkg": ""});
+let root-top = select l."path" as "file", l."pkg" as "pkg", l."stem" as "stem", concat("tests/", l."stem", ".rs") as "rel_path" from root-top-ext as l;
+let all-top-files = union(left=nested-top, right=root-top);
+let pkg-top-files = select l."file" as "file", l."pkg" as "pkg", l."stem" as "stem", l."rel_path" as "rel_path" from all-top-files as l join manifests as r on l."pkg" = r."pkg";
+let nested-main-raw = capture(from=all-files, path="path", pattern="{*pkg}/tests/{stem}/main.rs", captures=["pkg", "stem"]);
+let nested-main = select l."path" as "file", l."pkg" as "pkg", l."stem" as "stem", concat("tests/", l."stem", "/main.rs") as "rel_path" from nested-main-raw as l;
+let root-main-raw = capture(from=all-files, path="path", pattern="tests/{stem}/main.rs", captures=["stem"]);
+let root-main-ext = extend(from=root-main-raw, values={"pkg": ""});
+let root-main = select l."path" as "file", l."pkg" as "pkg", l."stem" as "stem", concat("tests/", l."stem", "/main.rs") as "rel_path" from root-main-ext as l;
+let all-main-files = union(left=nested-main, right=root-main);
+let pkg-main-files = select l."file" as "file", l."pkg" as "pkg", l."stem" as "stem", l."rel_path" as "rel_path" from all-main-files as l join manifests as r on l."pkg" = r."pkg";
+let nested-sub-raw = capture(from=all-files, path="path", pattern="{*pkg}/tests/{stem}/{*rest}", captures=["pkg", "stem", "rest"]);
+let nested-sub-dirs = project(from=nested-sub-raw, columns=["pkg", "stem"]);
+let root-sub-raw = capture(from=all-files, path="path", pattern="tests/{stem}/{*rest}", captures=["stem", "rest"]);
+let root-sub-ext = extend(from=root-sub-raw, values={"pkg": ""});
+let root-sub-dirs = project(from=root-sub-ext, columns=["pkg", "stem"]);
+let helper-dirs = union(left=nested-sub-dirs, right=root-sub-dirs);
+let tree-nodes = select l."id" as "id", l."kind" as "kind" from "syntax-tree" as l where l."text" = "";
+let documents = select * from tree-nodes where kind = "toml";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "text"]);
+let nested-entry-files = capture(from=entries, path="file", pattern="{*pkg}/Cargo.toml", captures=["pkg"]);
+let root-entry-files-raw = select * from entries where file = "Cargo.toml";
+let root-entry-files = extend(from=root-entry-files-raw, values={"pkg": ""});
+let pkg-entries = union(left=nested-entry-files, right=root-entry-files);
+let autotests-false-rows = select l."pkg" as "pkg" from pkg-entries as l where l."key" = "autotests" and l."text" = "false";
+let autotests-false-pkgs = project(from=autotests-false-rows, columns=["pkg"]);
+let test-keys = select * from entries where key = "test";
+let test-roots = select l."occurrence" as "entry" from test-keys as l join documents as r on l."owner" = r."id";
+let tables = select * from "mapping";
+let elements = select l."occurrence" as "element", l."owner" as "entry" from "sequence-element" as l;
+let array-elements = select r."element" as "element" from test-roots as l join elements as r on l."entry" = r."entry";
+let members = select * from tables where kind = "sequence-member";
+let test-tables = select r."id" as "table" from array-elements as l join members as r on l."element" = r."owner";
+let explicit-paths-raw = select l."pkg" as "pkg", l."owner" as "table", l."decoded" as "decoded" from pkg-entries as l join test-tables as r on l."owner" = r."table" where l."key" = "path";
+let explicit-paths-norm = replace(from=explicit-paths-raw, text="decoded", pattern="^[.]/", replacement="", output="rel_path");
+let explicit-test-paths = select l."pkg" as "pkg", l."rel_path" as "rel_path" from explicit-paths-norm as l;
+let tables-with-path = project(from=explicit-paths-raw, columns=["table"]);
+let pathless-tables = antijoin(left=test-tables, right=tables-with-path, left-on=["table"], right-on=["table"]);
+let pathless-names = select l."pkg" as "pkg", l."decoded" as "name" from pkg-entries as l join pathless-tables as r on l."owner" = r."table" where l."key" = "name";
+let implicit-flat = select l."pkg" as "pkg", concat("tests/", l."name", ".rs") as "rel_path" from pathless-names as l;
+let implicit-main = select l."pkg" as "pkg", concat("tests/", l."name", "/main.rs") as "rel_path" from pathless-names as l;
+let implicit-paths = union(left=implicit-flat, right=implicit-main);
+let declared-paths = union(left=explicit-test-paths, right=implicit-paths);
+let all-test-names = select l."file" as "file", l."pkg" as "pkg", l."decoded" as "stem" from pkg-entries as l join test-tables as r on l."owner" = r."table" where l."key" = "name";
+let helper-with-autotests-false = select l."pkg" as "pkg", l."stem" as "stem" from helper-dirs as l join autotests-false-pkgs as r on l."pkg" = r."pkg";
+let declared-top-keys = select l."pkg" as "pkg", l."stem" as "stem" from pkg-top-files as l join declared-paths as r on l."pkg" = r."pkg" and l."rel_path" = r."rel_path";
+let exempt-helpers = antijoin(left=helper-with-autotests-false, right=declared-top-keys, left-on=["pkg", "stem"], right-on=["pkg", "stem"]);
+let checked-top-files = antijoin(left=pkg-top-files, right=exempt-helpers, left-on=["pkg", "stem"], right-on=["pkg", "stem"]);
+let pkg-tests = union(left=checked-top-files, right=pkg-main-files);
+let disallowed-files-raw = select l."file" as "file", l."stem" as "stem" from pkg-tests as l where l."stem" not in $allowed-targets;
+let disallowed-files = extend(from=disallowed-files-raw, values={"problem": "is not in the allowed test target vocabulary"});
+let undeclared-rows = antijoin(left=pkg-tests, right=declared-paths, left-on=["pkg", "rel_path"], right-on=["pkg", "rel_path"]);
+let undeclared-proj = project(from=undeclared-rows, columns=["file", "stem"]);
+let undeclared = extend(from=undeclared-proj, values={"problem": "is missing an explicit `[[test]]` declaration in Cargo.toml"});
+let disallowed-manifest-raw = select l."file" as "file", l."stem" as "stem" from all-test-names as l where l."stem" not in $allowed-targets;
+let disallowed-manifest = extend(from=disallowed-manifest-raw, values={"problem": "declares a `[[test]]` name outside the allowed test target vocabulary"});
+let u1 = union(left=disallowed-files, right=undeclared);
+let findings = union(left=u1, right=disallowed-manifest);
+emit findings subject "file" key("file", "stem", "problem");
+'''
+
+[params.allowed-targets]
+type = "set<string>"
+description = "Closed set of permitted integration test target stems (e.g. `[\"allocations\", \"bdd\", \"compile_fail\", \"contracts\", \"fit\"]`)."
+
+[diagnostic]
+primary = "file"
+message = "test target `{stem}` {problem}"
+help = "Use one of the declared `allowed-targets` stems and declare every integration test target (`tests/<stem>.rs` or `tests/<stem>/main.rs`) explicitly with a `[[test]]` entry in the crate's `Cargo.toml` (or set `autotests = false` for non-target helper module directories under `tests/`)."
+
+[given]
+include = ['**/Cargo.toml', '**/tests/**', 'Cargo.toml', 'tests/**']
+params = { allowed-targets = ['allocations', 'bdd', 'compile_fail', 'contracts', 'fit'] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["crates/demo"]
+'''
+
+[[scenarios]]
+id = 'declared-allowed-targets-and-autotests-false-helper-pass'
+scenario = 'Allowed top-level and main.rs targets declared with [[test]], plus a helper module directory under tests/ when autotests = false, pass.'
+given.files.'crates/demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+autotests = false
+
+[[test]]
+name = "contracts"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[[test]]
+name = "fit"
+path = "tests/fit/main.rs"
+'''
+given.files.'crates/demo/tests/contracts.rs' = ''
+given.files.'crates/demo/tests/allocations.rs' = ''
+given.files.'crates/demo/tests/fit/main.rs' = ''
+given.files.'crates/demo/tests/support.rs' = ''
+given.files.'crates/demo/tests/support/mod_a.rs' = ''
+
+[[scenarios]]
+id = 'root-crate-declared-target-passes'
+scenario = 'A root crate with an allowed and explicitly declared test target passes.'
+given.files.'Cargo.toml' = '''
+[package]
+name = "root-demo"
+version = "0.1.0"
+edition = "2024"
+
+[[test]]
+name = "bdd"
+harness = false
+'''
+given.files.'tests/bdd.rs' = ''
+
+[[scenarios]]
+id = 'disallowed-target-name-in-file-and-manifest-flagged'
+scenario = 'A top-level test file and its [[test]] entry whose stem is not in allowed-targets are reported.'
+given.files.'crates/demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+
+[[test]]
+name = "allocation"
+'''
+given.files.'crates/demo/tests/allocation.rs' = ''
+then.findings = [
+  { path = 'crates/demo/Cargo.toml' },
+  { path = 'crates/demo/tests/allocation.rs' },
+]
+
+[[scenarios]]
+id = 'disallowed-main-rs-auto-target-flagged'
+scenario = 'A tests/allocation/main.rs auto-discovered target is reported for both disallowed stem and missing [[test]].'
+given.files.'crates/demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/demo/tests/allocation/main.rs' = ''
+then.findings = [
+  { path = 'crates/demo/tests/allocation/main.rs' },
+  { path = 'crates/demo/tests/allocation/main.rs' },
+]
+
+[[scenarios]]
+id = 'undeclared-helper-dir-without-autotests-false-flagged'
+scenario = 'An undeclared tests/stray.rs with a sibling tests/stray/helper.rs directory is still auto-discovered by Cargo without autotests = false and is reported.'
+given.files.'crates/demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/demo/tests/stray.rs' = ''
+given.files.'crates/demo/tests/stray/helper.rs' = ''
+then.findings = [
+  { path = 'crates/demo/tests/stray.rs' },
+  { path = 'crates/demo/tests/stray.rs' },
+]
+
+[[scenarios]]
+id = 'undeclared-allowed-target-flagged'
+scenario = 'An allowed top-level test file relying on Cargo auto-discovery without a [[test]] entry in Cargo.toml is reported.'
+given.files.'crates/demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/demo/tests/contracts.rs' = ''
+then.findings = [
+  { path = 'crates/demo/tests/contracts.rs' },
+]
+
+[[scenarios]]
+id = 'redirected-test-path-does-not-declare-top-level-file'
+scenario = 'A [[test]] entry whose path points elsewhere does not satisfy explicit declaration for tests/contracts.rs.'
+given.files.'crates/demo/Cargo.toml' = '''
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+
+[[test]]
+name = "contracts"
+path = "tests/contracts/main.rs"
+'''
+given.files.'crates/demo/tests/contracts.rs' = ''
+then.findings = [
+  { path = 'crates/demo/tests/contracts.rs' },
+]

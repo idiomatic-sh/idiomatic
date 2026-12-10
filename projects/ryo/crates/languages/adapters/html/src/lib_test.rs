@@ -1,0 +1,198 @@
+//! Crate-level smoke tests for `ryo_html::linked`, `ryo_html::register`, `HtmlPoint`, and
+//! `ProjectUseCase` behavior.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::{QuietKit, Shape};
+use crate::fixtures::contracts::project;
+use crate::types::HtmlPoint;
+use crate::{linked, register};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, Coverage, EntryObservation, FilePath, FixedNamesError, GivenProjectInventory,
+    Instruments, LanguageBuild, LanguageName, LanguageRegistration, LinkedProject, NumberedWalk,
+    ObservedEntries, ObservedEntryState, PointName, ProjectEngine, ProjectRequest,
+    ProjectSearchScope, Relation, Repository, RootPath,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary and project behavior.
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `HtmlPoint` variant into its exact `PointName`.
+    Points,
+    /// Builds the crate's typed fixtures set.
+    Fixtures,
+    /// Exercises `ProjectUseCase` directly for empty and observed-entry requests.
+    ProjectBehavior,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("html"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("html"),
+    },
+    Case {
+        name: CaseName("html_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value("html.walk.syntax,html.walk.finished"),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_12_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("12"),
+    },
+    Case {
+        name: CaseName("project_behavior"),
+        word: Word::Succeeds,
+        input: || Scenario::ProjectBehavior,
+        expect: Expect::Value("no-manifests"),
+    },
+];
+
+/// Exercises `ProjectUseCase` on observed entries and confirms all 8 manifest relations report `NoManifests`.
+fn probe_project_behavior() -> &'static str {
+    let reader = project();
+    assert!(
+        reader.manifests().is_empty(),
+        "HTML declares zero manifest filenames"
+    );
+    let observed = ObservedEntries::new(vec![EntryObservation {
+        path: FilePath::from("docs/index.html".to_owned()),
+        state: ObservedEntryState::File,
+    }]);
+    let req = ProjectRequest {
+        root: RootPath::from(String::new()),
+        repository: Repository::Disk,
+        search_scope: ProjectSearchScope::default(),
+        given_inventory: GivenProjectInventory::default(),
+        observed_entries: observed.clone(),
+        manifests: Vec::new(),
+        files: Vec::new(),
+        notes: Vec::new(),
+        wanted: Vec::new(),
+    };
+    let done = reader
+        .resolve(&req)
+        .expect("empty HTML project resolution must succeed");
+    assert_eq!(
+        done.observed_entries.as_slice(),
+        observed.as_slice(),
+        "observed entries must be preserved in order"
+    );
+    assert!(
+        done.refused.is_empty() && done.consulted.is_empty() && done.unlisted.is_empty(),
+        "HTML project resolution reports no refusals, consulted, or unlisted paths"
+    );
+    let linked_project = LinkedProject::new(reader, QuietKit);
+    let manifest_relations = [
+        Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::SourceDependency,
+        Relation::ManifestDiagnostic,
+        Relation::ModuleIdentity,
+        Relation::ProjectNamespaceMembership,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ];
+    let absent_all = manifest_relations
+        .iter()
+        .all(|&rel| linked_project.coverage(rel) == Coverage::Absent(AbsenceCause::NoManifests));
+    if absent_all {
+        "no-manifests"
+    } else {
+        "unexpected"
+    }
+}
+
+/// Runs one crate-boundary scenario.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(if connection.name().as_ref() == "html" {
+                "html"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(if name.as_ref() == "html" {
+                "html"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Points => {
+            let exact = <&str>::from(PointName::from(HtmlPoint::WalkSyntax)) == "html.walk.syntax"
+                && <&str>::from(PointName::from(HtmlPoint::WalkFinished)) == "html.walk.finished";
+            Ok(if exact {
+                "html.walk.syntax,html.walk.finished"
+            } else {
+                "mismatch"
+            })
+        }
+        Scenario::Fixtures => {
+            let fixtures = crate::fixtures::expected();
+            let shape_ok = match fixtures.shape {
+                Some(Shape::Walk(walk_fn)) => !walk_fn("<p>hi</p>").children.is_empty(),
+                None => false,
+            };
+            assert!(shape_ok, "library walk shape fixture must parse <p>hi</p>");
+            assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
+            assert!(
+                !fixtures.unfilled.is_empty(),
+                "unfilled explanations must be present"
+            );
+            Ok(if fixtures.relations.len() == 12 {
+                "12"
+            } else {
+                "other"
+            })
+        }
+        Scenario::ProjectBehavior => Ok(probe_project_behavior()),
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

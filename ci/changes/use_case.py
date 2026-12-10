@@ -68,6 +68,8 @@ SHARED = (
     "tools",
     "rust-toolchain.toml",
     ".cargo",
+    ".vale",
+    ".vale.ini",
     "clippy.toml",
     "rustfmt.toml",
     "tastemaker",

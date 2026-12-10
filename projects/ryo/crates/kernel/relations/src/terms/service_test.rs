@@ -1,0 +1,140 @@
+//! Terms regression cases.
+use crate::{
+    AbsenceCause, DeclarationKind, DependencyKind, MappingKind, ParameterKind, SymbolMeaning,
+    Terms as _, TermsService, ValueKind, Wordness,
+};
+
+#[test]
+fn a_declaration_word_reads_as_its_text() {
+    let symbol = TermsService.term_symbol(DeclarationKind::EnumMember);
+    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        TermsService.symbol_meaning(symbol),
+        SymbolMeaning::Word("enum-member".into())
+    );
+}
+
+#[test]
+fn a_parameter_word_reads_as_its_text() {
+    let symbol = TermsService.term_symbol(ParameterKind::PositionalOrKeyword);
+    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        TermsService.symbol_meaning(symbol),
+        SymbolMeaning::Word("positional-or-keyword".into())
+    );
+}
+
+#[test]
+fn a_value_word_reads_as_its_text() {
+    let symbol = TermsService.term_symbol(ValueKind::SequenceOfMappings);
+    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        TermsService.symbol_meaning(symbol),
+        SymbolMeaning::Word("sequence-of-mappings".into())
+    );
+}
+
+#[test]
+fn the_null_word_reads_as_its_text() {
+    let symbol = TermsService.term_symbol(ValueKind::Null);
+    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        TermsService.symbol_meaning(symbol),
+        SymbolMeaning::Word("null".into())
+    );
+}
+
+#[test]
+fn a_mapping_word_reads_as_its_text() {
+    let symbol = TermsService.term_symbol(MappingKind::SequenceMember);
+    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        TermsService.symbol_meaning(symbol),
+        SymbolMeaning::Word("sequence-member".into())
+    );
+}
+
+#[test]
+fn a_dependency_word_reads_as_its_text() {
+    let symbol = TermsService.term_symbol(DependencyKind::Dev);
+    assert_eq!(TermsService.is_term(symbol), Wordness::Term);
+    assert_eq!(
+        TermsService.symbol_meaning(symbol),
+        SymbolMeaning::Word("dev".into())
+    );
+}
+
+#[test]
+fn a_name_a_file_wrote_is_no_word() {
+    assert_eq!(
+        TermsService.symbol_meaning(7_u32.into()),
+        SymbolMeaning::Name
+    );
+}
+
+#[test]
+fn a_number_past_the_last_word_is_no_word() {
+    assert_eq!(
+        TermsService.symbol_meaning(0xffff_00ff_u32.into()),
+        SymbolMeaning::Unassigned
+    );
+}
+
+#[test]
+fn symbol_meaning_names_every_corner() {
+    assert_eq!(
+        TermsService.symbol_meaning(7_u32.into()),
+        SymbolMeaning::Name
+    );
+    assert_eq!(
+        TermsService.symbol_meaning(0xffff_0000_u32.into()),
+        SymbolMeaning::Word("function".into())
+    );
+    assert_eq!(
+        TermsService.symbol_meaning(0xffff_05ff_u32.into()),
+        SymbolMeaning::Unknown(255_u8.into())
+    );
+    assert_eq!(
+        TermsService.symbol_meaning(0xffff_0700_u32.into()),
+        SymbolMeaning::Unassigned
+    );
+}
+
+#[test]
+fn every_reason_has_a_name_of_its_own() {
+    let cases = [
+        (AbsenceCause::NoSuchConstruct, "no-such-construct"),
+        (AbsenceCause::NotCode, "not-code"),
+        (AbsenceCause::NotAKeyedDocument, "not-a-keyed-document"),
+        (AbsenceCause::NotADocument, "not-a-document"),
+        (AbsenceCause::NotYetRead, "not-yet-read"),
+        (AbsenceCause::NoManifests, "no-manifests"),
+    ];
+    for (cause, name) in cases {
+        assert_eq!(<&str>::from(TermsService.reason_name(cause)), name);
+    }
+}
+
+#[test]
+fn declared_terms_and_reserved_reasons_retain_their_wire_spellings() {
+    use super::service::{reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes};
+    use crate::{DeclaredTerm, NO_SYMBOL, UnknownName};
+    let symbol = symbol_from_le_bytes(0xffff_0000_u32.to_le_bytes());
+    assert_eq!(
+        TermsService.declared_terms().next(),
+        Some(DeclaredTerm {
+            symbol,
+            text: "function".into()
+        })
+    );
+    let reason = UnknownName {
+        reason: unknown_reason_from_le_bytes([3]),
+        text: reason_name_literal(b"wildcard-import"),
+    };
+    assert_eq!(<&str>::from(reason.text), "wildcard-import");
+    assert_eq!(
+        u32::from(TermsService.unknown_symbol(reason.reason)),
+        0xffff_0503
+    );
+    assert_eq!(u32::from(NO_SYMBOL), u32::MAX);
+}

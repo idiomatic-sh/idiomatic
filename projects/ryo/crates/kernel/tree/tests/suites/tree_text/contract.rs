@@ -1,0 +1,25 @@
+//! Borrow token and property text without reconstructing parser strings.
+use ryo_tree::{
+    tree_write::service::{finished, writer},
+    *,
+};
+#[test]
+fn tree_text_conforms() {
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut writer_state = writer(&mut tree, 3.into());
+    writer_state.enter_node(1.into(), 0.into(), 0.into());
+    writer_state.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "x".into());
+    writer_state.set_syntax_acceptance(SyntaxAcceptance::Accepted);
+    writer_state.leave_node(1.into());
+    let read = finished(&mut writer_state);
+    assert_eq!(read.decoded_of(0.into()), TokenText::AsWritten);
+    assert_eq!(read.decoded_of(1.into()), TokenText::Decoded("x".into()));
+    assert_eq!(
+        read.property_of(0.into(), 1.into()),
+        PropertyText::Unrecorded
+    );
+    assert_eq!(read.acceptance_of(), SyntaxAcceptance::Accepted);
+    assert_eq!(usize::from(read.syntax_error_count()), 0);
+    assert_eq!(read.diagnostics().count(), 0);
+    assert_eq!(read.embedded_segments().count(), 0);
+}

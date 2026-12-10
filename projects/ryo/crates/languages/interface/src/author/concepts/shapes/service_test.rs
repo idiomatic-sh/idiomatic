@@ -1,0 +1,388 @@
+//! Restored unit tests for `ShapesService` bottom-up expression-shape indexing.
+
+use super::interface::Shapes as _;
+use super::service::{ShapesService, rewrite_shape_words};
+use super::types::{
+    KeptShapeWords, PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
+};
+use crate::author::concepts::builders::interface::Builders as _;
+use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::element_reads::interface::ElementReads as _;
+use crate::author::concepts::element_reads::service::ElementReadsService;
+use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
+use crate::author::concepts::expansion_marks::interface::ExpansionMarks as _;
+use crate::author::concepts::expansion_marks::service::ExpansionMarksService;
+use crate::author::concepts::keys::types::ShapeWord;
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::ByteSlice;
+use ryo_relations::{ReportText, Symbol};
+use ryo_table::{Count, Offset, Position};
+use ryo_tree::{FieldCode, KindBits, TOKEN};
+
+fn off(byte: u32) -> Offset {
+    Offset::from(byte)
+}
+
+fn pos(index: u32) -> Position {
+    Position::from(index)
+}
+
+fn table(write: impl FnOnce(&mut TableBuilder<'_>)) -> Elements {
+    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let mut builder = BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"abcdefgh"[..]),
+    );
+    write(&mut builder);
+    elements
+}
+
+fn node(
+    builder: &mut TableBuilder<'_>,
+    kind: u16,
+    start: u32,
+    end: u32,
+    inner: impl FnOnce(&mut TableBuilder<'_>),
+) {
+    BuildersService.enter_node(builder, KindBits::from(kind), off(start));
+    inner(builder);
+    BuildersService.leave_node(builder, off(end));
+}
+
+fn token(builder: &mut TableBuilder<'_>, start: u32, end: u32) {
+    BuildersService.token(builder, KindBits::from(9_u16), off(start), off(end));
+}
+
+fn leaf(builder: &mut TableBuilder<'_>, kind: u16, start: u32) {
+    node(builder, kind, start, start + 1_u32, |inner| {
+        token(inner, start, start + 1_u32);
+    });
+}
+
+fn kind_and_children(elements: &Elements, at: Position, key: &mut ShapeKey<'_>) -> ShapeStep {
+    let kind = ElementReadsService.kind_at(elements, at);
+    ShapesService.push_shape_word(key, ShapeWord::Kind(kind));
+    let token_bit = u16::from(TOKEN);
+    for child in ElementReadsService.children(elements, at) {
+        if u16::from(ElementReadsService.flags_at(elements, child)) & token_bit != 0_u16 {
+            continue;
+        }
+        let ShapeClass::Class(class) = ShapesService.child_class(key, child) else {
+            return ShapeStep::Unbuilt;
+        };
+        ShapesService.push_shape_word(
+            key,
+            ShapeWord::Child {
+                field: FieldCode::default(),
+                child: class,
+            },
+        );
+    }
+    ShapeStep::Built
+}
+
+fn classes_of(elements: &Elements, prepared: &PreparedShapes<'_>) -> String {
+    match prepared {
+        PreparedShapes::IncompleteSyntax => "IncompleteSyntax".to_owned(),
+        PreparedShapes::Partial => "Partial".to_owned(),
+        PreparedShapes::Ready(read) => (0_u32..u32::from(ElementReadsService.end_of(elements)))
+            .map(|at| match ShapesService.shape_class_at(read, pos(at)) {
+                ShapeClass::Class(class) => format!("Class({})", u32::from(class)),
+                ShapeClass::Unclassed => "Unclassed".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+    }
+}
+
+fn prepare_classes(
+    elements: &Elements,
+    extent: ShapeExtent,
+    build: impl FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
+) -> String {
+    let index = ShapeIndex::default();
+    let prepared = ShapesService.prepare_shapes(&index, elements, extent, build);
+    classes_of(elements, &prepared)
+}
+
+fn prepare_table(
+    elements: &Elements,
+    build: impl FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
+) -> String {
+    prepare_classes(elements, ShapeExtent::Table, build)
+}
+
+fn built_classes(elements: &Elements) -> String {
+    prepare_table(elements, |at, key| kind_and_children(elements, at, key))
+}
+
+fn run_unbuilt(offered: &mut Vec<u32>) -> bool {
+    let (elements, index) = (twins(), ShapeIndex::default());
+    let prepared =
+        ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, |at, key| {
+            offered.push(u32::from(at));
+            if at == pos(3_u32) {
+                ShapeStep::Unbuilt
+            } else {
+                kind_and_children(&elements, at, key)
+            }
+        });
+    matches!(prepared, PreparedShapes::Partial)
+}
+
+fn twins() -> Elements {
+    table(|builder| {
+        node(builder, 1_u16, 0_u32, 2_u32, |root| {
+            leaf(root, 2_u16, 0_u32);
+            leaf(root, 2_u16, 1_u32);
+        });
+    })
+}
+
+fn wrapped() -> Elements {
+    table(|builder| {
+        node(builder, 1_u16, 0_u32, 2_u32, |root| {
+            node(root, 3_u16, 0_u32, 1_u32, |wrap| leaf(wrap, 2_u16, 0_u32));
+            leaf(root, 2_u16, 1_u32);
+        });
+    })
+}
+
+fn adopted() -> Elements {
+    table(|builder| {
+        node(builder, 1_u16, 0_u32, 2_u32, |root| {
+            token(root, 0_u32, 1_u32);
+            token(root, 1_u32, 2_u32);
+        });
+        ExpansionMarksService.adopt(builder, pos(0_u32));
+        leaf(builder, 4_u16, 0_u32);
+        ExpansionMarksService.release(builder);
+    })
+}
+
+#[test]
+fn equal_subtrees_share_one_class() {
+    assert_eq!(
+        built_classes(&twins()),
+        "Class(0),Class(3),Unclassed,Class(3),Unclassed",
+        "equal subtrees share one class"
+    );
+}
+
+#[test]
+fn different_words_get_different_classes() {
+    let elements = table(|builder| {
+        node(builder, 1_u16, 0_u32, 2_u32, |root| {
+            node(root, 2_u16, 0_u32, 1_u32, |left| leaf(left, 5_u16, 0_u32));
+            node(root, 2_u16, 1_u32, 2_u32, |right| leaf(right, 6_u16, 1_u32));
+        });
+    });
+    assert_eq!(
+        built_classes(&elements),
+        "Class(0),Class(1),Class(2),Unclassed,Class(4),Class(5),Unclassed",
+        "distinct child kinds yield distinct classes"
+    );
+}
+
+#[test]
+fn tokens_are_never_offered_children_first() {
+    let (elements, index, mut offered) = (twins(), ShapeIndex::default(), Vec::new());
+    let prepared =
+        ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, |at, key| {
+            offered.push(u32::from(at));
+            kind_and_children(&elements, at, key)
+        });
+    assert!(
+        matches!(prepared, PreparedShapes::Ready(_)),
+        "shapes prepare cleanly"
+    );
+    assert_eq!(
+        offered,
+        vec![3_u32, 1_u32, 0_u32],
+        "only non-token nodes offered"
+    );
+}
+
+#[test]
+fn incomplete_syntax_has_no_classes() {
+    let elements = table(|builder| {
+        leaf(builder, 2_u16, 0_u32);
+        BuildersService.diagnose(
+            builder,
+            ReportText::from("unclosed"),
+            off(0_u32),
+            off(1_u32),
+        );
+    });
+    let (index, mut calls) = (ShapeIndex::default(), 0_u32);
+    let prepared =
+        ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, |at, key| {
+            calls += 1_u32;
+            kind_and_children(&elements, at, key)
+        });
+    assert!(
+        matches!(prepared, PreparedShapes::IncompleteSyntax),
+        "incomplete syntax answers IncompleteSyntax"
+    );
+    assert_eq!(calls, 0_u32, "closure is not invoked on incomplete syntax");
+}
+
+#[test]
+fn an_unbuilt_node_leaves_no_classes() {
+    assert!(run_unbuilt(&mut Vec::new()), "unbuilt node yields Partial");
+}
+
+#[test]
+fn the_walk_continues_after_unbuilt() {
+    let mut offered = Vec::new();
+    assert!(run_unbuilt(&mut offered), "unbuilt node yields Partial");
+    assert_eq!(
+        offered,
+        vec![3_u32, 1_u32, 0_u32],
+        "walk visits remaining nodes"
+    );
+}
+
+#[test]
+fn a_skipped_node_stays_complete() {
+    let elements = twins();
+    let classes = prepare_table(&elements, |at, key| {
+        if at == pos(0_u32) {
+            ShapeStep::Skipped
+        } else {
+            kind_and_children(&elements, at, key)
+        }
+    });
+    assert_eq!(
+        classes, "Unclassed,Class(3),Unclassed,Class(3),Unclassed",
+        "skipped node stays unclassed"
+    );
+}
+
+#[test]
+fn same_as_takes_the_built_class() {
+    let elements = wrapped();
+    let classes = prepare_table(&elements, |at, key| {
+        if at == pos(1_u32) {
+            ShapeStep::SameAs(pos(2_u32))
+        } else {
+            kind_and_children(&elements, at, key)
+        }
+    });
+    assert_eq!(
+        classes, "Class(0),Class(4),Class(4),Unclassed,Class(4),Unclassed",
+        "SameAs forwards inner class"
+    );
+}
+
+#[test]
+fn same_as_an_unclassed_node_takes_unclassed() {
+    let elements = wrapped();
+    let classes = prepare_table(&elements, |at, key| match u32::from(at) {
+        1_u32 => ShapeStep::SameAs(pos(2_u32)),
+        0_u32 | 2_u32 => ShapeStep::Skipped,
+        _ => kind_and_children(&elements, at, key),
+    });
+    assert_eq!(
+        classes, "Unclassed,Unclassed,Unclassed,Unclassed,Class(4),Unclassed",
+        "SameAs unclassed stays unclassed"
+    );
+}
+
+#[test]
+fn built_once_until_cleared() {
+    let (elements, mut index, mut calls) = (twins(), ShapeIndex::default(), 0_u32);
+    let run = |idx: &ShapeIndex, count: &mut u32| {
+        let prepared =
+            ShapesService.prepare_shapes(idx, &elements, ShapeExtent::Table, |at, key| {
+                *count += 1_u32;
+                kind_and_children(&elements, at, key)
+            });
+        classes_of(&elements, &prepared)
+    };
+    let (first, again) = (run(&index, &mut calls), run(&index, &mut calls));
+    assert_eq!(calls, 3_u32, "second prepare reuses cached classes");
+    ShapesService.clear_shapes(&mut index);
+    let rebuilt = run(&index, &mut calls);
+    assert_eq!(calls, 6_u32, "clear triggers rebuild on next prepare");
+    assert_eq!(first, again, "cached classes match");
+    assert_eq!(first, rebuilt, "rebuilt classes match");
+}
+
+#[test]
+fn own_tree_offers_no_added_element() {
+    let elements = adopted();
+    let check = |extent: ShapeExtent| {
+        let mut offered = Vec::new();
+        let classes = prepare_classes(&elements, extent, |at, key| {
+            offered.push(u32::from(at));
+            let kind = ElementReadsService.kind_at(&elements, at);
+            ShapesService.push_shape_word(key, ShapeWord::Kind(kind));
+            ShapeStep::Built
+        });
+        (offered, classes)
+    };
+    let (own_offered, own_classes) = check(ShapeExtent::OwnTree);
+    assert_eq!(own_offered, vec![0_u32], "OwnTree skips adopted nodes");
+    assert_eq!(
+        own_classes, "Class(0),Unclassed,Unclassed,Unclassed,Unclassed",
+        "OwnTree leaves adopted unclassed"
+    );
+    let (table_offered, table_classes) = check(ShapeExtent::Table);
+    assert_eq!(
+        table_offered,
+        vec![3_u32, 0_u32],
+        "Table extent includes adopted"
+    );
+    assert_eq!(
+        table_classes, "Class(0),Unclassed,Unclassed,Class(3),Unclassed",
+        "Table extent classifies adopted node"
+    );
+}
+
+#[test]
+fn a_rewrite_keeps_the_compacted_prefix() {
+    let elements = twins();
+    let classes = prepare_table(&elements, |at, key| {
+        ShapesService.push_shape_word(key, ShapeWord::Literal(Symbol::from(1_u32)));
+        ShapesService.push_shape_word(key, ShapeWord::Literal(Symbol::from(2_u32)));
+        if at == pos(1_u32) {
+            ShapesService.push_shape_word(key, ShapeWord::Literal(Symbol::from(2_u32)));
+            rewrite_shape_words(key, |_words| KeptShapeWords(Count::from(2_usize)));
+        }
+        ShapeStep::Built
+    });
+    assert_eq!(
+        classes, "Class(3),Class(3),Unclassed,Class(3),Unclassed",
+        "compacted key merges with equal prefix"
+    );
+}
+
+#[test]
+fn child_class_reads_a_built_child() {
+    let elements = table(|builder| {
+        node(builder, 1_u16, 0_u32, 2_u32, |root| {
+            node(root, 3_u16, 0_u32, 1_u32, |left| leaf(left, 2_u16, 0_u32));
+            node(root, 3_u16, 1_u32, 2_u32, |right| leaf(right, 2_u16, 1_u32));
+        });
+    });
+    assert_eq!(
+        built_classes(&elements),
+        "Class(0),Class(4),Class(5),Unclassed,Class(4),Class(5),Unclassed",
+        "parent keys read built child classes"
+    );
+}
+
+#[test]
+fn two_reads_borrow_at_once() {
+    let (elements, index) = (twins(), ShapeIndex::default());
+    let build = |at, key: &mut ShapeKey<'_>| kind_and_children(&elements, at, key);
+    let first = ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, build);
+    let second = ShapesService.prepare_shapes(&index, &elements, ShapeExtent::Table, build);
+    assert_eq!(
+        classes_of(&elements, &first),
+        classes_of(&elements, &second),
+        "simultaneous borrows match"
+    );
+}

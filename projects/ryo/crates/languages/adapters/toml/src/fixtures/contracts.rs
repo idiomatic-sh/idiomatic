@@ -1,0 +1,18 @@
+//! The contracts of the language over its own ports, for this crate's unit tests.
+
+use crate::domain::file_view::types::TomlWalk;
+use crate::fixtures::contract::QuietKit;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::syntax::factory::toml_parser;
+use crate::outbound::syntax::interface::SyntaxPort;
+
+/// The `walk` use case over the language's real `toml_parser` syntax adapter.
+#[must_use = "builds the concrete TOML walk for crate unit tests"]
+pub(crate) fn walk() -> TomlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
+    TomlWalk {
+        ports: WalkPorts {
+            syntax: toml_parser(),
+            instruments: QuietKit,
+        },
+    }
+}

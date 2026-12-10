@@ -1,0 +1,347 @@
+//! The test support of the `project` cases.
+
+use crate::domain::fact_notes::interface::FactNotes as _;
+use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::module_tree::types::{
+    Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
+};
+use crate::domain::paths::types::Section;
+use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
+use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::outbound::conditions::factory::cargo_platform;
+use crate::outbound::conditions::interface::ConditionsPort;
+use crate::outbound::job_scheduling::fixtures::fake::JobSchedulingFake;
+use crate::outbound::manifest::factory::toml;
+use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::pattern_matching::factory::globset;
+use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::repository::fixtures::fake::RepositoryFake;
+use crate::outbound::repository::interface::RepositoryPort;
+use ryo_language::RootPath;
+
+/// What the contract wrote for one relation: its rows in full, and the causes for which it read the relation only in part.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Wrote {
+    /// The relation.
+    pub(crate) relation: ryo_language::Relation,
+    /// Its rows and causes.
+    pub(crate) reading: Reading,
+}
+
+/// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
+pub(crate) struct FakeProjectPorts<M, P, C, N> {
+    /// Manifest parser adapter.
+    pub(crate) manifest: M,
+    /// In-memory files served by `RepositoryFake`.
+    pub(crate) files: Vec<(String, String)>,
+    /// Pattern matcher adapter.
+    pub(crate) matching: P,
+    /// Synchronous job scheduler fake.
+    pub(crate) scheduler: JobSchedulingFake,
+    /// Platform condition evaluator.
+    pub(crate) conditions: C,
+    /// Per-file note codec.
+    pub(crate) notes: N,
+    /// Quiet measuring kit.
+    pub(crate) instruments: QuietKit,
+}
+
+impl<M, P, C, N> ProjectPorts for FakeProjectPorts<M, P, C, N>
+where
+    M: ManifestPort,
+    P: PatternMatchingPort,
+    C: ConditionsPort,
+    N: NotesPort,
+{
+    type Manifest = M;
+    type Matching = P;
+    type Scheduler = JobSchedulingFake;
+    type Conditions = C;
+    type Notes = N;
+    type Kit = QuietKit;
+
+    fn manifest(&self) -> &Self::Manifest {
+        &self.manifest
+    }
+
+    fn open_repository(&self, _root: &RootPath) -> impl RepositoryPort {
+        RepositoryFake {
+            files: self.files.clone(),
+        }
+    }
+
+    fn matching(&self) -> &Self::Matching {
+        &self.matching
+    }
+
+    fn scheduler(&self) -> &Self::Scheduler {
+        &self.scheduler
+    }
+
+    fn conditions(&self) -> &Self::Conditions {
+        &self.conditions
+    }
+
+    fn notes(&self) -> &Self::Notes {
+        &self.notes
+    }
+
+    fn instruments(&self) -> &Self::Kit {
+        &self.instruments
+    }
+}
+
+/// The files of a workspace of two members, `a` depending on `b`.
+pub(crate) fn workspace() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+        (
+            "a/Cargo.toml",
+            "[package]\nname = \"a\"\n[dependencies]\nb = { path = \"../b\" }\n",
+        ),
+        ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+    ]
+}
+
+/// The files of a workspace of two members, `a` depending on `b` by version, which the workspace patches to `b`'s directory.
+pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"a\", \"b\"]\n[patch.crates-io]\nb = { path = \"b\" }\n",
+        ),
+        (
+            "a/Cargo.toml",
+            "[package]\nname = \"a\"\n[dependencies]\nb = \"0.1\"\n",
+        ),
+        ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+    ]
+}
+
+/// The notes of `facts`, written as the parse writes them.
+pub(crate) fn encode(facts: &ModuleFacts) -> ryo_language::Bytes {
+    let mut out = ryo_language::Bytes::default();
+    postcard().write(&FactNotesService.note_of(facts), &mut out);
+    out
+}
+
+/// The package `a`, rooted at `a/src/lib.rs`, which declares `b` and `c`; `b` writes a path into `c`.
+pub(crate) fn linked() -> (Vec<ryo_language::Bytes>, Vec<ryo_language::FilePath>) {
+    let declared = |name: &str| ModDeclaration {
+        gate: crate::domain::module_tree::types::TestGate::Always,
+        reach: crate::domain::module_tree::types::Exposure::Dependents,
+        around: Vec::new(),
+        name: ModuleSegment(name.into()),
+        body: Body::File,
+        path: Section::Absent,
+    };
+    let notes = vec![
+        ryo_language::Bytes::default(),
+        ryo_language::Bytes::default(),
+        encode(&ModuleFacts {
+            clean: Cleanliness::Clean,
+            declared: Vec::new(),
+            written: vec![WrittenPathRef {
+                segments: vec![
+                    ModuleSegment("crate".into()),
+                    ModuleSegment("c".into()),
+                    ModuleSegment("thing".into()),
+                ],
+                enclosing: Vec::new(),
+                start: ryo_language::Offset::from(4),
+                end: ryo_language::Offset::from(20),
+                text: ModuleSpelling("crate::c::thing".into()),
+                bound: None,
+                scope: None,
+            }],
+        }),
+        encode(&ModuleFacts {
+            clean: Cleanliness::Clean,
+            ..ModuleFacts::default()
+        }),
+        encode(&ModuleFacts {
+            clean: Cleanliness::Clean,
+            declared: vec![declared("b"), declared("c")],
+            written: Vec::new(),
+        }),
+        ryo_language::Bytes::default(),
+    ];
+    let files = [
+        "Cargo.toml",
+        "a/Cargo.toml",
+        "a/src/b.rs",
+        "a/src/c.rs",
+        "a/src/lib.rs",
+        "b/Cargo.toml",
+    ]
+    .map(|path| ryo_language::FilePath::from(path.to_owned()))
+    .to_vec();
+    (notes, files)
+}
+
+/// The manifest at `path` as the run supplies it, with `text`.
+pub(crate) fn manifest(path: &str, text: &str) -> ryo_language::ManifestFile {
+    ryo_language::ManifestFile {
+        path: ryo_language::FilePath::from(path.to_owned()),
+        text: ryo_language::ManifestText::from(text.to_owned()),
+    }
+}
+
+/// The manifest at `path` of the files `held`, with the text it has there.
+pub(crate) fn held_manifest(
+    held: &[(&'static str, &'static str)],
+    path: &str,
+) -> ryo_language::ManifestFile {
+    let text = held
+        .iter()
+        .find(|(each, _)| *each == path)
+        .map_or("", |(_, text)| *text);
+    manifest(path, text)
+}
+
+/// A relation that was read and has no row and no cause.
+pub(crate) const fn nothing(relation: ryo_language::Relation) -> Wrote {
+    Wrote {
+        relation,
+        reading: Reading {
+            rows: &[],
+            causes: &[],
+        },
+    }
+}
+
+/// `package_dependency` for the workspace of two members, `a` depending on `b`.
+pub(crate) const A_DEPENDS_ON_B: Wrote = Wrote {
+    relation: ryo_language::Relation::PackageDependency,
+    reading: Reading {
+        rows: &[&[
+            want_file("a/Cargo.toml"),
+            want_file("b/Cargo.toml"),
+            want_name("b"),
+            want_name("b"),
+            want_name("normal"),
+            want_name(""),
+            want_flag(false),
+            want_name("path"),
+            want_name(""),
+            want_flag(false),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+        ]],
+        causes: &[],
+    },
+};
+
+/// `package_dependency` for the workspace of two members, `a` depending by version on `b`, which the workspace's `[patch]` puts in
+/// its directory.
+pub(crate) const A_DEPENDS_ON_PATCHED_B: Wrote = Wrote {
+    relation: ryo_language::Relation::PackageDependency,
+    reading: Reading {
+        rows: &[&[
+            want_file("a/Cargo.toml"),
+            want_file("b/Cargo.toml"),
+            want_name("b"),
+            want_name("b"),
+            want_name("normal"),
+            want_name(""),
+            want_flag(false),
+            want_name("registry"),
+            want_name("0.1"),
+            want_flag(false),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+            want_name(""),
+            want_name("b"),
+        ]],
+        causes: &[],
+    },
+};
+
+/// `workspace_member` for the workspace of two members.
+pub(crate) const TWO_MEMBERS: Wrote = Wrote {
+    relation: ryo_language::Relation::WorkspaceMember,
+    reading: Reading {
+        rows: &[
+            &[want_file("Cargo.toml"), want_file("a/Cargo.toml")],
+            &[want_file("Cargo.toml"), want_file("b/Cargo.toml")],
+        ],
+        causes: &[],
+    },
+};
+
+/// `workspace_member` for the package `a` alone.
+pub(crate) const A_ALONE: Wrote = Wrote {
+    relation: ryo_language::Relation::WorkspaceMember,
+    reading: Reading {
+        rows: &[&[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")]],
+        causes: &[],
+    },
+};
+
+/// Both manifest relations, read in part because the one manifest was refused.
+pub(crate) const REFUSED: &[Wrote] = &[
+    Wrote {
+        relation: ryo_language::Relation::PackageDependency,
+        reading: Reading {
+            rows: &[],
+            causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
+        },
+    },
+    Wrote {
+        relation: ryo_language::Relation::WorkspaceMember,
+        reading: Reading {
+            rows: &[],
+            causes: &["`Cargo.toml` was refused: unclosed table, expected `]`"],
+        },
+    },
+];
+
+/// The request of a run over the disk that lists `files` and asks for `relation`.
+pub(crate) fn request_of(
+    manifests: &[ryo_language::ManifestFile],
+    notes: &[ryo_language::Bytes],
+    files: &[ryo_language::FilePath],
+    relation: ryo_language::Relation,
+) -> ryo_language::ProjectRequest {
+    ryo_language::ProjectRequest {
+        search_scope: ryo_language::ProjectSearchScope::default(),
+        given_inventory: ryo_language::GivenProjectInventory::default(),
+        observed_entries: ryo_language::ObservedEntries::default(),
+        repository: ryo_language::Repository::Disk,
+        root: RootPath::from(".".to_owned()),
+        manifests: manifests.to_vec(),
+        notes: notes.to_vec(),
+        files: files.to_vec(),
+        wanted: vec![relation],
+    }
+}
+
+/// The contract over a repository holding these files, read by the real manifest and matching adapters.
+pub(crate) fn use_case(
+    held: Vec<(&'static str, &'static str)>,
+) -> ProjectContract<impl ProjectPorts> {
+    let mut files: Vec<(String, String)> = held
+        .into_iter()
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+        .collect();
+    for source in ["a/src/lib.rs", "a/src/b.rs", "a/src/c.rs"] {
+        files.push((source.to_owned(), String::new()));
+    }
+    ProjectContract::new(FakeProjectPorts {
+        manifest: toml(),
+        files,
+        matching: globset(),
+        scheduler: JobSchedulingFake,
+        conditions: cargo_platform(),
+        notes: postcard(),
+        instruments: QuietKit,
+    })
+}

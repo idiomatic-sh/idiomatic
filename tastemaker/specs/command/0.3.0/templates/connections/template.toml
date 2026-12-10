@@ -1,0 +1,27 @@
+description = "A command's connections module: opens stores or system handles at the edge boundary."
+why = "Isolates edge resource opening in `connections.rs`."
+content = '''
+//! Connections for `{{ resource }} {{ part }}`.
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[[scenarios]]
+id = 'connections-passes'
+scenario = 'A command connections file passes.'
+given.file = 'src/resources/query/run/connections.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/connections.rs' = '''
+//! Connections for `query run`.
+'''
+
+[[scenarios]]
+id = 'connections-missing'
+scenario = 'A missing connections file fails.'
+given.file = 'src/resources/query/run/connections.rs'
+given.params = { resource = 'query', part = 'run' }
+then.findings = [
+  { rule = 'connections#count', path = '.' },
+]

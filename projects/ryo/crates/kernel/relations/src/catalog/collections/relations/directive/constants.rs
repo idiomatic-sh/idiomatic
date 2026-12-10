@@ -1,0 +1,18 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::DirectiveColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("directive");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: DirectiveColumn) -> NameRef<'static> {
+    match column {
+        DirectiveColumn::File => constants::FILE,
+        DirectiveColumn::Span => constants::SPAN,
+        DirectiveColumn::Kind => constants::KIND,
+        DirectiveColumn::Text => constants::TEXT,
+    }
+}

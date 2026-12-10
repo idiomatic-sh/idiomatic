@@ -1,0 +1,598 @@
+//! Integration proof that `validate` enters and balances every declared measuring point.
+
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration test doubles panic fast if unexpected trait methods or missing scripts occur"
+)]
+
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use ryo_language::LanguagePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{FilePath, ProjectEntries};
+use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::types::{
+    ManifestReading, ProjectAnswer, ProjectToRead,
+};
+use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use ryo_operators::run::types::StepCount;
+use ryo_operators::{CompareService, LogicalProgram, OperatorCatalogService};
+use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
+use ryo_relations::{
+    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
+    RowWriter, TermsService,
+};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::{QueryRequest, QuerySummary};
+use ryo_ryoql::syntax::types::{Attribution, RyoQlQuery};
+use ryo_ryoql::{Check, CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
+use ryo_validate::outbound::check::factory::ryoql as check_adapter;
+use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use ryo_validate::{CheckPort, JudgePort, ValidateError, ValidateRequest};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Events recorded by [`TestInstruments`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RecordedEvent {
+    /// A measuring point was entered.
+    Entered(PointName),
+    /// A measuring point was left with its row counts.
+    Left(PointName, Vec<MeasurementCount>),
+    /// An outcome was recorded for a measuring point.
+    Answered(PointName, OutcomeName),
+}
+
+/// Local recording measurement kit whose clones share one ordered event log.
+#[derive(Clone, Default)]
+struct TestInstruments(Arc<Mutex<Vec<RecordedEvent>>>);
+
+impl TestInstruments {
+    /// Returns a snapshot of all recorded events and clears the log.
+    fn drain_events(&self) -> Vec<RecordedEvent> {
+        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *guard)
+    }
+}
+
+impl Instruments for TestInstruments {
+    type Start = PointName;
+
+    fn enter(&self, point: PointName) -> PointName {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(RecordedEvent::Entered(point));
+        point
+    }
+
+    fn leave(&self, start: PointName, counts: &[MeasurementCount]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(RecordedEvent::Left(start, counts.to_vec()));
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(RecordedEvent::Answered(point, outcome));
+    }
+}
+
+/// Zero-cost local measurement kit for inner `ryoql` / `plan` collaborators.
+#[derive(Clone, Copy, Default)]
+struct InnerOff;
+
+impl Instruments for InnerOff {
+    type Start = ();
+
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Syntax environment wired with [`InnerOff`].
+struct PointSyntaxEnv;
+
+impl SyntaxEnv for PointSyntaxEnv {
+    type Instruments = InnerOff;
+}
+
+/// Check environment wired with [`InnerOff`].
+struct PointCheckEnv;
+
+impl CheckEnv for PointCheckEnv {
+    type Syntax = SyntaxService<PointSyntaxEnv>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<InnerOff>;
+    type Instruments = InnerOff;
+}
+
+/// Lowering environment wired with [`InnerOff`].
+struct PointLowerEnv;
+
+impl LowerEnv for PointLowerEnv {
+    type Compare = CompareService<InnerOff>;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Terms = TermsService;
+    type Operators = OperatorCatalogService<InnerOff>;
+    type Passes = PassesService<InnerOff>;
+    type Partition = PartitionService<InnerOff>;
+    type Instruments = InnerOff;
+}
+
+/// Scripted language port for point tests.
+struct PointLanguage(KindVocabularies);
+
+impl LanguagePort for PointLanguage {
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        self.0.clone()
+    }
+
+    fn connections(&self) -> &[LanguageConnection] {
+        &[]
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(Vec::new())
+    }
+
+    fn project(
+        &self,
+        _read: &ProjectToRead<'_>,
+        _symbols: &mut Symbols,
+        _writer: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer {
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            observed_entries: Vec::new(),
+        })
+    }
+
+    fn project_entries(&self, _read: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries(Vec::new())
+    }
+
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons(Vec::new())
+    }
+}
+
+/// Scripted `ryo_plan::Lower` mock to drive uncompilable and unknown-kind traces directly.
+struct ScriptedLower(Mutex<VecDeque<Result<JudgedQuery, PlanError>>>);
+
+impl Lower for ScriptedLower {
+    fn judge(
+        &self,
+        _query: &CheckedQuery,
+        _kinds: &KindVocabularies,
+    ) -> Result<JudgedQuery, PlanError> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .expect("scripted lower response available")
+    }
+
+    fn logical<T>(
+        &self,
+        _plan: &Plan,
+        _worker_rules: &[WorkerRule],
+        _visit: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
+    ) -> T {
+        panic!("validate must not call logical")
+    }
+
+    fn lower(&self, _request: LowerRequest<'_>) -> Plan {
+        panic!("validate must not call lower")
+    }
+}
+
+/// Builds a `ValidateRequest` from raw query text.
+fn request_for(source: &str) -> ValidateRequest {
+    ValidateRequest {
+        observations: Vec::new(),
+        text: RyoQlQuery::try_from(QueryView::from(source)).expect("query parses"),
+        named: Vec::new(),
+        hosted: Vec::new(),
+    }
+}
+
+/// Stable measuring points and outcomes asserted across traces.
+struct ExpectedPoints {
+    /// Outer `validate.validate` point.
+    validate: PointName,
+    /// `validate.validate.kinds` point.
+    kinds: PointName,
+    /// `validate.validate.check` point.
+    check: PointName,
+    /// `validate.validate.judge` point.
+    judge: PointName,
+    /// `validate.validate.locate` point.
+    locate: PointName,
+    /// `validate.validate.summary` point.
+    summary: PointName,
+    /// `valid` outcome.
+    valid: OutcomeName,
+    /// `refused` outcome.
+    refused: OutcomeName,
+    /// `uncompilable` outcome.
+    uncompilable: OutcomeName,
+    /// `unknown_kind` outcome.
+    unknown_kind: OutcomeName,
+}
+
+/// Verifies every enter/leave pair in `events` is strictly balanced as a stack.
+fn assert_balanced(events: &[RecordedEvent]) {
+    let mut stack: Vec<PointName> = Vec::new();
+    for event in events {
+        match event {
+            RecordedEvent::Entered(point) => stack.push(*point),
+            RecordedEvent::Left(point, counts) => {
+                assert!(counts.is_empty(), "validate points emit empty row counts");
+                assert_eq!(
+                    stack.pop(),
+                    Some(*point),
+                    "mismatched leave for point {point:?}"
+                );
+            }
+            RecordedEvent::Answered(_, _) => {}
+        }
+    }
+    assert!(stack.is_empty(), "unclosed measuring points: {stack:?}");
+}
+
+/// Drives real check + real lower traces (success and front check refusal).
+fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
+    let check_svc = CheckService::<PointCheckEnv>::new(
+        SyntaxService::new(InnerOff),
+        CatalogService,
+        OperatorCatalogService::new(InnerOff),
+        InnerOff,
+    );
+    let lower_svc = LowerService::<PointLowerEnv>::new(LowerParts {
+        compare: CompareService::new(InnerOff),
+        catalog: CatalogService,
+        description: DescriptionService,
+        terms: TermsService,
+        operators: OperatorCatalogService::new(InnerOff),
+        passes: PassesService::new(InnerOff),
+        partition: PartitionService::new(InnerOff),
+        instruments: InnerOff,
+    });
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        check_adapter(check_svc, kit.clone()),
+        judge_adapter(lower_svc, kit.clone()),
+        PointLanguage(KindVocabularies(vec![KindVocabulary {
+            language: LanguageName::from(String::from("demo")),
+            kinds: vec![KindWord::from(String::from("function_item"))],
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        }])),
+        kit.clone(),
+    );
+
+    let valid_res = validator.validate(request_for(
+        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
+    ));
+    let Ok(_) = valid_res else {
+        panic!("valid query must succeed");
+    };
+    let success_events = kit.drain_events();
+    assert_balanced(&success_events);
+    let expected_success = [
+        RecordedEvent::Entered(pts.validate),
+        RecordedEvent::Entered(pts.kinds),
+        RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.check),
+        RecordedEvent::Left(pts.check, Vec::new()),
+        RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Left(pts.judge, Vec::new()),
+        RecordedEvent::Entered(pts.summary),
+        RecordedEvent::Left(pts.summary, Vec::new()),
+        RecordedEvent::Answered(pts.validate, pts.valid),
+        RecordedEvent::Left(pts.validate, Vec::new()),
+    ];
+    assert_eq!(
+        success_events.as_slice(),
+        expected_success.as_slice(),
+        "success trace must match exact point and outcome order"
+    );
+    all.extend(success_events);
+
+    let refused_res = validator.validate(request_for(
+        "let rows = select * from \"missing-relation\";\nemit rows subject id key(id);",
+    ));
+    assert!(
+        matches!(refused_res, Err(ValidateError::Refused { .. })),
+        "missing relation must be refused"
+    );
+    let refusal_events = kit.drain_events();
+    assert_balanced(&refusal_events);
+    let expected_refusal = [
+        RecordedEvent::Entered(pts.validate),
+        RecordedEvent::Entered(pts.kinds),
+        RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.check),
+        RecordedEvent::Left(pts.check, Vec::new()),
+        RecordedEvent::Answered(pts.validate, pts.refused),
+        RecordedEvent::Left(pts.validate, Vec::new()),
+    ];
+    assert_eq!(
+        refusal_events.as_slice(),
+        expected_refusal.as_slice(),
+        "front refusal must emit refused outcome and skip judge/locate/summary"
+    );
+    all.extend(refusal_events);
+}
+
+/// Drives unknown-kind and uncompilable traces through metered adapters over scripted lower.
+fn record_scripted_traces(
+    kit: &TestInstruments,
+    pts: &ExpectedPoints,
+    all: &mut Vec<RecordedEvent>,
+) {
+    let check_svc = CheckService::<PointCheckEnv>::new(
+        SyntaxService::new(InnerOff),
+        CatalogService,
+        OperatorCatalogService::new(InnerOff),
+        InnerOff,
+    );
+    let scripted_lower = ScriptedLower(Mutex::new(
+        vec![
+            Err(PlanError::UnknownKind(UnknownKind {
+                word: KindWord::from(String::from("function_item")),
+                languages: vec![LanguageName::from(String::from("demo"))],
+            })),
+            Err(PlanError::MissingEmit),
+            Ok(JudgedQuery {
+                steps: StepCount::from(1_u64),
+                headings: Vec::new(),
+            }),
+        ]
+        .into(),
+    ));
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        check_adapter(check_svc, kit.clone()),
+        judge_adapter(scripted_lower, kit.clone()),
+        PointLanguage(KindVocabularies(Vec::new())),
+        kit.clone(),
+    );
+
+    let unknown_res = validator.validate(request_for(
+        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
+    ));
+    assert!(
+        matches!(unknown_res, Err(ValidateError::UnknownKind { .. })),
+        "unknown kind trace must return UnknownKind"
+    );
+    let unknown_events = kit.drain_events();
+    assert_balanced(&unknown_events);
+    let expected_unknown = [
+        RecordedEvent::Entered(pts.validate),
+        RecordedEvent::Entered(pts.kinds),
+        RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.check),
+        RecordedEvent::Left(pts.check, Vec::new()),
+        RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Left(pts.judge, Vec::new()),
+        RecordedEvent::Entered(pts.locate),
+        RecordedEvent::Left(pts.locate, Vec::new()),
+        RecordedEvent::Answered(pts.validate, pts.unknown_kind),
+        RecordedEvent::Left(pts.validate, Vec::new()),
+    ];
+    assert_eq!(
+        unknown_events.as_slice(),
+        expected_unknown.as_slice(),
+        "unknown kind trace must enter locate and record unknown_kind outcome"
+    );
+    all.extend(unknown_events);
+
+    let uncompilable_res = validator.validate(request_for(
+        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
+    ));
+    assert!(
+        matches!(uncompilable_res, Err(ValidateError::Uncompilable { .. })),
+        "missing emit trace must return Uncompilable"
+    );
+    let uncompilable_events = kit.drain_events();
+    assert_balanced(&uncompilable_events);
+    let expected_uncompilable = [
+        RecordedEvent::Entered(pts.validate),
+        RecordedEvent::Entered(pts.kinds),
+        RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.check),
+        RecordedEvent::Left(pts.check, Vec::new()),
+        RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Left(pts.judge, Vec::new()),
+        RecordedEvent::Answered(pts.validate, pts.uncompilable),
+        RecordedEvent::Left(pts.validate, Vec::new()),
+    ];
+    assert_eq!(
+        uncompilable_events.as_slice(),
+        expected_uncompilable.as_slice(),
+        "uncompilable trace must record uncompilable outcome without summary or locate"
+    );
+    all.extend(uncompilable_events);
+}
+
+/// Plain custom `CheckPort` with no instrumentation of its own, proving `ValidateUseCaseImpl` owns all 6 points.
+struct PlainCheck(CheckService<PointCheckEnv>);
+
+impl CheckPort for PlainCheck {
+    fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
+        Check::check(&self.0, request)
+    }
+
+    fn summary(&self, checked: &CheckedQuery) -> QuerySummary {
+        Check::summary(&self.0, checked)
+    }
+
+    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
+        Check::locate(&self.0, checked, word)
+    }
+}
+
+/// Plain custom `JudgePort` with no instrumentation of its own.
+struct PlainJudge(Mutex<VecDeque<Result<JudgedQuery, PlanError>>>);
+
+impl JudgePort for PlainJudge {
+    fn judge(
+        &self,
+        _checked: &CheckedQuery,
+        _kinds: &KindVocabularies,
+    ) -> Result<JudgedQuery, PlanError> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .expect("plain judge response available")
+    }
+}
+
+/// Proves all 6 `validate.validate*` points fire even when custom uninstrumented ports are injected.
+fn record_custom_port_traces(
+    kit: &TestInstruments,
+    pts: &ExpectedPoints,
+    all: &mut Vec<RecordedEvent>,
+) {
+    let check_svc = CheckService::<PointCheckEnv>::new(
+        SyntaxService::new(InnerOff),
+        CatalogService,
+        OperatorCatalogService::new(InnerOff),
+        InnerOff,
+    );
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        PlainCheck(check_svc),
+        PlainJudge(Mutex::new(
+            vec![
+                Ok(JudgedQuery {
+                    steps: StepCount::from(2_u64),
+                    headings: Vec::new(),
+                }),
+                Err(PlanError::UnknownKind(UnknownKind {
+                    word: KindWord::from(String::from("function_item")),
+                    languages: vec![LanguageName::from(String::from("demo"))],
+                })),
+            ]
+            .into(),
+        )),
+        PointLanguage(KindVocabularies(Vec::new())),
+        kit.clone(),
+    );
+
+    let ok_res = validator.validate(request_for(
+        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
+    ));
+    assert!(ok_res.is_ok(), "plain port success must succeed");
+    let ok_events = kit.drain_events();
+    assert_balanced(&ok_events);
+    let expected_ok = [
+        RecordedEvent::Entered(pts.validate),
+        RecordedEvent::Entered(pts.kinds),
+        RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.check),
+        RecordedEvent::Left(pts.check, Vec::new()),
+        RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Left(pts.judge, Vec::new()),
+        RecordedEvent::Entered(pts.summary),
+        RecordedEvent::Left(pts.summary, Vec::new()),
+        RecordedEvent::Answered(pts.validate, pts.valid),
+        RecordedEvent::Left(pts.validate, Vec::new()),
+    ];
+    assert_eq!(
+        ok_events.as_slice(),
+        expected_ok.as_slice(),
+        "custom uninstrumented ports must still emit all success points via ValidateUseCaseImpl"
+    );
+    all.extend(ok_events);
+
+    let unknown_res = validator.validate(request_for(
+        "let nodes = select id, kind from \"syntax-tree\" where kind = \"function_item\";\nemit nodes subject id key(id);",
+    ));
+    assert!(
+        matches!(unknown_res, Err(ValidateError::UnknownKind { .. })),
+        "plain port unknown kind must return UnknownKind"
+    );
+    let unknown_events = kit.drain_events();
+    assert_balanced(&unknown_events);
+    let expected_unknown = [
+        RecordedEvent::Entered(pts.validate),
+        RecordedEvent::Entered(pts.kinds),
+        RecordedEvent::Left(pts.kinds, Vec::new()),
+        RecordedEvent::Entered(pts.check),
+        RecordedEvent::Left(pts.check, Vec::new()),
+        RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Left(pts.judge, Vec::new()),
+        RecordedEvent::Entered(pts.locate),
+        RecordedEvent::Left(pts.locate, Vec::new()),
+        RecordedEvent::Answered(pts.validate, pts.unknown_kind),
+        RecordedEvent::Left(pts.validate, Vec::new()),
+    ];
+    assert_eq!(
+        unknown_events.as_slice(),
+        expected_unknown.as_slice(),
+        "custom uninstrumented ports must still emit locate via ValidateUseCaseImpl"
+    );
+    all.extend(unknown_events);
+}
+
+#[test]
+fn validate_enters_every_point() {
+    let pts = ExpectedPoints {
+        validate: instrumentation::point_literal(b"validate.validate"),
+        kinds: instrumentation::point_literal(b"validate.validate.kinds"),
+        check: instrumentation::point_literal(b"validate.validate.check"),
+        judge: instrumentation::point_literal(b"validate.validate.judge"),
+        locate: instrumentation::point_literal(b"validate.validate.locate"),
+        summary: instrumentation::point_literal(b"validate.validate.summary"),
+        valid: instrumentation::outcome_literal(b"valid"),
+        refused: instrumentation::outcome_literal(b"refused"),
+        uncompilable: instrumentation::outcome_literal(b"uncompilable"),
+        unknown_kind: instrumentation::outcome_literal(b"unknown_kind"),
+    };
+    let kit = TestInstruments::default();
+    let mut all_events = Vec::new();
+    record_real_traces(&kit, &pts, &mut all_events);
+    record_scripted_traces(&kit, &pts, &mut all_events);
+    record_custom_port_traces(&kit, &pts, &mut all_events);
+
+    for point in [
+        pts.validate,
+        pts.kinds,
+        pts.check,
+        pts.judge,
+        pts.locate,
+        pts.summary,
+    ] {
+        let entered = all_events
+            .iter()
+            .filter(|event| **event == RecordedEvent::Entered(point))
+            .count();
+        let left = all_events
+            .iter()
+            .filter(|event| **event == RecordedEvent::Left(point, Vec::new()))
+            .count();
+        assert!(entered > 0, "point {point:?} was never entered");
+        assert_eq!(entered, left, "point {point:?} enter/leave mismatch");
+    }
+}

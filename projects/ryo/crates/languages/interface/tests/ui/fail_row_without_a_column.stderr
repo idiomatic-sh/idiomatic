@@ -1,0 +1,12 @@
+error[E0063]: missing field `package` in initializer of `WorkspaceMemberRow`
+  --> tests/ui/fail_row_without_a_column.rs:11:1
+   |
+11 | / ryo_language::reads! {
+12 | |     Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
+13 | |     model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
+14 | |         each (entries.iter()) as entry {
+...  |
+20 | | }
+   | |_^ missing `package`
+   |
+   = note: this error originates in the macro `$crate::__reads_statements` which comes from the expansion of the macro `ryo_language::reads` (in Nightly builds, run with -Z macro-backtrace for more info)

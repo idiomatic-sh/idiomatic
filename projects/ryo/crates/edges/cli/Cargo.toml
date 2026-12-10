@@ -1,0 +1,100 @@
+[package]
+name = "idiomatic-sh-ryo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "Query source code through independent language providers"
+keywords = ["query", "lint", "static-analysis", "ryoql", "code-search"]
+categories = ["development-tools", "command-line-utilities"]
+autobenches = false
+
+[lib]
+name = "ryo_cli"
+
+[[bin]]
+name = "ryo"
+path = "src/main.rs"
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "command_line"
+path = "tests/command_line.rs"
+
+[[test]]
+name = "command_tree"
+path = "tests/command_tree.rs"
+
+[[test]]
+name = "readme"
+path = "tests/readme.rs"
+
+[[test]]
+name = "smoke"
+test = false
+
+[dependencies]
+anstream.workspace = true
+clap.workspace = true
+indicatif.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../languages/adapters/css", version = "0.2.0" }
+ryo_engine = { package = "idiomatic-sh-ryo-engine", path = "../../engine", version = "0.2.0" }
+ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../languages/adapters/go", version = "0.2.0" }
+ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../languages/adapters/html", version = "0.2.0" }
+ryo_json = { package = "idiomatic-sh-ryo-json", path = "../../languages/adapters/json", version = "0.2.0" }
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../languages/interface", version = "0.2.0" }
+ryo_markdown = { package = "idiomatic-sh-ryo-markdown", path = "../../languages/adapters/markdown", version = "0.2.0" }
+ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../../kernel/operators", version = "0.2.0" }
+ryo_plan = { package = "idiomatic-sh-ryo-plan", path = "../../kernel/plan", version = "0.2.0" }
+ryo_programs = { package = "idiomatic-sh-ryo-programs", path = "../../kernel/programs", version = "0.2.0" }
+ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../languages/adapters/python", version = "0.2.0" }
+ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../workflows/query", version = "0.2.0" }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../kernel/relations", version = "0.2.0" }
+ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../languages/adapters/rust", version = "0.2.0" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../kernel/ryoql", version = "0.2.0" }
+ryo_store = { package = "idiomatic-sh-ryo-store", path = "../../kernel/table/adapters/store", version = "0.2.0" }
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../kernel/table/interface", version = "0.2.0" }
+ryo_toml = { package = "idiomatic-sh-ryo-toml", path = "../../languages/adapters/toml", version = "0.2.0" }
+ryo_tree = { package = "idiomatic-sh-ryo-tree", path = "../../kernel/tree", version = "0.2.0" }
+ryo_typescript = { package = "idiomatic-sh-ryo-typescript", path = "../../languages/adapters/typescript", version = "0.2.0" }
+ryo_validate = { package = "idiomatic-sh-ryo-validate", path = "../../workflows/validate", version = "0.2.0" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(all(not(target_os = "windows"), not(target_os = "openbsd"), not(target_os = "aix"), not(target_os = "android"), any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "powerpc64", target_arch = "riscv64")))'.dependencies]
+tikv-jemallocator.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+mimalloc.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+sha2.workspace = true
+snapbox.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+trycmd.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/{ name }-v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-fmt = "zip"

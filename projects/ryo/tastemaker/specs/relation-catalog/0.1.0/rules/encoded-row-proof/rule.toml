@@ -1,0 +1,143 @@
+description = "A registered relation row test drives the real encoder and compares the recorded cells."
+why = "The independent expected row catches swapped columns, wrong widths and incorrect encodings. Each relation invokes the shared test-only writer."
+query = '''
+let files = select path as file from "filesystem.file";
+let methods = select occurrence as id,file,target from "static-call" where glob_any(target,"*::words");
+let proof = select id,file from methods where target="crate::cases::words";
+let encoders = select id,file from methods where target!="crate::cases::words";
+let nodes = select id,file,kind from "syntax-tree" where text="";
+let identifiers = select id,text from "syntax-tree" where kind="ident";
+let own-items = select file,binding from "static-import" where glob_any(target,"super::item::*");
+let encoder-names = axis(from=encoders,relation="syntax-child",direction=descendant,domain=identifiers);
+let receiver-names = select l.id as id,l.file as file,r.text as name from encoder-names as l join identifiers as r on l.related=r.id;
+let own-encoders = select l.id as id from receiver-names as l join own-items as r on l.file=r.file and l.name=r.binding;
+let tests = select declaration as id,file from "decorates" where target="test";
+let measured = axis(from=tests,relation="syntax-child",direction=descendant,domain=proof);
+let compare-sites = select l.related as id,l.id as test,l.file as file from measured as l;
+let calls = select id from nodes where kind="call-expr";
+let comparisons = axis(from=compare-sites,relation="syntax-child",direction=nearest-ancestor,domain=calls);
+let compare-children = select l.id as proof,l.test as test,l.file as file,r.child as child from comparisons as l join "syntax-child" as r on l.related=r.parent;
+let lists = select id from nodes where kind="arg-list";
+let lists-of = select l.proof as proof,l.test as test,l.file as file,r.id as list from compare-children as l join lists as r on l.child=r.id;
+let refs = select id from nodes where kind="ref-expr";
+let args = select l.proof as proof,l.test as test,l.file as file,r.child as arg,r.ordinal as ord from lists-of as l join "syntax-child" as r on l.list=r.parent;
+let inputs = select l.proof as proof,l.test as test,l.file as file,l.ord as ord,r.id as id from args as l join refs as r on l.arg=r.id;
+let ordered = select l.test as test,l.file as file,l.id as actual,r.id as expected,l.ord as left-index,r.ord as right-index from inputs as l join inputs as r on l.proof=r.proof;
+let pairs = select test,file,actual,expected from ordered where left-index<right-index;
+let statements = select id from nodes where kind="let-stmt";
+let declarations = axis(from=tests,relation="syntax-child",direction=descendant,domain=statements);
+let patterns = select id from nodes where glob_any(kind,"*-pat");
+let children = select l.id as test,l.related as stmt,r.child as child from declarations as l join "syntax-child" as r on l.related=r.parent;
+let declared = select l.test as test,l.stmt as stmt,r.id as id from children as l join patterns as r on l.child=r.id;
+let ids-in-decl = axis(from=declared,relation="syntax-child",direction=descendant,domain=identifiers);
+let bindings = select l.test as test,l.stmt as stmt,r.text as name from ids-in-decl as l join identifiers as r on l.related=r.id;
+let all-names = axis(from=inputs,relation="syntax-child",direction=descendant,domain=identifiers);
+let used = select l.id as arg,l.test as test,r.text as name from all-names as l join identifiers as r on l.related=r.id;
+let resolved = select l.arg as arg,r.stmt as id from used as l join bindings as r on l.test=r.test and l.name=r.name;
+let arrays = select id from nodes where kind="array-expr";
+let literal-arrays = axis(from=inputs,relation="syntax-child",direction=descendant,domain=arrays);
+let bound-arrays = axis(from=resolved,relation="syntax-child",direction=descendant,domain=arrays);
+let measured-vars = axis(from=resolved,relation="syntax-child",direction=descendant,domain=own-encoders);
+let literal-results = axis(from=inputs,relation="syntax-child",direction=descendant,domain=own-encoders);
+let bound-expected = select arg as id from bound-arrays;
+let bound-results = select arg as id from measured-vars;
+let direct-expected = project(from=literal-arrays,columns=["id"]);
+let expected-refs = union(left=bound-expected,right=direct-expected);
+let direct-results = project(from=literal-results,columns=["id"]);
+let actual-refs = union(left=bound-results,right=direct-results);
+let stmt-oracles = select related as id from declarations;
+let seeded = axis(from=stmt-oracles,relation="syntax-child",direction=descendant,domain=own-encoders);
+let origins = project(from=seeded,columns=["id"]);
+let named-stmts = select test,stmt as id from bindings;
+let reads-in-stmts = axis(from=named-stmts,relation="syntax-child",direction=descendant,domain=identifiers);
+let reads-in-tests = select l.id as stmt,l.test as test,r.text as name from reads-in-stmts as l join identifiers as r on l.related=r.id;
+let aliases = select l.stmt as consumer,r.stmt as source from reads-in-tests as l join bindings as r on l.test=r.test and l.name=r.name;
+let links = select source,consumer from aliases where source!=consumer;
+let dependencies = closure(edges=links,source="source",destination="consumer");
+let inherited = select l.consumer as id from dependencies as l join origins as r on l.source=r.id;
+let observed = union(left=inherited,right=origins);
+let indirect = select l.arg as id from resolved as l join observed as r on l.id=r.id;
+let touched = union(left=actual-refs,right=indirect);
+let duplicates = select l.test as test,l.name as name,l.stmt as a,r.stmt as b from bindings as l join bindings as r on l.test=r.test and l.name=r.name;
+let ambiguous = select test,name from duplicates where a!=b;
+let shadowed = select l.arg as id from used as l join ambiguous as r on l.name=r.name and l.test=r.test;
+let mutable = select id from "syntax-tree" where text="mut";
+let mutable-bindings = axis(from=declared,relation="syntax-child",direction=descendant,domain=mutable);
+let mutable-inputs = select l.arg as id from resolved as l join mutable-bindings as r on l.id=r.stmt;
+let derived = union(left=touched,right=shadowed);
+let prohibited = union(left=derived,right=mutable-inputs);
+let independent = antijoin(left=expected-refs,right=prohibited,left-on=["id"],right-on=["id"]);
+let unambiguous = antijoin(left=actual-refs,right=shadowed,left-on=["id"],right-on=["id"]);
+let has-actual = select l.file as file,l.expected as expected from pairs as l join unambiguous as r on l.actual=r.id;
+let checked = select l.file as file from has-actual as l join independent as r on l.expected=r.id;
+let missing = antijoin(left=files,right=checked,left-on=["file"],right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "this catalog item lacks its encoded row and borrowed-cell unit proof"
+help = "Call the relation’s words method on a typed row and compare it with the expected cells through crate::cases::words in a registered test."
+[given]
+include = ["item_test.rs"]
+[[scenarios]]
+id = "calls-recorded-encoder"
+scenario = "An actual row goes through the shared recorder."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn order() { let actual = Example::words(row()); crate::cases::words(&actual, &[1,2]); }'
+[[scenarios]]
+id = "checks-the-expected-input-against-itself"
+scenario = "Calling only the recorder cannot exercise an encoder."
+given.files.'item_test.rs' = '#[test] fn order() { crate::cases::words(&[1,2], &[1,2]); }'
+then.findings = [{ path = "item_test.rs" }]
+[[scenarios]]
+id = "unregistered"
+scenario = "An otherwise valid proof without a test attribute never runs."
+given.files.'item_test.rs' = 'fn order() { let actual = Example::words(row()); crate::cases::words(&actual, &[1,2]); }'
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "same-actual-twice"
+scenario = "A recorded encoder result compared with itself fails."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn check() { let actual=Example::words(row()); crate::cases::words(&actual,&actual); }'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "dead-oracle"
+scenario = "An unrelated registered test cannot activate a comparison in a dead helper."
+given.files.'item_test.rs' = 'use super::item::Example; fn dead(){let a=Example::words(row());crate::cases::words(&a,&[1,2]);} #[test] fn other(){}'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "foreign-encoder"
+scenario = "Each relation must invoke a locally owned row encoder."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn bad(){let a=Other::words(row());crate::cases::words(&a,&[1,2]);}'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "derived-expected"
+scenario = "The independent array cannot be derived from or shadow the measured encoder result."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn verify(){let actual=Example::words(row());let alias=actual;let expected=[alias[0],alias[1]];crate::cases::words(&actual,&expected);}'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "inline-derived-expected"
+scenario = "The independent array cannot be derived from or shadow the measured encoder result."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn verify(){let actual=Example::words(row());crate::cases::words(&actual,&[actual[0],actual[1]]);}'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "shadowed-input"
+scenario = "The independent array cannot be derived from or shadow the measured encoder result."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn verify(){let actual=Example::words(row());let actual=[1,2];crate::cases::words(&actual,&[1,2]);}'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "mutated-expected"
+scenario = "Expected cells must remain independent after mutable or destructured bindings."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn check(){let actual=Example::words(row());let mut expected=[1,2];expected.copy_from_slice(&actual);crate::cases::words(&actual,&expected);}'
+then.findings = [{path="item_test.rs"}]
+
+[[scenarios]]
+id = "destructured-expected"
+scenario = "Expected cells must remain independent after mutable or destructured bindings."
+given.files.'item_test.rs' = 'use super::item::Example; #[test] fn check(){let actual=Example::words(row());let (alias,_)=(actual.clone(),());crate::cases::words(&actual,&[alias[0],alias[1]]);}'
+then.findings = [{path="item_test.rs"}]

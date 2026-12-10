@@ -1,0 +1,287 @@
+pub mod instrumentation
+pub mod instrumentation::recording
+#[non_exhaustive] pub enum instrumentation::recording::RecordingError
+pub instrumentation::recording::RecordingError::CallsOverflow
+pub instrumentation::recording::RecordingError::CallsOverflow::point: &'static str
+pub instrumentation::recording::RecordingError::CountOverflow
+pub instrumentation::recording::RecordingError::CountOverflow::count: &'static str
+pub instrumentation::recording::RecordingError::CountOverflow::point: &'static str
+pub instrumentation::recording::RecordingError::DuplicateCount
+pub instrumentation::recording::RecordingError::DuplicateCount::count: &'static str
+pub instrumentation::recording::RecordingError::DuplicateCount::point: &'static str
+pub instrumentation::recording::RecordingError::OpenSpans
+pub instrumentation::recording::RecordingError::OutOfOrder
+pub instrumentation::recording::RecordingError::OutcomeOverflow
+pub instrumentation::recording::RecordingError::OutcomeOverflow::outcome: &'static str
+pub instrumentation::recording::RecordingError::OutcomeOverflow::point: &'static str
+pub instrumentation::recording::RecordingError::WrongRecorder
+pub instrumentation::recording::RecordingError::WrongThread
+impl core::clone::Clone for instrumentation::recording::RecordingError
+pub fn instrumentation::recording::RecordingError::clone(&self) -> instrumentation::recording::RecordingError
+impl core::cmp::Eq for instrumentation::recording::RecordingError
+impl core::cmp::PartialEq for instrumentation::recording::RecordingError
+pub fn instrumentation::recording::RecordingError::eq(&self, &instrumentation::recording::RecordingError) -> bool
+impl core::error::Error for instrumentation::recording::RecordingError
+impl core::fmt::Debug for instrumentation::recording::RecordingError
+pub fn instrumentation::recording::RecordingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for instrumentation::recording::RecordingError
+pub fn instrumentation::recording::RecordingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::recording::RecordingError
+impl core::marker::StructuralPartialEq for instrumentation::recording::RecordingError
+impl core::marker::Freeze for instrumentation::recording::RecordingError
+impl core::marker::Send for instrumentation::recording::RecordingError
+impl core::marker::Sync for instrumentation::recording::RecordingError
+impl core::marker::Unpin for instrumentation::recording::RecordingError
+impl core::marker::UnsafeUnpin for instrumentation::recording::RecordingError
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::recording::RecordingError
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::recording::RecordingError
+pub struct instrumentation::recording::PointSnapshot
+pub instrumentation::recording::PointSnapshot::calls: u64
+pub instrumentation::recording::PointSnapshot::counts: alloc::collections::btree::map::BTreeMap<&'static str, u64>
+pub instrumentation::recording::PointSnapshot::outcomes: alloc::collections::btree::map::BTreeMap<&'static str, u64>
+impl core::clone::Clone for instrumentation::recording::PointSnapshot
+pub fn instrumentation::recording::PointSnapshot::clone(&self) -> instrumentation::recording::PointSnapshot
+impl core::cmp::Eq for instrumentation::recording::PointSnapshot
+impl core::cmp::PartialEq for instrumentation::recording::PointSnapshot
+pub fn instrumentation::recording::PointSnapshot::eq(&self, &instrumentation::recording::PointSnapshot) -> bool
+impl core::default::Default for instrumentation::recording::PointSnapshot
+pub fn instrumentation::recording::PointSnapshot::default() -> instrumentation::recording::PointSnapshot
+impl core::fmt::Debug for instrumentation::recording::PointSnapshot
+pub fn instrumentation::recording::PointSnapshot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for instrumentation::recording::PointSnapshot
+impl core::marker::Freeze for instrumentation::recording::PointSnapshot
+impl core::marker::Send for instrumentation::recording::PointSnapshot
+impl core::marker::Sync for instrumentation::recording::PointSnapshot
+impl core::marker::Unpin for instrumentation::recording::PointSnapshot
+impl core::marker::UnsafeUnpin for instrumentation::recording::PointSnapshot
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::recording::PointSnapshot
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::recording::PointSnapshot
+pub struct instrumentation::recording::Recorder(_)
+impl instrumentation::recording::Recorder
+pub fn instrumentation::recording::Recorder::snapshot(&self) -> core::result::Result<instrumentation::recording::Snapshot, instrumentation::recording::RecordingError>
+impl core::clone::Clone for instrumentation::recording::Recorder
+pub fn instrumentation::recording::Recorder::clone(&self) -> instrumentation::recording::Recorder
+impl core::default::Default for instrumentation::recording::Recorder
+pub fn instrumentation::recording::Recorder::default() -> instrumentation::recording::Recorder
+impl core::fmt::Debug for instrumentation::recording::Recorder
+pub fn instrumentation::recording::Recorder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl instrumentation::Instruments for instrumentation::recording::Recorder
+pub type instrumentation::recording::Recorder::Start = instrumentation::recording::SpanStart
+pub fn instrumentation::recording::Recorder::enter(&self, instrumentation::PointName) -> instrumentation::recording::SpanStart
+pub fn instrumentation::recording::Recorder::leave(&self, instrumentation::recording::SpanStart, &[instrumentation::MeasurementCount])
+pub fn instrumentation::recording::Recorder::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+impl core::marker::Freeze for instrumentation::recording::Recorder
+impl core::marker::Send for instrumentation::recording::Recorder
+impl core::marker::Sync for instrumentation::recording::Recorder
+impl core::marker::Unpin for instrumentation::recording::Recorder
+impl core::marker::UnsafeUnpin for instrumentation::recording::Recorder
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::recording::Recorder
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::recording::Recorder
+pub struct instrumentation::recording::Snapshot
+pub instrumentation::recording::Snapshot::threads: std::collections::hash::map::HashMap<std::thread::id::ThreadId, instrumentation::recording::ThreadSnapshot>
+impl core::clone::Clone for instrumentation::recording::Snapshot
+pub fn instrumentation::recording::Snapshot::clone(&self) -> instrumentation::recording::Snapshot
+impl core::cmp::Eq for instrumentation::recording::Snapshot
+impl core::cmp::PartialEq for instrumentation::recording::Snapshot
+pub fn instrumentation::recording::Snapshot::eq(&self, &instrumentation::recording::Snapshot) -> bool
+impl core::default::Default for instrumentation::recording::Snapshot
+pub fn instrumentation::recording::Snapshot::default() -> instrumentation::recording::Snapshot
+impl core::fmt::Debug for instrumentation::recording::Snapshot
+pub fn instrumentation::recording::Snapshot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for instrumentation::recording::Snapshot
+impl core::marker::Freeze for instrumentation::recording::Snapshot
+impl core::marker::Send for instrumentation::recording::Snapshot
+impl core::marker::Sync for instrumentation::recording::Snapshot
+impl core::marker::Unpin for instrumentation::recording::Snapshot
+impl core::marker::UnsafeUnpin for instrumentation::recording::Snapshot
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::recording::Snapshot
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::recording::Snapshot
+pub struct instrumentation::recording::SpanStart
+impl core::fmt::Debug for instrumentation::recording::SpanStart
+pub fn instrumentation::recording::SpanStart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Freeze for instrumentation::recording::SpanStart
+impl core::marker::Send for instrumentation::recording::SpanStart
+impl core::marker::Sync for instrumentation::recording::SpanStart
+impl core::marker::Unpin for instrumentation::recording::SpanStart
+impl core::marker::UnsafeUnpin for instrumentation::recording::SpanStart
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::recording::SpanStart
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::recording::SpanStart
+pub struct instrumentation::recording::ThreadSnapshot
+pub instrumentation::recording::ThreadSnapshot::points: alloc::collections::btree::map::BTreeMap<&'static str, instrumentation::recording::PointSnapshot>
+impl core::clone::Clone for instrumentation::recording::ThreadSnapshot
+pub fn instrumentation::recording::ThreadSnapshot::clone(&self) -> instrumentation::recording::ThreadSnapshot
+impl core::cmp::Eq for instrumentation::recording::ThreadSnapshot
+impl core::cmp::PartialEq for instrumentation::recording::ThreadSnapshot
+pub fn instrumentation::recording::ThreadSnapshot::eq(&self, &instrumentation::recording::ThreadSnapshot) -> bool
+impl core::default::Default for instrumentation::recording::ThreadSnapshot
+pub fn instrumentation::recording::ThreadSnapshot::default() -> instrumentation::recording::ThreadSnapshot
+impl core::fmt::Debug for instrumentation::recording::ThreadSnapshot
+pub fn instrumentation::recording::ThreadSnapshot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for instrumentation::recording::ThreadSnapshot
+impl core::marker::Freeze for instrumentation::recording::ThreadSnapshot
+impl core::marker::Send for instrumentation::recording::ThreadSnapshot
+impl core::marker::Sync for instrumentation::recording::ThreadSnapshot
+impl core::marker::Unpin for instrumentation::recording::ThreadSnapshot
+impl core::marker::UnsafeUnpin for instrumentation::recording::ThreadSnapshot
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::recording::ThreadSnapshot
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::recording::ThreadSnapshot
+pub struct instrumentation::CountAmount(_)
+impl core::clone::Clone for instrumentation::CountAmount
+pub fn instrumentation::CountAmount::clone(&self) -> instrumentation::CountAmount
+impl core::cmp::Eq for instrumentation::CountAmount
+impl core::cmp::PartialEq for instrumentation::CountAmount
+pub fn instrumentation::CountAmount::eq(&self, &instrumentation::CountAmount) -> bool
+impl core::convert::From<instrumentation::CountAmount> for u64
+pub fn u64::from(instrumentation::CountAmount) -> Self
+impl core::convert::From<u64> for instrumentation::CountAmount
+pub fn instrumentation::CountAmount::from(u64) -> Self
+impl core::fmt::Debug for instrumentation::CountAmount
+pub fn instrumentation::CountAmount::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::CountAmount
+impl core::marker::StructuralPartialEq for instrumentation::CountAmount
+impl core::marker::Freeze for instrumentation::CountAmount
+impl core::marker::Send for instrumentation::CountAmount
+impl core::marker::Sync for instrumentation::CountAmount
+impl core::marker::Unpin for instrumentation::CountAmount
+impl core::marker::UnsafeUnpin for instrumentation::CountAmount
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::CountAmount
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::CountAmount
+pub struct instrumentation::CountName(_)
+impl core::clone::Clone for instrumentation::CountName
+pub fn instrumentation::CountName::clone(&self) -> instrumentation::CountName
+impl core::cmp::Eq for instrumentation::CountName
+impl core::cmp::PartialEq for instrumentation::CountName
+pub fn instrumentation::CountName::eq(&self, &instrumentation::CountName) -> bool
+impl core::convert::From<&'static str> for instrumentation::CountName
+pub fn instrumentation::CountName::from(&'static str) -> Self
+impl core::convert::From<instrumentation::CountName> for &'static str
+pub fn &'static str::from(instrumentation::CountName) -> Self
+impl core::fmt::Debug for instrumentation::CountName
+pub fn instrumentation::CountName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::CountName
+impl core::marker::StructuralPartialEq for instrumentation::CountName
+impl core::marker::Freeze for instrumentation::CountName
+impl core::marker::Send for instrumentation::CountName
+impl core::marker::Sync for instrumentation::CountName
+impl core::marker::Unpin for instrumentation::CountName
+impl core::marker::UnsafeUnpin for instrumentation::CountName
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::CountName
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::CountName
+pub struct instrumentation::MeasurementCount
+pub instrumentation::MeasurementCount::name: instrumentation::CountName
+pub instrumentation::MeasurementCount::value: instrumentation::CountAmount
+impl core::clone::Clone for instrumentation::MeasurementCount
+pub fn instrumentation::MeasurementCount::clone(&self) -> instrumentation::MeasurementCount
+impl core::cmp::Eq for instrumentation::MeasurementCount
+impl core::cmp::PartialEq for instrumentation::MeasurementCount
+pub fn instrumentation::MeasurementCount::eq(&self, &instrumentation::MeasurementCount) -> bool
+impl core::fmt::Debug for instrumentation::MeasurementCount
+pub fn instrumentation::MeasurementCount::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::MeasurementCount
+impl core::marker::StructuralPartialEq for instrumentation::MeasurementCount
+impl core::marker::Freeze for instrumentation::MeasurementCount
+impl core::marker::Send for instrumentation::MeasurementCount
+impl core::marker::Sync for instrumentation::MeasurementCount
+impl core::marker::Unpin for instrumentation::MeasurementCount
+impl core::marker::UnsafeUnpin for instrumentation::MeasurementCount
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::MeasurementCount
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::MeasurementCount
+pub struct instrumentation::Off
+impl core::clone::Clone for instrumentation::Off
+pub fn instrumentation::Off::clone(&self) -> instrumentation::Off
+impl core::default::Default for instrumentation::Off
+pub fn instrumentation::Off::default() -> instrumentation::Off
+impl core::fmt::Debug for instrumentation::Off
+pub fn instrumentation::Off::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::Off
+impl instrumentation::Instruments for instrumentation::Off
+pub type instrumentation::Off::Start = instrumentation::Unmeasured
+pub fn instrumentation::Off::enter(&self, instrumentation::PointName) -> Self::Start
+pub fn instrumentation::Off::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
+pub fn instrumentation::Off::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+impl core::marker::Freeze for instrumentation::Off
+impl core::marker::Send for instrumentation::Off
+impl core::marker::Sync for instrumentation::Off
+impl core::marker::Unpin for instrumentation::Off
+impl core::marker::UnsafeUnpin for instrumentation::Off
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::Off
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::Off
+pub struct instrumentation::OutcomeName(_)
+impl core::clone::Clone for instrumentation::OutcomeName
+pub fn instrumentation::OutcomeName::clone(&self) -> instrumentation::OutcomeName
+impl core::cmp::Eq for instrumentation::OutcomeName
+impl core::cmp::PartialEq for instrumentation::OutcomeName
+pub fn instrumentation::OutcomeName::eq(&self, &instrumentation::OutcomeName) -> bool
+impl core::convert::From<&'static str> for instrumentation::OutcomeName
+pub fn instrumentation::OutcomeName::from(&'static str) -> Self
+impl core::convert::From<instrumentation::OutcomeName> for &'static str
+pub fn &'static str::from(instrumentation::OutcomeName) -> Self
+impl core::fmt::Debug for instrumentation::OutcomeName
+pub fn instrumentation::OutcomeName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::OutcomeName
+impl core::marker::StructuralPartialEq for instrumentation::OutcomeName
+impl core::marker::Freeze for instrumentation::OutcomeName
+impl core::marker::Send for instrumentation::OutcomeName
+impl core::marker::Sync for instrumentation::OutcomeName
+impl core::marker::Unpin for instrumentation::OutcomeName
+impl core::marker::UnsafeUnpin for instrumentation::OutcomeName
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::OutcomeName
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::OutcomeName
+pub struct instrumentation::PointName(_)
+impl core::clone::Clone for instrumentation::PointName
+pub fn instrumentation::PointName::clone(&self) -> instrumentation::PointName
+impl core::cmp::Eq for instrumentation::PointName
+impl core::cmp::PartialEq for instrumentation::PointName
+pub fn instrumentation::PointName::eq(&self, &instrumentation::PointName) -> bool
+impl core::convert::From<&'static str> for instrumentation::PointName
+pub fn instrumentation::PointName::from(&'static str) -> Self
+impl core::convert::From<instrumentation::PointName> for &'static str
+pub fn &'static str::from(instrumentation::PointName) -> Self
+impl core::fmt::Debug for instrumentation::PointName
+pub fn instrumentation::PointName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for instrumentation::PointName
+pub fn instrumentation::PointName::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for instrumentation::PointName
+impl core::marker::StructuralPartialEq for instrumentation::PointName
+impl core::marker::Freeze for instrumentation::PointName
+impl core::marker::Send for instrumentation::PointName
+impl core::marker::Sync for instrumentation::PointName
+impl core::marker::Unpin for instrumentation::PointName
+impl core::marker::UnsafeUnpin for instrumentation::PointName
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::PointName
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::PointName
+pub struct instrumentation::Unmeasured
+impl core::clone::Clone for instrumentation::Unmeasured
+pub fn instrumentation::Unmeasured::clone(&self) -> instrumentation::Unmeasured
+impl core::cmp::Eq for instrumentation::Unmeasured
+impl core::cmp::PartialEq for instrumentation::Unmeasured
+pub fn instrumentation::Unmeasured::eq(&self, &instrumentation::Unmeasured) -> bool
+impl core::fmt::Debug for instrumentation::Unmeasured
+pub fn instrumentation::Unmeasured::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for instrumentation::Unmeasured
+impl core::marker::StructuralPartialEq for instrumentation::Unmeasured
+impl core::marker::Freeze for instrumentation::Unmeasured
+impl core::marker::Send for instrumentation::Unmeasured
+impl core::marker::Sync for instrumentation::Unmeasured
+impl core::marker::Unpin for instrumentation::Unmeasured
+impl core::marker::UnsafeUnpin for instrumentation::Unmeasured
+impl core::panic::unwind_safe::RefUnwindSafe for instrumentation::Unmeasured
+impl core::panic::unwind_safe::UnwindSafe for instrumentation::Unmeasured
+pub trait instrumentation::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
+pub type instrumentation::Instruments::Start
+pub fn instrumentation::Instruments::enter(&self, instrumentation::PointName) -> Self::Start
+pub fn instrumentation::Instruments::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
+pub fn instrumentation::Instruments::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+impl instrumentation::Instruments for instrumentation::Off
+pub type instrumentation::Off::Start = instrumentation::Unmeasured
+pub fn instrumentation::Off::enter(&self, instrumentation::PointName) -> Self::Start
+pub fn instrumentation::Off::leave(&self, Self::Start, &[instrumentation::MeasurementCount])
+pub fn instrumentation::Off::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+impl instrumentation::Instruments for instrumentation::recording::Recorder
+pub type instrumentation::recording::Recorder::Start = instrumentation::recording::SpanStart
+pub fn instrumentation::recording::Recorder::enter(&self, instrumentation::PointName) -> instrumentation::recording::SpanStart
+pub fn instrumentation::recording::Recorder::leave(&self, instrumentation::recording::SpanStart, &[instrumentation::MeasurementCount])
+pub fn instrumentation::recording::Recorder::outcome(&self, instrumentation::PointName, instrumentation::OutcomeName)
+pub const fn instrumentation::count_literal(&'static [u8]) -> instrumentation::CountName
+pub const fn instrumentation::outcome_literal(&'static [u8]) -> instrumentation::OutcomeName
+pub const fn instrumentation::point_literal(&'static [u8]) -> instrumentation::PointName

@@ -1,0 +1,40 @@
+description = "Plain #[test] behavioral proof of a use case against fakes."
+why = "Tests the use case through its contract using plain #[test] functions."
+content = '''
+//! Behavioral proof of `{{ part }}`.
+{% if scaffold | default(false) %}
+use super::use_case::{{ part | pascal }}UseCaseImpl;
+
+#[test]
+fn runs() {
+    let _ = core::any::type_name::<{{ part | pascal }}UseCaseImpl>();
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case's directory name." }
+implements = { type = "list<table>", description = "Use cases implementing a trait declared in another crate." }
+
+[[scenarios]]
+id = 'example-use-case-test'
+scenario = 'A plain #[test] use case proof passes.'
+given.file = 'src/inbound/use_cases/greet/use_case_test.rs'
+given.params = { part = 'greet', implements = [] }
+given.files.'src/inbound/use_cases/greet/use_case_test.rs' = '''
+//! Behavioral proof of greet.
+
+use super::use_case::GreetUseCaseImpl;
+
+#[test]
+fn greets() {
+    let _ = core::any::type_name::<GreetUseCaseImpl>();
+}
+'''
+
+[[scenarios]]
+id = 'missing-file'
+scenario = 'A placed proof file cannot disappear.'
+given.file = 'src/inbound/use_cases/greet/use_case_test.rs'
+given.params = { part = 'greet', implements = [] }
+then.findings = [{ rule = '#count', path = '.' }]

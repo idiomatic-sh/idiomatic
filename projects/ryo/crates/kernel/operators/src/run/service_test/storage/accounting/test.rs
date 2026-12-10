@@ -1,0 +1,329 @@
+//! Exercise actual per-worker observations, sparse rule identities, and indexed grammar bits.
+#![cfg(test)]
+use crate::cases::check;
+use crate::test_streams::{
+    all_selected, column, defines_shape, file, literal, output, relation, select,
+};
+use instrumentation::{Off, recording::Recorder};
+const COUNTS: &str =
+    "crates/ryo/crates/operators/src/domain/physical_plan/types/node_counters/value_test.rs";
+const RULE: &str =
+    "crates/ryo/crates/operators/src/domain/physical_plan/types/rule_ordinal/value_test.rs";
+
+fn observe(recorder: &Recorder, source: &[&str], target: &str) -> usize {
+    let calls = [(
+        select(crate::PlanExpression::Call(crate::FunctionCall {
+            function: crate::Function::StartsWith,
+            arguments: vec![column("name"), literal(target)],
+        })),
+        vec![relation()],
+    )];
+    let mut work = file(
+        &calls,
+        &["a", "b"],
+        source.iter().map(|&name| (name, 1)),
+        recorder.clone(),
+    )
+    .unwrap();
+    output(&mut work, 0).unwrap().len()
+}
+
+fn counts(recorder: &Recorder) -> Vec<(u64, u64, u64)> {
+    let mut totals = recorder
+        .snapshot()
+        .unwrap()
+        .threads
+        .values()
+        .map(|worker| {
+            let point = &worker.points["operators.kernel.select"];
+            (
+                point.calls,
+                point.counts["rows_in"],
+                point.counts["rows_out"],
+            )
+        })
+        .collect::<Vec<_>>();
+    totals.sort_unstable();
+    totals
+}
+
+#[test]
+fn making_and_empty_output() {
+    let joined = Recorder::default();
+    let source = ["a", "b", "a", "b"];
+    assert_eq!(observe(&joined, &source, "a"), 2);
+    let first = counts(&joined);
+    assert_eq!(observe(&joined, &source, "z"), 0);
+    check(
+        COUNTS,
+        "a_making_with_no_row_takes_its_span_as_empty_time",
+        &(vec![(1, 4, 2)], vec![(2, 8, 2)]),
+        &(first, counts(&joined)),
+    );
+    let stages = Recorder::default();
+    assert_eq!(observe(&stages, &["a"; 3], "b"), 0);
+    assert_eq!(observe(&stages, &["a"; 5], "a"), 5);
+    check(
+        COUNTS,
+        "a_chain_stage_takes_the_time_before_its_making",
+        &vec![(2, 8, 5)],
+        &counts(&stages),
+    );
+}
+
+#[test]
+fn separate_worker_observations() {
+    let joined = Recorder::default();
+    std::thread::scope(|scope| {
+        let _first = scope.spawn(|| assert_eq!(observe(&joined, &["a", "b", "b", "b"], "a"), 1));
+        let _other = scope.spawn(|| {
+            assert_eq!(observe(&joined, &["a"; 4], "b"), 0);
+            assert_eq!(observe(&joined, &["a"; 4], "a"), 4);
+        });
+    });
+    check(
+        COUNTS,
+        "merged_counts_add_up",
+        &vec![(1, 4, 1), (2, 8, 4)],
+        &counts(&joined),
+    );
+}
+
+#[test]
+fn authored_rule_ordinals_reach_only_their_roots() {
+    use crate::prepare::service as preparing;
+    use crate::{LogicalNode, PlanInputList, Prepare as _, Resources as _, StepScope};
+    let calls = [(all_selected(), vec![relation()])];
+    let mut work = file(&calls, &["a"], [("a", 1)], Off).unwrap();
+    let mut authored = preparing::logical_program();
+    preparing::input(&mut authored, relation(), defines_shape());
+    let root = preparing::node(
+        &mut authored,
+        LogicalNode {
+            call: &calls[0].0,
+            inputs: PlanInputList(&calls[0].1),
+            scope: StepScope::PerFile,
+        },
+    );
+    for ordinal in [4_u32, 5, u32::MAX] {
+        preparing::emit(&mut authored, ordinal.into(), root, 0.into());
+    }
+    let plan = crate::PrepareService::new(crate::test_worker::kernels(Off), Off)
+        .prepare(&authored, &[], work.context.symbols())
+        .unwrap();
+    let count = |id: u32| preparing::rule_demands(&plan, id.into()).len();
+    check(
+        RULE,
+        "the_next_rule_is_the_one_after",
+        &[0, 1, 1, 0],
+        &[count(3), count(4), count(5), count(6)],
+    );
+    check(
+        RULE,
+        "the_last_place_stays_the_last",
+        &[0, 1, 0],
+        &[count(u32::MAX - 1), count(u32::MAX), count(0)],
+    );
+}
+
+#[test]
+fn kind_presence_from_written_tree() {
+    use ryo_tree::{
+        FileTree, Presence, TreeRead as _, TreeWrite as _,
+        tree_read::service::presence_of,
+        tree_write::service::{finished, writer},
+    };
+    let cases = [
+        (
+            "crates/ryo/crates/operators/src/domain/table_scratch/service_test.rs",
+            &[3_u16, 64][..],
+            &[
+                (
+                    3,
+                    "a_kind_of_the_first_word_is_in_the_set",
+                    Presence::Present,
+                ),
+                (
+                    64,
+                    "a_kind_of_a_later_word_is_in_the_set",
+                    Presence::Present,
+                ),
+                (
+                    4,
+                    "a_kind_the_mask_does_not_hold_is_out_of_the_set",
+                    Presence::Absent,
+                ),
+                (
+                    500,
+                    "a_kind_beyond_the_mask_is_out_of_the_set",
+                    Presence::Absent,
+                ),
+            ][..],
+        ),
+        (
+            "crates/ryo/crates/operators/src/domain/table_scratch/service_test/kind_set/test.rs",
+            &[2][..],
+            &[
+                (2, "a_kind_is_in_the_set_by_its_bit", Presence::Present),
+                (3, "a_kind_whose_bit_is_clear_is_out", Presence::Absent),
+                (130, "a_kind_beyond_the_mask_is_out", Presence::Absent),
+            ][..],
+        ),
+    ];
+    for (source, input, queries) in cases {
+        let mut tree = FileTree::<Off>::default();
+        let mut builder = writer(
+            &mut tree,
+            usize::from(input.iter().max().copied().unwrap() + 1).into(),
+        );
+        for &kind in input {
+            builder.enter_node(kind.into(), 0.into(), 0.into());
+        }
+        for _ in input {
+            builder.leave_node(1.into());
+        }
+        let read = finished(&mut builder);
+        for &(query, label, expected) in queries {
+            check(
+                source,
+                label,
+                &expected,
+                &presence_of(read.kinds_present(), query.into()),
+            );
+        }
+    }
+}
+
+/// A consumer still needs the declared schema when its producer is known empty.
+/// The temporary belongs to the Union and returns to the store before end-of-file.
+#[test]
+fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate::OperatorFault> {
+    use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+    use crate::{NodeTable, OperatorCall, PlanInput, Run as _, UnionArguments, test_worker};
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let right = TestTable::from_rows(&shape, &[&[23], &[41]]);
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+    });
+    let mut work = test_worker::restore_graph(
+        &[
+            (
+                &crate::test_streams::project(&["0"]),
+                &[PlanInput::Supplied(0.into())],
+            ),
+            (
+                &union,
+                &[PlanInput::Node(0.into()), PlanInput::Supplied(1.into())],
+            ),
+        ],
+        &[shape.clone(), shape],
+        vec![empty, right.clone()],
+        Off,
+    )?;
+    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut worker =
+        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    for prepares in [2, 0] {
+        let _old = PORTS.replace(Some(vec![]));
+        let outcome = work.driver.run(
+            &work.plan,
+            work.node,
+            &mut worker,
+            &mut inputs,
+            &mut work.context,
+        );
+        let calls = PORTS.take().expect("started empty-input trace");
+        outcome?;
+        let NodeTable::Materialized(result) = crate::run::service::table(&worker, work.node) else {
+            panic!("union lost the right source");
+        };
+        assert_eq!(result.rows_as_words(), [[23], [41]]);
+        assert!(matches!(
+            crate::run::service::table(&worker, 0.into()),
+            NodeTable::Empty
+        ));
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| **call == PortCall::Prepare)
+                .count(),
+            prepares
+        );
+        assert!(calls.iter().any(|call| {
+            matches!(call, PortCall::Release(address) if calls.contains(&PortCall::Read(*address)) && *address != std::sync::Arc::as_ptr(right.as_ref()).addr())
+        }));
+        assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+        drop(result);
+        crate::run::service::ended(&mut worker);
+    }
+    Ok(())
+}
+
+/// A failing second row leaves its projected prefix private and recycles only the writer.
+#[test]
+fn select_fault_recycles_the_writer_without_releasing_the_provider()
+-> Result<(), crate::OperatorFault> {
+    use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+    use crate::{
+        Function, FunctionCall, NodeTable, OperatorFault, PlanExpression, PlanInput, Run as _,
+        test_worker,
+    };
+    use ryo_symbols::Intern as _;
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+    let shape: Shape = ["word", "pattern"]
+        .map(|name| ShapeColumn {
+            name: name.to_owned().into(),
+            kind: CellKind::Symbol,
+        })
+        .to_vec()
+        .into();
+    let selection = select(PlanExpression::Call(FunctionCall {
+        function: Function::Matches,
+        arguments: vec![column("word"), column("pattern")],
+    }));
+    let mut work = test_worker::restore(
+        &selection,
+        [PlanInput::Supplied(0.into())],
+        std::slice::from_ref(&shape),
+        vec![],
+        Off,
+    )?;
+    let [subject, matching, invalid] = ["abcd", "^a", "["].map(|value| {
+        u64::from(u32::from(
+            work.context.dictionary.intern(value.as_bytes().into()),
+        ))
+    });
+    let source = TestTable::from_rows(&shape, &[&[subject, matching], &[subject, invalid]]);
+    let address = std::sync::Arc::as_ptr(source.as_ref()).addr();
+    work.input.tables.push(source);
+    let mut inputs = test_worker::Inputs::<true>::from(work.input);
+    let mut worker =
+        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+    let _old = PORTS.replace(Some(vec![]));
+    let outcome = work.driver.run(
+        &work.plan,
+        work.node,
+        &mut worker,
+        &mut inputs,
+        &mut work.context,
+    );
+    let calls = PORTS.take().expect("started failing select trace");
+    assert!(matches!(outcome, Err(OperatorFault::InvalidPattern { .. })));
+    assert!(matches!(
+        crate::run::service::table(&worker, work.node),
+        NodeTable::Absent
+    ));
+    assert!(calls.contains(&PortCall::Read(address)));
+    assert!(!calls.contains(&PortCall::Release(address)));
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| matches!(call, PortCall::Release(_)))
+            .count(),
+        1
+    );
+    assert_eq!(worker.as_ref().store.pooled_tables(), 1);
+    Ok(())
+}

@@ -1,0 +1,386 @@
+//! Independent build-139 workload. Only the measurement harness comes from the candidate stack.
+use divan::Bencher;
+use ryo_core::inbound::use_cases::lint::coordinates::FindingCoordinates;
+use ryo_executor::finish::{Index, file_version::FileVersion};
+use ryo_language::domain::{
+    diagnostics::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact},
+    elements::types::SyntaxAcceptance,
+    node_table::{
+        service as s,
+        types::{EmbeddedText, FieldCode, NodeTable},
+    },
+};
+use ryo_relations::domain::{
+    elements::types::EmbeddedMapping,
+    relations::types::{Count, KindBits, Offset, Position, PropertyId},
+    terms::types::NameText,
+};
+use std::{hint::black_box, io};
+const SIZE: u32 = 256;
+
+fn write_tokens(tree: &mut NodeTable, size: u32) {
+    let mut sink = s::builder(tree, Count(2));
+    s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+    for i in 1..size {
+        s::token(
+            &mut sink,
+            KindBits(1),
+            FieldCode(0),
+            Offset(i - 1),
+            Offset(i),
+        );
+    }
+    s::leave_node(&mut sink, Offset(size - 1));
+    let _finished = s::finished(&mut sink);
+}
+fn token_tree(size: u32) -> NodeTable {
+    let mut tree = NodeTable::default();
+    write_tokens(&mut tree, size);
+    tree
+}
+
+#[divan::bench(name="tree/write", args=[SIZE,4*SIZE])]
+fn tree_write(bench: Bencher, size: u32) {
+    let mut tree = token_tree(size);
+    bench.bench_local(|| {
+        write_tokens(&mut tree, size);
+        let _tree = black_box(&tree);
+    });
+}
+#[divan::bench(name="tree/read", args=[SIZE,4*SIZE])]
+fn tree_read(bench: Bencher, size: u32) {
+    let tree = token_tree(size);
+    bench.bench_local(|| {
+        for ordinal in 0..size {
+            let id = Position(ordinal);
+            let kind = s::kind_of(&tree, id);
+            let _answers = black_box((
+                kind,
+                s::parent_of(&tree, id),
+                s::field_of(&tree, id),
+                s::span_of(&tree, id),
+                s::children_of(&tree, id),
+                s::ids_of_kind(&tree, kind),
+                s::decoded_of(&tree, id),
+            ));
+        }
+    });
+}
+/// The benchmark's complete ordered queries and response consumption match the public package.
+macro_rules! read {
+    ($method:ident, $label:literal, |$tree:ident,$id:ident| $body:expr) => {
+        #[divan::bench(name=$label,args=[SIZE,4*SIZE])]
+        fn $method(bench: Bencher, size: u32) {
+            let table = token_tree(size);
+            bench.bench_local(|| {
+                for ordinal in 0..size {
+                    let $tree = black_box(&table);
+                    let $id = Position(ordinal);
+                    let _answer = black_box($body);
+                }
+            });
+        }
+    };
+}
+read!(children_of, "tree_read/children_of", |tree, id| {
+    s::children_of(tree, id)
+});
+read!(element_count, "tree_read/element_count", |tree, _id| {
+    s::element_count(tree)
+});
+read!(field_of, "tree_read/field_of", |tree, id| s::field_of(
+    tree, id
+));
+read!(ids_of_field, "tree_read/ids_of_field", |tree, id| {
+    s::ids_of_field(tree, s::field_of(tree, id))
+});
+read!(ids_of_kind, "tree_read/ids_of_kind", |tree, id| {
+    s::ids_of_kind(tree, s::kind_of(tree, id))
+});
+read!(kind_of, "tree_read/kind_of", |tree, id| s::kind_of(
+    tree, id
+));
+read!(node_count, "tree_read/node_count", |tree, _id| {
+    s::node_count(tree)
+});
+read!(parent_of, "tree_read/parent_of", |tree, id| s::parent_of(
+    tree, id
+));
+read!(span_of, "tree_read/span_of", |tree, id| s::span_of(
+    tree, id
+));
+read!(subtree_end_of, "tree_read/subtree_end_of", |tree, id| {
+    s::subtree_end_of(tree, id)
+});
+read!(form_of, "tree_read/form_of", |tree, id| s::is_token(
+    tree, id
+));
+read!(
+    implied_of,
+    "tree_read/implied_of",
+    |tree, id| s::implied_of(tree, id)
+);
+read!(kinds_present, "tree_read/kinds_present", |tree, _id| {
+    s::kinds_present(tree)
+});
+read!(own_end, "tree_read/own_end", |tree, _id| s::own_end(tree));
+read!(
+    ordinal_of,
+    "tree_read/ordinal_of",
+    |tree, id| s::ordinal_of(tree, id)
+);
+read!(acceptance_of, "tree_read/acceptance_of", |tree, _id| {
+    s::acceptance_of(tree)
+});
+read!(
+    decoded_of,
+    "tree_read/decoded_of",
+    |tree, id| s::decoded_of(tree, id)
+);
+read!(diagnostics, "tree_read/diagnostics", |tree, _id| {
+    ryo_language::bench_diagnostic_count(tree)
+});
+read!(
+    embedded_segments,
+    "tree_read/embedded_segments",
+    |tree, _id| s::embedded_segments(tree).count()
+);
+read!(property_of, "tree_read/property_of", |tree, id| {
+    s::property_of(tree, id, PropertyId(8))
+});
+read!(
+    syntax_error_count,
+    "tree_read/syntax_error_count",
+    |tree, _id| s::syntax_error_count(tree)
+);
+
+/// Price the actual file-version caches after the same single untimed first access.
+macro_rules! version {
+    ($method:ident,$label:literal,|$v:ident,$n:ident| $body:expr) => {
+        #[divan::bench(name=$label,args=[SIZE,4*SIZE])]
+        fn $method(bench: Bencher, size: u32) {
+            let tree = token_tree(size);
+            let version = FileVersion::new(&tree, &[], 0, None);
+            let lookup = |$v: &FileVersion<'_>, $n: u32| $body;
+            let _ready = lookup(&version, 0);
+            bench.bench_local(|| {
+                for n in 0..size {
+                    let _answer = black_box(lookup(black_box(&version), n));
+                }
+            });
+        }
+    };
+}
+version!(child_rows, "tree_read/child_rows", |v, n| v
+    .child_rows(u64::from(n))
+    .count());
+#[divan::bench(name="tree_read/attached_roots",args=[SIZE,4*SIZE])]
+fn attached_roots(bench: Bencher, size: u32) {
+    let tree = token_tree(size);
+    let version = FileVersion::new(&tree, &[], 0, None);
+    let _ready = version.extra_roots();
+    bench.bench_local(|| {
+        for _ in 0..size {
+            let _answer = black_box(black_box(&version).extra_roots());
+        }
+    });
+}
+/// The index and lookup are the original Location column 5/6 operations from finish.rs:1059.
+/// Consume the postings' count before the executor's caller-owned output copy.
+fn offset_count(cell: &std::cell::RefCell<Option<Index>>, src: &[u32], offset: u32) -> usize {
+    let mut held = cell.borrow_mut();
+    let index = held.get_or_insert_with(|| Index::build(src.len(), |i| u64::from(src[i])));
+    index.get(&u64::from(offset)).map_or(0, <[u32]>::len)
+}
+version!(starting_at, "tree_read/starting_at", |v, n| offset_count(
+    &v.by_start,
+    v.start,
+    n
+));
+version!(ending_at, "tree_read/ending_at", |v, n| offset_count(
+    &v.by_end, v.end, n
+));
+
+/// A separate original writer session for every timed invocation, with the same initial token file.
+macro_rules! writer {
+    ($name:ident,$label:literal,|$sink:ident,$size:ident| $body:block) => {
+        #[divan::bench(name=$label,args=[SIZE,4*SIZE])]
+        fn $name(bench: Bencher, $size: u32) {
+            let mut tree = token_tree($size);
+            bench.bench_local(|| {
+                let mut $sink = s::builder(&mut tree, Count(2));
+                $body;
+                let _written = black_box(&$sink);
+            });
+        }
+    };
+}
+writer!(enter_node, "tree_write/enter_node", |sink, size| {
+    for i in 0..size {
+        s::enter_node(&mut sink, KindBits(1), FieldCode(0), Offset(i));
+    }
+});
+writer!(
+    enter_implied_node,
+    "tree_write/enter_implied_node",
+    |sink, size| {
+        for _ in 0..size {
+            s::enter_implied_node(&mut sink, KindBits(1), FieldCode(0));
+        }
+    }
+);
+writer!(
+    enter_unlocated_node,
+    "tree_write/enter_unlocated_node",
+    |sink, size| {
+        for _ in 0..size {
+            s::enter_unlocated_node(&mut sink, KindBits(1), FieldCode(0));
+        }
+    }
+);
+writer!(leave_node, "tree_write/leave_node", |sink, size| {
+    for i in 0..size {
+        s::enter_node(&mut sink, KindBits(1), FieldCode(0), Offset(i));
+    }
+    for i in 0..size {
+        s::leave_node(&mut sink, Offset(i));
+    }
+});
+writer!(token, "tree_write/token", |sink, size| {
+    s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+    for i in 0..size {
+        s::token(&mut sink, KindBits(1), FieldCode(0), Offset(i), Offset(i));
+    }
+});
+writer!(decoded_token, "tree_write/decoded_token", |sink, size| {
+    s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+    for i in 0..size {
+        s::decoded_token(
+            &mut sink,
+            KindBits(1),
+            FieldCode(0),
+            Offset(i),
+            Offset(i),
+            NameText("token"),
+        );
+    }
+});
+writer!(node_property, "tree_write/node_property", |sink, size| {
+    s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+    for _ in 0..size {
+        s::node_property(&mut sink, PropertyId(8), NameText("disabled"));
+    }
+});
+writer!(
+    node_property_fmt,
+    "tree_write/node_property_fmt",
+    |sink, size| {
+        s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+        for i in 0..size {
+            assert_eq!(
+                s::node_property_fmt(&mut sink, PropertyId(8), format_args!("field {i}")),
+                Ok(()),
+                "writing to the tree text arena"
+            );
+        }
+    }
+);
+writer!(diagnose, "tree_write/diagnose", |sink, size| {
+    s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+    for i in 0..size {
+        s::diagnose(
+            &mut sink,
+            Offset(i),
+            Offset(i),
+            NameText("expected expression"),
+        );
+    }
+});
+writer!(
+    diagnose_with_metadata,
+    "tree_write/diagnose_with_metadata",
+    |sink, size| {
+        s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+        for i in 0..size {
+            s::diagnose_with_metadata(
+                &mut sink,
+                Offset(i),
+                Offset(i),
+                NameText("expected expression"),
+                DiagnosticMetadata {
+                    phase: DiagnosticPhase::Parse,
+                    impact: TreeImpact::Incomplete,
+                    code: DiagnosticCode("syntax"),
+                },
+            );
+        }
+    }
+);
+writer!(
+    set_syntax_acceptance,
+    "tree_write/set_syntax_acceptance",
+    |sink, size| {
+        s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+        for _ in 0..size {
+            s::set_syntax_acceptance(&mut sink, black_box(SyntaxAcceptance::Accepted));
+        }
+    }
+);
+writer!(embed, "tree_write/embed", |sink, size| {
+    s::enter_node(&mut sink, KindBits(0), FieldCode(0), Offset(0));
+    s::leave_node(&mut sink, Offset(1));
+    for _ in 0..size {
+        let _root = s::embed(
+            &mut sink,
+            Position(0),
+            EmbeddedText {
+                text: NameText("x"),
+                mapping: EmbeddedMapping::WholeHost,
+            },
+        );
+    }
+});
+
+/// check_session.rs:1432 initializes fresh coordinates per file; the first in-range lookup lazily indexes it.
+#[divan::bench(name="locate/place_of",args=[SIZE,4*SIZE])]
+fn place_of(bench: Bencher, size: u32) {
+    let file = b"x\n".repeat(size as usize);
+    bench.bench_local(|| {
+        let mut coordinates = FindingCoordinates::default();
+        for ordinal in 1..=size {
+            let _answer = black_box(coordinates.at(&file, Offset(2 * ordinal)));
+        }
+    });
+}
+/// Equal empty-file transitions: the old per-file scope constructs and drops its local owner.
+/// Both arms expose the mutable service once per file; there are deliberately no location queries.
+#[divan::bench(name="locate/next_file",args=[SIZE,4*SIZE])]
+fn next_file(bench: Bencher, size: u32) {
+    bench.bench_local(|| {
+        for _ in 0..size {
+            let mut coordinates = FindingCoordinates::default();
+            let _empty_file = black_box(&mut coordinates);
+        }
+    });
+}
+fn main() -> io::Result<()> {
+    let args: Vec<_> = std::env::args()
+        .skip(1)
+        .filter(|s| s != "--bench")
+        .collect();
+    match args.as_slice() {
+        [flag] if flag == "--stock-worker" => ryo_replay::benches::worker::run(
+            &OPERATIONS,
+            SIZE,
+            env!("CARGO_CRATE_NAME"),
+            io::stdin().lock(),
+        )?,
+        [flag, count] if flag == "--divan-samples" => {
+            divan::Divan::default()
+                .sample_count(count.parse().map_err(io::Error::other)?)
+                .run_benches();
+        }
+        _ => divan::main(),
+    }
+    Ok(())
+}

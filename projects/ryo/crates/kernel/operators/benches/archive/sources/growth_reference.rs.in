@@ -1,0 +1,139 @@
+//! Execute the original project row loop and n-ary union with the recorded Django columns.
+use ryo_executor::finish::{Names, Table, Ty, Tys, captured_distinct_projection, union_kernel};
+use std::{hint::black_box, rc::Rc};
+
+#[derive(serde::Deserialize)]
+struct ProjectInput {
+    input_names: Vec<String>,
+    input_columns: Vec<Vec<u64>>,
+    input_rows: usize,
+    selection: Vec<usize>,
+}
+#[derive(serde::Deserialize)]
+struct LeafInput {
+    names: Vec<String>,
+    columns: Vec<Vec<u64>>,
+    rows: usize,
+    selection: Vec<usize>,
+}
+#[derive(serde::Deserialize)]
+struct UnionInput {
+    inputs: Vec<LeafInput>,
+}
+#[derive(serde::Deserialize)]
+struct Input {
+    project: ProjectInput,
+    union: UnionInput,
+}
+#[derive(serde::Deserialize)]
+struct Output {
+    names: Vec<String>,
+    columns: Vec<Vec<u64>>,
+    rows: usize,
+}
+#[derive(serde::Deserialize)]
+struct Expected {
+    project: Output,
+    union: Output,
+}
+
+fn input() -> Input {
+    serde_json::from_slice(include_bytes!("input.capture")).unwrap()
+}
+fn expected() -> Expected {
+    serde_json::from_slice(include_bytes!("expected.capture")).unwrap()
+}
+
+fn table(names: Vec<String>, columns: Vec<Vec<u64>>, rows: usize) -> Table {
+    assert_eq!(names.len(), columns.len());
+    assert!(columns.iter().all(|c| c.len() == rows));
+    let tys = names
+        .iter()
+        .map(|name| if name == "file" { Ty::File } else { Ty::Node })
+        .collect::<Vec<_>>();
+    Table {
+        names: Rc::new(names),
+        tys: Rc::new(tys),
+        cols: columns,
+        n: rows,
+    }
+}
+
+fn check(actual: &Table, expected: &Output) {
+    assert_eq!(actual.names.as_ref(), &expected.names);
+    assert_eq!(actual.n, expected.rows);
+    assert_eq!(actual.cols, expected.columns);
+}
+
+#[divan::bench(sample_count = 31)]
+fn project(bench: divan::Bencher) {
+    let data = input().project;
+    let source = table(data.input_names, data.input_columns, data.input_rows);
+    let names: Names = Rc::new(
+        data.selection
+            .iter()
+            .map(|&i| source.names[i].clone())
+            .collect(),
+    );
+    let types: Tys = Rc::new(data.selection.iter().map(|&i| source.tys[i]).collect());
+    let execute = || {
+        captured_distinct_projection(
+            black_box(&source),
+            black_box(&data.selection),
+            names.clone(),
+            types.clone(),
+        )
+    };
+    check(&execute(), &expected().project);
+    bench.bench_local(execute);
+}
+
+#[divan::bench(sample_count = 31)]
+fn union(bench: divan::Bencher) {
+    let data = input().union.inputs;
+    let mut leaves = Vec::new();
+    let mut got = Vec::new();
+    for (i, leaf) in data.into_iter().enumerate() {
+        let source = table(leaf.names, leaf.columns, leaf.rows);
+        let ident = leaf.selection.iter().copied().eq(0..source.cols.len());
+        leaves.push(union_kernel::Leaf {
+            node: i,
+            map: leaf.selection.into_boxed_slice(),
+            ident,
+        });
+        got.push((Rc::new(source), u32::try_from(i).unwrap()));
+    }
+    let first = &got[0].0;
+    let names: Names = Rc::new(
+        leaves[0]
+            .map
+            .iter()
+            .map(|&i| first.names[i].clone())
+            .collect(),
+    );
+    let tys: Tys = Rc::new(leaves[0].map.iter().map(|&i| first.tys[i]).collect());
+    let empty = Table::with(names.clone(), tys.clone());
+    let prep = union_kernel::Prep {
+        leaves: leaves.into_boxed_slice(),
+        k: names.len(),
+        names,
+        tys,
+        empty: Rc::new(empty),
+    };
+    let execute = || union_kernel::combine(black_box(&prep), black_box(&got));
+    check(&execute(), &expected().union);
+    bench.bench_local(execute);
+}
+
+#[path = "ordered-study.rs"]
+mod ordered_study;
+#[path = "ordered-frozen.rs"]
+mod ordered_frozen;
+fn main() -> std::io::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).filter(|arg|arg!="--bench").collect();
+    if args.first().is_some_and(|arg|arg=="--ordered-study") {
+        return ordered_frozen::study(&ordered_study::Study::parse(&args)?);
+    }
+    divan::main();
+    Ok(())
+}

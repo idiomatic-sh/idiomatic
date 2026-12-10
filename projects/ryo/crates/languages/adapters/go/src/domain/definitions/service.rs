@@ -1,0 +1,372 @@
+//! Implementation of `Definitions`.
+
+use super::constants::{
+    ALIAS, CONSTANT, DEFINED_TYPE, EMBEDDED_FIELD, FIELD, FUNCTION, IMPORT, INTERFACE,
+    INTERFACE_METHOD, LABEL, METHOD, RANGE_VARIABLE, SHORT_VARIABLE, STRUCT, TYPE_PARAMETER,
+    TYPE_SWITCH_VARIABLE, VARIABLE,
+};
+use super::interface::Definitions;
+use super::types::{
+    Annotation, Assignment, Declaration, DeclarationShape, Defined, Meaning, NameSpelling,
+};
+use crate::domain::assignments::interface::Assignments as _;
+use crate::domain::assignments::service::AssignmentsService;
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use crate::domain::go_names::interface::GoNames as _;
+use crate::domain::go_names::service::GoNamesService;
+use crate::domain::go_names::types::Blankness;
+use crate::domain::nodes::types::Node;
+use crate::domain::roles::interface::Roles as _;
+use crate::domain::roles::service::RolesService;
+use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::service::ScopesService;
+use crate::domain::signatures::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
+use crate::domain::signatures::interface::Signatures as _;
+use crate::domain::signatures::service::SignaturesService;
+use crate::domain::signatures::types::{Listing, SignatureRefinement};
+use crate::domain::specs::interface::Specs as _;
+use crate::domain::specs::service::SpecsService;
+use crate::domain::specs::types::{Declares, Underlying};
+use crate::domain::syntax::service::{ancestors, before, kind, nodes, parent, token, word};
+use crate::domain::syntax::types::{Kind, SiblingOrder};
+use crate::domain::tokens::types::Token;
+use ryo_language::{DeclarationKind, NameText, Position, Symbol};
+
+/// Stateless service implementing `Definitions`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DefinitionsService;
+
+/// What a declaration is: its shared kind and Go's word for it.
+const fn defined(kind: DeclarationKind, word: SignatureRefinement) -> Defined {
+    Defined { kind, word }
+}
+
+/// The type declaration, or the file, that holds the element at `at`.
+fn holder(tree: &WalkedTree<'_>, at: Position) -> Position {
+    ancestors(tree, at)
+        .find(|each| kind(tree, *each) == Kind::Node(Node::TypeSpec))
+        .unwrap_or_else(|| ScopesService.enclosing(tree, at))
+}
+
+/// What the fields of the list that holds the field at `field` declare.
+fn meaning(tree: &WalkedTree<'_>, field: Position) -> Option<Meaning> {
+    let list = parent(tree, field);
+    let listed = SignaturesService.listing(tree, list)?;
+    let function = || {
+        SignaturesService
+            .callable(tree, list)
+            .map(|each| each.callable)
+    };
+    let variadic = || {
+        RolesService
+            .field_type(tree, field)
+            .is_some_and(|each| kind(tree, each) == Kind::Node(Node::Ellipsis))
+    };
+    let (kind, word, owner) = match listed {
+        Listing::Members => (DeclarationKind::Property, FIELD, holder(tree, field)),
+        Listing::Methods => (
+            DeclarationKind::Method,
+            INTERFACE_METHOD,
+            holder(tree, field),
+        ),
+        Listing::Receiver => (DeclarationKind::Parameter, RECEIVER, function()?),
+        Listing::Parameters => (
+            DeclarationKind::Parameter,
+            if variadic() { VARIADIC } else { PARAMETER },
+            function()?,
+        ),
+        Listing::Results => (DeclarationKind::Parameter, RESULT, function()?),
+        Listing::TypeParameters => {
+            let owner = parent(tree, list);
+            let owner = if kind(tree, owner) == Kind::Node(Node::FuncType) {
+                parent(tree, owner)
+            } else {
+                owner
+            };
+            (DeclarationKind::TypeParameter, TYPE_PARAMETER, owner)
+        }
+    };
+    Some(Meaning { kind, word, owner })
+}
+
+impl Definitions for DefinitionsService {
+    fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol {
+        word(symbols, NameText::from(text.0))
+    }
+
+    fn shape(&self, tree: &WalkedTree<'_>, at: Position) -> DeclarationShape {
+        match kind(tree, at) {
+            Kind::Node(Node::FuncDecl) => DeclarationShape::Function,
+            Kind::Node(Node::TypeSpec) => DeclarationShape::Type,
+            Kind::Node(Node::ValueSpec) => DeclarationShape::Values,
+            Kind::Node(Node::ImportSpec) => DeclarationShape::Import,
+            Kind::Node(Node::Field) => DeclarationShape::Field,
+            Kind::Node(Node::AssignStmt | Node::RangeStmt) => DeclarationShape::Variables,
+            Kind::Node(Node::LabeledStmt) => DeclarationShape::Label,
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => DeclarationShape::Nothing,
+        }
+    }
+
+    fn function_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+        let parts = SignaturesService.signature(tree, at);
+        let name = parts
+            .name
+            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
+        let (kind, word) = if parts.receiver.is_some() {
+            (DeclarationKind::Method, METHOD)
+        } else {
+            (DeclarationKind::Function, FUNCTION)
+        };
+        Some(Declaration {
+            defined: defined(kind, word),
+            written: NameSpelling::Identifier,
+            owner: ScopesService.enclosing(tree, at),
+            named: name,
+        })
+    }
+
+    fn label_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+        let name = nodes(tree, at)
+            .next()
+            .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
+            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
+        Some(Declaration {
+            defined: defined(DeclarationKind::Label, LABEL),
+            written: NameSpelling::Identifier,
+            owner: ScopesService.enclosing(tree, at),
+            named: name,
+        })
+    }
+
+    fn type_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+        let name = SpecsService
+            .name(tree, at)
+            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)?;
+        let (kind, word) = match SpecsService.underlying(tree, at) {
+            Underlying::Structure => (DeclarationKind::Struct, STRUCT),
+            Underlying::Interface => (DeclarationKind::Interface, INTERFACE),
+            Underlying::Alias => (DeclarationKind::TypeAlias, ALIAS),
+            Underlying::Other => (DeclarationKind::Type, DEFINED_TYPE),
+        };
+        Some(Declaration {
+            defined: defined(kind, word),
+            written: NameSpelling::Identifier,
+            owner: ScopesService.enclosing(tree, at),
+            named: name,
+        })
+    }
+
+    fn value_declarations<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Declaration> + 'a {
+        let (kind, word) = match SpecsService.declares(tree, at) {
+            Some(Declares::Constants) => (DeclarationKind::Constant, CONSTANT),
+            Some(Declares::Variables | Declares::Types | Declares::Imports) | None => {
+                (DeclarationKind::Variable, VARIABLE)
+            }
+        };
+        let owner = ScopesService.enclosing(tree, at);
+        SpecsService
+            .names(tree, at)
+            .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)
+            .map(move |named| Declaration {
+                defined: defined(kind, word),
+                written: NameSpelling::Identifier,
+                owner,
+                named,
+            })
+    }
+
+    fn import_declaration(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Declaration> {
+        if SpecsService
+            .import_name(tree, at)
+            .is_some_and(|each| GoNamesService.blankness(tree, each) == Blankness::Blank)
+        {
+            return None;
+        }
+        Some(Declaration {
+            defined: defined(DeclarationKind::Import, IMPORT),
+            written: NameSpelling::Import,
+            owner: ScopesService.enclosing(tree, at),
+            named: SpecsService
+                .import_name(tree, at)
+                .or_else(|| SpecsService.import_path(tree, at))
+                .unwrap_or(at),
+        })
+    }
+
+    fn field_declarations<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Declaration> + 'a {
+        let meant = meaning(tree, at);
+        let identified = meant.into_iter().flat_map(move |meant| {
+            RolesService
+                .field_names(tree, at)
+                .filter(|each| GoNamesService.blankness(tree, *each) == Blankness::Named)
+                .map(move |named| Declaration {
+                    defined: defined(meant.kind, meant.word),
+                    written: NameSpelling::Identifier,
+                    owner: meant.owner,
+                    named,
+                })
+        });
+        let embedded = meant
+            .filter(|meant| meant.kind == DeclarationKind::Property)
+            .filter(|_| RolesService.field_names(tree, at).next().is_none())
+            .and_then(|meant| {
+                RolesService.field_type(tree, at).map(|named| Declaration {
+                    defined: defined(DeclarationKind::Property, EMBEDDED_FIELD),
+                    written: NameSpelling::Embedded,
+                    owner: meant.owner,
+                    named,
+                })
+            });
+        identified.chain(embedded)
+    }
+
+    fn variable_declarations<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Declaration> + 'a {
+        let declares = AssignmentsService
+            .operator(tree, at)
+            .is_some_and(|each| each.token == Token::Define);
+        let word = if kind(tree, at) == Kind::Node(Node::RangeStmt) {
+            RANGE_VARIABLE
+        } else if kind(tree, parent(tree, at)) == Kind::Node(Node::TypeSwitchStmt) {
+            TYPE_SWITCH_VARIABLE
+        } else {
+            SHORT_VARIABLE
+        };
+        let owner = ScopesService.enclosing(tree, at);
+        AssignmentsService
+            .left(tree, at)
+            .filter(move |each| {
+                declares
+                    && kind(tree, *each) == Kind::Node(Node::Ident)
+                    && GoNamesService.blankness(tree, *each) == Blankness::Named
+            })
+            .map(move |named| Declaration {
+                defined: defined(DeclarationKind::Variable, word),
+                written: NameSpelling::Identifier,
+                owner,
+                named,
+            })
+    }
+
+    fn declared_name(
+        &self,
+        tree: &WalkedTree<'_>,
+        symbols: &WalkWords<'_>,
+        declaration: &Declaration,
+    ) -> Option<Symbol> {
+        match declaration.written {
+            NameSpelling::Identifier => GoNamesService.name_of(tree, symbols, declaration.named),
+            NameSpelling::Embedded => {
+                GoNamesService.embedded_name(tree, symbols, declaration.named)
+            }
+            NameSpelling::Import => {
+                Some(GoNamesService.import_binding(tree, symbols, parent(tree, declaration.named)))
+            }
+        }
+    }
+
+    fn annotations<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Annotation> + 'a {
+        let listed = (kind(tree, at) == Kind::Node(Node::Field))
+            .then(|| SignaturesService.listing(tree, parent(tree, at)))
+            .flatten();
+        let field_type = matches!(
+            listed,
+            Some(Listing::Members | Listing::Receiver | Listing::Parameters | Listing::Results)
+        )
+        .then(|| RolesService.field_type(tree, at))
+        .flatten();
+        let spec_type = (kind(tree, at) == Kind::Node(Node::ValueSpec))
+            .then(|| SpecsService.value_type(tree, at))
+            .flatten();
+        let fields = field_type.into_iter().flat_map(move |annotation| {
+            let mut named = RolesService.field_names(tree, at).peekable();
+            let unnamed = named.peek().is_none().then_some(Annotation {
+                annotation,
+                target: at,
+            });
+            named
+                .map(move |target| Annotation { annotation, target })
+                .chain(unnamed)
+        });
+        let specs = spec_type.into_iter().flat_map(move |annotation| {
+            SpecsService
+                .names(tree, at)
+                .map(move |target| Annotation { annotation, target })
+        });
+        fields.chain(specs)
+    }
+
+    fn assignments<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Assignment> + 'a {
+        let plain = AssignmentsService
+            .operator(tree, at)
+            .is_some_and(|each| matches!(each.token, Token::Assign | Token::Define));
+        let from_statement = (plain && kind(tree, at) == Kind::Node(Node::AssignStmt)).then(|| {
+            AssignmentsService
+                .left(tree, at)
+                .zip(AssignmentsService.right(tree, at))
+        });
+        let assign = token(tree, at, Token::Assign);
+        let from_spec = (kind(tree, at) == Kind::Node(Node::ValueSpec)).then(|| {
+            SpecsService
+                .names(tree, at)
+                .zip(nodes(tree, at).skip_while(move |each| {
+                    assign.is_none_or(|assign| before(tree, *each, assign) == SiblingOrder::Before)
+                }))
+        });
+        from_statement
+            .into_iter()
+            .flatten()
+            .chain(from_spec.into_iter().flatten())
+            .filter(move |(binding, value)| {
+                kind(tree, *binding) == Kind::Node(Node::Ident)
+                    && GoNamesService.string_token(tree, *value).is_some()
+            })
+            .map(|(binding, value)| Assignment { binding, value })
+    }
+
+    fn declarations<'a>(
+        &self,
+        tree: &'a WalkedTree<'_>,
+        at: Position,
+    ) -> impl Iterator<Item = Declaration> + 'a {
+        let shaped = self.shape(tree, at);
+        let one = match shaped {
+            DeclarationShape::Function => self.function_declaration(tree, at),
+            DeclarationShape::Type => self.type_declaration(tree, at),
+            DeclarationShape::Import => self.import_declaration(tree, at),
+            DeclarationShape::Label => self.label_declaration(tree, at),
+            DeclarationShape::Values
+            | DeclarationShape::Field
+            | DeclarationShape::Variables
+            | DeclarationShape::Nothing => None,
+        };
+        let values =
+            (shaped == DeclarationShape::Values).then(|| self.value_declarations(tree, at));
+        let fields = (shaped == DeclarationShape::Field).then(|| self.field_declarations(tree, at));
+        let variables =
+            (shaped == DeclarationShape::Variables).then(|| self.variable_declarations(tree, at));
+        one.into_iter()
+            .chain(values.into_iter().flatten())
+            .chain(fields.into_iter().flatten())
+            .chain(variables.into_iter().flatten())
+    }
+}

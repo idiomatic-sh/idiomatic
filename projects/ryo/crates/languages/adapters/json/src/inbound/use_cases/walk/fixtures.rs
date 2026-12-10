@@ -1,0 +1,139 @@
+//! Test support for the JSON `walk` use case: column sink, full-column demand builder, and walk runner.
+
+use crate::domain::file_view::types::JsonScratch;
+use crate::fixtures::contract::{ColumnSink, EmptyProject};
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
+    FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, LanguageNaming,
+    NamedRequest, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols, WalkError,
+    WalkRequest, layer, writer,
+};
+
+/// Summary of one `fill_with` invocation.
+#[derive(Debug)]
+pub(crate) struct FillSummary {
+    /// Answer returned by `FactSource::fill`.
+    pub(crate) answer: FactAnswer,
+    /// Number of columns pushed into the sink.
+    pub(crate) columns: Count,
+    /// Number of rows written in the first column.
+    pub(crate) rows: Count,
+}
+
+/// Builds a full-column demand for `count` columns.
+#[must_use = "constructs a full-column demand for unit tests"]
+pub(crate) fn all_columns(count: Count) -> Demand {
+    let cols: Vec<ColumnNumber> = (0..usize::from(count))
+        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .collect();
+    Demand::Columns(ColumnSet(cols.into_boxed_slice()))
+}
+
+/// Visitor that fills one relation inside `WalkUseCase::walk`.
+struct SingleFillVisitor<'a> {
+    /// Relation to fill.
+    relation: Relation,
+    /// Column demand.
+    demand: &'a Demand,
+    /// Captured summary after the fill.
+    summary: Option<FillSummary>,
+}
+
+impl FileVisit for SingleFillVisitor<'_> {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        let mut words = layer(&FrozenDictionary::default());
+        let mut sink = ColumnSink::default();
+        let answer = file
+            .facts
+            .fill(self.relation, self.demand, &mut words, &mut sink);
+        let columns = Count::from(sink.columns.len());
+        let rows = Count::from(sink.columns.first().map_or(0, Vec::len));
+        self.summary = Some(FillSummary {
+            answer,
+            columns,
+            rows,
+        });
+    }
+}
+
+/// Runs `walk` on `source` at `path` and fills `relation` under `demand`.
+///
+/// # Errors
+///
+/// Returns `WalkError` if `walk` refuses or fails on the input.
+pub(crate) fn fill_with<W>(
+    walk: &W,
+    path: SourcePath<'_>,
+    source: SyntaxSource<'_>,
+    relation: Relation,
+    demand: &Demand,
+) -> Result<FillSummary, WalkError>
+where
+    W: WalkUseCase<Scratch = JsonScratch>,
+{
+    let mut tree = FileTree::default();
+    let mut builder = writer(&mut tree, W::KIND_COUNT);
+    let mut scratch = JsonScratch::default();
+    let needs = [relation];
+    let request = WalkRequest {
+        path,
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(source.0),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
+    let mut visitor = SingleFillVisitor {
+        relation,
+        demand,
+        summary: None,
+    };
+    walk.walk(
+        request,
+        RelationNeeds(&needs),
+        &mut builder,
+        &mut scratch,
+        &mut visitor,
+    )?;
+    visitor.summary.ok_or(WalkError::Unsupported)
+}
+
+/// Visitor probing `FactSource::named` for an unsupported named relation.
+pub(crate) struct UnsupportedNamedVisitor<'a> {
+    /// Original walk request.
+    pub(crate) request: WalkRequest<'a>,
+    /// Named relation to request.
+    pub(crate) unknown: FileRelation,
+    /// Raised when `FactSource::named` returns `[Err(WalkError::Unsupported)]`.
+    pub(crate) unsupported: Flag,
+}
+
+impl FileVisit for UnsupportedNamedVisitor<'_> {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        let mut words = layer(&FrozenDictionary::default());
+        let mut symbols = Symbols::default();
+        let mut sink = ColumnSink::default();
+        let project = EmptyProject::default();
+        let relations = [&self.unknown];
+        let req = NamedRequest {
+            tree: file.tree,
+            relations: &relations,
+            request: self.request,
+            project: &project,
+            words: &mut words,
+            symbols: &mut symbols,
+        };
+        let answers = file.facts.named(req, &mut [&mut sink]);
+        if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {
+            self.unsupported = Flag::Raised;
+        }
+    }
+}

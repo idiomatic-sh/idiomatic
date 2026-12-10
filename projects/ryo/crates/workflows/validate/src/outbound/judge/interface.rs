@@ -1,0 +1,19 @@
+//! What the `judge` port asks of planning: lowering, kind checks, and step counts.
+
+use ryo_plan::{JudgedQuery, PlanError};
+use ryo_relations::KindVocabularies;
+use ryo_ryoql::CheckedQuery;
+
+/// What validate needs from the plan: lowering, the kind check, and the step count.
+pub trait JudgePort: Send + Sync {
+    /// Lowers the checked query and checks its kinds against `kinds`; returns step count and headings, or refusal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlanError`] when typed checks, lowering, admission, emit presence, or kind checks fail.
+    fn judge(
+        &self,
+        checked: &CheckedQuery,
+        kinds: &KindVocabularies,
+    ) -> Result<JudgedQuery, PlanError>;
+}

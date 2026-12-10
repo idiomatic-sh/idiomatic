@@ -1,0 +1,32 @@
+description = "Component replay placement for the nu-hex pilot."
+why = "Eligible concrete code has a matching case file. The shared trait and type suffix make cases identifiable without product-specific operation names."
+templates = [
+  { alias = "inbound-case", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/inbound/use_cases/{subject}.rs", count = { min = 0 }, description = "The inbound-case replay module." },
+  { alias = "application-case", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/application/{subject}.rs", count = { min = 0 }, description = "The application-case replay module." },
+  { alias = "domain-case", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/domain/{subject}.rs", count = { min = 0 }, description = "The domain-case replay module." },
+  { alias = "single-adapter-case", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/outbound/{subject}.rs", count = { min = 0 }, description = "The single-adapter-case replay module." },
+  { alias = "adapter-case", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/outbound/{subject}/{adapter}.rs", count = { min = 0 }, description = "The adapter-case replay module." },
+]
+rules = [
+  { rule = "component-replay", include = ["src/**", "benches/**"], description = "Pair the covered source and its replay in this package." },
+  { rule = "idiomatic.ryo/replay-case@0.1.0", include = ["benches/inbound/use_cases/*.rs", "benches/application/*.rs", "benches/domain/*.rs", "benches/outbound/*.rs", "benches/outbound/*/*.rs"], description = "Check the shared trait implementation and its Replay suffix." },
+]
+
+[given]
+files.'tastemaker.toml' = """
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo/hex-replays", include = ["engine"] }]
+templates = [{ alias = "service", template = "idiomatic.arch/unchecked", file = "engine/src/domain/{name}/service.rs", count = { min = 0 } }]
+"""
+files.'engine/src/domain/widget/service.rs' = 'pub fn apply() {}'
+
+[[scenarios]]
+id = "registered-case"
+scenario = "A module pairs with its concrete role and implements the shared replay trait."
+given.files.'engine/benches/domain/widget.rs' = 'impl ReplayCase for WidgetReplay {}'
+
+[[scenarios]]
+id = "unregistered-case"
+scenario = "The source role exposes an absent case without any knowledge of its domain."
+then.findings = [{ rule = "idiomatic.ryo/hex-replays/component-replay", path = "engine/src/domain/widget/service.rs" }]

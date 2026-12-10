@@ -1,0 +1,24 @@
+corpus_matrix = true
+corpus_revision = "3ccbf96311adb14c043204f028d7ae2957a0f0a3"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+project = "astral-sh/ruff"
+file = "crates/ruff_python_parser/src/parser/expression.rs"
+file_sha256 = "823ccf2b485d0e2a41120b0781a773d6f9f3da2da6e3f0fb923a71b0293e40b7"
+selected_rules = 70
+workers = 1
+reference_image = "vec_rust"
+reference_image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f"
+workload = "Cold file scan. Build-139 Rust Clippy pack, 70 selected rules restricted to the named file, pack-default modules, 1 worker."
+producer = "Direct build-139 observation of the first FileWords instance at facts::service::intern. Read ordered base and own slots at entry. Record byte arguments and returned ordinary IDs for every intern call on the same store."
+schema = "RYS1 followed by five u32 LE counts (base, own, calls, lookup_start, lookup_count), length-prefixed base and own bytes, then returned u32 LE ID and length-prefixed input for each call."
+base_count = 1
+initial_own_count = 0
+call_count = 844
+lookup_start = 803
+lookup_count = 16
+lookup_selection = "Longest consecutive interval of ordinary hits from this trace, ties resolved by first occurrence. Restore earlier inserts before measuring find. The returned IDs are reference observations."
+
+[[files]]
+path = "words.bin"
+roles = ["input", "expected"]
+sha256 = "dfcc5e16e8b2196b1e4cf1a98c11182398cbbcb486559ac853a50a622ad0facf"

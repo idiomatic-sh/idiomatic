@@ -1,0 +1,212 @@
+description = "A repository-global Cargo tool can depend on other global tools and external packages."
+why = "Global tooling must build independently of each product, including product-owned helpers and fixtures. Enforce the direction on every direct Cargo package edge. Every local target of a global tool must itself be a global tool, so a product cannot enter transitively through another repository helper. Workspace membership and unused dependency catalog entries do not link two packages. The companion Cargo gate resolves filesystem symlinks and checks archived dependency provenance."
+
+query = '''
+let deps = select source, target, package, kind, origin from "package-dependency" where kind = "normal" or kind = "dev" or kind = "build";
+let nested = capture(from=deps, path="source", pattern="tools/{*tool}/Cargo.toml", captures=["tool"]);
+let nested_sources = project(from=nested, columns=["source", "target", "package", "kind", "origin"]);
+let root_source = select * from deps where source = "tools/Cargo.toml";
+let global_sources = union(left=nested_sources, right=root_source);
+let paths = select source, target, package, kind from global_sources where origin = "path";
+let target_manifests = capture(from=global_sources, path="target", pattern="{*folder}/Cargo.toml", captures=["folder"]);
+let nested_resolved = project(from=target_manifests, columns=["source", "target", "package", "kind"]);
+let root_resolved = select source, target, package, kind from global_sources where target = "Cargo.toml";
+let resolved = union(left=nested_resolved, right=root_resolved);
+let local = union(left=paths, right=resolved);
+let global_targets = capture(from=local, path="target", pattern="tools/{*other}/Cargo.toml", captures=["other"]);
+let nested_allowed = project(from=global_targets, columns=["source", "target", "package", "kind"]);
+let global_root = select * from local where target = "tools/Cargo.toml";
+let permitted = union(left=nested_allowed, right=global_root);
+let denied = antijoin(left=local, right=permitted, left-on=["source", "target", "package", "kind"], right-on=["source", "target", "package", "kind"]);
+let manifests = select file, span from "syntax-tree" where kind = "toml" and text = "";
+let found = select l.source as file, r.span as span, l.target as target, l.package as package, l.kind as kind from denied as l join manifests as r on l.source = r.file;
+emit found subject "file" key("file", "target", "package", "kind");
+'''
+
+[diagnostic]
+primary = "span"
+message = "global tool `{file}` has a {kind} dependency on `{package}` outside global tools (`{target}`)"
+help = "Keep product-specific code in the product. Pass inputs into shared tools, or use an independently owned global package."
+
+[given]
+include = ["tools/**/Cargo.toml"]
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["tools/*", "crates/hub/service", "crates/hub/tools/harness", "other"]
+[workspace.dependencies]
+unused = { package = "service", path = "crates/hub/service" }
+fixture = { package = "harness", path = "crates/hub/tools/harness" }
+'''
+files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+support = { path = "../support" }
+serde = "1"
+'''
+files.'tools/lints/src/lib.rs' = ''
+files.'tools/support/Cargo.toml' = '''
+[package]
+name = "support"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'tools/support/src/lib.rs' = ''
+files.'crates/hub/service/Cargo.toml' = '''
+[package]
+name = "service"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+support = { path = "../../../tools/support" }
+'''
+files.'crates/hub/service/src/lib.rs' = ''
+files.'crates/hub/tools/harness/Cargo.toml' = '''
+[package]
+name = "harness"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/hub/tools/harness/src/lib.rs' = ''
+files.'other/Cargo.toml' = '''
+[package]
+name = "other"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'other/src/lib.rs' = ''
+
+[[scenarios]]
+id = "independent-packages"
+scenario = "Global-to-global, registry and product-to-global dependencies are allowed. Membership and unused project entries in the workspace catalog create no package edge."
+
+[[scenarios]]
+id = "normal-project"
+scenario = "An acyclic direct product import is rejected."
+given.files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+service = { path = "../../crates/hub/service" }
+'''
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "dev-product-fixture"
+scenario = "A one-way development-only import of a product fixture is rejected."
+given.files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[dev-dependencies]
+harness = { path = "../../crates/hub/tools/harness" }
+'''
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "aliased-build-dependency"
+scenario = "A build script cannot import a product through a package alias."
+given.files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[build-dependencies]
+utility = { package = "service", path = "../../crates/hub/service" }
+'''
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "conditional-optional"
+scenario = "A target-specific optional dependency is still a package declaration."
+given.files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[target.'cfg(target_os = "none")'.dependencies]
+utility = { package = "harness", path = "../../crates/hub/tools/harness", optional = true }
+'''
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "inherited-renamed-dev"
+scenario = "An inherited, renamed development dependency resolves to the product that owns it."
+given.files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[dev-dependencies]
+fixture.workspace = true
+'''
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "global-bridge"
+scenario = "The first global helper importing a product is reported, even if its caller imports only that global helper."
+given.files.'tools/support/Cargo.toml' = '''
+[package]
+name = "support"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+service = { path = "../../crates/hub/service" }
+'''
+then.findings = [{ path = "tools/support/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "unclassified-local-helper"
+scenario = "A global tool cannot smuggle a product through a local helper outside global ownership."
+given.files.'tools/lints/Cargo.toml' = '''
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+other = { path = "../../other" }
+'''
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "registry-patched-to-product"
+scenario = "A registry dependency patched to a local project manifest retains the resolved product owner."
+given.files.'Cargo.toml' = """
+[workspace]
+resolver = "3"
+members = ["tools/*", "crates/hub/service", "crates/hub/tools/harness", "other"]
+[patch.crates-io]
+service = { path = "crates/hub/service" }
+"""
+given.files.'tools/lints/Cargo.toml' = """
+[package]
+name = "lints"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+harmless = { package = "service", version = "0.1" }
+"""
+then.findings = [{ path = "tools/lints/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "catalog-only-workspace"
+scenario = "A catalog in a global virtual workspace may describe a local package without a global tool consuming it."
+given.files.'Cargo.toml' = """
+[workspace]
+resolver = "3"
+members = ["crates/hub/service", "crates/hub/tools/harness", "other"]
+exclude = ["tools"]
+"""
+given.files.'tools/Cargo.toml' = """
+[workspace]
+resolver = "3"
+members = ["lints", "support"]
+[workspace.dependencies]
+fixture = { package = "harness", path = "../crates/hub/tools/harness" }
+"""

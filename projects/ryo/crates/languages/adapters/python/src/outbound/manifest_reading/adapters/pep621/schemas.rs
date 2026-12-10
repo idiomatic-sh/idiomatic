@@ -1,0 +1,271 @@
+//! The shape of the tables of a `pyproject.toml` that the standards define, which the language does not control, and their conversion
+//! into the port's own types: PEP 621 for the package and its requirements, PEP 735 for the groups of requirements, PEP 518 for what
+//! building needs.
+
+use super::constants::NO_VALID_SOURCE_MAPPING;
+use crate::domain::dependencies::interface::Dependencies as _;
+use crate::domain::dependencies::service::DependenciesService;
+use crate::domain::packages::interface::Packages as _;
+use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::types::{
+    Declared, Interpreter, Location, ManifestDiagnostic, MetadataDemand, Naming, PackageName,
+    Phase, Reason, Reference, Requirement, Validation, Written,
+};
+use crate::outbound::manifest_reading::errors::ManifestReadingError;
+use crate::outbound::manifest_reading::types::ManifestRead;
+use ryo_language::{ByteSpan, DependencyKind, NameText, Offset, Optionality, ToolMessage};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// A string value read from a PEP 621 / PEP 735 / PEP 518 table.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(transparent)]
+struct TextSchema(String);
+
+/// A dependency-group or optional-dependency table key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(transparent)]
+struct KeySchema(String);
+
+/// A `pyproject.toml`.
+#[derive(Debug, Default, Deserialize)]
+struct PyprojectSchema {
+    /// The `[project]` table: the package and its requirements.
+    project: Option<ProjectSchema>,
+    /// The `[dependency-groups]` table: named groups of requirements.
+    #[serde(default, rename = "dependency-groups")]
+    dependency_groups: BTreeMap<KeySchema, Vec<GroupEntrySchema>>,
+    /// The `[build-system]` table: what building the package needs.
+    #[serde(rename = "build-system")]
+    build_system: Option<BuildSystemSchema>,
+}
+
+/// A `[project]`.
+#[derive(Debug, Default, Deserialize)]
+struct ProjectSchema {
+    /// The package's name.
+    name: Option<TextSchema>,
+    /// The requirements the package runs with.
+    #[serde(default)]
+    dependencies: Vec<TextSchema>,
+    /// The extras, each with the requirements it adds.
+    #[serde(default, rename = "optional-dependencies")]
+    optional_dependencies: BTreeMap<KeySchema, Vec<TextSchema>>,
+}
+
+/// An entry of a group of requirements: a requirement, or the inclusion of another group, which names no requirement of its own: the
+/// included group's are counted once, as that group's.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum GroupEntrySchema {
+    /// A requirement, as PEP 508 writes it.
+    Requirement(TextSchema),
+    /// An `{include-group = "..."}` table, which brings in another group's requirements.
+    Inclusion(toml::Table),
+}
+
+/// A `[build-system]`.
+#[derive(Debug, Default, Deserialize)]
+struct BuildSystemSchema {
+    /// The requirements building the package needs.
+    #[serde(default)]
+    requires: Vec<TextSchema>,
+}
+
+/// The requirements `texts` are, all of one kind.
+fn requirements(
+    texts: Vec<TextSchema>,
+    kind: DependencyKind,
+    optional: Optionality,
+) -> impl Iterator<Item = Requirement> {
+    texts.into_iter().map(move |text| {
+        let written = Written(text.0.into());
+        let specifier = PackagesService.specifier_of(&written);
+        Requirement {
+            exact: DependenciesService.pep440_exactness(&specifier),
+            specifier,
+            origin: PackagesService.origin_of(&written),
+            checkout: DependenciesService.checkout_of(&written),
+            interpreter: Interpreter::default(),
+            written,
+            kind,
+            optional,
+            reference: Reference::Named,
+        }
+    })
+}
+
+impl From<PyprojectSchema> for Declared {
+    fn from(schema: PyprojectSchema) -> Self {
+        let project = schema.project.unwrap_or_default();
+        let name = project.name.map_or(Naming::Unnamed, |name| {
+            Naming::Named(PackageName(name.0.into()))
+        });
+        let mut all: Vec<Requirement> = requirements(
+            project.dependencies,
+            DependencyKind::Normal,
+            Optionality::Required,
+        )
+        .collect();
+        for texts in project.optional_dependencies.into_values() {
+            all.extend(requirements(
+                texts,
+                DependencyKind::Normal,
+                Optionality::Optional,
+            ));
+        }
+        for entries in schema.dependency_groups.into_values() {
+            let texts = entries
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    GroupEntrySchema::Requirement(text) => Some(text),
+                    GroupEntrySchema::Inclusion(table) => {
+                        drop(table);
+                        None
+                    }
+                })
+                .collect();
+            all.extend(requirements(
+                texts,
+                DependencyKind::Dev,
+                Optionality::Required,
+            ));
+        }
+        all.extend(requirements(
+            schema.build_system.unwrap_or_default().requires,
+            DependencyKind::Build,
+            Optionality::Required,
+        ));
+        Self {
+            name,
+            members: Vec::new(),
+            excludes: Vec::new(),
+            requirements: all,
+            sources: Vec::new(),
+            overrides: Vec::new(),
+        }
+    }
+}
+
+/// Parse once, retaining borrowed spelling and source ranges across the two deserializer views.
+pub(super) fn read(text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
+    let raw = <&str>::from(text);
+    let document = match toml::de::DeTable::parse(raw) {
+        Ok(document) => document,
+        Err(error) => {
+            let validation = (demand != MetadataDemand::Projection)
+                .then(|| validation_error(text, Phase::Parse, &error));
+            return ManifestRead {
+                declaration: (demand != MetadataDemand::Diagnostics).then(|| {
+                    Err(ManifestReadingError::Unreadable {
+                        reason: ToolMessage::from(error.message().to_owned()),
+                    })
+                }),
+                validation,
+                consulted: Vec::new(),
+            };
+        }
+    };
+    let validation = if demand == MetadataDemand::Projection {
+        None
+    } else {
+        Some(
+            match pyproject_toml::PyProjectToml::deserialize(toml::de::Deserializer::from(
+                document.clone(),
+            )) {
+                Ok(_) => Validation::default(),
+                Err(error) => validation_error(text, Phase::Validation, &error),
+            },
+        )
+    };
+    let declaration = if demand == MetadataDemand::Diagnostics {
+        None
+    } else {
+        Some(
+            PyprojectSchema::deserialize(toml::de::Deserializer::from(document))
+                .map_err(|error| ManifestReadingError::Unreadable {
+                    reason: ToolMessage::from(error.message().to_owned()),
+                })
+                .and_then(projected),
+        )
+    };
+    ManifestRead {
+        declaration,
+        validation,
+        consulted: Vec::new(),
+    }
+}
+
+/// PEP dependency fields must contain real requirements; retain their original spelling after validation.
+fn projected(schema: PyprojectSchema) -> Result<Declared, ManifestReadingError> {
+    let project = schema.project.as_ref();
+    let normal = project
+        .into_iter()
+        .flat_map(|project| project.dependencies.iter());
+    let optional = project
+        .into_iter()
+        .flat_map(|project| project.optional_dependencies.values().flatten());
+    let build = schema
+        .build_system
+        .iter()
+        .flat_map(|build| build.requires.iter());
+    let groups = schema
+        .dependency_groups
+        .values()
+        .flatten()
+        .filter_map(|entry| match entry {
+            GroupEntrySchema::Requirement(text) => Some(text),
+            GroupEntrySchema::Inclusion(_) => None,
+        });
+    for text in normal.chain(optional).chain(build).chain(groups) {
+        drop(
+            text.0
+                .parse::<pep508_rs::Requirement<pep508_rs::VerbatimUrl>>()
+                .map_err(|error| ManifestReadingError::Unreadable {
+                    reason: ToolMessage::from(error.to_string()),
+                })?,
+        );
+    }
+    Ok(Declared::from(schema))
+}
+
+/// Builds a `Validation` record from a TOML parse or schema error.
+fn validation_error(text: NameText<'_>, phase: Phase, error: &toml::de::Error) -> Validation {
+    let raw = <&str>::from(text);
+    let location = match error.span() {
+        None => Location::FileOrigin,
+        Some(range) => {
+            let offsets = if let (Ok(start), Ok(end)) =
+                (u32::try_from(range.start), u32::try_from(range.end))
+            {
+                Some((start, end))
+            } else {
+                None
+            };
+            let Some((start, end)) =
+                offsets.filter(|_| range.start <= range.end && raw.get(range.clone()).is_some())
+            else {
+                return Validation {
+                    diagnostics: Vec::new(),
+                    incomplete: Some(Reason(NO_VALID_SOURCE_MAPPING.into())),
+                };
+            };
+            Location::Span(ByteSpan {
+                start: Offset::from(start),
+                end: Offset::from(end),
+            })
+        }
+    };
+    Validation {
+        diagnostics: vec![ManifestDiagnostic {
+            phase,
+            location,
+            message: Reason(error.message().into()),
+        }],
+        incomplete: None,
+    }
+}
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

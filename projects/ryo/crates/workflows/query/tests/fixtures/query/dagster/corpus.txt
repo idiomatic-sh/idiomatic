@@ -1,0 +1,6 @@
+MODE	warm_cache
+GLOB	**/*.py
+RULE	dagster_lines	filesystem.line-count
+FILE	python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py	5	def store_event(event): return event
+FILE	python_modules/dagster/dagster/_core/definitions/asset_graph.py	3	def resolve_assets(keys): return keys
+FILE	python_modules/dagster/dagster/_core/execution/plan/execute_plan.py	4	def execute_plan(plan): return plan

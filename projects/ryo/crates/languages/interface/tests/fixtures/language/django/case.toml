@@ -1,0 +1,141 @@
+format = 1
+corpus = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "django/db/models/query.py"
+source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
+workload = "Django Ruff gate multi-file language interface replay (author, connection, walk, project)."
+workers = 1
+encoding = "RYOLNG01 magic followed by LE binary multi-file trees, vocabulary, targets, floats, token links, manifests, and expected oracle counts."
+corpus_matrix = true
+
+[[files]]
+path = "capture.bin"
+roles = ["input", "expected"]
+sha256 = "669cf8d57a71f56d695c3baa21a78cfcd131790df02d0b732634994f187bd4cc"
+
+[operations]
+"language.author.build_and_index" = 8
+"language.connection.fill_and_read" = 8
+"language.walk.visit_batch" = 8
+"language.project.resolve_manifests" = 3
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.fill.token_link"
+calls = 16
+counts = { rows = 65 }
+outcomes = { written = 16 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.named"
+calls = 8
+counts = { relations = 8 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.vocabulary.freeze"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project_entries"
+calls = 1
+counts = { entries = 3 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project"
+calls = 1
+counts = { consulted = 0 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 0 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.open.layer"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk"
+calls = 8
+counts = { elements = 278 }
+outcomes = { walked = 8 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.clear"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.walk.writer"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.token_words"
+calls = 8
+counts = { elements = 278 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.notes"
+calls = 8
+counts = { bytes = 216 }
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.consume"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "language.walk.visit_batch"
+point = "language.fill.token_link"
+calls = 8
+counts = { rows = 57 }
+outcomes = { written = 8 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_entries"
+calls = 3
+counts = { entries = 3 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.resolve"
+calls = 1
+counts = { refused = 1 }
+outcomes = { resolved = 1 }
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "language.project.file_rows"
+calls = 3
+counts = {}
+outcomes = { resolved = 3 }

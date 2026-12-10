@@ -1,0 +1,98 @@
+description = "A language's routes row: a closed test target that checks frozen route digests in `tests/frozen/` over the language's fixtures and corpus."
+why = "Every language freezes its per-sample route digests in `tests/frozen/rows.digests` (and optional companion files beside it), and `tests/routes.rs` replays every fixture sample and corpus file against those frozen digests so silent regressions in any relation's rows fail immediately. Each provider owns its test support, and the file is placed closed, matching its declarations to the template so ad-hoc test logic added directly to the closed target is a finding."
+match = "declarations"
+content = '''
+//! The routes row of the language contract: over every fixture sample and corpus file, the walk's rows equal the digests frozen in `tests/frozen/`.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::routes(
+        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
+    );
+}
+'''
+
+[given]
+file = 'tests/routes.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'tests/routes.rs' = '''
+//! The routes row of the language contract: over every fixture sample and corpus file, the walk's rows equal the digests frozen in `tests/frozen/`.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::routes(
+        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
+    );
+}
+'''
+
+[[scenarios]]
+id = 'provider-support-dispatch-passes'
+scenario = 'A routes harness that dispatches through support::run inside main passes.'
+given.files.'tests/routes.rs' = '''
+//! Frozen-routes verification: compares every catalog relation against `tests/frozen/rows.digests`.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    assert_eq!(
+        support::run("routes", support::ManifestDir(env!("CARGO_MANIFEST_DIR"))),
+        Ok(()),
+        "frozen routes checks must pass"
+    );
+}
+'''
+
+[[scenarios]]
+id = 'not-run'
+scenario = 'The test does not define main to run the routes check.'
+given.files.'tests/routes.rs' = '''
+//! The routes row of the language contract.
+
+/// Test support owned by this provider.
+mod support;
+
+#[test]
+fn nothing_is_held() {}
+'''
+then.findings = [
+  { rule = 'language-routes-test#template', path = 'tests/routes.rs' },
+  { rule = 'language-routes-test#template', path = 'tests/routes.rs' },
+]
+
+[[scenarios]]
+id = 'extra-test'
+scenario = "A test of the language's own in the provider's closed routes target."
+given.files.'tests/routes.rs' = '''
+//! The routes row of the language contract.
+
+/// Test support owned by this provider.
+mod support;
+
+fn main() {
+    support::routes(
+        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
+    );
+}
+
+#[test]
+fn also_this() {}
+'''
+then.findings = [
+  { rule = 'language-routes-test#template', path = 'tests/routes.rs' },
+]
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The routes test file is missing.'
+then.findings = [
+  { rule = 'language-routes-test#count', path = '.' },
+]

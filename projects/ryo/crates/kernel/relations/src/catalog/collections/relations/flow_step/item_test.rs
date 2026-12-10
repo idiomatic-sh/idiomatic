@@ -1,0 +1,26 @@
+//! Typed item contract for `flow-step`.
+use super::super::interface::RelationsItem as _;
+use super::item::{FlowStep, FlowStepRow};
+
+use crate::Symbol;
+use crate::{FileId, Integer, NodeId};
+use ryo_table::CellWord;
+
+#[test]
+fn flow_step_preserves_typed_columns() {
+    let expected = [
+        CellWord::from(1_u64),
+        CellWord::from(2_u64),
+        CellWord::from(3_u64),
+        CellWord::from(4_u64),
+        CellWord::from(5_u64),
+    ];
+    let actual = FlowStep::words(FlowStepRow {
+        block: Integer::from(1_i64),
+        ordinal: Integer::from(2_i64),
+        step_kind: Symbol::from(3_u32),
+        node: NodeId::from(4_u64),
+        file: FileId::from(5_u32),
+    });
+    crate::cases::words(&actual, &expected);
+}

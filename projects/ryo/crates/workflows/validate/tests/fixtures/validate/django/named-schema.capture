@@ -1,0 +1,7 @@
+indent-region	id	Node
+indent-region	parent	Node
+indent-region	indentation	Symbol
+indent-region	start-byte	Number
+indent-region	end-byte	Number
+indent-region	file	File
+indent-region	span	Span

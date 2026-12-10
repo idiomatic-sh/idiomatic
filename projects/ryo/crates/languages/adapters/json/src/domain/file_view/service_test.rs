@@ -1,0 +1,74 @@
+//! Cases for `FileViewService`: decoded token recording/lookup and source span slicing.
+
+use super::interface::FileView as _;
+use super::service::FileViewService;
+use super::types::{DecodedString, Decodings, JsonSyntax};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::{
+    ByteSlice, Count, FieldCode, FileId, FileTree, Offset, Position, TreeWrite as _, finished,
+    writer,
+};
+
+/// Input token source and decoded text pair.
+type Input = (&'static str, &'static str);
+/// Decoded text retrieved back from `FileViewService`.
+type Value = &'static str;
+/// File view lookups never fail.
+type Failure = ();
+
+/// Test cases for `FileViewService`.
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("records_and_reads_back_decoded_string_token"),
+    word: Word::Succeeds,
+    input: || ("\"a\\nb\"", "a\nb"),
+    expect: Expect::Value("a\nb"),
+}];
+
+/// Writes a single string token into a `FileTree`, records its decoded text, and reads it back.
+fn subject((raw, decoded_text): Input) -> Value {
+    let mut tree = FileTree::default();
+    let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
+    let mut sink = writer(&mut tree, Count::from(19_usize));
+    sink.enter_node(
+        kind_bits(Kind::Node(Node::JsonText)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    sink.token(
+        kind_bits(Kind::Token(Token::String)),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+        end,
+    );
+    sink.leave_node(end);
+    let built = finished(&mut sink);
+
+    let mut decodings = Decodings::default();
+    FileViewService.record(
+        &mut decodings,
+        Offset::from(0_u32),
+        end,
+        DecodedString(decoded_text),
+    );
+    let syntax = JsonSyntax {
+        table: built,
+        text: ByteSlice::from(raw.as_bytes()),
+        file: FileId::from(0_u32),
+        decodings: &decodings,
+    };
+    let got = FileViewService.decoded(&syntax, Position::from(1_u32));
+    if got == Some(DecodedString(decoded_text)) {
+        decoded_text
+    } else {
+        "mismatch"
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

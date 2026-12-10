@@ -1,0 +1,135 @@
+//! The historical file-three fixture using the worker's physical native table reader.
+use crate::{
+    NativeExtent, NodeTable, OperatorCall, OperatorFault, PlanInput, Resources as _, TextCarriage,
+    TreeForm, TreeInput, test_worker,
+};
+use instrumentation::Off;
+use ryo_relations::{Catalog as _, CatalogService, FactForm, Relation};
+use ryo_symbols::Intern as _;
+use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};
+use ryo_tree::TreeWrite as _;
+
+const SOURCE: &str = "crates/ryo/crates/operators/src/domain/tree_cells/service_test.rs";
+
+/// Materialize the two-token file supplied to the original cell reader.
+fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>, OperatorFault> {
+    let types = match form {
+        TreeForm::Elements => [
+            CellKind::Node,
+            CellKind::Symbol,
+            CellKind::Symbol,
+            CellKind::File,
+            CellKind::Span,
+        ],
+        TreeForm::Edges => [
+            CellKind::Node,
+            CellKind::Node,
+            CellKind::Number,
+            CellKind::Symbol,
+            CellKind::File,
+        ],
+        TreeForm::Places | TreeForm::TokenLinks => return Err(OperatorFault::WrongOperation),
+    };
+    let width = if projection.is_empty() {
+        types.len()
+    } else {
+        projection.len()
+    };
+    let shape = Shape::from(
+        types
+            .iter()
+            .take(width)
+            .enumerate()
+            .map(|(index, &kind)| ShapeColumn {
+                name: index.to_string().into(),
+                kind,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let source = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: match form {
+            TreeForm::Edges => Relation::SyntaxChild,
+            TreeForm::Elements | TreeForm::Places | TreeForm::TokenLinks => Relation::SyntaxTree,
+        },
+        slot: 0.into(),
+        form,
+        columns: projection,
+    });
+    let mut work = test_worker::restore_graph(
+        &[(&OperatorCall::Base(0.into()), &[source])],
+        &[shape],
+        vec![],
+        Off,
+    )?;
+    work.context.bytes = b"ab".to_vec();
+    work.input.file = 3.into();
+    work.input.extent = NativeExtent::Own;
+    let mut atom = |bytes: &[u8]| {
+        CellWord::from(u64::from(u32::from(
+            work.context.symbols().intern(bytes.into()),
+        )))
+    };
+    let _a = atom(b"a");
+    let _b = atom(b"b");
+    let file = atom(b"file");
+    let token_kind = atom(b"word");
+    let other = atom(b"other");
+    let empty = atom(b"");
+    work.input.grammar_kinds =
+        crate::test_tables::TestTable::vocabulary([empty, file, token_kind, other]);
+    work.input.text_policy = vec![
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+    ];
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.token(2.into(), 0.into(), 0.into(), 1.into());
+    writer.token(3.into(), 0.into(), 1.into(), 2.into());
+    writer.leave_node(2.into());
+    let _root = ryo_tree::tree_write::service::finished(&mut writer);
+    let NodeTable::Materialized(result) = test_worker::execute(&mut work)? else {
+        return Err(OperatorFault::NotRun);
+    };
+    Ok(result.rows_as_words())
+}
+
+#[test]
+fn domain_tree_cells_service_test_succeeds() {
+    // Build 139 encodes a node's position within this file, with file 3 in its own column.
+    let elements = read_ab(TreeForm::Elements, &[]).unwrap();
+    crate::cases::check(
+        SOURCE,
+        "an_element_row_is_the_node_kind_text_file_and_span",
+        &Some(&vec![2, 4, 1, 3, (1_u64 << 32_i32) | 2]),
+        &elements.get(2),
+    );
+    // Missing field names use the dictionary's empty spelling (ID 5 here).
+    let edges = read_ab(TreeForm::Edges, &[]).unwrap();
+    crate::cases::check(
+        SOURCE,
+        "an_edge_row_is_the_parent_child_place_role_and_file",
+        &Some(&vec![0, 2, 1, 5, 3]),
+        &edges.get(1),
+    );
+    crate::cases::check(
+        SOURCE,
+        "a_column_past_the_row_is_the_lowered_flag",
+        &Err(OperatorFault::ShapeMismatch),
+        &read_ab(TreeForm::Elements, &[5.into()]),
+    );
+    let node_tables = [
+        Relation::SyntaxTree,
+        Relation::SyntaxChild,
+        Relation::Function,
+    ]
+    .map(|relation| matches!(CatalogService.fact_form(relation), FactForm::NodeTable(_)));
+    crate::cases::check(
+        SOURCE,
+        "only_the_tree_relations_have_a_form",
+        &[true, true, false],
+        &node_tables,
+    );
+}

@@ -1,0 +1,25 @@
+description = "Frozen output snapshot file for a command's tests."
+why = "Places `command_test/frozen/*` snapshot files beneath a command part."
+content = '''
+'''
+
+[params]
+snapshot = { type = "string", description = "Snapshot file path beneath command_test/frozen/." }
+
+[[scenarios]]
+id = 'snapshot-passes'
+scenario = 'A frozen snapshot file passes.'
+given.file = 'command_test/frozen/00.txt'
+given.params = { snapshot = '00.txt' }
+given.files.'command_test/frozen/00.txt' = '''
+ok
+'''
+
+[[scenarios]]
+id = 'snapshot-missing'
+scenario = 'A missing snapshot file fails count.'
+given.file = 'command_test/frozen/00.txt'
+given.params = { snapshot = '00.txt' }
+then.findings = [
+  { rule = 'command-snapshot#count', path = '.' },
+]

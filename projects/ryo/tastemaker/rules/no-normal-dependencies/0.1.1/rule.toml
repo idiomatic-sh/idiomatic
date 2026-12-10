@@ -1,0 +1,75 @@
+description = "Move test dependencies to dev-dependencies and keep the library pure."
+why = "Move test dependencies to dev-dependencies and keep the library pure."
+query = '''
+let deps = select source, binding from "package-dependency" where kind = "normal";
+let docs = select id from "syntax-tree" where kind = "toml" and text = "";
+let root-keys = select r.occurrence as occurrence, r.key as key from docs as l join "entry" as r on l.id = r.owner;
+let ordinary = select occurrence from root-keys where key = "dependencies";
+let targets = select occurrence from root-keys where key = "target";
+let target-tables = select r.id as id from targets as l join "mapping" as r on l.occurrence = r.owner;
+let cfgs = select r.occurrence as occurrence from target-tables as l join "entry" as r on l.id = r.owner;
+let cfg-tables = select r.id as id from cfgs as l join "mapping" as r on l.occurrence = r.owner;
+let conditional = select r.occurrence as occurrence from cfg-tables as l join "entry" as r on l.id = r.owner where r.key = "dependencies";
+let tables = union(left=ordinary, right=conditional);
+let maps = select r.id as id from tables as l join "mapping" as r on l.occurrence = r.owner;
+let declarations = select r.file as file, r.span as span, r.key as binding from maps as l join "entry" as r on l.id = r.owner;
+let found = select l.file as file, l.span as span from declarations as l join deps as r on l.file = r.source and l.binding = r.binding;
+emit found subject "file" key("span");
+'''
+[diagnostic]
+primary = 'span'
+message = "Move test dependencies to dev-dependencies and keep the library pure."
+help = "Move test dependencies to dev-dependencies and keep the library pure."
+[given]
+include = ['**/Cargo.toml']
+files.'src/lib.rs' = ''
+
+
+[[scenarios]]
+id = "ordinary"
+scenario = "ordinary dependency placement."
+given.files."Cargo.toml" = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[dependencies]\ntable=\"1\""
+then.findings = [{ path = "Cargo.toml", line = 5 }]
+
+[[scenarios]]
+id = "aliased"
+scenario = "aliased dependency placement."
+given.files."Cargo.toml" = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[dependencies]\nt={package=\"table\",version=\"1\"}"
+then.findings = [{ path = "Cargo.toml", line = 5 }]
+
+[[scenarios]]
+id = "targets"
+scenario = "targets dependency placement."
+given.files."Cargo.toml" = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[target.'cfg(unix)'.dependencies]\nu={package=\"table\",version=\"1\"}\n[target.'cfg(windows)'.dependencies]\nw={package=\"table\",version=\"1\"}"
+then.findings = [{ path = "Cargo.toml", line = 5 }, { path = "Cargo.toml", line = 7 }]
+
+[[scenarios]]
+id = "dev-only"
+scenario = "dev-only dependency placement."
+given.files."Cargo.toml" = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[dev-dependencies]\ntable=\"1\""
+
+[[scenarios]]
+id = "inherited"
+scenario = "inherited dependency placement."
+given.files."Cargo.toml" = "[workspace]\nmembers=[\"member\"]\n[workspace.dependencies]\nt={package=\"table\",version=\"1\"}"
+given.files."member/src/lib.rs" = ""
+given.files."member/Cargo.toml" = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[dependencies]\nt.workspace=true"
+then.findings = [{ path = "member/Cargo.toml", line = 5 }]
+
+[[scenarios]]
+id = "two-local-target-declarations"
+scenario = "Two target tables bind one package identity through different aliases and local paths."
+given.files."one/Cargo.toml" = "[package]\nname='table'\nversion='1.0.0'"
+given.files."one/src/lib.rs" = ""
+given.files."two/Cargo.toml" = "[package]\nname='table'\nversion='2.0.0'"
+given.files."two/src/lib.rs" = ""
+given.files."Cargo.toml" = """
+[package]
+name='demo'
+version='0.1.0'
+[target.'cfg(unix)'.dependencies]
+a = { package='table', path='one' }
+[target.'cfg(windows)'.dependencies]
+b = { package='table', path='two' }
+"""
+then.findings = [{ path = "Cargo.toml", line = 5 }, { path = "Cargo.toml", line = 7 }]

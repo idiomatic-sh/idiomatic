@@ -1,0 +1,36 @@
+description = "A port's shared contract check function, run by its fake and every adapter."
+why = "Holds the behavioral assertions every implementation of the port must pass in plain Rust."
+content = '''
+//! What every {{ part }} adapter must pass.
+{% if scaffold | default(false) %}
+use super::super::interface::{{ part | pascal }}Port;
+
+/// Runs the shared behavioral contract against any `{{ part | pascal }}Port` implementation.
+pub(crate) fn check(_adapter: &impl {{ part | pascal }}Port) {}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The port's directory name." }
+
+[[scenarios]]
+id = 'example-contract'
+scenario = 'A plain Rust contract check file with module doc comment passes.'
+given.file = 'src/outbound/names/fixtures/contract.rs'
+given.params = { part = 'names' }
+given.files.'src/outbound/names/fixtures/contract.rs' = '''
+//! What every names adapter must pass.
+
+use super::super::interface::NamesPort;
+
+pub(crate) fn check(adapter: &impl NamesPort) {
+    let _ = adapter;
+}
+'''
+
+[[scenarios]]
+id = 'missing-file'
+scenario = 'A placed proof file cannot disappear.'
+given.file = 'src/outbound/names/fixtures/contract.rs'
+given.params = { part = 'names' }
+then.findings = [{ rule = '#count', path = '.' }]

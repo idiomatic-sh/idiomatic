@@ -1,0 +1,23 @@
+description = "The internal capability that a worker lends to a single evaluator."
+why = "Evaluators declare the resources they consume without importing the public execution driver. A worker implements that declaration."
+content = '''
+pub(crate) trait {{ role | pascal }} {}
+'''
+
+[params]
+role = { type = "identifier", description = "The named worker capability required by the evaluator." }
+
+[given]
+file = "interface.rs"
+params.role = "scalar_words"
+
+[[scenarios]]
+id = "evaluator-consumes-worker-words"
+scenario = "A real method belongs to the declared crate-visible trait."
+given.files."interface.rs" = 'pub(crate) trait ScalarWords { fn bytes(&self) -> &[u8]; }'
+
+[[scenarios]]
+id = "different-worker-contract"
+scenario = "A different capability cannot occupy this interface."
+given.files."interface.rs" = 'pub(crate) trait Renderer { fn bytes(&self) -> &[u8]; }'
+then.findings = [{ rule = "#template", path = "interface.rs" }]

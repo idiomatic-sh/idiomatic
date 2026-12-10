@@ -1,0 +1,5 @@
+error[E0616]: field `tree` of struct `FileTreeWriter` is private
+ --> tests/ui/fail_walk_reaches_the_tree_layout.rs:6:21
+  |
+6 |     let _ = &writer.tree;
+  |                     ^^^^ private field

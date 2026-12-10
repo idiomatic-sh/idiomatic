@@ -1,0 +1,24 @@
+[package]
+workspace = "../../../../projects/ryo"
+name = "idiomatic-sh-ryo-profiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Compose Ryo workloads with recorded point counts and native sample clocks"
+
+[lib]
+name = "ryo_profiler"
+
+[[bin]]
+name = "ryo-profile"
+path = "src/main.rs"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../replay" }
+
+[lints]
+workspace = true

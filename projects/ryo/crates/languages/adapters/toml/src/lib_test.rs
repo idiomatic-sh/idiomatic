@@ -1,0 +1,151 @@
+//! Crate-level smoke tests for `ryo_toml::linked`, `ryo_toml::register`, `TomlPoint`,
+//! relation collection fixtures, and `ProjectUseCase` behavior.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::relations::collections::relations::comment::item::CommentItem;
+use crate::domain::relations::collections::relations::fixtures::contract::check;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading::reading;
+use crate::types::TomlPoint;
+use crate::{linked, register};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    FactAnswer, FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
+    NumberedWalk, PointName, ProjectEngine,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `TomlPoint` variant into its exact `PointName`.
+    Points,
+    /// Builds the crate's typed fixtures set and exercises reading and collection checks.
+    Fixtures,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("toml"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("toml"),
+    },
+    Case {
+        name: CaseName("toml_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value("toml.walk.syntax,toml.walk.finished"),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_11_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("11"),
+    },
+];
+
+/// Runs one crate-boundary scenario.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(if connection.name().as_ref() == "toml" {
+                "toml"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(if name.as_ref() == "toml" {
+                "toml"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Points => {
+            let exact = <&str>::from(PointName::from(TomlPoint::WalkSyntax)) == "toml.walk.syntax"
+                && <&str>::from(PointName::from(TomlPoint::WalkFinished)) == "toml.walk.finished";
+            Ok(if exact {
+                "toml.walk.syntax,toml.walk.finished"
+            } else {
+                "mismatch"
+            })
+        }
+        Scenario::Fixtures => {
+            check::<CommentItem>();
+            assert!(
+                matches!(reading::<CommentItem>("# hello\n"), FactAnswer::Answered(_)),
+                "reading helper must fill CommentItem"
+            );
+            let fixtures = crate::fixtures::expected();
+            let shape_ok = match fixtures.shape {
+                Some(crate::fixtures::contract::Shape::Walk(walk)) => {
+                    !walk("a = 1\n").children.is_empty()
+                }
+                None => false,
+            };
+            let oracle_ok = fixtures.oracle.is_some_and(|oracle| {
+                !oracle(
+                    "a = 1\n",
+                    &crate::fixtures::contract::OracleRows(Vec::new()),
+                )
+                .is_empty()
+            });
+            assert!(shape_ok, "library walk shape fixture must parse a = 1");
+            assert!(
+                oracle_ok,
+                "oracle fixture must detect missing rows on a = 1"
+            );
+            assert!(!fixtures.kinds.is_empty(), "kind samples must be present");
+            assert!(
+                !fixtures.unfilled.is_empty(),
+                "unfilled explanations must be present"
+            );
+            Ok(if fixtures.relations.len() == 11 {
+                "11"
+            } else {
+                "other"
+            })
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

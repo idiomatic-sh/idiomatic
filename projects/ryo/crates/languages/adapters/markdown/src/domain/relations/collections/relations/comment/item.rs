@@ -1,0 +1,35 @@
+//! The `comment` relation of the language: every HTML comment, a block of its own or in a line of text, with its text between
+//! `<!--` and `-->`.
+
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::MarkdownWalk;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
+use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
+
+/// The item the engine's fill of the relation is registered on.
+pub(crate) struct CommentItem;
+
+ryo_language::fills! {
+    CommentItem => Comment, walk(MarkdownWalk) |file, words, rows| {
+        let syntax = file.syntax;
+        for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Html))) {
+            let text = <&str>::from(FileViewService.written(&syntax, id)).trim_start();
+            if !text.starts_with(COMMENT_OPEN) {
+                continue;
+            }
+            let inner = text.get(COMMENT_OPEN.len()..).unwrap_or_default();
+            let inner = inner.split(COMMENT_CLOSE).next().unwrap_or_default();
+            rows.write(CommentRow {
+                id: FileViewService.node_cell(&syntax, id),
+                text: FileViewService.word(words, NameText::from(inner)),
+                file: syntax.file,
+                span: FileViewService.span_at(&syntax, id),
+                doc: Flag::Lowered,
+            });
+        }
+    }
+}

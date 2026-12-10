@@ -1,0 +1,27 @@
+query.query	before_edit	rows=3	items=django_lines:Value(Number(CellNumber(2))):1,django_lines:Value(Number(CellNumber(4))):1,django_lines:Value(Number(CellNumber(6))):1
+query.query	before_scans=3
+query.query	after_edit	rows=3	items=django_lines:Value(Number(CellNumber(2))):1,django_lines:Value(Number(CellNumber(4))):1,django_lines:Value(Number(CellNumber(9))):1
+query.query	after_scans=3
+query.rows	rows=2	columns=2
+query.budget	bytes=270	within_ok=true	exceeded_err=true
+query.pipeline	ok	rows=3	items=django_lines:Value(Number(CellNumber(2))):1,django_lines:Value(Number(CellNumber(4))):1,django_lines:Value(Number(CellNumber(6))):1
+query.spread	files=3	answers=2	order=0:0,1:1
+query.admit	hosted=1	groups=1	lang=Recognized	ordinals=1	const=Number(Whole(WholeNumber(3)))	disp=ConsultRefusalPort { fallback: DiagnosticText("no reader declares file relation broken") }
+query.answer_codec	bytes=333	roundtrip=true	key_head=286b	fk=df
+query.decode	emitted=3	projected=2	cols=3	skipped=1
+query.route	merged=4	shards=2	bins=[0];[1,2]	weight=270	hosts=1
+query.load	groups=1	admitted=1	refused=0
+query.memory	budget_pos=true	resident_pos=true
+query.path_globs	matched=3	paths=django/core/handlers/base.py,django/db/models/query.py,django/db/models/sql/compiler.py
+query.query_headings	queries=1	headings=0
+query.refusal	unspanned=true
+query.cache.discard	scopes=0
+query.cache.file	scopes=3	bytes=270	match=true
+query.cache.memory	scopes=3	bytes=270	match=true
+query.corpus.ignore	root_ok=true	files=3	bytes=270	stats=3	exec=0	present=3	observed=3	missing_nonempty=true	expected_files=3
+query.corpus.memory	root_usable=true	files=3	bytes=270	stats=3	exec=0	present=3	observed=0	missing_nonempty=true
+query.scheduler.rayon_over	owner_jobs=3	outputs=3	values=126,96,48
+query.scheduler.sequential	owner_jobs=3	outputs=3	values=126,96,48
+query.session_report.check_session_line	lines=2	has_live=true
+query.session_report.node_counters_event	requests=1	files=3
+query.session_report.off	requests=1	files=3

@@ -1,0 +1,487 @@
+//! Pure domain helpers building language metadata, rule packs, slot plans, and weighted shards.
+
+use super::types::{
+    OwnedLanguageConfig, OwnedRulePack, PreparedLanguage, RouteFileLength, RoutedShards,
+    SelectedRuleFiles, SlotExecutionPlan,
+};
+use crate::domain::admit::service::parameter_value_to_constant;
+use crate::domain::admit::types::{
+    AdmittedRuleSpec, HostRelation, QueryApplicability, ResolvedSourceLanguage,
+};
+use crate::domain::route::service::{build_request_hosts, pack_shards};
+use crate::domain::route::types::{BindingCount, FileIndex, RouteFile, ShardBudget};
+use rustc_hash::FxHashMap;
+use ryo_engine::{
+    Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
+    Numbering, Offered, ProjectReach, RelationOffer, RequestPlace, RowKeeping, ScanBinding,
+    ScanCounters, ScanTarget, ScreenLanguage, SelectionNumber, SyntaxGate,
+};
+use ryo_language::{
+    Coverage, FilePath, LanguageConnection, LanguageNaming, LanguageNumber, Recognition, SourcePath,
+};
+use ryo_operators::{RuleOrdinal, StepScope};
+use ryo_plan::{BindingSlice, ContextObservation, DeclaredShape, RuleCut};
+use ryo_programs::{
+    LayoutUse, LinkedLanguage, Parameter, Programs, RelationSupply, Supply,
+    admission as program_admission, coverage as program_coverage, hosted as program_hosted,
+    program_cut,
+};
+use ryo_relations::{
+    Catalog as _, CatalogService, Class, Description as _, DescriptionService, FieldWord, FileId,
+    FixedName, KindVocabulary, KindWord, RelationName,
+};
+use ryo_ryoql::syntax::service::{modules as query_modules, root as query_root};
+use ryo_ryoql::{QueryText, RuleText};
+use ryo_table::{ColumnName, Count, Shape};
+use ryo_tree::Presence;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Builds prepared language metadata from linked [`LanguageConnection`]s.
+#[must_use = "pass prepared languages into key derivation and scan setup"]
+pub fn prepare_languages(connections: &[LanguageConnection]) -> Vec<PreparedLanguage> {
+    let mut prepared = Vec::with_capacity(connections.len());
+    for connection in connections {
+        let walk = connection.walk();
+        let vocab = walk.vocabulary();
+        let kinds_vocab = KindVocabulary {
+            language: connection.name().clone(),
+            kinds: vocab
+                .kinds
+                .0
+                .iter()
+                .map(|word| KindWord::from(<&str>::from(*word).to_owned()))
+                .collect(),
+            fields: vocab
+                .fields
+                .0
+                .iter()
+                .map(|word| FieldWord::from(<&str>::from(*word).to_owned()))
+                .collect(),
+            fixed: vocab
+                .fixed
+                .0
+                .iter()
+                .map(|word| FixedName::from(<&str>::from(*word).to_owned()))
+                .collect(),
+        };
+        let projections = walk.projections();
+        let project = connection.project();
+        let mut supplies = Vec::new();
+        let mut offers = Vec::new();
+        for &relation in CatalogService.all() {
+            let coverage = walk.coverage(relation);
+            let is_engine = DescriptionService.class_of(relation) == Class::Engine;
+            let supply = if projections.contains(&relation) {
+                Supply::Tree
+            } else if is_engine {
+                Supply::Filled
+            } else {
+                match coverage {
+                    Coverage::Answers => Supply::Filled,
+                    Coverage::Absent(_) | Coverage::Elsewhere => Supply::Unavailable,
+                }
+            };
+            supplies.push(RelationSupply { relation, supply });
+            let availability = if is_engine {
+                Availability::Available
+            } else {
+                match coverage {
+                    Coverage::Answers => Availability::Available,
+                    Coverage::Elsewhere => match project.coverage(relation) {
+                        Coverage::Answers => Availability::Available,
+                        Coverage::Absent(_) | Coverage::Elsewhere => Availability::Unavailable,
+                    },
+                    Coverage::Absent(_) => Availability::Unavailable,
+                }
+            };
+            offers.push(RelationOffer {
+                relation,
+                offered: Offered {
+                    numbered: Numbering::Numbered,
+                    expands: walk.includes_expansions(relation),
+                    available: availability,
+                    absent: Presence::Absent,
+                },
+            });
+        }
+        let declares: Vec<DeclaredShape> = walk
+            .named_declarations()
+            .iter()
+            .map(|decl| DeclaredShape {
+                name: RelationName::from(<&str>::from(decl.name).to_owned()),
+                shape: Shape::from(
+                    decl.columns
+                        .iter()
+                        .map(|col| ryo_table::ShapeColumn {
+                            name: ColumnName::from(<&str>::from(col.name).to_owned()),
+                            kind: col.kind,
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+            })
+            .collect();
+        let config_str: &str = walk.configuration_identity().into();
+        prepared.push(PreparedLanguage {
+            name: connection.name().clone(),
+            build: connection.build().clone(),
+            config: OwnedLanguageConfig(Box::from(config_str)),
+            linked: LinkedLanguage {
+                vocabulary: kinds_vocab,
+                supplies,
+                declares,
+            },
+            kinds: vocab.kinds.0.clone(),
+            fields: vocab.fields.0.clone(),
+            offers,
+        });
+    }
+    prepared
+}
+
+/// Recognizes which linked language claims `path` under `source_language`.
+#[must_use = "attach the recognized FileLanguage to ScanFile"]
+pub fn file_language_for(
+    path: SourcePath<'_>,
+    source_language: ResolvedSourceLanguage,
+    connections: &[LanguageConnection],
+) -> FileLanguage {
+    match source_language {
+        ResolvedSourceLanguage::Fixed(number) => FileLanguage::Claimed(number),
+        ResolvedSourceLanguage::Recognized => {
+            for (idx, connection) in connections.iter().enumerate() {
+                if connection.walk().recognizes(path, LanguageNaming::Detected)
+                    == Recognition::Reads
+                {
+                    let raw = u32::try_from(idx).unwrap_or(u32::MAX);
+                    return FileLanguage::Claimed(LanguageNumber::from(raw));
+                }
+            }
+            FileLanguage::Unclaimed
+        }
+    }
+}
+
+/// Groups one slot's admitted rules by shared [`ryo_ryoql::QueryModuleCatalog`] into owned packs.
+#[must_use = "borrow the returned packs into LoadGroup"]
+pub fn build_rule_packs(
+    specs: &[AdmittedRuleSpec],
+    observations: &[Vec<ContextObservation>],
+) -> Vec<OwnedRulePack> {
+    let mut packs: Vec<OwnedRulePack> = Vec::new();
+    for (rule_idx, spec) in specs.iter().enumerate() {
+        let catalog = query_modules(&spec.query).clone();
+        let root_text: &str = query_root(&spec.query).into();
+        let rule_text = RuleText::Written(QueryText::from(root_text.to_owned()));
+        let params: Vec<Parameter> = spec
+            .parameters
+            .iter()
+            .map(|(name, value)| Parameter {
+                name: name.clone(),
+                value: parameter_value_to_constant(value),
+            })
+            .collect();
+        let obs = observations.get(rule_idx).cloned().unwrap_or_default();
+        let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+
+        if let Some(pack) = packs
+            .iter_mut()
+            .find(|existing| existing.modules == catalog)
+        {
+            pack.ids.push(spec.id.clone());
+            pack.texts.push(rule_text);
+            pack.params.push(params);
+            pack.observes.push(obs);
+            pack.ordinals.push(ordinal);
+        } else {
+            packs.push(OwnedRulePack {
+                modules: catalog,
+                ids: vec![spec.id.clone()],
+                texts: vec![rule_text],
+                params: vec![params],
+                observes: vec![obs],
+                ordinals: vec![ordinal],
+            });
+        }
+    }
+    packs
+}
+
+/// Collects rule ordinals whose lowered plan proved per-file project slicing (`LayoutUse::Proved`)
+/// and whose ordinary cut would otherwise require cross-file evaluation.
+#[must_use = "pass slice candidate ordinals into CrossFile::project_population"]
+pub fn slice_candidate_ordinals(rule_count: Count, programs: &Programs) -> Vec<RuleOrdinal> {
+    let rules_len = usize::from(rule_count);
+    let mut candidates = Vec::new();
+    for idx in 0_usize..rules_len {
+        let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let ordinary_cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
+        let needs_cross_file = ordinary_cov.emit == StepScope::CrossFile
+            || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal);
+        if needs_cross_file
+            && program_admission(programs, ordinal).layout == LayoutUse::Proved
+            && program_coverage(programs, ordinal, BindingSlice::FileSlice).emit
+                == StepScope::PerFile
+        {
+            candidates.push(ordinal);
+        }
+    }
+    candidates
+}
+
+/// Builds host tables, scan bindings, and cross-file schedule for one admitted slot using
+/// [`RowKeeping::OnePerKey`].
+#[must_use = "use the slot execution plan for scan and cross-file phases"]
+pub fn build_slot_plan(
+    canonical_paths: &[FilePath],
+    hosted: Vec<HostRelation>,
+    rule_count: Count,
+    programs: &Programs,
+    project_reach: &[ProjectReach],
+) -> SlotExecutionPlan {
+    build_slot_plan_with_keeping(
+        canonical_paths,
+        hosted,
+        rule_count,
+        programs,
+        project_reach,
+        RowKeeping::OnePerKey,
+    )
+}
+
+/// Builds host tables, scan bindings, and cross-file schedule for one admitted slot with explicit
+/// [`RowKeeping`] policy (`OnePerKey` for lint findings, `EveryRow` for tabular rows).
+#[must_use = "use the slot execution plan for scan and cross-file phases"]
+pub(crate) fn build_slot_plan_with_keeping(
+    canonical_paths: &[FilePath],
+    hosted: Vec<HostRelation>,
+    rule_count: Count,
+    programs: &Programs,
+    project_reach: &[ProjectReach],
+    rows: RowKeeping,
+) -> SlotExecutionPlan {
+    let rules_len = usize::from(rule_count);
+    let mut path_index: BTreeMap<FilePath, FileId> = BTreeMap::new();
+    for (idx, path) in canonical_paths.iter().enumerate() {
+        let id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let _prev = path_index.insert(path.clone(), id);
+    }
+    let hosts = [build_request_hosts(hosted, path_index)];
+
+    let mut scan_bindings = Vec::with_capacity(rules_len);
+    let mut all_places = Vec::with_capacity(rules_len);
+    let mut closed_rules = Vec::new();
+    let mut rule_ordinals = Vec::with_capacity(rules_len);
+
+    for idx in 0_usize..rules_len {
+        let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        rule_ordinals.push(ordinal);
+        let place = BindingPlace(Count::from(idx));
+        all_places.push(place);
+        let hosted_refs: Box<[HostSource]> = program_hosted(programs, ordinal)
+            .iter()
+            .map(|&table| HostSource {
+                supplier: Count::from(0_usize),
+                table,
+            })
+            .collect();
+        let ordinary_cov = program_coverage(programs, ordinal, BindingSlice::Ordinary);
+        let needs_cross_file = ordinary_cov.emit == StepScope::CrossFile
+            || !matches!(program_cut(programs, ordinal), RuleCut::FileLocal);
+        let reach = project_reach
+            .get(idx)
+            .copied()
+            .unwrap_or(ProjectReach::WholeProject);
+        let use_file_slice = needs_cross_file
+            && reach == ProjectReach::PerFile
+            && program_admission(programs, ordinal).layout == LayoutUse::Proved
+            && program_coverage(programs, ordinal, BindingSlice::FileSlice).emit
+                == StepScope::PerFile;
+        let (slice, layout) = if use_file_slice {
+            (
+                BindingSlice::FileSlice,
+                BindingLayout::Selected(Count::from(0_usize)),
+            )
+        } else {
+            (BindingSlice::Ordinary, BindingLayout::NoneNeeded)
+        };
+        scan_bindings.push(ScanBinding {
+            load: Count::from(0_usize),
+            rule: ordinal,
+            slice,
+            hosted: hosted_refs,
+            layout,
+            given: Box::new([]),
+        });
+        if needs_cross_file && !use_file_slice {
+            closed_rules.push(ClosedRule {
+                binding: place,
+                rule: ordinal,
+                rows,
+            });
+        }
+    }
+
+    SlotExecutionPlan {
+        hosts,
+        scan_bindings,
+        all_places,
+        closed_rules,
+        rule_ordinals,
+    }
+}
+
+/// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
+/// worker shards using [`RowKeeping::OnePerKey`].
+///
+/// Project-only rules (`RuleCut::ProjectOnly`) that remain on `BindingSlice::Ordinary` are
+/// evaluated in the cross-file phase and omitted from per-file selections.
+#[must_use = "dispatch the routed shards to the worker scheduler"]
+pub fn build_routed_shards(
+    file_lengths: &[RouteFileLength],
+    specs: &[AdmittedRuleSpec],
+    selected_per_rule: &[SelectedRuleFiles],
+    programs: &Programs,
+    scan_bindings: &[ScanBinding],
+    shard_budget: ShardBudget,
+) -> RoutedShards {
+    build_routed_shards_with_keeping(
+        file_lengths,
+        specs,
+        selected_per_rule,
+        programs,
+        scan_bindings,
+        shard_budget,
+        RowKeeping::OnePerKey,
+    )
+}
+
+/// Computes interned per-file enabled-rule selections and packs files into deterministic weighted
+/// worker shards with explicit [`RowKeeping`] policy.
+#[must_use = "dispatch the routed shards to the worker scheduler"]
+pub(crate) fn build_routed_shards_with_keeping(
+    file_lengths: &[RouteFileLength],
+    specs: &[AdmittedRuleSpec],
+    selected_per_rule: &[SelectedRuleFiles],
+    programs: &Programs,
+    scan_bindings: &[ScanBinding],
+    shard_budget: ShardBudget,
+    rows: RowKeeping,
+) -> RoutedShards {
+    let file_count = file_lengths.len();
+    let mut route_files = Vec::with_capacity(file_count);
+    let mut selections: Vec<Vec<EnabledRule>> = Vec::new();
+    let mut selection_index: FxHashMap<Vec<EnabledRule>, SelectionNumber> = FxHashMap::default();
+    let mut selection_per_file: Vec<SelectionNumber> = Vec::with_capacity(file_count);
+
+    for (file_idx, length) in file_lengths.iter().enumerate() {
+        let file_key = FileIndex::from(file_idx);
+        let mut enabled = Vec::new();
+        for (rule_idx, selected) in selected_per_rule.iter().enumerate() {
+            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+            let is_file_sliced = scan_bindings
+                .get(rule_idx)
+                .is_some_and(|binding| binding.slice == BindingSlice::FileSlice);
+            if !is_file_sliced && matches!(program_cut(programs, ordinal), RuleCut::ProjectOnly) {
+                continue;
+            }
+            if selected.files.contains(&file_key) {
+                let gate = match specs.get(rule_idx).map(|spec| spec.applicability) {
+                    Some(QueryApplicability::AcceptedSyntax) => SyntaxGate::AcceptedOnly,
+                    Some(QueryApplicability::Always) | None => SyntaxGate::AnySyntax,
+                };
+                enabled.push(EnabledRule {
+                    binding: BindingPlace(Count::from(rule_idx)),
+                    syntax: gate,
+                    rows,
+                    request: RequestPlace::from(0_u32),
+                });
+            }
+        }
+        route_files.push(RouteFile {
+            index: file_key,
+            length: length.0,
+            distinct_bindings: BindingCount::from(enabled.len()),
+        });
+        let sel_num = if let Some(&existing) = selection_index.get(&enabled) {
+            existing
+        } else {
+            let next = SelectionNumber::from(u32::try_from(selections.len()).unwrap_or(u32::MAX));
+            let _old = selection_index.insert(enabled.clone(), next);
+            selections.push(enabled);
+            next
+        };
+        selection_per_file.push(sel_num);
+    }
+
+    let shards = pack_shards(&route_files, shard_budget);
+    RoutedShards {
+        selections,
+        selection_per_file,
+        shards,
+    }
+}
+
+/// Builds per-language [`ScreenLanguage`] views for `Scan::share`.
+#[must_use = "pass screen languages into ScanInputs"]
+pub fn build_screen_languages<'a>(
+    connections: &'a [LanguageConnection],
+    prepared_languages: &'a [PreparedLanguage],
+) -> Vec<ScreenLanguage<'a>> {
+    connections
+        .iter()
+        .zip(prepared_languages.iter())
+        .enumerate()
+        .map(|(idx, (conn, prep))| ScreenLanguage {
+            language: LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            kinds: prep.kinds.as_slice(),
+            fields: prep.fields.as_slice(),
+            words: conn.walk().source_words(),
+            relations: prep.offers.as_slice(),
+        })
+        .collect()
+}
+
+/// Builds [`ScanTarget`] entries in deterministic order ONLY for [`FileLanguage`] targets
+/// actually present among the slot's routed files.
+#[must_use = "pass scan targets into ScanInputs"]
+pub fn build_scan_targets<'a>(
+    present_languages: &[FileLanguage],
+    all_places: &'a [BindingPlace],
+) -> Vec<ScanTarget<'a>> {
+    let distinct: BTreeSet<FileLanguage> = present_languages.iter().copied().collect();
+    distinct
+        .into_iter()
+        .map(|language| ScanTarget {
+            language,
+            bindings: all_places,
+        })
+        .collect()
+}
+
+/// Accumulates one file's [`ScanCounters`] into a shard total.
+pub fn accumulate_scan_counters(total: &mut ScanCounters, delta: ScanCounters) {
+    total.files_lent =
+        Count::from(usize::from(total.files_lent).saturating_add(usize::from(delta.files_lent)));
+    total.skipped = (u64::from(total.skipped).saturating_add(u64::from(delta.skipped))).into();
+    total.certified =
+        (u64::from(total.certified).saturating_add(u64::from(delta.certified))).into();
+    total.evaluated =
+        (u64::from(total.evaluated).saturating_add(u64::from(delta.evaluated))).into();
+    total.productive =
+        (u64::from(total.productive).saturating_add(u64::from(delta.productive))).into();
+    total.empty = (u64::from(total.empty).saturating_add(u64::from(delta.empty))).into();
+    total.refused = (u64::from(total.refused).saturating_add(u64::from(delta.refused))).into();
+    total.step_runs =
+        (u64::from(total.step_runs).saturating_add(u64::from(delta.step_runs))).into();
+    total.nodes_made =
+        (u64::from(total.nodes_made).saturating_add(u64::from(delta.nodes_made))).into();
+    total.distinct_pairs = Count::from(
+        usize::from(total.distinct_pairs).saturating_add(usize::from(delta.distinct_pairs)),
+    );
+    total.literal_positions = Count::from(
+        usize::from(total.literal_positions).saturating_add(usize::from(delta.literal_positions)),
+    );
+    total.visit_projects = Count::from(
+        usize::from(total.visit_projects).saturating_add(usize::from(delta.visit_projects)),
+    );
+}

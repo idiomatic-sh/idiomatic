@@ -1,0 +1,28 @@
+ryo
+  --format <FORMAT>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+ryo query
+  --format <FORMAT>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+ryo query run
+  --format <FORMAT>
+  --json
+  --limit <LIMIT>
+  --memory-budget <MEMORY_BUDGET>
+  --no-color
+  --quiet -q
+  --root <ROOT>
+  --text <TEXT>
+ryo query validate
+  --format <FORMAT>
+  --json
+  --no-color
+  --quiet -q
+  --root <ROOT>
+  --text <TEXT>

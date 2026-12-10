@@ -1,0 +1,169 @@
+// Native, unmodified build-139 executor; the client supplies immutable input tables and their schemas.
+use crate::ordered_study::{Layout, Operation, Phase, SPELLINGS, Study};
+use ryo_executor::{
+    finish::{Exec, File, FileVersion, Provider, R, Run, Schema, Scope, Table, Ty, plan_load},
+    languages::NodeTable,
+};
+use ryo_values::domain::{
+    descriptions::types::{ColumnName, RelationName},
+    finish_plans::{
+        arguments::{
+            joins::types::{OrderedMatchArguments, OutputColumn},
+            types::StepNumber,
+            walks::types::OrderedDfsArguments,
+        },
+        types::{FinishPlan, FinishStep},
+    },
+    plan_parts::types::Side,
+};
+use std::{io, rc::Rc, sync::Arc};
+
+struct Data(Rc<Table>);
+impl Provider for Data {
+    fn fill(&mut self, _: &mut Run, rel: &str, _: Scope<'_>) -> R<Table> {
+        assert!(matches!(rel, "left-feed" | "right-feed"));
+        Ok(self.0.copy())
+    }
+    fn shared_fill(&mut self, _: &mut Run, rel: &str, _: Scope<'_>) -> R<Rc<Table>> {
+        assert!(matches!(rel, "left-feed" | "right-feed"));
+        Ok(self.0.clone())
+    }
+    fn render(&mut self, _: u32, _: &str) -> Result<Option<Vec<u8>>, String> {
+        panic!("ordered table workloads require no renderer")
+    }
+}
+fn name(text: &str) -> ColumnName {
+    ColumnName(text.into())
+}
+fn dictionary() -> (Run, [u64; 3]) {
+    let mut run = Run::default();
+    let ids = SPELLINGS.map(|spelling| u64::from(run.sym(spelling)));
+    (run, ids)
+}
+pub(super) fn study(study: &Study) -> io::Result<()> {
+    let keys = || study.keys().iter().map(|s| name(s)).collect();
+    let right = if study.layout == Layout::Rings { 0 } else { 1 };
+    let graph = match study.operation {
+        Operation::Dfs => FinishStep::OrderedDfs(OrderedDfsArguments {
+            from: StepNumber(0),
+            root: name("node"),
+            edges: StepNumber(right),
+            source: name("parent"),
+            destination: name("child"),
+            order: name("order"),
+            edge: name(study.edge_column()),
+            keys: keys(),
+            output: name("output"),
+        }),
+        Operation::Match => FinishStep::OrderedMatch(OrderedMatchArguments {
+            left: StepNumber(0),
+            right: StepNumber(right),
+            left_on: keys(),
+            right_on: keys(),
+            left_order: name("order"),
+            right_order: name("order"),
+            output: vec![
+                OutputColumn {
+                    name: name("origin"),
+                    side: Side::Left,
+                    column: name("node"),
+                },
+                OutputColumn {
+                    name: name("peer"),
+                    side: Side::Right,
+                    column: name("node"),
+                },
+            ],
+        }),
+    };
+    let authored = Arc::new(FinishPlan {
+        steps: vec![
+            FinishStep::Base(RelationName("left-feed".into())),
+            FinishStep::Base(RelationName("right-feed".into())),
+            graph,
+        ],
+        rules: vec![],
+        unplanned: vec![],
+    });
+    let tree = NodeTable::default();
+    let version = FileVersion::new(&tree, b"", 0, None);
+    let (_, symbols) = dictionary();
+    let names = Rc::new(
+        [
+            "node", "parent", "child", "key", "order", "text", "source", "file", "state", "id",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    );
+    let tys = Rc::new(vec![
+        Ty::Node,
+        Ty::Node,
+        Ty::Node,
+        Ty::Num,
+        Ty::Num,
+        Ty::Sym,
+        Ty::Span,
+        Ty::File,
+        Ty::Num,
+        Ty::Node,
+    ]);
+    let schema = Rc::new(Schema {
+        names: names.clone(),
+        tys: tys.clone(),
+    });
+    let mut table = Table::with(names, tys);
+    for at in 0..study.size {
+        table.push_row(&study.row(at, symbols));
+    }
+    let mut data = Data(Rc::new(table));
+    let prepare = |plan| {
+        let (mut run, ids) = dictionary();
+        assert_eq!(symbols, ids);
+        let mut exec = Exec::new(plan);
+        exec.schemas[0] = Some(schema.clone());
+        exec.schemas[1] = Some(schema.clone());
+        exec.schema(&mut run, 2)
+            .expect("build 139 prepares the ordered output schema");
+        (run, exec)
+    };
+    let mut execute = |exec: &mut Exec<'_>, run: &mut Run, verify: bool| {
+        let mut file = File::new(&version, 3);
+        let answer = exec
+            .eval(&mut file, run, &mut data, 2)
+            .expect("build 139 must execute the work");
+        if verify {
+            let mut actual = (0..answer.n)
+                .map(|row| answer.cols.iter().map(|col| col[row]).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            let mut expected = study.expected(symbols);
+            if study.operation == Operation::Match {
+                actual.sort_unstable();
+                expected.sort_unstable();
+            }
+            assert_eq!(
+                actual, expected,
+                "build 139's output shape, multiplicity and values"
+            );
+        }
+        let count = answer.n;
+        drop(std::hint::black_box(answer));
+        drop(file);
+        count
+    };
+    let plan = plan_load::from_typed(authored.clone());
+    let (mut run, mut exec) = prepare(&plan);
+    let expected = execute(&mut exec, &mut run, true);
+    match study.phase {
+        Phase::Execute => study.measure(expected, || Ok(execute(&mut exec, &mut run, false))),
+        Phase::PrepareAndExecute => study.measure(expected, || {
+            let plan = plan_load::from_typed(authored.clone());
+            let mut exec = Exec::new(&plan);
+            let (mut run, ids) = dictionary();
+            assert_eq!(symbols, ids, "preparation changed symbol identities");
+            exec.schemas[0] = Some(schema.clone());
+            exec.schemas[1] = Some(schema.clone());
+            exec.schema(&mut run, 2).expect("ordered output must bind");
+            Ok(execute(&mut exec, &mut run, false))
+        }),
+    }
+}

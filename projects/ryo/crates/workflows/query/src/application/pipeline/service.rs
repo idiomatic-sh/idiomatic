@@ -1,0 +1,2513 @@
+// ignore: idiomatic.arch/file-length - Cohesive nine-step PipelineService<E> orchestration after extracting key_inputs, engine_plan, and batch_decode domain concepts (nu-hex closes application/pipeline, forbids collaborator parameters on free functions, forbids sibling application imports, and clippy::multiple_inherent_impl forbids splitting inherent impls).
+
+//! Nine-step query execution pipeline (`PipelineService<E>`) owning bounded `SessionCache`,
+//! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.
+
+use super::constants::{
+    CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
+    MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE,
+    SESSION_CACHE, UNCLAIMED_LANGUAGE_REASON,
+};
+use super::errors::PipelineError;
+use super::types::{
+    AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
+    CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DiskAccess, DiskObservationLog,
+    ExecutedSlotReport, ExtractedInventory, FinishedObservations, HeldBytes, HeldFile,
+    HeldReadFailure, ListedSlot, LoadedGroupState, ObservationCompleteness, PendingAdmission, Port,
+    PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport, ReadFailureKind,
+    RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, UnclaimedPolicy, Unread,
+};
+use crate::domain::admit::errors::AdmitError;
+use crate::domain::admit::service::{
+    assign_rule_ordinals, classify_rule_refusal, partition_compatible_groups, resolve_observations,
+    resolve_source_language, validate_host_relations,
+};
+use crate::domain::admit::types::{
+    AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, SlotHosted, SlotIndex,
+    SourceLanguage,
+};
+use crate::domain::answer_codec::concepts::key_inputs::service::{
+    build_scope_rules_with, catalog_digest, digest_project_inputs, group_admission_key_from_rules,
+    host_relation_digest,
+};
+use crate::domain::answer_codec::concepts::key_inputs::types::{
+    ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey,
+};
+use crate::domain::answer_codec::service::{
+    decode_payload, derive_scope_key, digest_bytes, encode_payload,
+};
+use crate::domain::answer_codec::types::{
+    ContentDigest, DigestKey, EncodedPayload, EncodedSlice, ExecutableFlagTag, FileKeySeed,
+    FileModeBits, ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, ScopeRuleSeed,
+    SeedText, UnreadRecord,
+};
+use crate::domain::decode::concepts::batch_decode::service::decode_slot_answers;
+use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
+use crate::domain::route::concepts::engine_plan::service::{
+    accumulate_scan_counters, build_routed_shards_with_keeping, build_rule_packs,
+    build_scan_targets, build_screen_languages, build_slot_plan_with_keeping, file_language_for,
+    prepare_languages, slice_candidate_ordinals,
+};
+use crate::domain::route::concepts::engine_plan::types::{
+    OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles, SlotExecutionPlan,
+};
+use crate::domain::route::service::merge_overlays;
+use crate::domain::route::types::{
+    ByteLength, FileIndex, OverlayEntry, RequestHosts, Shard, ShardBudget,
+};
+use crate::outbound::cache::interface::CachePort;
+use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, ScopeIndex};
+use crate::outbound::corpus::errors::CorpusError;
+use crate::outbound::corpus::interface::CorpusPort;
+use crate::outbound::corpus::types::{
+    ClosedInventory, CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, DiskMode,
+    FileExecutable, FileOrigin, OwnedCorpusEntry, ReadFailure, RepositorySource, RootState,
+};
+use crate::outbound::load::interface::LoadPort;
+use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadRule};
+use crate::outbound::path_globs::interface::PathGlobsPort;
+use crate::outbound::path_globs::types::{GlobPathOrdinal, SortedPaths};
+use crate::outbound::query_headings::types::Message;
+use crate::outbound::refusal::interface::RefusalPort;
+use crate::outbound::refusal::types::Refusal;
+use crate::outbound::scheduler::interface::SchedulerPort;
+use crate::outbound::scheduler::types::JobCount;
+use crate::outbound::session_report::interface::SessionReportPort;
+use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
+use core::fmt;
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+};
+use ryo_engine::{
+    AbsentWord, ClosedPopulations, CrossFile, CrossFileAnswer, CrossFileError, CrossFileRequest,
+    CrossFileRun, EnabledRule, EnabledRules, ExecutablePermission as EngineExecutable, FileAnswers,
+    FileBytes as EngineFileBytes, FileLanguage, FileRead, Handover, Handovers, InputReadFailure,
+    JobRules, ManifestRole, ProjectAuthority, ProjectInputs, ProjectNotes, ProjectPopulation,
+    ProjectReach, ProjectRoot, RequestFile, RequestPlace, RowKeeping, Scan, ScanBinding,
+    ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements,
+    SelectionNumber, TransferVocabulary, WorkerState as _,
+};
+use ryo_language::{
+    EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
+    LanguageNaming, LanguageNumber, LanguagePort, ManifestReading, ObservedEntries,
+    ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness, ProjectSearchScope,
+    RootPath, SourcePath, ToolMessage,
+};
+use ryo_operators::RuleOrdinal;
+use ryo_plan::RuleRole;
+use ryo_programs::{
+    LinkedLanguage, Programs, absent_word, bases as program_bases, symbols as program_symbols,
+};
+use ryo_relations::{
+    Catalog as _, CatalogService, Description as _, DescriptionService, FileId, NameRef,
+    Provenance, RelationLookup,
+};
+use ryo_ryoql::QueryModuleCatalog;
+use ryo_ryoql::syntax::service::identity as catalog_identity;
+use ryo_table::{Count, PackTables, WorkerShare};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// Output of [`PipelineService::execute_checked`] carrying both per-slot results and the
+/// pre-publish gate check outcome.
+pub(crate) struct CheckedBatchResult<E2> {
+    /// Completed reports or errors in original request order.
+    pub(crate) results: Vec<Result<QueryReport, PipelineError>>,
+    /// Result of the pre-publish gate closure (e.g. post-run memory budget check).
+    pub(crate) publish_gate: Result<(), E2>,
+}
+
+/// Pair of request slot index and its computed query answer or error.
+struct SlotAnswer {
+    /// Original request slot index.
+    slot: ScopeIndex,
+    /// Completed report or pipeline error.
+    answer: Result<QueryReport, PipelineError>,
+}
+
+/// Output of steps 2 through 8 returned from `SchedulerPort::on_owner`.
+struct RunnableBatchOutput<E2> {
+    /// Answers for every runnable slot.
+    answers: Vec<SlotAnswer>,
+    /// Aggregated scan and admission counters.
+    counters: BatchCounters,
+    /// Outcome of the optional pre-publish gate check.
+    publish_gate: Result<(), E2>,
+}
+
+/// Result of resolving cached admissions and loading missing rule groups.
+struct LoadedPendingGroups {
+    /// Resident programs per pending slot index.
+    loaded: Vec<Option<LoadedGroupState>>,
+    /// Load-time refusals keyed by pending slot index.
+    refusals: BTreeMap<SlotIndex, PipelineError>,
+}
+
+/// Final ordered results and successful report count produced by step 9.
+struct FinalizedBatch {
+    /// Results in original request order.
+    results: Vec<Result<QueryReport, PipelineError>>,
+    /// Count of successful reports.
+    ok_reports: Count,
+}
+
+/// Maps prepared language metadata into [`ScopeLanguageSeed`] values for key derivation.
+fn language_seeds_from(prepared: &[PreparedLanguage]) -> Vec<ScopeLanguageSeed> {
+    prepared
+        .iter()
+        .map(|lang| ScopeLanguageSeed {
+            name: SeedText::from(lang.name.as_ref()),
+            build: SeedText::from(lang.build.as_ref()),
+            configuration: SeedText::from(lang.config.0.as_ref()),
+        })
+        .collect()
+}
+
+/// Collaborator environment binding all static ports, engine services, and measurement kit for
+/// [`PipelineService`].
+pub trait PipelineEnv: Send + Sync {
+    /// Cross-file execution engine.
+    type CrossFile: CrossFile<Host = RequestHosts>;
+    /// Per-file scan engine sharing the same table store and project population type.
+    type Scan: Scan<
+            Store = <Self::CrossFile as CrossFile>::Store,
+            Host = RequestHosts,
+            Project = ProjectPopulation<
+                <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
+                <Self::CrossFile as CrossFile>::Instruments,
+                <Self::CrossFile as CrossFile>::Symbols,
+            >,
+        >;
+    /// Linked languages port.
+    type Language: LanguagePort;
+    /// Rule-group loading port.
+    type Load: LoadPort;
+    /// Repository file corpus port.
+    type Corpus: CorpusPort;
+    /// Path glob compiler and matcher port.
+    type PathGlobs: PathGlobsPort;
+    /// Persistent cross-run findings cache port.
+    type Cache: CachePort;
+    /// Round measurement tally sink port.
+    type SessionReport: SessionReportPort;
+    /// Refused-query span attribution port.
+    type Refusal: RefusalPort;
+    /// Worker pool scheduler port.
+    type Scheduler: SchedulerPort;
+    /// Measuring kit.
+    type Instruments: Instruments;
+}
+
+/// Owned per-file project population shared between `CrossFile` and `Scan`.
+type SlotPopulation<E> = <<E as PipelineEnv>::Scan as ScanWorkers>::Project;
+
+/// Prepared per-file project population paired with its slot execution plan.
+struct PlannedSlot<E>
+where
+    E: PipelineEnv,
+{
+    /// Populated per-file project tables for the slot.
+    population: SlotPopulation<E>,
+    /// Execution plan specifying scan bindings and closed cross-file rules.
+    plan: SlotExecutionPlan,
+}
+
+/// All concrete collaborators handed once into [`PipelineService::new`].
+pub struct PipelineParts<E: PipelineEnv> {
+    /// Per-file scan engine.
+    pub scan: E::Scan,
+    /// Cross-file evaluation engine.
+    pub cross_file: E::CrossFile,
+    /// Linked languages.
+    pub language: E::Language,
+    /// Compatible-group rule loader.
+    pub load: E::Load,
+    /// Repository file corpus.
+    pub corpus: E::Corpus,
+    /// Path glob matcher.
+    pub path_globs: E::PathGlobs,
+    /// Cross-run cache port.
+    pub cache: E::Cache,
+    /// Per-round tally reporter.
+    pub session_report: E::SessionReport,
+    /// Refused-query attribution port.
+    pub refusal: E::Refusal,
+    /// Worker scheduler.
+    pub scheduler: E::Scheduler,
+    /// Measuring kit.
+    pub instruments: E::Instruments,
+}
+
+impl<E: PipelineEnv> fmt::Debug for PipelineParts<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(PipelineParts))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Application service owning the nine-step query execution pipeline and bounded [`SessionCache`].
+pub struct PipelineService<E: PipelineEnv> {
+    /// Injected ports and engine services.
+    parts: PipelineParts<E>,
+    /// Owned bounded in-session admission cache (`SESSION_CACHE` cap).
+    session: SessionCache,
+    /// Per-rule duplicate-key retention policy (`OnePerKey` for lint, `EveryRow` for rows).
+    row_keeping: RowKeeping,
+    /// Whether unclaimed non-code files are surfaced in `QueryReport::unread`.
+    unclaimed_policy: UnclaimedPolicy,
+}
+
+impl<E: PipelineEnv> fmt::Debug for PipelineService<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(PipelineService))
+            .finish_non_exhaustive()
+    }
+}
+
+/// File-project bridge answering overlay and supplied evidence before consulting `CorpusPort`.
+struct OverlayProject<'a, C> {
+    /// Paths supplied via `given_sources` or `beside` overlays.
+    overlay_paths: &'a BTreeSet<FilePath>,
+    /// Supplied entry inventory in input order.
+    given_inventory: &'a GivenProjectInventory,
+    /// Underlying disk corpus port.
+    corpus: &'a C,
+    /// Search scope declared on the request.
+    search_scope: &'a ProjectSearchScope,
+    /// Whether physical disk observation is permitted after overlay checks.
+    disk_access: DiskAccess,
+    /// Recorder capturing physical disk observations for hit-time re-validation.
+    observations: &'a DiskObservationLog,
+}
+
+impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
+    fn entry(&self, path: &Path) -> ObservedEntryState {
+        if let Some(raw) = path.to_str() {
+            let file_path = FilePath::from(raw.to_owned());
+            if self.overlay_paths.contains(&file_path) {
+                return ObservedEntryState::File;
+            }
+            let prefix = format!("{raw}/");
+            if self
+                .overlay_paths
+                .iter()
+                .any(|candidate| candidate.as_ref().starts_with(prefix.as_str()))
+            {
+                return ObservedEntryState::Directory;
+            }
+            if let Some(found) = self
+                .given_inventory
+                .entries
+                .iter()
+                .find(|entry| entry.path == file_path)
+            {
+                return found.state;
+            }
+        }
+        if self.disk_access == DiskAccess::Permitted {
+            let state = self.corpus.observe_entry(path);
+            record_disk_observation(self.observations, path, state);
+            state
+        } else if self.given_inventory.completeness
+            == ProjectInventoryCompleteness::CompleteWithinDeclaredScope
+        {
+            ObservedEntryState::Missing
+        } else {
+            ObservedEntryState::Unknown
+        }
+    }
+
+    fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
+        ObservedEntries::new(
+            paths
+                .iter()
+                .map(|path| EntryObservation {
+                    path: path.clone(),
+                    state: self.entry(Path::new(path.as_ref())),
+                })
+                .collect(),
+        )
+    }
+
+    fn search_scope(&self) -> &ProjectSearchScope {
+        self.search_scope
+    }
+}
+
+/// File-project bridge consulting `CorpusPort::observe_entry` directly for physical collection.
+struct PhysicalProject<'a, C> {
+    /// Underlying corpus port.
+    corpus: &'a C,
+    /// Search scope declared on the request.
+    search_scope: &'a ProjectSearchScope,
+    /// Recorder capturing physical disk observations for hit-time re-validation.
+    observations: &'a DiskObservationLog,
+}
+
+impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
+    fn entry(&self, path: &Path) -> ObservedEntryState {
+        let state = self.corpus.observe_entry(path);
+        record_disk_observation(self.observations, path, state);
+        state
+    }
+
+    fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
+        ObservedEntries::new(
+            paths
+                .iter()
+                .map(|path| EntryObservation {
+                    path: path.clone(),
+                    state: self.entry(Path::new(path.as_ref())),
+                })
+                .collect(),
+        )
+    }
+
+    fn search_scope(&self) -> &ProjectSearchScope {
+        self.search_scope
+    }
+}
+
+/// Borrowed inputs passed into parallel scan shard execution.
+struct ScanRunContext<'a, E: PipelineEnv + 'a> {
+    /// Admitted slot under execution.
+    slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+    /// Loaded programs and screen requirements.
+    loaded: &'a LoadedGroupState,
+    /// Prepared host tables and bindings.
+    plan: &'a SlotExecutionPlan,
+    /// Linked language connections.
+    connections: &'a [LanguageConnection],
+    /// Prepared language metadata.
+    prepared_languages: &'a [PreparedLanguage],
+    /// Pre-recognized language per file ordinal.
+    file_languages: &'a [FileLanguage],
+    /// Deduplicated enabled-rule selections indexed by [`SelectionNumber`].
+    selections: &'a [Vec<EnabledRule>],
+    /// Interned selection ordinal per file ordinal.
+    selection_per_file: &'a [SelectionNumber],
+    /// Overlay-aware project file reader.
+    overlay_project: &'a OverlayProject<'a, E::Corpus>,
+    /// Single-element project population table slice.
+    project_tables: &'a [<E::Scan as ScanWorkers>::Project],
+}
+
+/// Inputs passed into the cross-file evaluation phase.
+struct CrossFileContext<'a, E: PipelineEnv> {
+    /// Admitted slot under execution.
+    slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+    /// Loaded programs for this slot.
+    programs: &'a Programs,
+    /// Prepared bindings and host tables.
+    plan: &'a SlotExecutionPlan,
+    /// Canonical sorted effective file paths.
+    sorted_paths: &'a [FilePath],
+    /// Physical project file reader.
+    physical_project: &'a PhysicalProject<'a, E::Corpus>,
+    /// Project repository authority.
+    project_authority: ProjectAuthority<'a>,
+    /// Root check status.
+    root_check: ProjectRoot,
+}
+
+/// Looks up a cached [`CachedProgramGroup`] entry in [`SessionCache`], promoting hits to MRU.
+pub(crate) fn session_cache_get(
+    cache: &SessionCache,
+    key: DigestKey,
+) -> Option<CachedProgramGroup> {
+    let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+    let pos = guard.entries.iter().position(|entry| entry.key == key)?;
+    let entry = guard.entries.remove(pos)?;
+    let result = CachedProgramGroup {
+        programs: entry.programs.clone(),
+        requirements: Arc::clone(&entry.requirements),
+    };
+    guard.entries.push_back(entry);
+    Some(result)
+}
+
+/// Inserts a loaded [`Programs`] and its shared [`ScreenRequirements`] into [`SessionCache`],
+/// evicting the LRU entry past cap.
+pub(crate) fn session_cache_put(
+    cache: &SessionCache,
+    key: DigestKey,
+    programs: Programs,
+    requirements: Arc<ScreenRequirements>,
+) {
+    let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.entries.retain(|entry| entry.key != key);
+    if guard.entries.len() >= SESSION_CACHE {
+        let _evicted = guard.entries.pop_front();
+    }
+    guard.entries.push_back(CachedAdmission {
+        key,
+        programs,
+        requirements,
+    });
+}
+
+/// Resolves the deterministic content digest for `catalog` using [`SessionCache`]'s bounded LRU
+/// catalog-digest cache keyed by [`ryo_ryoql::CatalogIdentity`].
+pub(crate) fn session_catalog_digest(
+    cache: &SessionCache,
+    catalog: &QueryModuleCatalog,
+) -> ContentDigest {
+    let identity = catalog_identity(catalog);
+    {
+        let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pos) = guard
+            .catalog_digests
+            .iter()
+            .position(|entry| entry.identity == identity)
+            && let Some(entry) = guard.catalog_digests.remove(pos)
+        {
+            let digest = entry.digest;
+            guard.catalog_digests.push_back(entry);
+            return digest;
+        }
+    }
+    let digest = catalog_digest(catalog);
+    let mut guard = cache.state.lock().unwrap_or_else(PoisonError::into_inner);
+    if !guard
+        .catalog_digests
+        .iter()
+        .any(|entry| entry.identity == identity)
+    {
+        if guard.catalog_digests.len() >= SESSION_CACHE {
+            let _evicted = guard.catalog_digests.pop_front();
+        }
+        guard
+            .catalog_digests
+            .push_back(CachedCatalogDigest { identity, digest });
+    }
+    digest
+}
+
+/// Builds ordered [`ScopeRuleSeed`] entries for `specs`, resolving each distinct module catalog's
+/// digest through `session` at most once.
+fn build_cached_scope_rules(
+    session: &SessionCache,
+    specs: &[AdmittedRuleSpec],
+) -> Vec<ScopeRuleSeed> {
+    build_scope_rules_with(specs, |catalog| session_catalog_digest(session, catalog))
+}
+
+/// Returns the current number of entries held in [`SessionCache`].
+#[cfg(test)]
+pub(crate) fn session_cache_len(cache: &SessionCache) -> Count {
+    Count::from(
+        cache
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .len(),
+    )
+}
+
+/// Records one physical disk observation into `log`, capped at [`DISK_OBSERVATION_LOG`].
+fn record_disk_observation(log: &DiskObservationLog, path: &Path, state: ObservedEntryState) {
+    let mut guard = log.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(raw) = path.to_str() {
+        let key = FilePath::from(raw.to_owned());
+        if guard.entries.contains_key(&key) || guard.entries.len() < DISK_OBSERVATION_LOG {
+            let _prev = guard.entries.insert(key, state);
+        } else {
+            guard.completeness = ObservationCompleteness::UnrecordableSeen;
+        }
+    } else {
+        guard.completeness = ObservationCompleteness::UnrecordableSeen;
+    }
+}
+
+/// Extracts recorded disk observations in deterministic path order.
+fn finish_disk_observations(log: &DiskObservationLog) -> FinishedObservations {
+    let guard = log.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    FinishedObservations {
+        entries: guard
+            .entries
+            .iter()
+            .map(|(path, &state)| EntryObservation {
+                path: path.clone(),
+                state,
+            })
+            .collect(),
+        completeness: guard.completeness,
+    }
+}
+
+/// Maps an outbound [`FileExecutable`] to its engine flag and cache tag.
+const fn to_engine_executable(permission: FileExecutable) -> EngineExecutable {
+    match permission {
+        FileExecutable::PosixExecutable => EngineExecutable::Executable,
+        FileExecutable::PosixNotExecutable
+        | FileExecutable::Unknown
+        | FileExecutable::Unsupported => EngineExecutable::NotExecutable,
+    }
+}
+
+/// Converts an outbound [`FileExecutable`] to its cache-key discriminant tag.
+const fn executable_tag(permission: FileExecutable) -> ExecutableFlagTag {
+    match permission {
+        FileExecutable::PosixNotExecutable => ExecutableFlagTag(0_u8),
+        FileExecutable::PosixExecutable => ExecutableFlagTag(1_u8),
+        FileExecutable::Unknown | FileExecutable::Unsupported => ExecutableFlagTag(2_u8),
+    }
+}
+
+/// Maps an optional [`HeldReadFailure`] to its cache-key [`ReadStateTag`].
+const fn read_state_tag(failure: Option<&HeldReadFailure>) -> ReadStateTag {
+    match failure {
+        None => ReadStateTag(0_u8),
+        Some(HeldReadFailure {
+            kind: ReadFailureKind::Missing,
+            ..
+        }) => ReadStateTag(1_u8),
+        Some(HeldReadFailure {
+            kind: ReadFailureKind::Unreadable,
+            ..
+        }) => ReadStateTag(2_u8),
+        Some(HeldReadFailure {
+            kind: ReadFailureKind::Unstable,
+            ..
+        }) => ReadStateTag(3_u8),
+        Some(HeldReadFailure {
+            kind: ReadFailureKind::TooLarge,
+            ..
+        }) => ReadStateTag(4_u8),
+    }
+}
+
+/// Converts a [`CaseSource`] into a pure domain [`OverlayEntry`].
+fn case_to_overlay(source: &CaseSource) -> OverlayEntry {
+    OverlayEntry {
+        overlay_path: source.path.clone(),
+        source: source.text.clone(),
+        permission: to_engine_executable(source.executable),
+    }
+}
+
+/// Maps a pure [`AdmitError`] into a [`PipelineError`].
+fn admit_to_pipeline_error(error: AdmitError) -> PipelineError {
+    match error {
+        AdmitError::DuplicateHostRelation { name } => PipelineError::DuplicateHostRelation { name },
+        AdmitError::HostRowWidth {
+            relation,
+            row,
+            expected,
+            given,
+        } => PipelineError::HostRowWidth {
+            relation,
+            row,
+            expected,
+            given,
+        },
+        AdmitError::HostCellKind {
+            relation,
+            row,
+            column,
+            expected,
+        } => PipelineError::HostCellKind {
+            relation,
+            row,
+            column,
+            expected,
+        },
+        AdmitError::ObservationBindings { reason } => PipelineError::ObservationBindings {
+            reason: Message::from(String::from(reason)),
+        },
+        AdmitError::SourceLanguage { name } => PipelineError::SourceLanguage { name },
+    }
+}
+
+/// Derives the deterministic [`KeptKey`] for one admitted slot, destructuring
+/// [`CorpusQueryRequest`] exhaustively so adding any field forces explicit keying review.
+fn compute_scope_key(
+    listed: &ListedSlot,
+    rule_seeds: Vec<ScopeRuleSeed>,
+    prepared_languages: &[PreparedLanguage],
+    file_seeds: Vec<FileKeySeed>,
+) -> KeptKey {
+    let CorpusQueryRequest {
+        project_inputs,
+        given_project_inventory,
+        source_language,
+        root: _root_path,
+        project_search_scope,
+        rules: _rules,
+        files,
+        hosted,
+        corpus,
+        beside: _beside,
+    } = &listed.request;
+
+    let project_key = ProjectKeyInputs {
+        repository: match &project_inputs.repository {
+            RepositorySource::FromCorpus => ProjectRepositoryKey::FromCorpus,
+            RepositorySource::Given => ProjectRepositoryKey::Given,
+            RepositorySource::Disk(dir) => ProjectRepositoryKey::Disk(EncodedPayload(
+                dir.as_os_str().as_encoded_bytes().to_vec(),
+            )),
+        },
+        inventory: match &project_inputs.inventory {
+            ClosedInventory::FromCorpus => ClosedInventoryKey::FromCorpus,
+            ClosedInventory::Listed(paths) => ClosedInventoryKey::Listed(paths.as_ref()),
+        },
+        given_project_inventory,
+        project_search_scope,
+        corpus_mode: match corpus {
+            Corpus::Given(_) => CorpusModeKey::Given,
+            Corpus::Disk(CorpusListing::Walked) => CorpusModeKey::DiskWalked,
+            Corpus::Disk(CorpusListing::Listed(_)) => CorpusModeKey::DiskListed,
+        },
+    };
+    let scope_seed = ScopeKeySeed {
+        languages: language_seeds_from(prepared_languages),
+        source_language: match source_language {
+            SourceLanguage::Recognized => SeedText::from(RECOGNIZED_LANGUAGE_SEED),
+            SourceLanguage::Named(name) => SeedText::from(name.as_ref()),
+        },
+        root: SeedText::from(listed.root.as_ref()),
+        rules: rule_seeds,
+        globs: files
+            .iter()
+            .map(|glob| SeedText::from(glob.as_ref()))
+            .collect(),
+        hosted: hosted.iter().map(host_relation_digest).collect(),
+        project_digest: digest_project_inputs(&project_key),
+        files: file_seeds,
+    };
+    KeptKey::from(derive_scope_key(&scope_seed).0)
+}
+
+/// Extracts base paths, walk unreadables, and stamped entries from a [`CorpusInventory`].
+fn extract_inventory(inventory: CorpusInventory) -> ExtractedInventory {
+    let mut out_paths = Vec::new();
+    let mut unread = Vec::new();
+    let mut entries = BTreeMap::new();
+    let items = match inventory {
+        CorpusInventory::Listed { paths, overlay } => {
+            out_paths.extend_from_slice(paths.as_ref());
+            overlay
+        }
+        CorpusInventory::Walked(items) => items,
+    };
+    for item in items {
+        match item {
+            CorpusInput::Available(entry) => {
+                let path = match &entry {
+                    OwnedCorpusEntry::Listed(path) => path.clone(),
+                    OwnedCorpusEntry::Stamped(stamped) => stamped.path.clone(),
+                };
+                out_paths.push(path.clone());
+                let _prev = entries.insert(path, entry);
+            }
+            CorpusInput::ReadFailed { entry, reason } => {
+                let path = match entry {
+                    OwnedCorpusEntry::Listed(path) => path,
+                    OwnedCorpusEntry::Stamped(stamped) => stamped.path,
+                };
+                unread.push(Unread { path, reason });
+            }
+            CorpusInput::Unreadable { path, reason } => unread.push(Unread { path, reason }),
+        }
+    }
+    ExtractedInventory {
+        paths: out_paths,
+        unread,
+        entries,
+    }
+}
+
+/// Merges walk unreadables into a completed report without duplicating existing entries,
+/// keeping `report.unread` deterministically sorted by path.
+pub(super) fn merge_walk_unread(report: &mut QueryReport, walk_unread: &[Unread]) {
+    for entry in walk_unread {
+        if !report.unread.contains(entry) {
+            report.unread.push(entry.clone());
+        }
+    }
+    report
+        .unread
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    report.unread.dedup();
+}
+
+/// Encodes one completed report into a [`KeptEntry`] queued for `CachePort::keep`.
+fn push_kept_entry<G>(
+    slot: &AdmittedSlot<G>,
+    report: &QueryReport,
+    observed_entries: Vec<EntryObservation>,
+    entries: &mut Vec<KeptEntry>,
+) {
+    let payload = ScopePayload {
+        emitted_rows: report.rows.clone(),
+        skipped_rules: report.skipped.clone(),
+        partial_unknowns: report.unknowns.clone(),
+        unread_files: report
+            .unread
+            .iter()
+            .map(|entry| UnreadRecord {
+                path: entry.path.clone(),
+                failure: SeedText::from(entry.reason.as_ref()),
+            })
+            .collect(),
+        observed_entries,
+    };
+    entries.push(KeptEntry {
+        key: slot.scope_key,
+        scope: KeptScope {
+            whole: KeptRecord::from(encode_payload(&payload).0),
+        },
+    });
+}
+
+/// Transfers accumulated [`BatchCounters`] into a [`RoundTally`].
+fn apply_round_counters(tally: &mut RoundTally, counters: &BatchCounters) {
+    tally.programs = counters.programs;
+    tally.bindings = counters.bindings;
+    tally.sources = counters.sources;
+    tally.reads = counters.reads;
+    tally.files = counters.files;
+    tally.skipped = counters.skipped;
+    tally.evaluated = counters.evaluated;
+    tally.productive = counters.productive;
+    tally.refused_files = counters.refused_files;
+    tally.certified = counters.certified;
+    tally.empty = counters.empty;
+    tally.literal_positions = counters.literal_positions;
+    tally.distinct_pairs = counters.distinct_pairs;
+    tally.visit_projects = counters.visit_projects;
+    tally.step_runs = counters.step_runs;
+    tally.nodes_made = counters.nodes_made;
+    tally.requirement_programs = counters.requirement_programs;
+    tally.requirement_bindings = counters.requirement_bindings;
+    for (reason, count) in &counters.cache_reasons {
+        let prev = tally.reasons.get(reason).copied().unwrap_or_default();
+        let _old = tally.reasons.insert(
+            reason.clone(),
+            Count::from(usize::from(prev).saturating_add(usize::from(*count))),
+        );
+    }
+}
+
+/// Merges one shard's [`ScanCounters`] into `counters`.
+fn merge_scan_counters(counters: &mut BatchCounters, scan: ScanCounters) {
+    counters.files =
+        Count::from(usize::from(counters.files).saturating_add(usize::from(scan.files_lent)));
+    counters.skipped = Count::from(
+        usize::from(counters.skipped)
+            .saturating_add(usize::try_from(u64::from(scan.skipped)).unwrap_or(usize::MAX)),
+    );
+    counters.evaluated = Count::from(
+        usize::from(counters.evaluated)
+            .saturating_add(usize::try_from(u64::from(scan.evaluated)).unwrap_or(usize::MAX)),
+    );
+    counters.productive = Count::from(
+        usize::from(counters.productive)
+            .saturating_add(usize::try_from(u64::from(scan.productive)).unwrap_or(usize::MAX)),
+    );
+    counters.refused_files = Count::from(
+        usize::from(counters.refused_files)
+            .saturating_add(usize::try_from(u64::from(scan.refused)).unwrap_or(usize::MAX)),
+    );
+    counters.certified = Count::from(
+        usize::from(counters.certified)
+            .saturating_add(usize::try_from(u64::from(scan.certified)).unwrap_or(usize::MAX)),
+    );
+    counters.empty = Count::from(
+        usize::from(counters.empty)
+            .saturating_add(usize::try_from(u64::from(scan.empty)).unwrap_or(usize::MAX)),
+    );
+    counters.literal_positions = Count::from(
+        usize::from(counters.literal_positions).saturating_add(usize::from(scan.literal_positions)),
+    );
+    counters.distinct_pairs = Count::from(
+        usize::from(counters.distinct_pairs).saturating_add(usize::from(scan.distinct_pairs)),
+    );
+    counters.visit_projects = Count::from(
+        usize::from(counters.visit_projects).saturating_add(usize::from(scan.visit_projects)),
+    );
+    counters.step_runs = Count::from(
+        usize::from(counters.step_runs)
+            .saturating_add(usize::try_from(u64::from(scan.step_runs)).unwrap_or(usize::MAX)),
+    );
+    counters.nodes_made = Count::from(
+        usize::from(counters.nodes_made)
+            .saturating_add(usize::try_from(u64::from(scan.nodes_made)).unwrap_or(usize::MAX)),
+    );
+}
+
+/// Resolves missing slots and records refusal reasons into `tally`.
+fn finalize_batch_results(
+    results: Vec<Option<Result<QueryReport, PipelineError>>>,
+    tally: &mut RoundTally,
+) -> FinalizedBatch {
+    let mut final_results = Vec::with_capacity(results.len());
+    let mut refused_count = 0_usize;
+    let mut ok_reports = 0_usize;
+    for entry in results {
+        let resolved = entry.unwrap_or_else(|| {
+            Err(PipelineError::Execution {
+                reason: Message::from(MISSING_RESULT_MESSAGE),
+            })
+        });
+        match &resolved {
+            Ok(_) => ok_reports = ok_reports.saturating_add(1_usize),
+            Err(err) => {
+                refused_count = refused_count.saturating_add(1_usize);
+                let key = SessionFailureReason::from(err.to_string());
+                let prev = tally.reasons.get(&key).copied().unwrap_or_default();
+                let _old = tally
+                    .reasons
+                    .insert(key, Count::from(usize::from(prev).saturating_add(1_usize)));
+            }
+        }
+        final_results.push(resolved);
+    }
+    tally.refused = Count::from(refused_count);
+    FinalizedBatch {
+        results: final_results,
+        ok_reports: Count::from(ok_reports),
+    }
+}
+
+/// Extracts [`AdmittedRuleSpec`] entries from `request` in rule-map order.
+fn build_admitted_specs(request: &CorpusQueryRequest) -> Vec<AdmittedRuleSpec> {
+    request
+        .rules
+        .iter()
+        .map(|(id, named)| AdmittedRuleSpec {
+            id: id.clone(),
+            query: named.query.clone(),
+            applicability: named.applicability,
+            parameters: named.parameters.clone(),
+            observations: named.observations.clone(),
+            include_patterns: named
+                .include
+                .iter()
+                .map(|glob| PatternSpelling::from(glob.as_ref()))
+                .collect(),
+            exclude_patterns: named
+                .exclude
+                .iter()
+                .map(|glob| PatternSpelling::from(glob.as_ref()))
+                .collect(),
+        })
+        .collect()
+}
+
+/// Orders missing admission entries in compatible-group first-occurrence order.
+fn order_missing_by_groups(
+    groups: &[CompatibleGroup],
+    missing_indices: &[PendingAdmission],
+) -> Vec<PendingAdmission> {
+    let mut ordered = Vec::with_capacity(missing_indices.len());
+    for group in groups {
+        for &pending_idx in &group.slots {
+            if let Some(&entry) = missing_indices
+                .iter()
+                .find(|candidate| candidate.pending_index == pending_idx)
+            {
+                ordered.push(entry);
+            }
+        }
+    }
+    ordered
+}
+
+/// Maps a [`HeldFile`] to a [`FileRead`] view for scanning.
+fn held_file_read(held: &HeldFile) -> FileRead<'_> {
+    match (&held.bytes, &held.failure) {
+        (Some(bytes), _) => FileRead::Available {
+            bytes: EngineFileBytes::from(bytes.0.as_slice()),
+            executable: held.executable,
+        },
+        (
+            None,
+            Some(HeldReadFailure {
+                kind: ReadFailureKind::Missing,
+                reason,
+            }),
+        ) => FileRead::Missing(reason),
+        (
+            None,
+            Some(HeldReadFailure {
+                kind:
+                    ReadFailureKind::Unreadable | ReadFailureKind::Unstable | ReadFailureKind::TooLarge,
+                reason,
+            }),
+        ) => FileRead::Unreadable(reason),
+        (None, None) => FileRead::Available {
+            bytes: EngineFileBytes::from(&[][..]),
+            executable: held.executable,
+        },
+    }
+}
+
+/// Maps slot [`HeldFile`]s into [`RequestFile`] entries for cross-file evaluation.
+fn build_request_files(files: &[HeldFile]) -> Vec<RequestFile<'_>> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(idx, held)| {
+            let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            match (&held.bytes, &held.failure) {
+                (Some(bytes), _) => RequestFile::Read {
+                    file: file_id,
+                    path: SourcePath::from(held.path.as_ref()),
+                    bytes: EngineFileBytes::from(bytes.0.as_slice()),
+                },
+                (
+                    None,
+                    Some(HeldReadFailure {
+                        kind:
+                            ReadFailureKind::Unreadable
+                            | ReadFailureKind::Unstable
+                            | ReadFailureKind::TooLarge,
+                        reason,
+                    }),
+                ) => RequestFile::Unread {
+                    file: file_id,
+                    refused: ryo_language::Refused {
+                        path: held.path.clone(),
+                        reason: ToolMessage::from(String::from(reason.clone())),
+                    },
+                },
+                (
+                    None,
+                    Some(HeldReadFailure {
+                        kind: ReadFailureKind::Missing,
+                        ..
+                    })
+                    | None,
+                ) => RequestFile::Absent {
+                    file: file_id,
+                    path: SourcePath::from(held.path.as_ref()),
+                },
+            }
+        })
+        .collect()
+}
+
+/// Resolves [`ProjectAuthority`] from the slot's declared repository source.
+fn resolve_project_authority(listed: &ListedSlot) -> ProjectAuthority<'_> {
+    match &listed.request.project_inputs.repository {
+        RepositorySource::Given => ProjectAuthority::Given,
+        RepositorySource::Disk(dir) => ProjectAuthority::Disk(dir.as_path()),
+        RepositorySource::FromCorpus => {
+            if listed.disk_access == DiskAccess::Permitted {
+                ProjectAuthority::Disk(listed.request.root.as_path())
+            } else {
+                ProjectAuthority::Given
+            }
+        }
+    }
+}
+
+impl<E: PipelineEnv> PipelineService<E> {
+    /// Builds a [`PipelineService`] from its injected collaborators and empty [`SessionCache`].
+    #[must_use = "call execute() on the constructed PipelineService"]
+    pub fn new(parts: PipelineParts<E>) -> Self {
+        Self::new_with_policy(parts, RowKeeping::OnePerKey, UnclaimedPolicy::Ignore)
+    }
+
+    /// Builds a [`PipelineService`] with explicit [`RowKeeping`] and [`UnclaimedPolicy`].
+    #[must_use = "call execute() on the constructed PipelineService"]
+    pub(crate) fn new_with_policy(
+        parts: PipelineParts<E>,
+        row_keeping: RowKeeping,
+        unclaimed_policy: UnclaimedPolicy,
+    ) -> Self {
+        Self {
+            parts,
+            session: SessionCache::default(),
+            row_keeping,
+            unclaimed_policy,
+        }
+    }
+
+    /// Executes one batch of [`CorpusQueryRequest`]s through the nine-step pipeline.
+    pub fn execute(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+    ) -> Vec<Result<QueryReport, PipelineError>> {
+        self.execute_checked(requests, || Ok::<(), ()>(())).results
+    }
+
+    /// Executes one batch and invokes `before_publish` prior to persisting newly computed scopes,
+    /// suppressing cache publication when the gate returns `Err`.
+    pub(crate) fn execute_checked<G, E2>(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+        before_publish: G,
+    ) -> CheckedBatchResult<E2>
+    where
+        G: FnOnce() -> Result<(), E2> + Send,
+        E2: Send,
+    {
+        if requests.is_empty() {
+            return CheckedBatchResult {
+                results: Vec::new(),
+                publish_gate: before_publish(),
+            };
+        }
+        let batch_point = PointName::from(QueryPoint::Query);
+        let batch_start = self.parts.instruments.enter(batch_point);
+        let total_requests = requests.len();
+        let total_input_rules: usize = requests.iter().map(|req| req.rules.len()).sum();
+        let mut results: Vec<Option<Result<QueryReport, PipelineError>>> =
+            core::iter::repeat_with(|| None)
+                .take(total_requests)
+                .collect();
+        let listed_slots = self.collect_listed_slots(requests, &mut results);
+        let mut tally = RoundTally {
+            calls: Count::from(total_requests),
+            requests: Count::from(total_input_rules),
+            ..RoundTally::default()
+        };
+        let mut gate_result: Option<Result<(), E2>> = None;
+        if listed_slots.is_empty() {
+            gate_result = Some(before_publish());
+        } else {
+            match self
+                .parts
+                .scheduler
+                .on_owner(|| self.run_runnable_batch(listed_slots, before_publish))
+            {
+                Ok(batch_output) => {
+                    apply_round_counters(&mut tally, &batch_output.counters);
+                    gate_result = Some(batch_output.publish_gate);
+                    for item in batch_output.answers {
+                        if let Some(cell) = results.get_mut(usize::from(item.slot)) {
+                            *cell = Some(item.answer);
+                        }
+                    }
+                }
+                Err(sched_err) => {
+                    let msg = Message::from(sched_err.to_string());
+                    for cell in &mut results {
+                        if cell.is_none() {
+                            *cell = Some(Err(PipelineError::Execution {
+                                reason: msg.clone(),
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        let finalized = finalize_batch_results(results, &mut tally);
+        self.parts.session_report.round(&tally);
+        self.parts
+            .instruments
+            .outcome(batch_point, OutcomeName::from(QueryOutcome::EpochComplete));
+        self.parts.instruments.leave(
+            batch_start,
+            &[
+                MeasurementCount {
+                    name: CountName::from(QueryCount::RowsIn),
+                    value: CountAmount::from(u64::try_from(total_requests).unwrap_or(u64::MAX)),
+                },
+                MeasurementCount {
+                    name: CountName::from(QueryCount::RowsOut),
+                    value: CountAmount::from(
+                        u64::try_from(usize::from(finalized.ok_reports)).unwrap_or(u64::MAX),
+                    ),
+                },
+            ],
+        );
+        CheckedBatchResult {
+            results: finalized.results,
+            publish_gate: gate_result.unwrap_or(Ok(())),
+        }
+    }
+
+    /// Walks or merges each request's inventory on the calling thread, canonicalizing effective
+    /// paths into [`SortedPaths`] before admission, `FileId` assignment, and glob selection.
+    fn collect_listed_slots(
+        &self,
+        requests: Vec<CorpusQueryRequest>,
+        results: &mut [Option<Result<QueryReport, PipelineError>>],
+    ) -> Vec<ListedSlot> {
+        let mut listed_slots = Vec::with_capacity(requests.len());
+        for (slot, request) in requests.into_iter().enumerate() {
+            let Some(root_str) = request.root.to_str() else {
+                if let Some(cell) = results.get_mut(slot) {
+                    *cell = Some(Err(PipelineError::PathNotText { path: request.root }));
+                }
+                continue;
+            };
+            let root = RootPath::from(root_str.to_owned());
+            let beside_entries: Vec<OverlayEntry> =
+                request.beside.iter().map(case_to_overlay).collect();
+            match &request.corpus {
+                Corpus::Given(sources) => {
+                    let given_entries: Vec<OverlayEntry> =
+                        sources.iter().map(case_to_overlay).collect();
+                    let merged = merge_overlays(&[], &given_entries, &beside_entries);
+                    listed_slots.push(ListedSlot {
+                        slot: ScopeIndex::from(slot),
+                        request,
+                        root,
+                        paths: SortedPaths::from(merged.paths),
+                        overlays: merged.effective,
+                        disk_access: DiskAccess::GivenOnly,
+                        walk_unread: Vec::new(),
+                        walk_entries: BTreeMap::new(),
+                    });
+                }
+                Corpus::Disk(listing) => match self.parts.corpus.inventory(listing.clone()) {
+                    Ok(inventory) => {
+                        let extracted = extract_inventory(inventory);
+                        let merged = merge_overlays(&extracted.paths, &[], &beside_entries);
+                        listed_slots.push(ListedSlot {
+                            slot: ScopeIndex::from(slot),
+                            request,
+                            root,
+                            paths: SortedPaths::from(merged.paths),
+                            overlays: merged.effective,
+                            disk_access: DiskAccess::Permitted,
+                            walk_unread: extracted.unread,
+                            walk_entries: extracted.entries,
+                        });
+                    }
+                    Err(err) => {
+                        if let Some(cell) = results.get_mut(slot) {
+                            *cell = Some(Err(PipelineError::Io {
+                                what: Port::Corpus,
+                                reason: ReadFailure::from(err.to_string()),
+                            }));
+                        }
+                    }
+                },
+            }
+        }
+        listed_slots
+    }
+
+    /// Runs steps 2 through 8 on the scheduler's owner thread for the runnable subset.
+    fn run_runnable_batch<G, E2>(
+        &self,
+        listed_slots: Vec<ListedSlot>,
+        before_publish: G,
+    ) -> RunnableBatchOutput<E2>
+    where
+        G: FnOnce() -> Result<(), E2>,
+    {
+        let connections = self.parts.language.connections();
+        let prepared_languages = prepare_languages(connections);
+        let mut counters = BatchCounters::default();
+        let mut answers = Vec::with_capacity(listed_slots.len());
+        let mut admitted = Vec::with_capacity(listed_slots.len());
+        for slot_data in listed_slots {
+            let slot_idx = slot_data.slot;
+            match self.admit_slot(slot_data, connections, &prepared_languages, &mut counters) {
+                Ok(ready) => admitted.push(ready),
+                Err(err) => answers.push(SlotAnswer {
+                    slot: slot_idx,
+                    answer: Err(err),
+                }),
+            }
+        }
+        if admitted.is_empty() {
+            return RunnableBatchOutput {
+                answers,
+                counters,
+                publish_gate: before_publish(),
+            };
+        }
+        let pending = self.lookup_kept_slots(admitted, &mut answers, &mut counters);
+        if pending.is_empty() {
+            return RunnableBatchOutput {
+                answers,
+                counters,
+                publish_gate: before_publish(),
+            };
+        }
+        let mut pending_entries = Vec::new();
+        answers.extend(self.execute_pending_slots(
+            &pending,
+            connections,
+            &prepared_languages,
+            &mut counters,
+            &mut pending_entries,
+        ));
+        let publish_gate = before_publish();
+        let keep_point = PointName::from(QueryPoint::Keep);
+        let keep_start = self.parts.instruments.enter(keep_point);
+        let published_count = if publish_gate.is_ok() && !pending_entries.is_empty() {
+            let count = pending_entries.len();
+            match self.parts.cache.keep(&Kept {
+                scopes: pending_entries,
+            }) {
+                Ok(()) => count,
+                Err(err) => {
+                    self.parts
+                        .instruments
+                        .outcome(keep_point, OutcomeName::from(QueryOutcome::Refused));
+                    let key = SessionFailureReason::from(err.to_string());
+                    let prev = counters
+                        .cache_reasons
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_default();
+                    let _old = counters
+                        .cache_reasons
+                        .insert(key, Count::from(usize::from(prev).saturating_add(1_usize)));
+                    0_usize
+                }
+            }
+        } else {
+            if publish_gate.is_err() && !pending_entries.is_empty() {
+                self.parts
+                    .instruments
+                    .outcome(keep_point, OutcomeName::from(QueryOutcome::Refused));
+            }
+            0_usize
+        };
+        self.parts.instruments.leave(
+            keep_start,
+            &[MeasurementCount {
+                name: CountName::from(QueryCount::RowsOut),
+                value: CountAmount::from(u64::try_from(published_count).unwrap_or(u64::MAX)),
+            }],
+        );
+        RunnableBatchOutput {
+            answers,
+            counters,
+            publish_gate,
+        }
+    }
+
+    /// Reads the cache once, serves valid hits, and degrades cache read errors to misses.
+    fn lookup_kept_slots(
+        &self,
+        admitted: Vec<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>>,
+        answers: &mut Vec<SlotAnswer>,
+        counters: &mut BatchCounters,
+    ) -> Vec<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>> {
+        let kept_point = PointName::from(QueryPoint::Kept);
+        let kept_start = self.parts.instruments.enter(kept_point);
+        let snapshot = match self.parts.cache.read() {
+            Ok(kept) => kept,
+            Err(cache_err) => {
+                self.parts
+                    .instruments
+                    .outcome(kept_point, OutcomeName::from(QueryOutcome::Refused));
+                let key = SessionFailureReason::from(cache_err.to_string());
+                let prev = counters
+                    .cache_reasons
+                    .get(&key)
+                    .copied()
+                    .unwrap_or_default();
+                let _old = counters
+                    .cache_reasons
+                    .insert(key, Count::from(usize::from(prev).saturating_add(1_usize)));
+                self.parts.instruments.leave(kept_start, &[]);
+                return admitted;
+            }
+        };
+        let mut pending = Vec::new();
+        let mut cache_hits = 0_usize;
+        for item in admitted {
+            let Some(entry) = snapshot
+                .scopes
+                .iter()
+                .rev()
+                .find(|entry| entry.key == item.scope_key)
+            else {
+                self.parts
+                    .instruments
+                    .outcome(kept_point, OutcomeName::from(QueryOutcome::Missing));
+                pending.push(item);
+                continue;
+            };
+            let Ok(payload) = decode_payload(EncodedSlice(entry.scope.whole.as_ref())) else {
+                self.parts
+                    .instruments
+                    .outcome(kept_point, OutcomeName::from(QueryOutcome::Corrupt));
+                pending.push(item);
+                continue;
+            };
+            let obs_valid = payload.observed_entries.is_empty()
+                || (item.listed.disk_access == DiskAccess::Permitted
+                    && payload.observed_entries.iter().all(|obs| {
+                        self.parts
+                            .corpus
+                            .observe_entry(Path::new(obs.path.as_ref()))
+                            == obs.state
+                    }));
+            if !obs_valid {
+                self.parts
+                    .instruments
+                    .outcome(kept_point, OutcomeName::from(QueryOutcome::Missing));
+                pending.push(item);
+                continue;
+            }
+            cache_hits = cache_hits.saturating_add(1_usize);
+            self.parts
+                .instruments
+                .outcome(kept_point, OutcomeName::from(QueryOutcome::Found));
+            let mut report = QueryReport {
+                rows: payload.emitted_rows,
+                unread: payload
+                    .unread_files
+                    .into_iter()
+                    .map(|record| Unread {
+                        path: record.path,
+                        reason: ReadFailure::from(String::from(record.failure)),
+                    })
+                    .collect(),
+                unknowns: payload.partial_unknowns,
+                skipped: payload.skipped_rules,
+            };
+            merge_walk_unread(&mut report, &item.listed.walk_unread);
+            answers.push(SlotAnswer {
+                slot: item.listed.slot,
+                answer: Ok(report),
+            });
+        }
+        self.parts.instruments.leave(
+            kept_start,
+            &[MeasurementCount {
+                name: CountName::from(QueryCount::RowsOut),
+                value: CountAmount::from(u64::try_from(cache_hits).unwrap_or(u64::MAX)),
+            }],
+        );
+        pending
+    }
+
+    /// Admits one listed slot, compiles globs, reads effective file versions, and computes its key.
+    fn admit_slot(
+        &self,
+        listed: ListedSlot,
+        connections: &[LanguageConnection],
+        prepared_languages: &[PreparedLanguage],
+        counters: &mut BatchCounters,
+    ) -> Result<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>, PipelineError> {
+        let admit_point = PointName::from(QueryPoint::Admit);
+        let admit_start = self.parts.instruments.enter(admit_point);
+        let source_language =
+            match resolve_source_language(&listed.request.source_language, connections) {
+                Ok(lang) => lang,
+                Err(err) => {
+                    self.parts
+                        .instruments
+                        .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                    self.parts.instruments.leave(admit_start, &[]);
+                    return Err(admit_to_pipeline_error(err));
+                }
+            };
+        let hosted = match validate_host_relations(&listed.request.hosted) {
+            Ok(rels) => rels,
+            Err(err) => {
+                self.parts
+                    .instruments
+                    .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                self.parts.instruments.leave(admit_start, &[]);
+                return Err(admit_to_pipeline_error(err));
+            }
+        };
+        let specs = build_admitted_specs(&listed.request);
+        let ordinals = assign_rule_ordinals(&specs);
+        let observations = match resolve_observations(&specs, &ordinals) {
+            Ok(obs) => obs,
+            Err(err) => {
+                self.parts
+                    .instruments
+                    .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                self.parts.instruments.leave(admit_start, &[]);
+                return Err(admit_to_pipeline_error(err));
+            }
+        };
+        let compiled_globs = match self.compile_slot_globs(&listed.request) {
+            Ok(globs) => globs,
+            Err(err) => {
+                self.parts
+                    .instruments
+                    .outcome(admit_point, OutcomeName::from(QueryOutcome::Refused));
+                self.parts.instruments.leave(admit_start, &[]);
+                return Err(err);
+            }
+        };
+        let canonical_paths = listed.paths.as_ref();
+        let mut files = Vec::with_capacity(canonical_paths.len());
+        let mut file_seeds = Vec::with_capacity(canonical_paths.len());
+        for path in canonical_paths {
+            let held = self.read_effective_file(path, &listed, counters);
+            file_seeds.push(FileKeySeed {
+                path: held.path.clone(),
+                mode: held.mode_bits,
+                executable: held.executable_tag,
+                read_state: read_state_tag(held.failure.as_ref()),
+                content: held.content,
+            });
+            files.push(held);
+        }
+        let rule_seeds = build_cached_scope_rules(&self.session, &specs);
+        let scope_key =
+            compute_scope_key(&listed, rule_seeds.clone(), prepared_languages, file_seeds);
+        self.parts.instruments.leave(
+            admit_start,
+            &[MeasurementCount {
+                name: CountName::from(QueryCount::RowsIn),
+                value: CountAmount::from(u64::try_from(specs.len()).unwrap_or(u64::MAX)),
+            }],
+        );
+        Ok(AdmittedSlot {
+            listed,
+            source_language,
+            hosted,
+            specs,
+            rule_seeds,
+            observations,
+            request_globs: compiled_globs.request,
+            rule_globs: compiled_globs.rules,
+            files,
+            scope_key,
+        })
+    }
+
+    /// Compiles request-level and per-rule include/exclude globs via `PathGlobsPort`.
+    fn compile_slot_globs(
+        &self,
+        request: &CorpusQueryRequest,
+    ) -> Result<CompiledSlotGlobs<<E::PathGlobs as PathGlobsPort>::Compiled>, PipelineError> {
+        let globs_start = self
+            .parts
+            .instruments
+            .enter(PointName::from(QueryPoint::Globs));
+        let compile_one = |globs: &[crate::outbound::path_globs::types::Glob]| {
+            self.parts
+                .path_globs
+                .compile(globs)
+                .map_err(|err| PipelineError::Execution {
+                    reason: Message::from(err.to_string()),
+                })
+        };
+        let res = (|| {
+            let request_globs = compile_one(&request.files)?;
+            let mut rules = Vec::with_capacity(request.rules.len());
+            for named in request.rules.values() {
+                rules.push(RuleGlobs {
+                    include: compile_one(&named.include)?,
+                    exclude: compile_one(&named.exclude)?,
+                });
+            }
+            Ok(CompiledSlotGlobs {
+                request: request_globs,
+                rules,
+            })
+        })();
+        self.parts.instruments.leave(globs_start, &[]);
+        res
+    }
+
+    /// Reads one effective file version from overlay or `CorpusPort` once and digests its bytes.
+    fn read_effective_file(
+        &self,
+        path: &FilePath,
+        listed: &ListedSlot,
+        counters: &mut BatchCounters,
+    ) -> HeldFile {
+        if let Some(overlay) = listed.overlays.get(path) {
+            let bytes = overlay.source.as_ref().as_bytes().to_vec();
+            let content = digest_bytes(EncodedSlice(&bytes));
+            let exec_tag = match overlay.permission {
+                EngineExecutable::Executable => ExecutableFlagTag(1_u8),
+                EngineExecutable::NotExecutable => ExecutableFlagTag(0_u8),
+            };
+            return HeldFile {
+                path: path.clone(),
+                bytes: Some(HeldBytes(bytes)),
+                failure: None,
+                executable: overlay.permission,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: exec_tag,
+                content,
+            };
+        }
+        if listed.disk_access == DiskAccess::GivenOnly {
+            return HeldFile {
+                path: path.clone(),
+                bytes: None,
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Missing,
+                    reason: InputReadFailure::from(MISSING_SOURCE_MESSAGE.to_owned()),
+                }),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: digest_bytes(EncodedSlice(&[])),
+            };
+        }
+        let read_start = self
+            .parts
+            .instruments
+            .enter(PointName::from(QueryPoint::Read));
+        let entry_ref = listed
+            .walk_entries
+            .get(path)
+            .map_or(CorpusEntry::Listed(path), CorpusEntry::from);
+        let read_res = self.parts.corpus.read(entry_ref);
+        self.parts.instruments.leave(read_start, &[]);
+        counters.reads = Count::from(usize::from(counters.reads).saturating_add(1_usize));
+        match read_res {
+            Ok(version) => {
+                let bytes = version.bytes.as_ref().to_vec();
+                let content = digest_bytes(EncodedSlice(&bytes));
+                let mode_bits = match version.stamp.origin {
+                    FileOrigin::Disk {
+                        mode: DiskMode::Posix(bits),
+                        ..
+                    } => FileModeBits(u32::from(bits)),
+                    FileOrigin::Disk {
+                        mode: DiskMode::Unsupported,
+                        ..
+                    }
+                    | FileOrigin::Given => FileModeBits(0_u32),
+                };
+                HeldFile {
+                    path: path.clone(),
+                    bytes: Some(HeldBytes(bytes)),
+                    failure: None,
+                    executable: to_engine_executable(version.stamp.executable),
+                    mode_bits,
+                    executable_tag: executable_tag(version.stamp.executable),
+                    content,
+                }
+            }
+            Err(err) => {
+                let (kind, reason) = match err {
+                    CorpusError::Missing { reason, .. } => {
+                        (ReadFailureKind::Missing, InputReadFailure::from(reason))
+                    }
+                    err @ CorpusError::Unreadable { .. } => (
+                        ReadFailureKind::Unreadable,
+                        InputReadFailure::from(err.to_string()),
+                    ),
+                    err @ CorpusError::Unstable { .. } => (
+                        ReadFailureKind::Unstable,
+                        InputReadFailure::from(err.to_string()),
+                    ),
+                    err @ CorpusError::TooLarge { .. } => (
+                        ReadFailureKind::TooLarge,
+                        InputReadFailure::from(err.to_string()),
+                    ),
+                };
+                HeldFile {
+                    path: path.clone(),
+                    bytes: None,
+                    failure: Some(HeldReadFailure { kind, reason }),
+                    executable: EngineExecutable::NotExecutable,
+                    mode_bits: FileModeBits(0_u32),
+                    executable_tag: ExecutableFlagTag(2_u8),
+                    content: digest_bytes(EncodedSlice(&[])),
+                }
+            }
+        }
+    }
+
+    /// Loads missing rule groups once, executes slots, and queues cache entries BEFORE merging
+    /// walk-time unread records.
+    fn execute_pending_slots(
+        &self,
+        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
+        connections: &[LanguageConnection],
+        prepared_languages: &[PreparedLanguage],
+        counters: &mut BatchCounters,
+        entries: &mut Vec<KeptEntry>,
+    ) -> Vec<SlotAnswer> {
+        let mut loaded_groups = self.load_pending_groups(pending, prepared_languages);
+        let mut results = Vec::with_capacity(pending.len());
+        for (pending_idx, slot) in pending.iter().enumerate() {
+            if let Some(refusal) = loaded_groups.refusals.remove(&SlotIndex::from(pending_idx)) {
+                results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Err(refusal),
+                });
+                continue;
+            }
+            if slot.specs.is_empty() {
+                let mut report = QueryReport::default();
+                let has_unstable = slot.files.iter().any(|held| {
+                    held.failure
+                        .as_ref()
+                        .is_some_and(|failure| failure.kind == ReadFailureKind::Unstable)
+                });
+                if !has_unstable {
+                    push_kept_entry(slot, &report, Vec::new(), entries);
+                }
+                merge_walk_unread(&mut report, &slot.listed.walk_unread);
+                results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Ok(report),
+                });
+                continue;
+            }
+            let Some(loaded_state) = loaded_groups
+                .loaded
+                .get(pending_idx)
+                .and_then(Option::as_ref)
+            else {
+                results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Err(PipelineError::Execution {
+                        reason: Message::from(MISSING_PROGRAMS_MESSAGE),
+                    }),
+                });
+                continue;
+            };
+            match self.execute_single_slot(
+                slot,
+                loaded_state,
+                connections,
+                prepared_languages,
+                counters,
+            ) {
+                Ok(mut executed) => {
+                    if executed.eligibility == PublishEligibility::Publishable {
+                        push_kept_entry(slot, &executed.report, executed.observed_entries, entries);
+                    }
+                    merge_walk_unread(&mut executed.report, &slot.listed.walk_unread);
+                    results.push(SlotAnswer {
+                        slot: slot.listed.slot,
+                        answer: Ok(executed.report),
+                    });
+                }
+                Err(err) => results.push(SlotAnswer {
+                    slot: slot.listed.slot,
+                    answer: Err(err),
+                }),
+            }
+        }
+        results
+    }
+
+    /// Resolves cached admissions and invokes `LoadPort::load` once for all missing slots.
+    fn load_pending_groups(
+        &self,
+        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
+        prepared_languages: &[PreparedLanguage],
+    ) -> LoadedPendingGroups {
+        let slot_hosted: Vec<SlotHosted> = pending
+            .iter()
+            .enumerate()
+            .map(|(idx, slot)| SlotHosted {
+                slot: SlotIndex::from(idx),
+                hosted: slot.hosted.clone(),
+            })
+            .collect();
+        let groups = partition_compatible_groups(&slot_hosted);
+        let linked_languages: Vec<LinkedLanguage> = prepared_languages
+            .iter()
+            .map(|lang| lang.linked.clone())
+            .collect();
+        let lang_seeds = language_seeds_from(prepared_languages);
+        let mut loaded_per_pending: Vec<Option<LoadedGroupState>> =
+            core::iter::repeat_with(|| None)
+                .take(pending.len())
+                .collect();
+        let mut missing_indices = Vec::new();
+        for (pending_idx, slot) in pending.iter().enumerate() {
+            if slot.specs.is_empty() {
+                continue;
+            }
+            let key = group_admission_key_from_rules(&slot.rule_seeds, &slot.hosted, &lang_seeds);
+            if let Some(cached) = session_cache_get(&self.session, key) {
+                if let Some(cell) = loaded_per_pending.get_mut(pending_idx) {
+                    *cell = Some(LoadedGroupState {
+                        programs: cached.programs,
+                        requirements: cached.requirements,
+                    });
+                }
+            } else {
+                missing_indices.push(PendingAdmission {
+                    pending_index: SlotIndex::from(pending_idx),
+                    cache_key: key,
+                });
+            }
+        }
+        let ordered_missing = order_missing_by_groups(&groups, &missing_indices);
+        let mut load_refusals = BTreeMap::new();
+        if !ordered_missing.is_empty() {
+            let load_point = PointName::from(QueryPoint::Load);
+            let load_start = self.parts.instruments.enter(load_point);
+            let loaded_batch =
+                self.load_missing_slots(pending, &ordered_missing, &linked_languages);
+            let loaded_count = loaded_batch.len();
+            for (admission, loaded) in ordered_missing.iter().zip(loaded_batch) {
+                let pending_idx = usize::from(admission.pending_index);
+                if let Some(slot) = pending.get(pending_idx) {
+                    if let Some(first_refusal) = loaded.refused.first() {
+                        self.parts
+                            .instruments
+                            .outcome(load_point, OutcomeName::from(QueryOutcome::Refused));
+                        let err = self.map_rule_refusal(slot, first_refusal);
+                        let _prev = load_refusals.insert(admission.pending_index, err);
+                    } else {
+                        let requirements =
+                            Arc::new(ScreenRequirements::for_programs(&loaded.programs));
+                        session_cache_put(
+                            &self.session,
+                            admission.cache_key,
+                            loaded.programs.clone(),
+                            Arc::clone(&requirements),
+                        );
+                        if let Some(cell) = loaded_per_pending.get_mut(pending_idx) {
+                            *cell = Some(LoadedGroupState {
+                                programs: loaded.programs,
+                                requirements,
+                            });
+                        }
+                    }
+                }
+            }
+            self.parts.instruments.leave(
+                load_start,
+                &[MeasurementCount {
+                    name: CountName::from(QueryCount::RowsOut),
+                    value: CountAmount::from(u64::try_from(loaded_count).unwrap_or(u64::MAX)),
+                }],
+            );
+        }
+        LoadedPendingGroups {
+            loaded: loaded_per_pending,
+            refusals: load_refusals,
+        }
+    }
+
+    /// Invokes `LoadPort::load` once with all missing slots in first-occurrence order.
+    fn load_missing_slots(
+        &self,
+        pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
+        ordered_missing: &[PendingAdmission],
+        linked_languages: &[LinkedLanguage],
+    ) -> Vec<ryo_programs::LoadedRules> {
+        let owned_groups: Vec<OwnedRuleGroup<'_>> = ordered_missing
+            .iter()
+            .filter_map(|admission| pending.get(usize::from(admission.pending_index)))
+            .map(|slot| OwnedRuleGroup {
+                packs: build_rule_packs(&slot.specs, &slot.observations),
+                hosted: slot.hosted.as_slice(),
+            })
+            .collect();
+        let per_group_pack_rules: Vec<Vec<Vec<LoadRule<'_>>>> = owned_groups
+            .iter()
+            .map(|group| {
+                group
+                    .packs
+                    .iter()
+                    .map(|pack| {
+                        (0_usize..pack.ids.len())
+                            .filter_map(|idx| {
+                                Some(LoadRule {
+                                    rule: pack.ids.get(idx)?,
+                                    role: RuleRole::Emits,
+                                    text: pack.texts.get(idx)?,
+                                    parameters: pack.params.get(idx)?.as_slice(),
+                                    observes: pack.observes.get(idx)?.as_slice(),
+                                    ordinal: *pack.ordinals.get(idx)?,
+                                    tables: &[],
+                                })
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let per_group_packs: Vec<Vec<LoadPack<'_>>> = owned_groups
+            .iter()
+            .zip(per_group_pack_rules.iter())
+            .map(|(group, rules_by_pack)| {
+                group
+                    .packs
+                    .iter()
+                    .zip(rules_by_pack.iter())
+                    .map(|(pack, rules)| LoadPack {
+                        modules: &pack.modules,
+                        rules: rules.as_slice(),
+                    })
+                    .collect()
+            })
+            .collect();
+        let groups: Vec<LoadGroup<'_>> = owned_groups
+            .iter()
+            .zip(per_group_packs.iter())
+            .map(|(group, packs)| LoadGroup {
+                packs: packs.as_slice(),
+                hosted: group.hosted,
+                languages: linked_languages,
+            })
+            .collect();
+        self.parts.load.load(LoadGroups {
+            groups: groups.as_slice(),
+        })
+    }
+
+    /// Maps a load-time [`ryo_programs::RefusedRule`] to its [`PipelineError`].
+    fn map_rule_refusal(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        refused: &ryo_programs::RefusedRule,
+    ) -> PipelineError {
+        let idx = usize::try_from(u32::from(refused.rule)).unwrap_or(usize::MAX);
+        let Some(spec) = slot.specs.get(idx) else {
+            return PipelineError::Execution {
+                reason: Message::from(refused.refusal.to_string()),
+            };
+        };
+        match classify_rule_refusal(&refused.refusal) {
+            RefusalDisposition::MissingParameter => PipelineError::MissingParameter {
+                id: spec.id.clone(),
+            },
+            RefusalDisposition::UnknownKind { reason } => PipelineError::Unrunnable {
+                id: spec.id.clone(),
+                reason: Message::from(String::from(reason)),
+            },
+            RefusalDisposition::ConsultRefusalPort { fallback } => {
+                match self.parts.refusal.refusal(&spec.query, &slot.hosted) {
+                    Refusal::Spanned(error) => PipelineError::Rule {
+                        id: spec.id.clone(),
+                        error,
+                    },
+                    Refusal::Unspanned => PipelineError::Unrunnable {
+                        id: spec.id.clone(),
+                        reason: Message::from(String::from(fallback)),
+                    },
+                }
+            }
+        }
+    }
+
+    /// Routes admitted files into balanced worker shards and records `QueryPoint::Route`.
+    fn route_slot_shards(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        selected_per_rule: &[SelectedRuleFiles],
+        programs: &Programs,
+        scan_bindings: &[ScanBinding],
+    ) -> crate::domain::route::concepts::engine_plan::types::RoutedShards {
+        let route_start = self
+            .parts
+            .instruments
+            .enter(PointName::from(QueryPoint::Route));
+        let lengths: Vec<RouteFileLength> = slot
+            .files
+            .iter()
+            .map(|file| {
+                let len = file
+                    .bytes
+                    .as_ref()
+                    .map_or(0_u64, |buf| u64::try_from(buf.0.len()).unwrap_or(u64::MAX));
+                RouteFileLength(ByteLength::from(len))
+            })
+            .collect();
+        let routed = build_routed_shards_with_keeping(
+            &lengths,
+            &slot.specs,
+            selected_per_rule,
+            programs,
+            scan_bindings,
+            ShardBudget::from(MAX_SCAN_SHARDS),
+            self.row_keeping,
+        );
+        self.parts.instruments.leave(
+            route_start,
+            &[
+                MeasurementCount {
+                    name: CountName::from(QueryCount::RowsIn),
+                    value: CountAmount::from(u64::try_from(slot.files.len()).unwrap_or(u64::MAX)),
+                },
+                MeasurementCount {
+                    name: CountName::from(QueryCount::RowsOut),
+                    value: CountAmount::from(
+                        u64::try_from(routed.shards.len()).unwrap_or(u64::MAX),
+                    ),
+                },
+            ],
+        );
+        routed
+    }
+
+    /// Prepares per-file project tables and builds the slot execution plan.
+    fn plan_slot_with_population<'a>(
+        &self,
+        slot: &'a AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        loaded: &LoadedGroupState,
+        physical_project: &PhysicalProject<'a, E::Corpus>,
+        project_authority: ProjectAuthority<'_>,
+        root_check: ProjectRoot,
+    ) -> PlannedSlot<E> {
+        let rule_count = slot.specs.len();
+        let slice_candidates = slice_candidate_ordinals(Count::from(rule_count), &loaded.programs);
+        let population = self.parts.cross_file.project_population(
+            &loaded.programs,
+            slice_candidates.as_slice(),
+            ProjectInputs {
+                root: &slot.listed.root,
+                authority: project_authority,
+                root_check,
+                inventory: slot.listed.paths.as_ref(),
+                observe: physical_project,
+                scope: &slot.listed.request.project_search_scope,
+                given_inventory: &slot.listed.request.given_project_inventory,
+            },
+        );
+        let project_reach: Vec<ProjectReach> = (0_usize..rule_count)
+            .map(|idx| {
+                population.per_file(RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            })
+            .collect();
+        let plan = build_slot_plan_with_keeping(
+            slot.listed.paths.as_ref(),
+            slot.listed.request.hosted.clone(),
+            Count::from(rule_count),
+            &loaded.programs,
+            &project_reach,
+            self.row_keeping,
+        );
+        PlannedSlot { population, plan }
+    }
+
+    /// Executes steps 4 through 7 for one admitted slot with resident `Programs`.
+    fn execute_single_slot(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        loaded: &LoadedGroupState,
+        connections: &[LanguageConnection],
+        prepared_languages: &[PreparedLanguage],
+        counters: &mut BatchCounters,
+    ) -> Result<ExecutedSlotReport, PipelineError> {
+        let rule_count = slot.specs.len();
+        let file_count = slot.files.len();
+        counters.programs = Count::from(usize::from(counters.programs).saturating_add(1_usize));
+        counters.bindings = Count::from(usize::from(counters.bindings).saturating_add(rule_count));
+        counters.sources = Count::from(usize::from(counters.sources).saturating_add(file_count));
+        let selected_per_rule = self.select_rule_files(slot);
+        let observation_log = DiskObservationLog::default();
+        let overlay_path_set: BTreeSet<FilePath> = slot.listed.overlays.keys().cloned().collect();
+        let overlay_project = OverlayProject {
+            overlay_paths: &overlay_path_set,
+            given_inventory: &slot.listed.request.given_project_inventory,
+            corpus: &self.parts.corpus,
+            search_scope: &slot.listed.request.project_search_scope,
+            disk_access: slot.listed.disk_access,
+            observations: &observation_log,
+        };
+        let physical_project = PhysicalProject {
+            corpus: &self.parts.corpus,
+            search_scope: &slot.listed.request.project_search_scope,
+            observations: &observation_log,
+        };
+        let project_authority = resolve_project_authority(&slot.listed);
+        let root_check = self.resolve_root_check(&slot.listed);
+        let PlannedSlot { population, plan } = self.plan_slot_with_population(
+            slot,
+            loaded,
+            &physical_project,
+            project_authority,
+            root_check.clone(),
+        );
+        let routed = self.route_slot_shards(
+            slot,
+            &selected_per_rule,
+            &loaded.programs,
+            plan.scan_bindings.as_slice(),
+        );
+        let file_languages: Vec<FileLanguage> = slot
+            .files
+            .iter()
+            .map(|held| {
+                file_language_for(
+                    SourcePath::from(held.path.as_ref()),
+                    slot.source_language,
+                    connections,
+                )
+            })
+            .collect();
+        let project_tables = [population];
+        let scan_ctx = ScanRunContext {
+            slot,
+            loaded,
+            plan: &plan,
+            connections,
+            prepared_languages,
+            file_languages: &file_languages,
+            selections: &routed.selections,
+            selection_per_file: &routed.selection_per_file,
+            overlay_project: &overlay_project,
+            project_tables: &project_tables,
+        };
+        let shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
+        let closed_answers_list = if plan.closed_rules.is_empty() {
+            Vec::new()
+        } else {
+            let cf_ctx = CrossFileContext {
+                slot,
+                programs: &loaded.programs,
+                plan: &plan,
+                sorted_paths: slot.listed.paths.as_ref(),
+                physical_project: &physical_project,
+                project_authority,
+                root_check,
+            };
+            self.run_cross_file_phase(cf_ctx, shard_outputs.handovers)?
+        };
+        self.decode_and_finalize_slot(
+            slot,
+            &loaded.programs,
+            &shard_outputs.file_outcomes,
+            &closed_answers_list,
+            &file_languages,
+            &observation_log,
+        )
+    }
+
+    /// Decodes per-file and cross-file outcomes into a [`QueryReport`] and computes cache
+    /// publication eligibility from read stability and disk observation completeness.
+    fn decode_and_finalize_slot(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        loaded_programs: &Programs,
+        file_outcomes: &[FileOutcomes<<E::Scan as ScanWorkers>::Store>],
+        closed_answers_list: &[CrossFileAnswer<<E::Scan as ScanWorkers>::Store>],
+        file_languages: &[FileLanguage],
+        observation_log: &DiskObservationLog,
+    ) -> Result<ExecutedSlotReport, PipelineError> {
+        let decode_start = self
+            .parts
+            .instruments
+            .enter(PointName::from(QueryPoint::Decode));
+        let decoded = match decode_slot_answers(
+            slot.listed.paths.as_ref(),
+            &slot.specs,
+            loaded_programs,
+            file_outcomes,
+            closed_answers_list,
+        ) {
+            Ok(ans) => ans,
+            Err(refusal) => {
+                self.parts.instruments.leave(decode_start, &[]);
+                return Err(PipelineError::Execution {
+                    reason: Message::from(refusal.0),
+                });
+            }
+        };
+        let unread = self.collect_slot_unread(slot, loaded_programs, file_languages);
+        let report = QueryReport {
+            rows: decoded.rows,
+            unread,
+            unknowns: decoded.unknowns,
+            skipped: decoded.skipped,
+        };
+        self.parts.instruments.leave(
+            decode_start,
+            &[MeasurementCount {
+                name: CountName::from(QueryCount::RowsOut),
+                value: CountAmount::from(u64::try_from(report.rows.len()).unwrap_or(u64::MAX)),
+            }],
+        );
+        let finished_obs = finish_disk_observations(observation_log);
+        let has_unstable_read = slot.files.iter().any(|held| {
+            held.failure
+                .as_ref()
+                .is_some_and(|failure| failure.kind == ReadFailureKind::Unstable)
+        });
+        let eligibility = if has_unstable_read
+            || finished_obs.completeness == ObservationCompleteness::UnrecordableSeen
+        {
+            PublishEligibility::SkipPublish
+        } else {
+            PublishEligibility::Publishable
+        };
+        Ok(ExecutedSlotReport {
+            report,
+            observed_entries: finished_obs.entries,
+            eligibility,
+        })
+    }
+
+    /// Collects sorted, deduplicated [`Unread`] records for `slot`, reporting unclaimed non-code
+    /// files only under [`UnclaimedPolicy::Report`] when at least one rule reads a language or
+    /// project relation.
+    fn collect_slot_unread(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        loaded_programs: &Programs,
+        file_languages: &[FileLanguage],
+    ) -> Vec<Unread> {
+        let connections = self.parts.language.connections();
+        let needs_language = self.unclaimed_policy == UnclaimedPolicy::Report
+            && (0_usize..slot.specs.len()).any(|rule_idx| {
+                let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+                program_bases(loaded_programs, ordinal).iter().any(|base| {
+                    match CatalogService.relation_named(NameRef::from(base.name.as_ref())) {
+                        RelationLookup::Found(relation) => matches!(
+                            DescriptionService.provenance_of(relation),
+                            Provenance::Trees | Provenance::Manifests
+                        ),
+                        RelationLookup::NotARelation => connections.iter().any(|connection| {
+                            connection
+                                .walk()
+                                .named_declarations()
+                                .iter()
+                                .any(|decl| <&str>::from(decl.name) == base.name.as_ref())
+                        }),
+                    }
+                })
+            });
+        let mut unread: Vec<Unread> = slot
+            .files
+            .iter()
+            .zip(file_languages.iter())
+            .filter_map(|(held, file_lang)| {
+                if let Some(failure) = &held.failure {
+                    Some(Unread {
+                        path: held.path.clone(),
+                        reason: ReadFailure::from(failure.reason.clone()),
+                    })
+                } else if needs_language
+                    && slot.listed.request.source_language == SourceLanguage::Recognized
+                    && *file_lang == FileLanguage::Unclaimed
+                    && self.parts.language.reads_manifest(&held.path) != ManifestReading::Read
+                    && !connections.iter().any(|connection| {
+                        connection
+                            .project()
+                            .primary_role(SourcePath::from(held.path.as_ref()))
+                            == PrimaryFileRole::Configuration
+                    })
+                {
+                    Some(Unread {
+                        path: held.path.clone(),
+                        reason: ReadFailure::from(UNCLAIMED_LANGUAGE_REASON.to_owned()),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        unread.sort_by(|left, right| left.path.cmp(&right.path));
+        unread.dedup();
+        unread
+    }
+
+    /// Evaluates compiled request and rule globs against the slot's canonical [`SortedPaths`].
+    fn select_rule_files(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+    ) -> Vec<SelectedRuleFiles> {
+        let mut selected_per_rule = Vec::with_capacity(slot.specs.len());
+        let mut tmp_selected: Vec<GlobPathOrdinal> = Vec::new();
+        for rule_glob in &slot.rule_globs {
+            let includes = [&slot.request_globs, &rule_glob.include];
+            self.parts.path_globs.select(
+                &slot.listed.paths,
+                &includes,
+                &rule_glob.exclude,
+                &mut tmp_selected,
+            );
+            let mut files = BTreeSet::new();
+            for num in &tmp_selected {
+                if let Ok(idx) = usize::try_from(u32::from(*num)) {
+                    let _inserted = files.insert(FileIndex::from(idx));
+                }
+            }
+            selected_per_rule.push(SelectedRuleFiles { files });
+        }
+        selected_per_rule
+    }
+
+    /// Resolves [`ProjectRoot`] check state for disk versus in-memory requests.
+    fn resolve_root_check(&self, listed: &ListedSlot) -> ProjectRoot {
+        if listed.disk_access == DiskAccess::GivenOnly {
+            return ProjectRoot::Usable;
+        }
+        match self.parts.corpus.root() {
+            RootState::Usable => ProjectRoot::Usable,
+            RootState::NotADirectory => {
+                ProjectRoot::Refused(ToolMessage::from(ROOT_NOT_DIR_MESSAGE.to_owned()))
+            }
+            RootState::Unavailable(reason) => {
+                ProjectRoot::Refused(ToolMessage::from(String::from(reason)))
+            }
+        }
+    }
+
+    /// Shares immutable scan inputs, fans shards across `SchedulerPort::spread`, and collects
+    /// ordered file outcomes and worker handovers.
+    fn run_scan_shards(
+        &self,
+        ctx: &ScanRunContext<'_, E>,
+        shards: Vec<Shard>,
+        counters: &mut BatchCounters,
+    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
+        let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
+        let scan_languages: Vec<ScanLanguage<'_>> = ctx
+            .connections
+            .iter()
+            .zip(ctx.prepared_languages.iter())
+            .zip(screen_langs.iter())
+            .map(|((conn, prep), screen)| ScanLanguage {
+                connection: conn,
+                linked: &prep.linked,
+                screen,
+            })
+            .collect();
+        let targets = build_scan_targets(ctx.file_languages, &ctx.plan.all_places);
+        let source_paths: Vec<SourcePath<'_>> = ctx
+            .slot
+            .files
+            .iter()
+            .map(|file| SourcePath::from(file.path.as_ref()))
+            .collect();
+        let loads = [ScanLoad {
+            programs: &ctx.loaded.programs,
+            requirements: &ctx.loaded.requirements,
+        }];
+        let shared = self.parts.scan.share(ScanInputs {
+            loads: &loads,
+            bindings: ctx.plan.scan_bindings.as_slice(),
+            languages: scan_languages.as_slice(),
+            targets: targets.as_slice(),
+            paths: source_paths.as_slice(),
+            hosted: &ctx.plan.hosts,
+        });
+        let shard_limit = JobCount::from(u32::try_from(shards.len()).unwrap_or(u32::MAX));
+        let transfer_vocab: Vec<TransferVocabulary<'_>> = ctx
+            .connections
+            .iter()
+            .enumerate()
+            .map(|(idx, conn)| TransferVocabulary {
+                language: LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                reasons: conn.walk().unknown_reasons(),
+            })
+            .collect();
+        let shard_queue = Mutex::new(VecDeque::from(shards));
+        let spread_result = self
+            .parts
+            .scheduler
+            .spread_workers(shard_limit, |_worker_num, active_workers| {
+                let worker_share = WorkerShare(Count::from(
+                    usize::try_from(u32::from(active_workers))
+                        .unwrap_or(1_usize)
+                        .max(1_usize),
+                ));
+                self.execute_worker_batch(ctx, &shared, worker_share, &transfer_vocab, &shard_queue)
+            })
+            .map_err(|err| PipelineError::Execution {
+                reason: Message::from(err.to_string()),
+            })?;
+        if let Some(first) = spread_result.values.first() {
+            counters.requirement_programs = Count::from(
+                usize::from(counters.requirement_programs)
+                    .saturating_add(usize::from(first.open_counters.requirement_programs)),
+            );
+            counters.requirement_bindings = Count::from(
+                usize::from(counters.requirement_bindings)
+                    .saturating_add(usize::from(first.open_counters.requirement_bindings)),
+            );
+        }
+        let mut all_file_outcomes = Vec::new();
+        let mut handovers = Vec::with_capacity(spread_result.values.len());
+        for worker_res in spread_result.values {
+            merge_scan_counters(counters, worker_res.counters);
+            all_file_outcomes.extend(worker_res.file_outcomes);
+            handovers.push(worker_res.handover);
+        }
+        all_file_outcomes.sort_by_key(|entry| entry.file_index);
+        Ok(ScanShardOutputs {
+            file_outcomes: all_file_outcomes,
+            handovers,
+        })
+    }
+
+    /// Executes one worker's stolen shard sequence reusing a single `ScanScratch` and `Handover`,
+    /// then seals the handover via `CrossFile::receive`.
+    fn execute_worker_batch(
+        &self,
+        ctx: &ScanRunContext<'_, E>,
+        shared: &<E::Scan as ScanWorkers>::Shared<'_>,
+        worker_share: WorkerShare,
+        transfer_vocab: &[TransferVocabulary<'_>],
+        shard_queue: &Mutex<VecDeque<Shard>>,
+    ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
+        let mut scratch = self.parts.scan.open(
+            shared,
+            worker_share,
+            JobRules(ctx.plan.all_places.as_slice()),
+        );
+        let open_counters = scratch.open_counters();
+        let mut handover: Handover<<E::CrossFile as CrossFile>::Store> = Handover::new(
+            program_symbols(&ctx.loaded.programs),
+            AbsentWord::Known(absent_word(&ctx.loaded.programs)),
+            transfer_vocab,
+        );
+        let mut job_counters = ScanCounters::default();
+        let mut per_file_outcomes = Vec::new();
+        let mut file_answers = FileAnswers::default();
+        loop {
+            let next_shard = shard_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            let Some(batch_shard) = next_shard else {
+                break;
+            };
+            let job_start = self
+                .parts
+                .instruments
+                .enter(PointName::from(QueryPoint::Job));
+            let mut shard_files = 0_usize;
+            for file_index in batch_shard.files {
+                if let Some(outcome) = self.scan_shard_file(
+                    ctx,
+                    file_index,
+                    &mut scratch,
+                    &mut file_answers,
+                    &mut handover,
+                    &mut job_counters,
+                ) {
+                    per_file_outcomes.push(outcome);
+                    shard_files = shard_files.saturating_add(1_usize);
+                }
+            }
+            self.parts.instruments.leave(
+                job_start,
+                &[MeasurementCount {
+                    name: CountName::from(QueryCount::RowsIn),
+                    value: CountAmount::from(u64::try_from(shard_files).unwrap_or(u64::MAX)),
+                }],
+            );
+        }
+        scratch.close();
+        self.parts.cross_file.receive(&mut handover);
+        ShardWorkerResult {
+            file_outcomes: per_file_outcomes,
+            handover,
+            counters: job_counters,
+            open_counters,
+        }
+    }
+
+    /// Scans one routed file inside an open worker batch and appends its counters.
+    fn scan_shard_file<'s>(
+        &'s self,
+        ctx: &ScanRunContext<'_, E>,
+        file_index: FileIndex,
+        scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
+        file_answers: &mut FileAnswers<<E::CrossFile as CrossFile>::Store>,
+        handover: &mut Handover<<E::CrossFile as CrossFile>::Store>,
+        job_counters: &mut ScanCounters,
+    ) -> Option<FileOutcomes<<E::CrossFile as CrossFile>::Store>> {
+        let file_idx = usize::from(file_index);
+        let held = ctx.slot.files.get(file_idx)?;
+        let source_path = SourcePath::from(held.path.as_ref());
+        let file_lang = ctx
+            .file_languages
+            .get(file_idx)
+            .copied()
+            .unwrap_or(FileLanguage::Unclaimed);
+        let selection = ctx
+            .selection_per_file
+            .get(file_idx)
+            .copied()
+            .unwrap_or_else(|| SelectionNumber::from(0_u32));
+        let enabled = ctx
+            .selections
+            .get(usize::try_from(u32::from(selection)).unwrap_or(usize::MAX))
+            .map_or(&[][..], Vec::as_slice);
+        let project_notes = if ctx.plan.closed_rules.is_empty() {
+            ProjectNotes::Unwanted
+        } else {
+            let role = match self.parts.language.reads_manifest(&held.path) {
+                ManifestReading::Read => ManifestRole::Manifest,
+                ManifestReading::NotRead => ManifestRole::NotManifest,
+            };
+            ProjectNotes::Wanted { manifest: role }
+        };
+        let scan_file = ScanFile {
+            file: FileId::from(u32::try_from(file_idx).unwrap_or(u32::MAX)),
+            path: source_path,
+            language: file_lang,
+            read: held_file_read(held),
+            rules: EnabledRules {
+                selection,
+                rules: enabled,
+            },
+            naming: match ctx.slot.listed.request.source_language {
+                SourceLanguage::Recognized => LanguageNaming::Detected,
+                SourceLanguage::Named(_) => LanguageNaming::Named,
+            },
+            observe: ctx.overlay_project,
+            project_tables: ctx.project_tables,
+            project: project_notes,
+            executable: Ok(held.executable),
+            root: &ctx.slot.listed.root,
+        };
+        file_answers.clear();
+        let mut file_handover = handover.file();
+        let scan_res = self
+            .parts
+            .scan
+            .scan(scan_file, scratch, file_answers, &mut file_handover);
+        drop(file_handover);
+        accumulate_scan_counters(job_counters, scan_res.counters);
+        Some(FileOutcomes {
+            file_index: Count::from(file_idx),
+            outcomes: core::mem::take(&mut file_answers.rules),
+        })
+    }
+
+    /// Evaluates cross-file rules across all worker handovers.
+    fn run_cross_file_phase(
+        &self,
+        ctx: CrossFileContext<'_, E>,
+        handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store>>,
+    ) -> Result<Vec<CrossFileAnswer<<E::CrossFile as CrossFile>::Store>>, PipelineError> {
+        let cf_start = self
+            .parts
+            .instruments
+            .enter(PointName::from(QueryPoint::CrossFile));
+        let req_files = build_request_files(&ctx.slot.files);
+        let cf_requests = [CrossFileRequest {
+            inputs: ProjectInputs {
+                root: &ctx.slot.listed.root,
+                authority: ctx.project_authority,
+                root_check: ctx.root_check,
+                inventory: ctx.sorted_paths,
+                observe: ctx.physical_project,
+                scope: &ctx.slot.listed.request.project_search_scope,
+                given_inventory: &ctx.slot.listed.request.given_project_inventory,
+            },
+            rules: ctx.plan.closed_rules.as_slice(),
+            programs: ctx.programs,
+            request: RequestPlace::from(0_u32),
+            inventory_files: req_files.as_slice(),
+            files: req_files.as_slice(),
+            hosted: &ctx.plan.hosts,
+        }];
+        let mut retained_populations = ClosedPopulations::new();
+        let cf_res = self.parts.cross_file.cross_file(
+            CrossFileRun {
+                requests: &cf_requests,
+                bindings: ctx.plan.scan_bindings.as_slice(),
+                registered_work: Count::from(ctx.plan.closed_rules.len()),
+            },
+            Handovers(handovers),
+            &mut retained_populations,
+        );
+        self.parts.instruments.leave(cf_start, &[]);
+        match cf_res {
+            Ok(cf_answers) => Ok(cf_answers.rules),
+            Err(CrossFileError::MemoryRead(message)) => Err(PipelineError::Io {
+                what: Port::Corpus,
+                reason: ReadFailure::from(String::from(message)),
+            }),
+            Err(CrossFileError::WorkersFailed) => Err(PipelineError::Execution {
+                reason: Message::from(CROSS_FILE_FAILED_MESSAGE),
+            }),
+        }
+    }
+}

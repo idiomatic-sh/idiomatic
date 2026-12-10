@@ -1,0 +1,20 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/ui/fail_support_built_without_an_item.rs:6:33
+  |
+6 |     let _support: Support<()> = Support(());
+  |                                 ^^^^^^^
+  |
+  = note: a struct named `Support` exists in another namespace
+note: constructor is not visible here due to private fields
+ --> src/connection/concepts/manifest/types.rs
+  |
+  | pub struct Support<T>(pub(super) SupportAnswer<T>);
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
+help: you might have meant to use an associated function to build this type
+  |
+6 -     let _support: Support<()> = Support(());
+6 +     let _support: Support<()> = Support::reads(_);
+  |
+6 -     let _support: Support<()> = Support(());
+6 +     let _support: Support<()> = Support::absent(_);
+  |

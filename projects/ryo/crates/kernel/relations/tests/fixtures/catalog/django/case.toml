@@ -1,0 +1,71 @@
+project = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+file = "django/db/models/query.py"
+file_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+reference_image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+reference_findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
+pack_tree = "efe0d748ac093eab0b0d300a53f3bfda08eefa8c"
+selected_rules = 413
+workers = 1
+workload = "Django Ruff gate, 413 selected rules, listed-disk, python-target=3.10"
+producer = "Observe the first 1024 completed relations::service::columns calls for catalog members retained by the signed contract. Decode the immutable reference name and the returned vector of Column tags and column ordinals on AArch64. Omit language-owned mention and indent-region."
+schema = "requests.capture has one UTF-8 relation name per line; columns.capture has its ordered comma-separated column names, decoded from the returned discriminants using the same frozen catalog on the same line. The two files contain 1024 requests across 48 relations."
+
+derived = "For the recorded catalog requests, obtain relation class and scope from the original build-139 Rust catalog. Independently project the first 1024 ordered Django tree edges with actual child spans, and the first 1024 ordinary intern-result IDs of the same file. Run build 139 on those inputs to record the encoded span words, five syntax-child row words with case-local file 13, and the ordinary symbol classifications. The writer replay prices the row encoder and a caller-owned recording sink. These supplementary calls were constructed from reference outputs."
+closed_vocabulary = "Supplementary catalog oracle emitted by build 139 declared_terms() across all six vocabularies. The listing is independent of the captured Django calls."
+tree_capture_sha256 = "f30e3f5bdc31ef4edd7f67f327a6868f6f7ff265420d3c701d77d9974333a41d"
+symbols_capture_sha256 = "7ad1a6c965f019d0cbdb2c91ac0e5064b87516c0fc2d5351cbce5d1bc6083171"
+
+[operations]
+"relations.catalog" = 1024
+"relations.cells" = 1024
+"relations.row_writer" = 1024
+"relations.terms" = 1024
+"relations.description" = 1024
+"relations.form" = 1024
+
+[[files]]
+path = "requests.capture"
+roles = ["input"]
+sha256 = "0c92be37f83397572b558d430d6a89d574095e43695f57ee64714ddc70fb2359"
+
+[[files]]
+path = "columns.capture"
+roles = ["expected"]
+sha256 = "eb55601442e31b18e852edc9c4a7aa09e2be2c20d182c7e279b7906766a67035"
+
+[[files]]
+path = "descriptors.capture"
+roles = ["expected"]
+sha256 = "5486f5dfcd7a5dc837a055a81d7084a2c58a0b552183f398760d64300adf8ab9"
+
+[[files]]
+path = "nodes.capture"
+roles = ["input"]
+sha256 = "2386271c9f764b5077aff0612ba8549d6b3fae3236699309989b683297ae6e9a"
+
+[[files]]
+path = "symbols.capture"
+roles = ["input"]
+sha256 = "31655b5a3602ac83e5f08151920dce05c69b3547024e9f2e043dc11fa682f6df"
+
+[[files]]
+path = "row-words.capture"
+roles = ["expected"]
+sha256 = "333ed1ab62232f2a2dbc2bc962064fb7264165fde19bc684c2b517d8533fdc82"
+
+[[files]]
+path = "span-words.capture"
+roles = ["expected"]
+sha256 = "e0d96caf4fc6c64855b6e87fa169776f37e20ae0fe57573cf1d8960c349d2ac8"
+
+[[files]]
+path = "symbol-meanings.capture"
+roles = ["expected"]
+sha256 = "83baf34697716465bcb964de4f3da3f2aa49b5ca85f51d1ce5cebe367ed1e3f4"
+
+[[files]]
+path = "declared-terms.capture"
+roles = ["expected"]
+sha256 = "6e4c5c819ccc4f3595dde1cd390b53980f10bb29270634b3a53c5e18134f04ef"

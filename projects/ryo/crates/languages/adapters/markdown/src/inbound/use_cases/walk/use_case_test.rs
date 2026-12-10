@@ -1,0 +1,321 @@
+//! Behavioral tests for the `walk` use case: kind count, vocabulary alignment, recognition,
+//! demand handling (`Columns` and `Exists`), unsupported named relations, and linked numbered visits.
+
+use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::MarkdownScratch;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{
+    field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
+};
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contracts::walk;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
+    FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
+    Relation, RelationNeeds, SourcePath, TextCarriage, WalkError, WalkRequest, writer,
+};
+
+/// Scenarios exercised against `WalkUseCase` and `Fillers`.
+#[derive(Clone, Copy)]
+enum Given {
+    /// Verifies `KIND_COUNT` equals Markdown's fixed 43 grammar kinds (25 nodes + 4 tokens + 14 extras).
+    KindCount,
+    /// Verifies every kind and field code round-trips through `vocabulary()`.
+    Vocabulary,
+    /// Verifies `linked(QuietKit)` hands out a working numbered reader.
+    LinkedNumbered,
+    /// Verifies leaf kinds carry text while container nodes omit it.
+    Spells,
+    /// Verifies `.md`/`.markdown` files are recognized and non-Markdown files are declined.
+    Recognition,
+    /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
+    CoverageAbsent,
+    /// Verifies `Demand::Columns` fills all 5 columns of `comment` and answers `Answered(Asked)`.
+    DemandColumns,
+    /// Verifies `Demand::Exists` fills all 5 columns of `comment` and answers `Answered(Asked)`.
+    DemandExists,
+    /// Verifies requesting any named relation returns `WalkError::Unsupported`.
+    UnsupportedNamed,
+    /// Verifies walking a non-Markdown path under `Detected` naming returns `WalkError::Unsupported`.
+    DeclinesNonMarkdown,
+}
+
+/// Case input type.
+type Input = Given;
+/// Case value type.
+type Value = &'static str;
+/// Case failure type.
+type Failure = WalkError;
+
+/// Table of `walk` behavioral cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_kind_count_is_the_count_of_the_languages_kinds"),
+        word: Word::Succeeds,
+        input: || Given::KindCount,
+        expect: Expect::Value("43"),
+    },
+    Case {
+        name: CaseName("the_walk_names_each_kind_and_each_field_at_its_code"),
+        word: Word::Succeeds,
+        input: || Given::Vocabulary,
+        expect: Expect::Value("aligned"),
+    },
+    Case {
+        name: CaseName("the_linked_provider_hands_the_engine_its_numbered_visit"),
+        word: Word::Succeeds,
+        input: || Given::LinkedNumbered,
+        expect: Expect::Value("opened"),
+    },
+    Case {
+        name: CaseName("leaf_kinds_carry_text_and_container_nodes_omit_it"),
+        word: Word::Succeeds,
+        input: || Given::Spells,
+        expect: Expect::Value("carries,omitted"),
+    },
+    Case {
+        name: CaseName("markdown_paths_are_recognized_and_other_paths_are_not"),
+        word: Word::Succeeds,
+        input: || Given::Recognition,
+        expect: Expect::Value("reads,reads,declines,declines"),
+    },
+    Case {
+        name: CaseName("token_link_and_annotation_evaluation_are_absent_not_yet_read"),
+        word: Word::Succeeds,
+        input: || Given::CoverageAbsent,
+        expect: Expect::Value("absent,absent"),
+    },
+    Case {
+        name: CaseName("demand_columns_fills_all_columns_and_answers_asked"),
+        word: Word::Succeeds,
+        input: || Given::DemandColumns,
+        expect: Expect::Value("asked,5,1"),
+    },
+    Case {
+        name: CaseName("demand_exists_answers_asked"),
+        word: Word::Succeeds,
+        input: || Given::DemandExists,
+        expect: Expect::Value("asked,5,1"),
+    },
+    Case {
+        name: CaseName("an_unknown_named_relation_returns_unsupported"),
+        word: Word::Succeeds,
+        input: || Given::UnsupportedNamed,
+        expect: Expect::Value("unsupported"),
+    },
+    Case {
+        name: CaseName("walk_declines_non_markdown_path_with_unsupported"),
+        word: Word::Refuses,
+        input: || Given::DeclinesNonMarkdown,
+        expect: Expect::Error(WalkError::Unsupported),
+    },
+];
+
+/// Runs `spells` for a concrete `Fillers` implementation.
+fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
+where
+    W: WalkUseCase + Fillers,
+{
+    W::spells(kind)
+}
+
+/// Runs `coverage` for a concrete `Fillers` implementation.
+fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
+where
+    W: WalkUseCase + Fillers,
+{
+    W::coverage(relation)
+}
+
+/// Runs `vocabulary` for a concrete `Fillers` implementation.
+fn vocabulary_for<W>(_: &W) -> ryo_language::WalkVocabulary
+where
+    W: WalkUseCase + Fillers,
+{
+    W::vocabulary()
+}
+
+/// Reads `KIND_COUNT` for a concrete `WalkUseCase`.
+fn kind_count_of<W>(_: &W) -> usize
+where
+    W: WalkUseCase,
+{
+    usize::from(W::KIND_COUNT)
+}
+
+/// Classifies a `FillSummary` into a static label.
+fn classify_fill(summary: &FillSummary) -> &'static str {
+    match (
+        &summary.answer,
+        usize::from(summary.columns),
+        usize::from(summary.rows),
+    ) {
+        (FactAnswer::Answered(FillExtent::Asked), 5, 1) => "asked,5,1",
+        _ => "unexpected",
+    }
+}
+
+/// Probes an unsupported named relation through `instance`.
+fn check_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
+where
+    W: WalkUseCase<Scratch = MarkdownScratch>,
+{
+    let request = WalkRequest {
+        path: SourcePath::from("sample.md"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(&b"# a\n"[..]),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Wanted,
+    };
+    let mut scratch = MarkdownScratch::default();
+    let mut file_tree = FileTree::default();
+    let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
+    let mut visitor = UnsupportedNamedVisitor {
+        request,
+        unknown: FileRelation {
+            name: ryo_language::name_ref_literal(b"not-a-markdown-relation"),
+            columns: &[],
+        },
+        unsupported: Flag::Lowered,
+    };
+    instance.walk(
+        request,
+        RelationNeeds(&[]),
+        &mut tree,
+        &mut scratch,
+        &mut visitor,
+    )?;
+    Ok(if visitor.unsupported == Flag::Raised {
+        "unsupported"
+    } else {
+        "unexpected"
+    })
+}
+
+/// Checks that `instance`'s vocabulary aligns every kind and field bit with its name.
+fn check_vocabulary<W>(instance: &W) -> &'static str
+where
+    W: WalkUseCase,
+{
+    let names = vocabulary_for(instance);
+    let kinds_ok = kinds().all(|kind| {
+        kind_of(kind_bits(kind)) == kind
+            && names.kinds.0.get(usize::from(u16::from(kind_bits(kind)))) == Some(&kind_name(kind))
+    });
+    let fields_ok = fields().all(|field| {
+        names
+            .fields
+            .0
+            .get(usize::from(u16::from(field_bits(field))))
+            == Some(&field_name(field))
+    });
+    if kinds_ok && fields_ok {
+        "aligned"
+    } else {
+        "mismatch"
+    }
+}
+
+/// Executes one `walk` behavioral scenario.
+fn subject(given: Given) -> Result<&'static str, WalkError> {
+    let instance = walk();
+    match given {
+        Given::KindCount => {
+            if kind_count_of(&instance) == 43 && kinds().count() == 43 {
+                Ok("43")
+            } else {
+                Ok("mismatch")
+            }
+        }
+        Given::Vocabulary => Ok(check_vocabulary(&instance)),
+        Given::LinkedNumbered => {
+            let linked = crate::linked(QuietKit)
+                .unwrap_or_else(|err| panic!("linked(QuietKit) failed: {err}"));
+            let _reader = linked.walk().open();
+            Ok("opened")
+        }
+        Given::Spells => {
+            let tok = spells_for(&instance, kind_bits(Kind::Token(Token::Whitespace)));
+            let para = spells_for(&instance, kind_bits(Kind::Node(Node::Paragraph)));
+            Ok(match (tok, para) {
+                (TextCarriage::Carries, TextCarriage::Omitted) => "carries,omitted",
+                _ => "unexpected",
+            })
+        }
+        Given::Recognition => {
+            let md = instance.recognizes(SourcePath::from("README.md"), LanguageNaming::Detected);
+            let named_md =
+                instance.recognizes(SourcePath::from("README.md"), LanguageNaming::Named);
+            let txt = instance.recognizes(SourcePath::from("notes.txt"), LanguageNaming::Detected);
+            let named_txt =
+                instance.recognizes(SourcePath::from("notes.txt"), LanguageNaming::Named);
+            Ok(match (md, named_md, txt, named_txt) {
+                (
+                    Recognition::Reads,
+                    Recognition::Reads,
+                    Recognition::Declines,
+                    Recognition::Declines,
+                ) => "reads,reads,declines,declines",
+                _ => "unexpected",
+            })
+        }
+        Given::CoverageAbsent => {
+            let token_link = coverage_for(&instance, Relation::TokenLink);
+            let eval = coverage_for(&instance, Relation::AnnotationEvaluation);
+            Ok(match (token_link, eval) {
+                (
+                    Coverage::Absent(AbsenceCause::NotYetRead),
+                    Coverage::Absent(AbsenceCause::NotYetRead),
+                ) => "absent,absent",
+                _ => "unexpected",
+            })
+        }
+        Given::DemandColumns => {
+            let summary = fill_with(
+                &instance,
+                SourcePath::from("sample.md"),
+                SyntaxSource(b"<!-- hi -->\n"),
+                Relation::Comment,
+                &all_columns(Count::from(5_usize)),
+            )?;
+            Ok(classify_fill(&summary))
+        }
+        Given::DemandExists => {
+            let summary = fill_with(
+                &instance,
+                SourcePath::from("sample.md"),
+                SyntaxSource(b"<!-- hi -->\n"),
+                Relation::Comment,
+                &Demand::Exists,
+            )?;
+            Ok(classify_fill(&summary))
+        }
+        Given::UnsupportedNamed => check_unsupported_named(&instance),
+        Given::DeclinesNonMarkdown => {
+            drop(fill_with(
+                &instance,
+                SourcePath::from("notes.txt"),
+                SyntaxSource(b"hello\n"),
+                Relation::Comment,
+                &Demand::Exists,
+            )?);
+            Ok("unexpected")
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}

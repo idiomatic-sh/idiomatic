@@ -47,7 +47,7 @@ id = "merge-conflict"
 group = "repository"
 # No file holds a leftover conflict marker, tracked or not: `git grep --untracked` reads the files an add would stage as well as the
 # tracked ones, so a new file with a marker cannot pass and then be staged unchanged. Exit 1 is no match; any other exit is a failure.
-run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/languages/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
+run = ["bash", "-c", "git grep -n -I --untracked -E '^(<{7}|>{7}|[|]{7})( |$)|^={7}$' -- . ':(exclude,glob)**/snapshots/**' ':(exclude,glob)**/resources/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/suite/**' ':(exclude,glob)projects/ryo/crates/languages/adapters/*/tests/fixtures/corpus/**'; [ $? -eq 1 ]"]
 timeout-seconds = 300
 
 [[tools]]
@@ -112,3 +112,24 @@ group = "repository-check"
 run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
 timeout-seconds = 1800
 inputs = ["."]
+
+[[tools]]
+id = "global-tool-dependencies"
+group = "repository-check"
+run = ["python3", "ci/scripts/checks/global_tool_dependencies.py", "--fetch"]
+timeout-seconds = 1800
+inputs = ["."]
+
+[[tools]]
+id = "instrumentation-package"
+group = "repository-check"
+run = ["python3", "tools/perf/instrumentation/interface/checks/isolated.py"]
+timeout-seconds = 1800
+inputs = ["tools/perf/instrumentation/interface", "rust-toolchain.toml", ".cargo"]
+
+[[tools]]
+id = "instrumentation-off"
+group = "repository-check"
+run = ["python3", "tools/perf/instrumentation/interface/checks/off.py"]
+timeout-seconds = 900
+inputs = ["tools/perf/instrumentation/interface", "tools/install.py", "rust-toolchain.toml", ".cargo"]

@@ -1,0 +1,38 @@
+description = "The role files of one private sub-concept nested under a domain concept's `concepts/` directory."
+why = "Separates sub-concepts cleanly from their parent concept's design primitives while enforcing the exact same closed set of role filenames one level down, without adding internal sub-concepts to the crate README's top-level Domains list."
+templates = [
+  { alias = "interface", template = "role", file = "interface.rs", count = { min = 0 }, params = { purpose = "Trait contracts and the handles they expose." }, description = "Trait contracts and the handles they expose." },
+  { alias = "interface-test", template = "role", file = "interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's interface role." }, description = "Proof of the sub-concept's interface role." },
+  { alias = "service", template = "role", file = "service.rs", count = { min = 0 }, params = { purpose = "Pure operations implementing the sub-concept." }, description = "Pure operations implementing the sub-concept." },
+  { alias = "service-test", template = "role", file = "service_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's service role." }, description = "Proof of the sub-concept's service role." },
+  { alias = "types", template = "role", file = "types.rs", count = { min = 0 }, params = { purpose = "Named domain data, scalar wrappers and their conversions." }, description = "Named domain data, scalar wrappers and their conversions." },
+  { alias = "conversions", template = "role", file = "types/conversions.rs", count = { min = 0 }, params = { purpose = "Representation conversions of the types in the parent module." }, description = "Large sets of transparent trait implementations can live in a private child of types.rs." },
+  { alias = "types-test", template = "role", file = "types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's types role." }, description = "Proof of the sub-concept's types role." },
+  { alias = "schema", template = "role", file = "schema.rs", count = { min = 0 }, params = { purpose = "The structure of the domain data and operations on that structure." }, description = "The structure of the domain data and operations on that structure." },
+  { alias = "schema-test", template = "role", file = "schema_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's schema role." }, description = "Proof of the sub-concept's schema role." },
+  { alias = "errors", template = "role", file = "errors.rs", count = { min = 0 }, params = { purpose = "Failures the sub-concept reports." }, description = "Failures the sub-concept reports." },
+  { alias = "errors-test", template = "role", file = "errors_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's errors role." }, description = "Proof of the sub-concept's errors role." },
+  { alias = "constants", template = "role", file = "constants.rs", count = { min = 0 }, params = { purpose = "Named constants the sub-concept uses." }, description = "Named constants the sub-concept uses." },
+  { alias = "constants-test", template = "role", file = "constants_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's constants role." }, description = "Proof of the sub-concept's constants role." },
+  { alias = "service-test-group", template = "idiomatic.arch/local-test-support@0.1.0", file = "service_test/{*group}", count = { min = 0 }, description = "Grouped unit test modules under service_test/." },
+]
+
+[[scenarios]]
+id = "service-and-proof"
+scenario = "A sub-concept holds its service, types and colocated proof using role filenames only."
+given.files.'service.rs' = 'pub fn check() -> bool { true }'
+given.files.'service_test.rs' = '#[test] fn checks() { assert!(super::service::check()); }'
+given.files.'types.rs' = 'pub struct Input(pub usize);'
+
+[[scenarios]]
+id = "service-test-group"
+scenario = "A sub-concept may split large service tests under service_test/."
+given.files.'service.rs' = 'pub fn check() -> bool { true }'
+given.files.'service_test.rs' = 'mod recognition;'
+given.files.'service_test/recognition.rs' = '#[test] fn checks() { assert!(super::super::service::check()); }'
+
+[[scenarios]]
+id = "rejects-domain-filename"
+scenario = "A sub-concept rejects arbitrary filenames alongside its role files."
+given.files.'classify.rs' = 'pub fn run() {}'
+then.findings = [{ rule = "#closed", path = "classify.rs" }]

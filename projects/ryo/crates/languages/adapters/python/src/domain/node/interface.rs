@@ -1,0 +1,123 @@
+//! The `node` concept's interface.
+
+use super::types::{Numbered, SyntaxFile};
+use crate::domain::labels::types::Field;
+use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ruff_python_ast::AnyNodeRef;
+use ruff_python_ast::token::TokenKind;
+
+use ryo_language::{
+    ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, NameText, NodeId, Offset, Position,
+    Symbol,
+};
+
+/// The `node` concept interface.
+pub(crate) trait Node {
+    /// Converts a 32-bit element position into a slice index without narrowing or casting.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn index_of(&self, position: Position) -> Count;
+
+    /// The field code the node table holds for a field: the number of the field in the language's vocabulary, zero for none.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn field_code(&self, field: Field) -> FieldCode;
+
+    /// The id the walk gave a typed node; none for a node the walk did not open.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
+
+    /// The id the table gave the node at `place`: the place itself in the file's own tree, counted from its segment's root in an
+    /// embedded segment.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position;
+
+    /// The place of the node the table gave the id `id`: what `table_id` is undone by. None for a token and for an id past the
+    /// nodes.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position>;
+
+    /// The id a key cell names in the file `file`: none for a cell that is no element's id of this file (the node of another
+    /// file, a number, a word). The id may still be past the file's elements: no row is written for it.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position>;
+
+    /// The node of the file a key cell names, by its place: none for a cell that is no node of this file (another file's node, a
+    /// token, an id past the nodes).
+    #[must_use = "returns a value that should be used by the caller"]
+    fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord)
+    -> Option<Position>;
+
+    /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn keyed_node(&self, file: &SyntaxFile<'_>, key: CellWord) -> Option<Position>;
+
+    /// The id after the last element of the file's own tree: its nodes, then its tokens. The embedded segments follow.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn own_end(&self, file: &SyntaxFile<'_>) -> Position;
+
+    /// The typed node of a syntax node id; none for a token and for an id the file does not have.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn node_at<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>>;
+
+    /// The syntax nodes of the file, in id order.
+    #[cfg(test)]
+    fn typed_nodes<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, Self>;
+
+    /// The syntax nodes of one kind of the language, in id order.
+    fn nodes_of_kind<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, Self>;
+
+    /// A semantic fact uses the public ID even when its typed node lives after a
+    /// physical token segment in the table.
+    fn semantic_node<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> Option<AnyNodeRef<'f>>;
+
+    /// Iterates every semantic node of `kind` across the file's own tree and embedded segments.
+    fn semantic_nodes_of_kind<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, Self>;
+
+    /// Where an element is, as a row's span.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn span_at(&self, file: &SyntaxFile<'_>, id: Position) -> ByteSpan;
+
+    /// An element as a row's node cell.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn node_cell(&self, file: &SyntaxFile<'_>, id: Position) -> NodeId;
+
+    /// The text between two offsets of the file, as it is written; empty where the offsets are no text of the file.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn text_between<'f>(&self, file: &SyntaxFile<'f>, start: Offset, end: Offset) -> NameText<'f>;
+
+    /// The text an element spans, as it is written.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn written<'f>(&self, file: &SyntaxFile<'f>, id: Position) -> NameText<'f>;
+
+    /// A text as a row's text cell: a word of the file.
+    fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
+
+    /// The field a token fills under the node that holds it: a name's identifier, an operation's operator, a constant's literal, an
+    /// interpolation's conversion, the dots of a relative import and the `async` of a comprehension. Every other token fills none.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field;
+
+    /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
+    /// in the element table.
+    fn expressions_of<'f>(
+        &self,
+        file: &SyntaxFile<'f>,
+        id: Position,
+    ) -> impl Iterator<Item = Position> + use<'f, Self>;
+
+    /// The scope the node `id` is evaluated in, as a table id: the model's `scope_of` over the place the id numbers, the module when
+    /// the model holds none.
+    fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position;
+}

@@ -1,0 +1,300 @@
+//! Retain and query independent worker histories on the Django spellings.
+use super::intern::{
+    builder::{Call, restore},
+    growth_words, populated,
+};
+use divan::Bencher;
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
+use ryo_symbols::{
+    Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextId, TextLookup, intern::service,
+};
+use std::hint::black_box;
+
+/// Replay derived siblings against the historical dictionary answers.
+pub(crate) struct HistoryReplay;
+
+/// Capture and buffers for a single pair of independent workers.
+pub(crate) struct Input {
+    /// Two independent writes for each original intern call.
+    workers: [Dictionary; 2],
+    /// Original ordered byte inputs and numeric results.
+    calls: Vec<Call>,
+    /// Read-before-write and assigned ID for each sibling.
+    answers: Vec<[(TextLookup, TextId); 2]>,
+    /// Immutable states retained at every 512-call boundary.
+    views: Vec<[FrozenDictionary; 2]>,
+}
+
+/// Expected starting vocabulary size, per-call results, and first-insert count.
+pub(crate) struct ExpectedHistory {
+    /// Vocabulary count before the captured calls begin.
+    initial: u64,
+    /// Expected membership before interning and assigned ID for each call.
+    answers: Vec<(TextLookup, TextId)>,
+    /// Number of first-insert misses observed across the captured calls.
+    misses: usize,
+}
+
+impl<I: Instruments> ReplayCase<I> for HistoryReplay {
+    const OPERATION: OperationId = OperationId::new("symbols.snapshot");
+    type Prepared = Input;
+    type Expected = ExpectedHistory;
+    type Output<'a> = &'a Input;
+
+    fn prepare(
+        capture: &Capture,
+        _kit: I,
+    ) -> Result<Preparation<Input, Self::Expected>, ReplayError> {
+        let captured = restore(capture)?;
+        let source = service::freeze(captured.words);
+        let initial = u64::from(source.count());
+        let mut next = initial;
+        if captured.calls.is_empty() {
+            return Err(ReplayError::new(
+                "snapshot replay requires a non-empty capture",
+            ));
+        }
+        let mut answers = Vec::with_capacity(captured.calls.len());
+        let mut misses = 0_usize;
+        for call in &captured.calls {
+            let assigned = u64::from(u32::from(call.expected));
+            if assigned > next {
+                return Err(ReplayError::new(
+                    "captured dictionary IDs must be contiguous",
+                ));
+            }
+            let before = if assigned == next {
+                next += 1;
+                misses += 1;
+                TextLookup::Missing
+            } else {
+                TextLookup::Found(call.expected)
+            };
+            answers.push((before, call.expected));
+        }
+        Ok(Preparation {
+            prepared: Input {
+                workers: [service::layer(&source), service::seeded(&source)],
+                answers: Vec::with_capacity(captured.calls.len()),
+                views: Vec::with_capacity(captured.calls.len().div_ceil(512)),
+                calls: captured.calls,
+            },
+            expected: ExpectedHistory {
+                initial,
+                answers,
+                misses,
+            },
+        })
+    }
+
+    fn run(state: &mut Input) -> &Input {
+        for (index, batch) in state.calls.chunks(512).enumerate() {
+            state
+                .views
+                .push(state.workers.each_ref().map(service::share));
+            let [left, right] = &mut state.workers;
+            let (first, second) = if index.is_multiple_of(2) {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            for call in batch {
+                let spelling = call.spelling.as_ref().into();
+                let earlier = (first.find(spelling), first.intern(spelling));
+                let later = (second.find(spelling), second.intern(spelling));
+                state.answers.push([earlier, later]);
+            }
+        }
+        state
+    }
+
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: &'a Input,
+        checks: &mut ryo_replay::OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let answered = actual.answers.len() == expected.answers.len()
+            && actual.calls.len() == expected.answers.len();
+        let membership = actual
+            .answers
+            .iter()
+            .zip(&expected.answers)
+            .all(|(both, (before, _))| both.iter().all(|(observed, _)| observed == before));
+        let ids = actual
+            .answers
+            .iter()
+            .zip(&expected.answers)
+            .all(|(both, (_, id))| both.iter().all(|(_, observed)| observed == id));
+        let spellings = actual.calls.iter().all(|call| {
+            actual
+                .workers
+                .iter()
+                .all(|worker| worker.text(call.expected) == call.spelling.as_ref().into())
+        });
+        let mut check = |name, matched: bool, message| {
+            checks.check(
+                name,
+                matched
+                    .then_some(())
+                    .ok_or_else(|| ReplayError::new(message)),
+            );
+        };
+        check(
+            "sibling-membership",
+            answered && membership,
+            "a sibling saw the wrong membership before interning",
+        );
+        check(
+            "sibling-assigned-ids",
+            answered && ids,
+            "a sibling assigned a different ID",
+        );
+        check(
+            "sibling-spellings",
+            answered && spellings,
+            "a sibling ID did not resolve to the original bytes",
+        );
+
+        let complete = actual.views.len() == expected.answers.len().div_ceil(512);
+        let mut limits_match = complete;
+        let mut membership_matches = complete;
+        let mut bytes_match = complete;
+        let mut limit = expected.initial;
+        for (views, batch) in actual.views.iter().zip(expected.answers.chunks(512)) {
+            for snapshot in views {
+                limits_match &= u64::from(snapshot.count()) == limit;
+                for call in &actual.calls {
+                    let spelling = call.spelling.as_ref().into();
+                    let visible = u64::from(u32::from(call.expected)) < limit;
+                    let answer = if visible {
+                        TextLookup::Found(call.expected)
+                    } else {
+                        TextLookup::Missing
+                    };
+                    membership_matches &= snapshot.find(spelling) == answer;
+                    if visible {
+                        bytes_match &= snapshot.text(call.expected) == spelling;
+                    }
+                }
+            }
+            limit += batch
+                .iter()
+                .filter(|(before, _)| *before == TextLookup::Missing)
+                .fold(0_u64, |count, _| count + 1);
+        }
+        check(
+            "snapshot-id-limits",
+            limits_match,
+            "a snapshot retained the wrong prefix length",
+        );
+        check(
+            "snapshot-membership",
+            answered && membership_matches,
+            "a snapshot exposed the wrong ID or visibility",
+        );
+        check(
+            "snapshot-spellings",
+            answered && bytes_match,
+            "a visible snapshot ID returned different bytes",
+        );
+        check(
+            "first-insert-count",
+            actual
+                .answers
+                .iter()
+                .filter(|both| both[0].0 == TextLookup::Missing)
+                .count()
+                == expected.misses
+                && actual
+                    .answers
+                    .iter()
+                    .filter(|both| both[1].0 == TextLookup::Missing)
+                    .count()
+                    == expected.misses,
+            "each worker must observe the captured count of first-insert misses",
+        );
+    }
+}
+
+/// Freeze and retain a view after each new spelling while a worker keeps writing.
+/// Distinct spellings from the captured Django calls force every iteration to actually append.
+pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
+    let input = distinct_growth_words(count);
+    let needed = input.len();
+    bench
+        .with_inputs(|| {
+            (
+                service::layer(&FrozenDictionary::default()),
+                Vec::with_capacity(needed),
+            )
+        })
+        .bench_local_refs(|(worker, views)| {
+            for text in &input {
+                let _id = black_box(worker.intern(text.as_ref().into()));
+                views.push(black_box(service::share(worker)));
+            }
+        });
+}
+
+/// Keep the first occurrence of each real spelling in capture order.
+fn distinct_growth_words(count: u32) -> Vec<Box<[u8]>> {
+    let mut seen = std::collections::HashSet::new();
+    let words = growth_words(u32::MAX);
+    let needed = usize::try_from(count).unwrap_or(usize::MAX);
+    let distinct: Vec<_> = words
+        .iter()
+        .map(AsRef::<[u8]>::as_ref)
+        .filter(|&word| seen.insert(word))
+        .take(needed)
+        .map(Box::<[u8]>::from)
+        .collect();
+    assert_eq!(distinct.len(), needed, "enough distinct captured spellings");
+    distinct
+}
+
+/// Sixteen workers branch from the same N-1 fragmented seed; eight snapshots per worker
+/// cross multiple private carry boundaries. The interval includes the seed's first normalization.
+pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
+    const WORKERS: usize = 16;
+    const EDITS: usize = 8;
+    let words = distinct_growth_words(count + 127);
+    let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
+    bench
+        .with_inputs(|| {
+            let mut worker = service::layer(&FrozenDictionary::default());
+            for word in seed_input {
+                let _id = worker.intern(word.as_ref().into());
+                let _snapshot = service::share(&worker);
+            }
+            (service::freeze(worker), Vec::with_capacity(WORKERS * EDITS))
+        })
+        .bench_local_refs(|(seed, results)| {
+            for calls in edits.as_chunks::<EDITS>().0 {
+                let mut worker = service::layer(seed);
+                for call in calls {
+                    let _id = black_box(worker.intern(call.as_ref().into()));
+                    results.push(black_box(service::share(&worker)));
+                }
+            }
+        });
+}
+
+/// Start each generation as a fresh worker over its predecessor's frozen dictionary.
+pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
+    let words = distinct_growth_words(count + 256);
+    let (initial, additions) = words.split_at(256);
+    let root = service::freeze(populated(initial));
+    bench
+        .with_inputs(|| (root.clone(), Vec::with_capacity(additions.len())))
+        .bench_local_refs(|(parent, held)| {
+            for text in additions {
+                let mut worker = service::layer(parent);
+                let _id = black_box(worker.intern(text.as_ref().into()));
+                let child = black_box(service::freeze(worker));
+                held.push(std::mem::replace(parent, child));
+            }
+        });
+}

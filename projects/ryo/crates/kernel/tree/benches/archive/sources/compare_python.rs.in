@@ -1,0 +1,271 @@
+//! Matched writer and seven public reads for the fastest original Python fork and the migrated tree.
+
+use implementation::{Tree, read, write};
+use serde::Deserialize;
+use std::hint::black_box;
+use std::time::Instant;
+#[derive(Deserialize)]
+struct Trace {
+    vocabulary: usize,
+    events: Vec<Event>,
+    properties: Vec<(u32, u16, String)>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Event {
+    Node(u16, u16, u32),
+    Leave(u32),
+    Token(u16, u16, u32, u32),
+    Property(u16, String),
+    Accept(String),
+}
+#[cfg(feature = "alloc")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+fn main() {
+    let bytes = std::fs::read(std::env::args().nth(1).unwrap()).unwrap();
+    let trace: Trace = serde_json::from_slice(bytes.strip_prefix(b"RYOTREE1").unwrap()).unwrap();
+    #[cfg(feature = "alloc")]
+    let _prof = dhat::Profiler::builder().testing().build();
+    let mut tree = Tree::default();
+    for sample in 0..8 {
+        #[cfg(feature = "alloc")]
+        let before = dhat::HeapStats::get();
+        let wall = Instant::now();
+        let cpu = cpu_time::ThreadTime::now();
+        write(black_box(&mut tree), black_box(&trace));
+        let wc = cpu.elapsed();
+        let ww = wall.elapsed();
+        let wall = Instant::now();
+        let cpu = cpu_time::ThreadTime::now();
+        let result = black_box(read(black_box(&tree)));
+        let rc = cpu.elapsed();
+        let rw = wall.elapsed();
+        #[cfg(feature = "alloc")]
+        {
+            let after = dhat::HeapStats::get();
+            println!(
+                "ALLOC {sample} {} {} {} {}",
+                after.total_blocks - before.total_blocks,
+                after.total_bytes - before.total_bytes,
+                after.curr_bytes,
+                after.max_bytes
+            );
+        }
+        println!(
+            "RESULT {sample} {result} {} {} {} {}",
+            wc.as_nanos(),
+            ww.as_nanos(),
+            rc.as_nanos(),
+            rw.as_nanos()
+        );
+    }
+    // The frozen input has three real properties. Check the populated reader separately from
+    // the seven-read timed checksum and the signed sparse/empty-property growth workload.
+    for (position, key, value) in &trace.properties {
+        assert_eq!(
+            implementation::property(&tree, *position, *key),
+            Some(value.as_str())
+        );
+    }
+    assert_eq!(implementation::property(&tree, 1, 8), None);
+    println!("PROPERTY actual={} missing=1", trace.properties.len());
+    // Price the original Python table law separately: children are visited in the
+    // stored order and each lookup must return its actual parent and ordinal.
+    for sample in 0..8 {
+        let cpu = cpu_time::ThreadTime::now();
+        let links = black_box(check_placements(black_box(&tree)));
+        let elapsed = cpu.elapsed().as_nanos();
+        assert_eq!(links + 1, implementation::elements(&tree));
+        println!("CHILDREN {sample} {links} {elapsed}");
+    }
+    // This is the node branch of build 139 finish/answer.rs after checking
+    // source-file identity, before converting the selected span to a line.
+    for sample in 0..8 {
+        let cpu = cpu_time::ThreadTime::now();
+        let answer = black_box(emit_locations(black_box(&tree)));
+        let elapsed = cpu.elapsed().as_nanos();
+        // Computed from the independent flags and spans in the frozen element rows.
+        assert_eq!(answer, (32275, 1631047694116219342));
+        println!("EMIT {sample} {} {} {elapsed}", answer.0, answer.1);
+    }
+}
+
+fn emit_locations(tree: &Tree) -> (usize, u64) {
+    let mut count = 0;
+    let mut checksum = 0_u64;
+    for id in 0..implementation::elements(tree) {
+        if let Some((start, end)) = implementation::eligible_span(tree, id as u32) {
+            count += 1;
+            checksum = checksum
+                .wrapping_mul(31)
+                .wrapping_add((u64::from(start) << 32) | u64::from(end));
+        }
+    }
+    (count, checksum)
+}
+
+fn check_placements(tree: &Tree) -> usize {
+    let mut links = 0;
+    for parent in 0..implementation::elements(tree) {
+        for (ordinal, (actual_parent, actual_ordinal)) in
+            implementation::children(tree, parent as u32).enumerate()
+        {
+            assert_eq!(actual_parent as usize, parent);
+            assert_eq!(actual_ordinal as usize, ordinal);
+            links += 1;
+        }
+    }
+    links
+}
+
+#[cfg(feature = "historical")]
+mod implementation {
+    use super::{Event, Trace, black_box};
+    pub(super) use ryo_language::domain::node_table::types::NodeTable as Tree;
+    use ryo_language::domain::{
+        elements::types::SyntaxAcceptance,
+        node_table::{service as s, types::FieldCode},
+    };
+    use ryo_relations::domain::{
+        relations::types::{Count, KindBits, Offset, Position, PropertyId},
+        terms::types::NameText,
+    };
+    pub(super) fn write(t: &mut Tree, trace: &Trace) {
+        let mut w = s::builder(t, Count(trace.vocabulary));
+        for e in &trace.events {
+            match e {
+                Event::Node(k, f, o) => {
+                    s::enter_node(&mut w, KindBits(*k), FieldCode(*f), Offset(*o))
+                }
+                Event::Leave(o) => s::leave_node(&mut w, Offset(*o)),
+                Event::Token(k, f, b, e) => {
+                    s::token(&mut w, KindBits(*k), FieldCode(*f), Offset(*b), Offset(*e))
+                }
+                Event::Property(p, v) => s::node_property(&mut w, PropertyId(*p), NameText(v)),
+                Event::Accept(v) => {
+                    assert_eq!(v, "Accepted");
+                    s::set_syntax_acceptance(&mut w, SyntaxAcceptance::Accepted);
+                }
+            }
+        }
+        black_box(s::finished(&mut w));
+    }
+    pub(super) fn property(tree: &Tree, position: u32, key: u16) -> Option<&str> {
+        s::property_of(tree, Position(position), PropertyId(key)).map(|value| value.0)
+    }
+    pub(super) fn eligible_span(tree: &Tree, id: u32) -> Option<(u32, u32)> {
+        let id = Position(id);
+        if id >= s::own_end(tree)
+            || s::implied_of(tree, id) == ryo_language::domain::node_table::types::Implied::Yes
+        {
+            return None;
+        }
+        let span = s::span_of(tree, id);
+        Some((span.start.0, span.end.0))
+    }
+    pub(super) fn elements(tree: &Tree) -> usize {
+        s::element_count(tree).0
+    }
+    pub(super) fn children(tree: &Tree, parent: u32) -> impl Iterator<Item = (u32, u32)> {
+        s::children_of(tree, Position(parent))
+            .iter()
+            .map(|&id| (s::parent_of(tree, id).0, s::ordinal_of(tree, id).0))
+    }
+    pub(super) fn read(t: &Tree) -> u64 {
+        let mut hash = 0u64;
+        for i in 0..s::element_count(t).0 {
+            let p = Position(i as u32);
+            let k = s::kind_of(t, p);
+            let span = s::span_of(t, p);
+            for x in [
+                k.0 as u64,
+                s::field_of(t, p).0 as u64,
+                s::parent_of(t, p).0 as u64,
+                span.start.0 as u64,
+                span.end.0 as u64,
+                s::ids_of_kind(t, k).len() as u64,
+                s::children_of(t, p).len() as u64,
+                s::decoded_of(t, p).map_or(0, |t| t.0.len()) as u64,
+            ] {
+                hash = hash.wrapping_mul(31).wrapping_add(x);
+            }
+        }
+        hash
+    }
+}
+
+#[cfg(not(feature = "historical"))]
+mod implementation {
+    use super::{Event, Trace, black_box};
+    pub(super) use ryo_tree::FileTree as Tree;
+    use ryo_tree::{
+        SyntaxAcceptance, TokenText, TreeRead, TreeText, TreeWrite, tree_write::service as s,
+    };
+    pub(super) fn write(t: &mut Tree, trace: &Trace) {
+        let mut w = s::writer(t, trace.vocabulary.into());
+        for e in &trace.events {
+            match e {
+                Event::Node(k, f, o) => w.enter_node((*k).into(), (*f).into(), (*o).into()),
+                Event::Leave(o) => w.leave_node((*o).into()),
+                Event::Token(k, f, b, e) => {
+                    w.token((*k).into(), (*f).into(), (*b).into(), (*e).into())
+                }
+                Event::Property(p, v) => w.node_property((*p).into(), v.as_str().into()),
+                Event::Accept(v) => {
+                    assert_eq!(v, "Accepted");
+                    w.set_syntax_acceptance(SyntaxAcceptance::Accepted);
+                }
+            }
+        }
+        black_box(s::finished(&mut w));
+    }
+    pub(super) fn property(tree: &Tree, position: u32, key: u16) -> Option<&str> {
+        match tree.property_of(position.into(), key.into()) {
+            ryo_tree::PropertyText::Recorded(value) => Some(value.into()),
+            ryo_tree::PropertyText::Unrecorded => None,
+        }
+    }
+    pub(super) fn eligible_span(tree: &Tree, id: u32) -> Option<(u32, u32)> {
+        if id >= u32::from(tree.own_end()) || tree.implied_of(id.into()) == ryo_tree::Implied::Yes {
+            return None;
+        }
+        let span = tree.span_of(id.into());
+        Some((span.start.into(), span.end.into()))
+    }
+    pub(super) fn elements(tree: &Tree) -> usize {
+        usize::from(tree.element_count())
+    }
+    pub(super) fn children(tree: &Tree, parent: u32) -> impl Iterator<Item = (u32, u32)> {
+        tree.children_of(parent.into()).iter().map(|&id| {
+            (
+                u32::from(tree.parent_of(id)),
+                u32::from(tree.ordinal_of(id)),
+            )
+        })
+    }
+    pub(super) fn read(t: &Tree) -> u64 {
+        let mut hash = 0u64;
+        for i in 0..usize::from(t.element_count()) {
+            let p = (i as u32).into();
+            let k = t.kind_of(p);
+            let span = t.span_of(p);
+            for x in [
+                u16::from(k) as u64,
+                u16::from(t.field_of(p)) as u64,
+                u32::from(t.parent_of(p)) as u64,
+                u32::from(span.start) as u64,
+                u32::from(span.end) as u64,
+                t.ids_of_kind(k).len() as u64,
+                t.children_of(p).len() as u64,
+                (match t.decoded_of(p) {
+                    TokenText::Decoded(v) => <&str>::from(v).len(),
+                    TokenText::AsWritten => 0,
+                }) as u64,
+            ] {
+                hash = hash.wrapping_mul(31).wrapping_add(x);
+            }
+        }
+        hash
+    }
+}

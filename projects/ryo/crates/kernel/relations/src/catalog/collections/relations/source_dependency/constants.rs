@@ -1,0 +1,18 @@
+//! Rule-language spellings of this relation and its columns.
+
+use super::item::SourceDependencyColumn;
+use crate::catalog::constants;
+use crate::catalog::types::{NameRef, wrap_name_ref};
+
+/// The relation spelling accepted in queries and printed in listings.
+pub(crate) const NAME: NameRef<'static> = wrap_name_ref("source-dependency");
+
+/// The spelling of one typed column.
+pub(crate) const fn column_name(column: SourceDependencyColumn) -> NameRef<'static> {
+    match column {
+        SourceDependencyColumn::Source => constants::SOURCE,
+        SourceDependencyColumn::Target => constants::TARGET,
+        SourceDependencyColumn::Span => constants::SPAN,
+        SourceDependencyColumn::Written => wrap_name_ref("written"),
+    }
+}

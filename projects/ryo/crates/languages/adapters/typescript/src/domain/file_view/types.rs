@@ -1,0 +1,119 @@
+//! The types of the `file_view` concept: the language as the engine's walk names it, and the view of one walked file the fillers read.
+
+use crate::domain::model::types::ReadIndexes;
+use ryo_language::{
+    ByteSlice, ByteSpan, FileId, FileTree, FlowBlockFact, FlowEdgeFact, FlowMemberFact,
+    FlowStepFact, Offset, Position,
+};
+
+/// The typescript language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item
+/// names the language with none (`TypeScriptWalk`), and the same fillers serve the walk an edge composes over its ports.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TypeScriptWalk<P = ()> {
+    /// The ports the walk calls.
+    pub ports: P,
+}
+
+/// The control-flow facts of a file as the parser's semantic pass drafted them, each node as its id in the numbered table.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FlowFacts {
+    /// Every block, numbered from zero in this order.
+    pub blocks: Vec<FlowBlockFact>,
+    /// Every edge, by block numbers.
+    pub edges: Vec<FlowEdgeFact>,
+    /// Every step that is a node.
+    pub steps: Vec<FlowStepFact>,
+    /// Every node's block.
+    pub members: Vec<FlowMemberFact>,
+}
+
+/// Zero-based ordinal of a token within a file's token list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct TokenOrdinal(pub u32);
+
+/// Contiguous decoded-text buffer holding decoded token values back to back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenTextPool(pub String);
+
+/// Place of one decoded token value inside `TokenTextPool`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DecodedEntry {
+    /// Token ordinal within the file's token list.
+    pub token: TokenOrdinal,
+    /// Start byte offset in `TokenTextPool`.
+    pub start: Offset,
+    /// End byte offset in `TokenTextPool`.
+    pub end: Offset,
+}
+
+/// The values the parser decoded for tokens (a string's characters, a name with escapes), kept beside the table: the table's own
+/// word of a token is its spelling in the source, as the old reading's text of a token is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenSpellings {
+    /// The decoded values, one after another.
+    pub texts: TokenTextPool,
+    /// Where each is: the token's place among the file's tokens, and the bounds of its value in `texts`; in token order.
+    pub places: Vec<DecodedEntry>,
+}
+
+/// Regular-expression flags string carried on a pattern carrier.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PatternFlagText(pub String);
+
+/// Refusal diagnostic text produced by the regular-expression parser.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PatternRefusal(pub String);
+
+/// Whether a regular-expression parser refusal targets the flags rather than the pattern body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PatternFlagStatus {
+    /// Flags were accepted (any refusal applies to the pattern body).
+    #[default]
+    Accepted,
+    /// Refusal diagnostic points inside the flags span.
+    Refused,
+}
+
+/// What the library made of one carrier's pattern, as the walk wrote it: the pattern's elements are in the table under the carrier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CarrierFacts {
+    /// The carrier's element.
+    pub host: Position,
+    /// The flags the pattern was read with.
+    pub flags: PatternFlagText,
+    /// The library's message when it refused the pattern or the flags.
+    pub refusal: Option<PatternRefusal>,
+    /// Whether the message is about the flags.
+    pub flag_status: PatternFlagStatus,
+    /// Where the library refused, when it said.
+    pub place: Option<ByteSpan>,
+}
+
+/// One walked file as the fillers read it: its numbered file tree and its text. Reusable indexes, flow, patterns, and decoded
+/// token buffers are borrowed from the walk scratch so repeated files do not reallocate them.
+#[derive(Debug)]
+pub(crate) struct TypeScriptFile<'f> {
+    /// The file's finished tree.
+    pub table: &'f FileTree,
+    /// The file's bytes.
+    pub source: ByteSlice<'f>,
+    /// The file's number.
+    pub file: FileId,
+    /// The indexes the readers of the file build on the first read that asks.
+    pub model: &'f mut ReadIndexes,
+    /// The control-flow facts, when the walk was asked for them.
+    pub flow: Option<&'f FlowFacts>,
+    /// What the library made of each carrier's pattern, when the walk was asked for patterns.
+    pub patterns: &'f [CarrierFacts],
+    /// The values the parser decoded for tokens.
+    pub decoded: &'f TokenSpellings,
+}
+
+/// Walked file lent to `Fillers`, pairing the domain `TypeScriptFile` view with the injected notes codec.
+#[derive(Debug)]
+pub(crate) struct TypeScriptWalkFile<'f, N> {
+    /// Domain view over the walked file tree and reusable indexes.
+    pub view: TypeScriptFile<'f>,
+    /// Borrowed per-file notes codec composed once at link time.
+    pub notes: &'f N,
+}

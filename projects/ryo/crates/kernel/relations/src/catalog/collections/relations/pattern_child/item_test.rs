@@ -1,0 +1,25 @@
+//! Typed item contract for pattern edges.
+use super::super::interface::RelationsItem as _;
+use super::item::{PatternChild, PatternChildRow};
+use crate::Symbol;
+use crate::{FileId, Integer, NodeId};
+use ryo_table::CellWord;
+
+#[test]
+fn pattern_child_preserves_typed_columns() {
+    let expected = [
+        CellWord::from(1_u64),
+        CellWord::from(2_u64),
+        CellWord::from(3_u64),
+        CellWord::from(4_u64),
+        CellWord::from(5_u64),
+    ];
+    let actual = PatternChild::words(PatternChildRow {
+        parent: NodeId::from(1_u64),
+        child: NodeId::from(2_u64),
+        ordinal: Integer::from(3_i64),
+        field: Symbol::from(4_u32),
+        file: FileId::from(5_u32),
+    });
+    crate::cases::words(&actual, &expected);
+}

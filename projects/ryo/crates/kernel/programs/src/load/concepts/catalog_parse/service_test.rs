@@ -1,0 +1,451 @@
+//! Unit tests for catalog parsing, blank-rule skipping, pack grouping, and shape merging
+//! exercised through the real production [`LoadService`] wiring.
+
+use super::service::merge_declared_shapes;
+use crate::cases::{
+    MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, empty_catalog, lock, rule_id, sample_language,
+};
+use crate::load::interface::Load as _;
+use crate::load::service::{LoadEnv, LoadService};
+use crate::load::types::{
+    LoadRequest, LoadedRules, PackSource, Parameter, RuleRefusal, RuleSource,
+};
+use instrumentation::Off;
+use ryo_operators::{ParameterName, PlanConstant, PlanNumber, RuleOrdinal, WholeNumber};
+use ryo_plan::{
+    ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer,
+    PackPrograms, RuleId, RuleRole,
+};
+use ryo_relations::{RelationName, TermsService};
+use ryo_ryoql::{
+    ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog, QueryView,
+    RuleProgram, RuleText, SharedProgram, Syntax as _, SyntaxService, UnreadFragment, UnreadQuery,
+};
+use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Construct a [`RuleSource`] with empty context.
+fn rule_src<'a>(rule: &'a RuleId, text: &'a RuleText, ordinal: RuleOrdinal) -> RuleSource<'a> {
+    RuleSource {
+        rule,
+        role: RuleRole::Emits,
+        text,
+        parameters: &[],
+        observes: &[],
+        ordinal,
+        tables: &[],
+    }
+}
+
+/// Parse [`SAMPLE_QUERY`] into a [`SharedProgram`] for mock responses.
+fn sample_program() -> SharedProgram {
+    SharedProgram::from(
+        SyntaxService::<TestEnv>::new(Off)
+            .read(QueryView::from(SAMPLE_QUERY))
+            .unwrap_or_else(|err| panic!("{err}")),
+    )
+}
+
+/// Recording [`Parse`] mock supporting module failures and queued rule answers.
+#[derive(Clone)]
+struct MockParse {
+    /// Count of `Parse::modules` calls.
+    module_calls: Arc<AtomicUsize>,
+    /// Count of `Parse::rules` calls.
+    rule_calls: Arc<AtomicUsize>,
+    /// Optional forced module parse error.
+    module_error: Arc<Mutex<Option<UnreadFragment>>>,
+    /// Queued rule program answers.
+    answers: Arc<Mutex<VecDeque<RuleProgram>>>,
+    /// Fallback valid parsed program.
+    default_program: SharedProgram,
+}
+
+impl MockParse {
+    /// Create a fresh recording parser mock.
+    fn new() -> Self {
+        Self {
+            module_calls: Arc::new(AtomicUsize::new(0)),
+            rule_calls: Arc::new(AtomicUsize::new(0)),
+            module_error: Arc::new(Mutex::new(None)),
+            answers: Arc::new(Mutex::new(VecDeque::new())),
+            default_program: sample_program(),
+        }
+    }
+}
+
+impl Parse for MockParse {
+    fn modules(&self, _c: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
+        let _prev = self.module_calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(err) = lock(&self.module_error).clone() {
+            return Err(err);
+        }
+        Ok(ParsedModules::default())
+    }
+    fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
+        let _prev = self.rule_calls.fetch_add(1, Ordering::Relaxed);
+        let mut queue = lock(&self.answers);
+        rules
+            .iter()
+            .map(|_| {
+                queue
+                    .pop_front()
+                    .unwrap_or_else(|| RuleProgram::Parsed(self.default_program.clone()))
+            })
+            .collect()
+    }
+}
+
+/// Test [`LoadEnv`] wired with [`MockParse`] and [`MockLower`].
+struct ParseTestEnv;
+impl LoadEnv for ParseTestEnv {
+    type Parse = MockParse;
+    type Lower = MockLower;
+    type Prepare = MockPrepare;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+
+/// Captured packs forwarded into [`MockLower::lower`] alongside the returned [`LoadedRules`].
+struct ParseCapture {
+    /// Packs passed into `Lower::lower` (empty if `lower` was skipped).
+    packs: Vec<PackPrograms>,
+    /// Full load result including refusals.
+    loaded: LoadedRules,
+}
+
+/// Execute `request` through real [`LoadService`] and capture the parsed packs forwarded to `Lower`.
+fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
+    let lower = MockLower::empty();
+    let service = LoadService::<ParseTestEnv>::new(
+        parse.clone(),
+        lower.clone(),
+        MockPrepare::default(),
+        TermsService,
+        Off,
+    );
+    let loaded = service.load(request);
+    let packs = lock(&lower.lower_calls)
+        .first()
+        .cloned()
+        .unwrap_or_default();
+    ParseCapture { packs, loaded }
+}
+
+/// Build a [`QueryModuleCatalog`] containing one named fragment source.
+fn single_module_catalog(name: &str, body: &str) -> QueryModuleCatalog {
+    let src = ryo_ryoql::syntax::service::query_module_source_try_new(
+        QueryView::from(name),
+        QueryView::from(body),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    ryo_ryoql::syntax::service::query_module_catalog_try_new([src])
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[test]
+fn each_module_is_parsed_once_per_session() {
+    let parse = MockParse::new();
+    let catalog = single_module_catalog("shared-frag", "let x = select * from \"function\";");
+    let [id0, id1] = [rule_id("rule-0"), rule_id("rule-1")];
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let rules_a = [rule_src(&id0, &text, RuleOrdinal::from(0_u32))];
+    let rules_b = [rule_src(&id1, &text, RuleOrdinal::from(1_u32))];
+    let packs = [
+        PackSource {
+            modules: &catalog,
+            rules: &rules_a,
+        },
+        PackSource {
+            modules: &catalog,
+            rules: &rules_b,
+        },
+    ];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert_eq!(parse.module_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(parsed.packs.len(), 1);
+    assert_eq!(parsed.packs[0].rules.len(), 2);
+}
+
+#[test]
+fn a_blank_rule_never_reaches_the_compiler() {
+    let parse = MockParse::new();
+    let catalog = empty_catalog();
+    let id = rule_id("missing-query");
+    let ord = RuleOrdinal::from(4_u32);
+    let rules = [rule_src(&id, &RuleText::Missing, ord)];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert_eq!(parse.rule_calls.load(Ordering::Relaxed), 0);
+    assert!(parsed.packs.is_empty());
+    assert!(parsed.loaded.refused.iter().any(|item| item.rule == ord));
+}
+
+#[test]
+fn blank_rule_is_refused_before_any_compile() {
+    let parse = MockParse::new();
+    let catalog = empty_catalog();
+    let id = rule_id("blank-query");
+    let ord = RuleOrdinal::from(2_u32);
+    let text = RuleText::Written("   \n\t  ".to_owned().into());
+    let rules = [rule_src(&id, &text, ord)];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert_eq!(parse.rule_calls.load(Ordering::Relaxed), 0);
+    assert!(parsed.packs.is_empty());
+    assert_eq!(
+        parsed
+            .loaded
+            .refused
+            .iter()
+            .find(|item| item.rule == ord)
+            .map(|item| item.refusal.to_string())
+            .as_deref(),
+        Some("unplanned query query not read: no query")
+    );
+}
+
+#[test]
+fn load_handles_mixed_packs_and_shared_catalogs() {
+    let parse = MockParse::new();
+    let cat_a = empty_catalog();
+    let cat_b = single_module_catalog("extra", "let a = select * from \"function\";");
+    let [id0, id1] = [rule_id("r0"), rule_id("r1")];
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let rules0 = [rule_src(&id0, &text, RuleOrdinal::from(0_u32))];
+    let rules1 = [rule_src(&id1, &text, RuleOrdinal::from(1_u32))];
+    let packs = [
+        PackSource {
+            modules: &cat_a,
+            rules: &rules0,
+        },
+        PackSource {
+            modules: &cat_b,
+            rules: &rules1,
+        },
+    ];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert_eq!(parsed.packs.len(), 2);
+}
+
+#[test]
+fn two_rules_whose_plans_differ_only_in_a_bound_value_do_not_share_a_definition() {
+    let parse = MockParse::new();
+    let catalog = empty_catalog();
+    let [id0, id1] = [rule_id("bound-a"), rule_id("bound-b")];
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let p0 = [Parameter {
+        name: ParameterName::from("limit".to_owned()),
+        value: PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(1_i64))),
+    }];
+    let p1 = [Parameter {
+        name: ParameterName::from("limit".to_owned()),
+        value: PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(2_i64))),
+    }];
+    let mut r0 = rule_src(&id0, &text, RuleOrdinal::from(0_u32));
+    r0.parameters = &p0;
+    let mut r1 = rule_src(&id1, &text, RuleOrdinal::from(1_u32));
+    r1.parameters = &p1;
+    let rules = [r0, r1];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    let forwarded = &parsed.packs[0].rules;
+    let key = ParameterName::from("limit".to_owned());
+    assert_eq!(forwarded[0].context.parameters[&id0][&key], p0[0].value);
+    assert_eq!(forwarded[1].context.parameters[&id1][&key], p1[0].value);
+}
+
+#[test]
+fn a_sub_plan_two_rules_share_is_lowered_once() {
+    let parse = MockParse::new();
+    let catalog = empty_catalog();
+    let [id0, id1] = [rule_id("share-0"), rule_id("share-1")];
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let rules = [
+        rule_src(&id0, &text, RuleOrdinal::from(0_u32)),
+        rule_src(&id1, &text, RuleOrdinal::from(1_u32)),
+    ];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert_eq!(parsed.packs.len(), 1);
+    assert_eq!(parsed.packs[0].rules.len(), 2);
+}
+
+#[test]
+fn one_lowering_per_catalog_group() {
+    let parse = MockParse::new();
+    lock(&parse.answers).extend([
+        RuleProgram::Parsed(sample_program()),
+        RuleProgram::Unread(UnreadQuery::from("syntax fault".to_owned())),
+        RuleProgram::Parsed(sample_program()),
+        RuleProgram::Parsed(sample_program()),
+    ]);
+    let [ord0, ord_bad, ord1, ord_obs] = [10_u32, 20, 30, 40].map(RuleOrdinal::from);
+    let [id0, id_bad, id1, id_obs] = [
+        rule_id("indep-0"),
+        rule_id("bad-parse"),
+        rule_id("indep-1"),
+        rule_id("observer"),
+    ];
+    let catalog = empty_catalog();
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let tables = [ContextTable {
+        relation: RelationName::from("ctx-tbl".to_owned()),
+        columns: vec![ColumnName::from("val".to_owned())],
+        entries: vec![ContextEntry(vec![ContextValue::from("x".to_owned())])],
+    }];
+    let obs = [ContextObservation {
+        name: ObservationName::from("seen".to_owned()),
+        columns: vec![ColumnName::from("file".to_owned())],
+        producers: vec![ObservationProducer {
+            rule: ord0,
+            output: ObservationName::from("out".to_owned()),
+        }],
+    }];
+    let mut obs_rule = rule_src(&id_obs, &text, ord_obs);
+    obs_rule.tables = &tables;
+    obs_rule.observes = &obs;
+    let rules = [
+        rule_src(&id0, &text, ord0),
+        rule_src(&id_bad, &text, ord_bad),
+        rule_src(&id1, &text, ord1),
+        obs_rule,
+    ];
+    let packs = [PackSource {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let parsed = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert_eq!(parsed.packs.len(), 1);
+    assert_eq!(parsed.packs[0].rules.len(), 3);
+    assert_eq!(parsed.packs[0].rules[2].context.tables, tables);
+    assert_eq!(parsed.packs[0].rules[2].context.observations, obs);
+    assert!(
+        parsed
+            .loaded
+            .refused
+            .iter()
+            .any(|item| item.rule == ord_bad)
+    );
+}
+
+#[test]
+fn closure_runs_every_partition_and_empty_input_through_the_owner() {
+    let lang = sample_language();
+    let mut conflicting = lang.clone();
+    conflicting.declares[0].shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("only".to_owned()),
+        kind: CellKind::Number,
+    }]);
+    assert_eq!(
+        merge_declared_shapes(&[lang.clone(), lang.clone()]).len(),
+        3
+    );
+    assert_eq!(merge_declared_shapes(&[lang, conflicting]).len(), 2);
+
+    let parse = MockParse::new();
+    let empty = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &[],
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert!(empty.packs.is_empty());
+    assert_eq!(parse.module_calls.load(Ordering::Relaxed), 0);
+
+    let bad_cat = single_module_catalog("broken-frag", "not valid syntax");
+    let unread = ParseService::new(SyntaxService::<TestEnv>::new(Off), Off)
+        .modules(&bad_cat)
+        .err()
+        .unwrap_or_else(|| panic!("expected unread fragment"));
+    *lock(&parse.module_error) = Some(unread.clone());
+    let id = rule_id("mod-rule");
+    let text = RuleText::Written("emit rows;".to_owned().into());
+    let rules = [rule_src(&id, &text, RuleOrdinal::from(15_u32))];
+    let packs = [PackSource {
+        modules: &bad_cat,
+        rules: &rules,
+    }];
+    let parsed_mod = run_parse(
+        &parse,
+        LoadRequest {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        },
+    );
+    assert!(matches!(
+        parsed_mod
+            .loaded
+            .refused
+            .iter()
+            .find(|item| item.rule == RuleOrdinal::from(15_u32))
+            .map(|item| &item.refusal),
+        Some(RuleRefusal::Module(frag)) if frag.id == unread.id
+    ));
+}

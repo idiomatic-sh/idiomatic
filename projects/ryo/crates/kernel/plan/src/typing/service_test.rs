@@ -1,0 +1,244 @@
+//! Unit tests for typed query checking via `Lower::judge` (`domain/plan/tests.tsv` typing rows).
+
+use crate::cases::{check_query, check_query_with, lower_service, sample_kinds};
+use crate::lower::errors::PlanError;
+use crate::lower::interface::Lower as _;
+use ryo_ryoql::CheckError;
+
+fn assert_refused(source: &str, expected_substring: &str) {
+    let checked = check_query(source);
+    let err = lower_service()
+        .judge(&checked, &sample_kinds())
+        .expect_err(&format!("expected refusal for query:\n{source}"));
+    assert!(
+        matches!(err, PlanError::Refused(CheckError::Located { .. })),
+        "expected PlanError::Refused(CheckError::Located), got {err:?} for:\n{source}"
+    );
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains(expected_substring),
+        "expected `{expected_substring}` in `{rendered}` for:\n{source}"
+    );
+}
+
+#[test]
+fn type_mismatch_is_refused() {
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\" where kind = 1;\nemit n subject \"file\" key(\"span\");",
+        "cannot compare these two sides",
+    );
+}
+
+#[test]
+fn judge_refusal_rows_cover_argument_and_typing_faults() {
+    // Row 04: span-bounds extra argument.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\";\nlet b = span-bounds(from=n, span=\"span\", start-output=\"lo\", end-output=\"hi\", bogus=\"x\");\nemit b subject \"file\" key(\"span\");",
+        "span-bounds has an extra or repeated argument `bogus`",
+    );
+
+    // Row 05/09: source-matches extra argument & missing named capture.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\";\nlet s = source-matches(from=n, span=\"span\", pattern=\"abc\", output=\"m\", extra=\"x\");\nemit s subject \"file\" key(\"span\");",
+        "source-matches has an extra or repeated argument `extra`",
+    );
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\";\nlet s = source-matches(from=n, span=\"span\", pattern=\"abc\", output=\"m\", capture=\"missing_cap\", capture-output=\"c\");\nemit s subject \"file\" key(\"span\");",
+        "source-matches regex has no named capture `missing_cap`",
+    );
+
+    // Row 17: duplicate output column.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\";\nlet g = group-count(from=n, keys=[\"file\"], count=\"file\");\nemit g subject \"file\" key(\"file\");",
+        "output column `file` already exists",
+    );
+
+    // Row 18: invalid literal regex refused by judge before any file is read.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\" where matches(text, \"[unclosed\");\nemit n subject \"file\" key(\"span\");",
+        "invalid regular expression:",
+    );
+
+    // Row 21: unknown column in select and emit.
+    assert_refused(
+        "let n = select zzz, file, span from \"syntax-tree\";\nemit n subject \"file\" key(\"span\");",
+        "no column named `zzz` here",
+    );
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\";\nemit n subject \"file\" key(\"missing_key\");",
+        "no column named `missing_key` here",
+    );
+
+    // Row 22: computed columns are typed and checking continues cleanly (not refused).
+    let computed = check_query(
+        "let n = select id, file, span, concat(kind, \"_x\") as tagged from \"syntax-tree\";\nlet m = select id, file, span, tagged from n where starts_with(tagged, \"alpha\");\nemit m subject \"file\" key(\"span\");",
+    );
+    let judged = lower_service()
+        .judge(&computed, &sample_kinds())
+        .expect("computed columns must continue typing cleanly");
+    assert!(
+        !judged.headings.is_empty(),
+        "computed column query must emit headings"
+    );
+
+    // Row 23: negated condition nested in `or` (Any) is refused.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\" or not (kind = \"alpha-item\");\nemit n subject \"file\" key(\"span\");",
+        "not a negated one",
+    );
+
+    // Row 24/25: unknown side and unknown side column.
+    assert_refused(
+        "let a = select id, file, span from \"syntax-tree\";\nlet b = select id, file, span from \"syntax-tree\";\nlet j = select z.id, l.file, l.span from a as l join b as r on l.id = r.id;\nemit j subject \"file\" key(\"span\");",
+        "no side of the join is named `z`",
+    );
+    assert_refused(
+        "let a = select id, file, span from \"syntax-tree\";\nlet b = select id, file, span from \"syntax-tree\";\nlet j = select r.nope, l.file, l.span from a as l join b as r on l.id = r.id;\nemit j subject \"file\" key(\"span\");",
+        "the side `r` of the join has no column named `nope`",
+    );
+
+    // Row 28: order column not a number.
+    assert_refused(
+        "let n = select id, file, span, kind from \"syntax-tree\";\nlet g = group-min(from=n, keys=[\"file\"], order=\"kind\");\nemit g subject \"file\" key(\"span\");",
+        "is not one",
+    );
+
+    // Row 29: written row width mismatch.
+    assert_refused(
+        "let r = rows(from=[[\"only_one\"]], columns=[\"a\", \"b\"]);\nemit r subject \"a\" key(\"b\");",
+        "has 1 cells, and `columns` names 2",
+    );
+
+    // Row 30: string test on non-text column.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\" where matches(span, \"^a\");\nemit n subject \"file\" key(\"span\");",
+        "is not text",
+    );
+
+    // Row 31: function arity error.
+    assert_refused(
+        "let n = select id, file, span from \"syntax-tree\" where kind = concat(\"only_one\");\nemit n subject \"file\" key(\"span\");",
+        "`concat` takes at least two arguments",
+    );
+
+    // Row 32: unknown decoded word on enum/word column (`defines.kind`).
+    assert_refused(
+        "let d = select name, file, span from \"defines\" where kind = \"not_a_real_define_kind\";\nemit d subject \"file\" key(\"span\");",
+        "not_a_real_define_kind",
+    );
+
+    // Row 33: bad argument (`union` with mismatched columns, `antijoin` mismatched key counts).
+    assert_refused(
+        "let a = select id, file, span from \"syntax-tree\";\nlet b = select file, span from \"syntax-tree\";\nlet u = union(left=a, right=b);\nemit u subject \"file\" key(\"span\");",
+        "expected the same columns as the left input",
+    );
+    assert_refused(
+        "let a = select id, file, span from \"syntax-tree\";\nlet b = select id, file, span from \"syntax-tree\";\nlet j = antijoin(left=a, right=b, left-on=[\"id\", \"file\"], right-on=[\"id\"]);\nemit j subject \"file\" key(\"span\");",
+        "expected as many left keys as right keys",
+    );
+}
+
+#[test]
+fn judge_refuses_cross_file_source_matches() {
+    // `source-dependency` is a project-scoped catalog relation: `source-matches` must refuse it.
+    let checked = check_query(
+        "let p = select source, target, span from \"source-dependency\";\nlet s = source-matches(from=p, span=\"span\", pattern=\"todo\", output=\"hit\");\nemit s subject \"source\" key(\"span\");",
+    );
+    let err = lower_service()
+        .judge(&checked, &sample_kinds())
+        .expect_err("project-scoped input must be refused for source-matches");
+    assert!(matches!(
+        err,
+        PlanError::Refused(CheckError::Located { .. })
+    ));
+}
+
+#[test]
+fn judge_order_prioritizes_typed_refusals_before_unknown_kind() {
+    let both = check_query(
+        "let bad_kind = select id, file, span from \"syntax-tree\" where kind = \"gamma-unknown\";\nlet bad_type = select id, file, span from bad_kind where span = 1;\nemit bad_type subject \"file\" key(\"span\");",
+    );
+    let err = lower_service()
+        .judge(&both, &sample_kinds())
+        .expect_err("typed fault must be reported");
+    assert!(
+        matches!(err, PlanError::Refused(_)),
+        "typed fault must precede UnknownKind, got {err:?}"
+    );
+}
+
+#[test]
+fn shared_step_typed_once_across_repeated_fragment_calls() {
+    let frag = "\
+input nodes: relation<id: node, file: file, span: span>;
+output relation<id: node, file: file, span: span>;
+let kept = select id, file, span from nodes;
+return kept;";
+    let root = "\
+import keep from \"shared/keep\";
+let base = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
+let a = keep(nodes=base);
+let b = keep(nodes=base);
+let u = union(left=a, right=b);
+emit u subject \"file\" key(\"span\");";
+    let checked = check_query_with(
+        root,
+        &[("shared/keep", frag)],
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    );
+    let judged = lower_service()
+        .judge(&checked, &sample_kinds())
+        .expect("repeated fragment calls judge cleanly");
+    assert!(u64::from(judged.steps) > 0);
+    assert_eq!(judged.headings.len(), 3);
+}
+
+#[test]
+fn union_matches_columns_by_name_regardless_of_order() {
+    let query = "\
+let a = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
+let b = select span, id, file from \"syntax-tree\" where kind = \"alpha-item\";
+let u = union(left=a, right=b);
+emit u subject \"file\" key(\"span\");";
+    let judged = lower_service()
+        .judge(&check_query(query), &sample_kinds())
+        .expect("union with reordered columns of matching names and kinds must judge cleanly");
+    let headings: Vec<&str> = judged.headings.iter().map(AsRef::as_ref).collect();
+    assert_eq!(headings, vec!["id", "file", "span"]);
+}
+
+#[test]
+fn group_digest_is_number_and_ordered_dfs_omits_order_heading() {
+    let digest_q = "\
+let n = select id, file, span, kind from \"syntax-tree\";
+let d = group-digest(from=n, keys=[\"file\"], distinct=\"kind\", digest=\"sig\", count=\"cnt\");
+let kept = select file, sig, cnt from d where sig = 3;
+emit kept subject \"file\" key(\"file\");";
+    let judged_digest = lower_service()
+        .judge(&check_query(digest_q), &sample_kinds())
+        .expect("group-digest digest column must be typed as Number");
+    let digest_headings: Vec<&str> = judged_digest.headings.iter().map(AsRef::as_ref).collect();
+    assert_eq!(digest_headings, vec!["file", "sig", "cnt"]);
+    assert_refused(
+        "let n = select id, file, span, kind from \"syntax-tree\";\nlet d = group-digest(from=n, keys=[\"file\"], distinct=\"kind\", digest=\"sig\", count=\"cnt\");\nlet bad = select file, sig from d where sig = \"text\";\nemit bad subject \"file\" key(\"file\");",
+        "cannot compare these two sides",
+    );
+
+    let dfs_q = "\
+let roots = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";
+let nodes = select id, file from \"syntax-tree\";
+let raw_edges = select parent, child, ordinal from \"syntax-child\";
+let edges = select l.file, r.parent, r.child, r.ordinal from nodes as l join raw_edges as r on l.id = r.parent;
+let walk = ordered-dfs(from=roots, edges=edges, keys=[\"file\"], root=\"id\", source=\"parent\", destination=\"child\", order=\"ordinal\", edge=\"child\", output=\"pos\");
+emit walk subject \"file\" key(\"pos\");";
+    let judged_dfs = lower_service()
+        .judge(&check_query(dfs_q), &sample_kinds())
+        .expect("ordered-dfs must judge cleanly");
+    let dfs_headings: Vec<&str> = judged_dfs.headings.iter().map(AsRef::as_ref).collect();
+    assert_eq!(
+        dfs_headings,
+        vec!["file", "id", "parent", "child", "child", "pos"]
+    );
+}

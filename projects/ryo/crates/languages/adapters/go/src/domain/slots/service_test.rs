@@ -1,0 +1,67 @@
+//! Tests for `SlotsService`.
+
+use super::interface::Slots as _;
+use super::service::SlotsService;
+use super::types::{FieldSlot, Referencing};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::WalkedTree;
+use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::service::kinds;
+use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
+use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, Position, finished, writer};
+
+type Input = Node;
+type Value = (FieldSlot, Referencing);
+type Failure = ();
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("file_package_ident_is_elsewhere"),
+        word: Word::Succeeds,
+        input: || Node::File,
+        expect: Expect::Value((FieldSlot::Elsewhere, Referencing::Other)),
+    },
+    Case {
+        name: CaseName("expr_stmt_ident_is_used"),
+        word: Word::Succeeds,
+        input: || Node::ExprStmt,
+        expect: Expect::Value((FieldSlot::Uses, Referencing::Used)),
+    },
+];
+
+fn subject(parent_kind: Input) -> Value {
+    let mut table = FileTree::default();
+    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut out = GoTreeWriter {
+        builder: &mut builder,
+    };
+    out.enter(Kind::Node(parent_kind), Offset::from(0_u32));
+    out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
+    out.token(
+        Kind::Token(Token::Ident),
+        Offset::from(0_u32),
+        Offset::from(1_u32),
+        None,
+    );
+    out.leave(Offset::from(1_u32));
+    out.leave(Offset::from(1_u32));
+    let built = finished(&mut builder);
+    let tree = WalkedTree {
+        table: built,
+        source: ByteSlice::from(b"x".as_slice()),
+        file: FileId::from(0_u32),
+    };
+    let ident = Position::from(1_u32);
+    (
+        SlotsService.slot_of(&tree, ident),
+        SlotsService.referencing(&tree, ident),
+    )
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}

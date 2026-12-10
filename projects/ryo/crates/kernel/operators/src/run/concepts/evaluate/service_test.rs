@@ -1,0 +1,137 @@
+//! Verify demanded node evaluation helpers and step counts.
+use super::service::{cached_recipe, node_lifetime, output_rows, release_temporaries};
+use crate::run::interface::Run as _;
+use crate::run::service::counts;
+use crate::run::types::{NodeTable, RunPhase};
+use crate::test_operations::workload;
+use crate::{OperatorName, StepScope};
+use instrumentation::Off;
+
+#[test]
+fn evaluates_demanded_node_and_records_step_counts() {
+    let mut work = workload(OperatorName::Project, 3, Off).expect("project workload");
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    assert_eq!(
+        node_lifetime(bound, &RunPhase::File(0.into())),
+        bound.lifetime
+    );
+    assert_eq!(
+        node_lifetime(
+            bound,
+            &RunPhase::AfterLastFile(crate::AdmittedSubjects(&[]))
+        ),
+        StepScope::CrossFile
+    );
+    let _recipe = cached_recipe(&mut work.worker, work.node, bound).expect("cached recipe lookup");
+    assert_eq!(usize::from(output_rows(&work.worker, &NodeTable::Empty)), 0);
+    release_temporaries(&mut work.worker, 0.into());
+    work.driver
+        .run(
+            &work.plan,
+            work.node,
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        )
+        .expect("evaluation succeeds");
+    let output = crate::run::service::table(&work.worker, work.node);
+    assert!(matches!(output, NodeTable::Materialized(_)));
+    assert_eq!(u64::from(counts(&work.worker).step_runs), 1);
+}
+
+#[test]
+fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protected() {
+    use crate::operator_catalog::collections::operators::project::item::ProjectArguments;
+    use crate::operator_catalog::types::OperatorCall;
+    use crate::prepare::service as preparing;
+    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
+    use crate::run::service::{protect, rows};
+    use crate::run::types::NodeRows;
+    use crate::test_tables::{Store, TestTable};
+    use crate::test_worker::{self, Context, Inputs};
+    use crate::{Prepare as _, Resources as _};
+    use ryo_table::{CellKind, Shape, ShapeColumn, WorkerShare};
+
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "x".to_owned().into(),
+        kind: CellKind::Number,
+    }]);
+    let call = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["x".to_owned().into()],
+    });
+    let table = TestTable::from_rows(&shape, &[&[1], &[2]]);
+
+    // Chain: n0 -> n1 -> n2 (emit n2 only). Both n0 and n1 are Consumers::Single!
+    let mut logical = preparing::logical_program();
+    preparing::input(&mut logical, PlanInput::Relation(0.into()), shape.clone());
+    let n0_in = [PlanInput::Relation(0.into())];
+    let n0 = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&n0_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    let n1_in = [PlanInput::Node(n0)];
+    let n1 = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&n1_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    let n2_in = [PlanInput::Node(n1)];
+    let n2 = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&n2_in),
+            scope: StepScope::PerFile,
+        },
+    );
+    preparing::emit(&mut logical, 0.into(), n2, 0.into());
+
+    let mut context = Context {
+        dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        bytes: Vec::new(),
+    };
+    let kernels = test_worker::kernels(Off);
+    let plan = crate::PrepareService::new(kernels.clone(), Off)
+        .prepare(&logical, &[], context.symbols())
+        .expect("chain prepares");
+    let driver = crate::RunService::new(kernels, crate::StopsService::new(Off), Off);
+    let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut inputs = Inputs {
+        tables: vec![table.clone()],
+        hosted: Vec::new(),
+        closed: false,
+        file: 0.into(),
+        fail_next_fill: false,
+        tree: ryo_tree::FileTree::default(),
+        grammar_kinds: TestTable::vocabulary([]),
+        grammar_fields: TestTable::vocabulary([]),
+        text_policy: Vec::new(),
+        extent: crate::NativeExtent::Filled,
+    };
+
+    driver
+        .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
+        .expect("chain runs");
+    // Final output n2 is retained; single-consumer intermediates n0 and n1 were released!
+    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
+    assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
+    assert!(matches!(rows(&buffers, n0), NodeRows::Absent));
+    crate::run::service::ended(&mut buffers);
+
+    // Protecting n0 keeps n0 materialized while still releasing unprotected n1!
+    protect(&mut buffers, &[n0]);
+    driver
+        .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
+        .expect("protected chain runs");
+    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
+    assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
+    assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
+}

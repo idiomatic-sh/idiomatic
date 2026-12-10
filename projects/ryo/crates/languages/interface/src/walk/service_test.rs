@@ -1,0 +1,382 @@
+//! Unit tests for `WalkUseCase`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
+
+use super::concepts::numbered::interface::LanguageRegistration;
+use super::concepts::numbered::types::NumberedWalk;
+use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
+use super::interface::WalkUseCase;
+use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{
+    ByteSlice, Bytes, FilePath, FixedNames, ManifestName, ObservedEntries, ObservedEntryState,
+    PrimaryFileRole, ProjectEntries, ProjectSearchScope, SourcePath,
+};
+use crate::connection::concepts::file_project::interface::FileProject;
+use crate::connection::concepts::file_visit::interface::FileVisit;
+use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::language_connection::interface::WalkEngine as _;
+use crate::connection::concepts::manifest::interface::ProjectEngine;
+use crate::connection::concepts::manifest::types::{
+    ManifestReader, ProjectRequest, Resolved, Support,
+};
+use crate::connection::concepts::source_words::types::SourceWords;
+use crate::connection::concepts::vocabulary::types::{
+    FieldNames, LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
+    WalkVocabulary,
+};
+use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::interface::{Connection as _, Fillers};
+use crate::connection::service::ConnectionService;
+use crate::connection::service_test::test_tables::open_worker;
+use crate::connection::types::{
+    Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill,
+    FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, ProjectUse,
+    Recognition, RelationNeeds, VisitRequest, WalkRequest,
+};
+use crate::project::interface::ProjectUseCase;
+use crate::project::service::absent;
+use instrumentation::{Instruments, Off};
+use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
+use ryo_relations::syntax_error::SyntaxErrorRow;
+use ryo_relations::{
+    AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter, Rows,
+    UnknownName,
+};
+use ryo_symbols::Dictionary;
+use ryo_table::{
+    CellKind, Count, NameText, Offset, Shape, ShapeColumn, StoredRead as _, TableFill, Tables as _,
+};
+use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct CountingWalk {
+    parses: Arc<AtomicUsize>,
+    instruments: Off,
+}
+
+struct CountingState<'f> {
+    tree: &'f FileTree,
+    file: FileId,
+}
+
+macro_rules! no_filler_unless_syntax_error {
+    (syntax_error $($rest:tt)*) => {};
+    ($module:ident $($rest:tt)*) => { $crate::no_filler!($module $($rest)*); };
+}
+
+macro_rules! no_fillers_except_syntax_error_group {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!(no_filler_unless_syntax_error, $module); )* )*
+    };
+}
+
+macro_rules! compact_methods {
+    ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
+        $(fn $name($($params)*) $(-> $ret)? { $($body)* })*
+    };
+}
+
+impl Fillers for CountingWalk {
+    type File<'f> = CountingState<'f>;
+    ryo_relations::each_relation!(no_fillers_except_syntax_error_group);
+
+    fn syntax_error(
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<SyntaxErrorRow>,
+    ) -> Fill {
+        ConnectionService.syntax_error_rows(file.tree, file.file, words, rows);
+        Fill::Written(match demand {
+            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+            Demand::Key { .. } => FillExtent::Whole,
+        })
+    }
+    compact_methods! {
+        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+            FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
+        }
+        fn coverage(relation: Relation) -> Coverage {
+            if relation == Relation::SyntaxError { Coverage::Answers }
+            else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
+            else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
+        }
+        fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn named(_: &mut Self::File<'_>, request: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
+            request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
+        }
+        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, out: &mut Bytes) {
+            out.as_mut_vec().extend_from_slice(b"note");
+        }
+        fn render(_: &mut Self::File<'_>, _: RenderRequest<'_>, _: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
+            Ok(RenderOutcome::NotApplicable)
+        }
+        fn spells(kind: KindBits) -> TextCarriage {
+            if u16::from(kind) == 2_u16 { TextCarriage::Carries } else { TextCarriage::Omitted }
+        }
+        fn vocabulary() -> WalkVocabulary {
+            WalkVocabulary {
+                kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
+                fields: FieldNames(vec![NameText::from(""), NameText::from("item")]),
+                fixed: FixedNames(vec![NameText::from("fixed-one")]),
+            }
+        }
+    }
+}
+
+impl WalkUseCase for CountingWalk {
+    type Scratch = ();
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
+
+    compact_methods! {
+        fn capabilities(&self) -> &'static [OptionalCapability] { &[] }
+        fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { NO_CONFIGURATION }
+        fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
+        fn named_declarations(&self) -> &'static [FileRelation] { &[] }
+        fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition { Recognition::Reads }
+        fn skips(&self) -> &'static [SkippedDirectory] { &[] }
+        fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
+        fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
+        fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
+    }
+
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        _needs: RelationNeeds<'_>,
+        tree: &mut FileTreeWriter<'_>,
+        _scratch: &mut (),
+        visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
+        let _prev = self.parses.fetch_add(1_usize, Ordering::SeqCst);
+        let len =
+            Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
+        tree.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
+        tree.token(KindBits::from(2_u16), NO_FIELD, Offset::from(0_u32), len);
+        tree.diagnose(Offset::from(0_u32), len, NameText::from("sample"));
+        tree.leave_node(len);
+        let finished = tree_write::service::finished(tree);
+        let mut state = CountingState {
+            tree: finished,
+            file: request.file,
+        };
+        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &self.instruments);
+        visit.visit(FileFacts {
+            tree: finished,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut facts,
+        });
+        Ok(())
+    }
+}
+
+struct StubProjectUseCase;
+
+macro_rules! absent_unit_readers {
+    ($($method:ident => $relation:path),* $(,)?) => {
+        $(fn $method(&self) -> Support<ManifestReader<$relation, ()>> {
+            absent(AbsenceCause::NoManifests)
+        })*
+    };
+}
+
+impl ProjectUseCase for StubProjectUseCase {
+    type Derived = ();
+    compact_methods! {
+        fn manifests(&self) -> &'static [ManifestName] { &[] }
+        fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
+        fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+        fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+        fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
+        fn file_rows(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &ObservedEntries, _: &mut Symbols, _: &mut impl RowWriter) -> Result<Resolved, ProjectError> {
+            Err(ProjectError::Unsupported)
+        }
+    }
+    absent_unit_readers! {
+        package_dependency => ryo_relations::package_dependency::PackageDependency,
+        workspace_member => ryo_relations::workspace_member::WorkspaceMember,
+        source_dependency => ryo_relations::source_dependency::SourceDependency,
+        analyzed_source => ryo_relations::analyzed_source::AnalyzedSource,
+        file_package => ryo_relations::file_package::FilePackage,
+        module_identity => ryo_relations::module_identity::ModuleIdentity,
+        project_namespace_membership => ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::manifest_diagnostic::ManifestDiagnostic,
+    }
+}
+
+struct RecordingRegistrar;
+impl LanguageRegistration for RecordingRegistrar {
+    type Registered = (LanguageName, LanguageBuild);
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        (name, build)
+    }
+}
+
+struct EmptyProject(ProjectSearchScope);
+impl FileProject for EmptyProject {
+    compact_methods! {
+        fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
+        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
+        fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
+    }
+}
+
+fn syntax_error_shape() -> Shape {
+    Shape::from(
+        [
+            ("id", CellKind::Node),
+            ("message", CellKind::Symbol),
+            ("phase", CellKind::Symbol),
+            ("impact", CellKind::Symbol),
+            ("code", CellKind::Symbol),
+            ("file", CellKind::File),
+            ("span", CellKind::Span),
+        ]
+        .map(|(name, kind)| ShapeColumn {
+            name: name.to_owned().into(),
+            kind,
+        })
+        .to_vec(),
+    )
+}
+
+#[test]
+fn visit_parses_once_per_file() {
+    let parses = Arc::new(AtomicUsize::new(0_usize));
+    let walk = NumberedWalk::new(
+        CountingWalk {
+            parses: Arc::clone(&parses),
+            instruments: Off,
+        },
+        Off,
+    );
+    let Ok(walk) = walk else {
+        panic!("CountingWalk constructs NumberedWalk");
+    };
+    assert_eq!(
+        walk.coverage(Relation::Scope),
+        Coverage::Absent(AbsenceCause::NotYetRead),
+        "coverage answers before any file is walked"
+    );
+    let mut store = open_worker(Off);
+    let prepared = store.prepare(&syntax_error_shape());
+    let mut reader = walk.open();
+    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let project = EmptyProject(ProjectSearchScope::Undeclared);
+    let request = WalkRequest {
+        path: SourcePath::from("file.src"),
+        file: FileId::from(1_u32),
+        source: ByteSlice::from(&b"hello"[..]),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Wanted,
+        fields: FieldRequest::Unwanted,
+    };
+    let (mut filled_errors, mut seen_words, mut seen_notes) = (0_usize, 0_usize, Vec::new());
+    let result = reader.visit(
+        VisitRequest {
+            request,
+            needs: RelationNeeds(&[Relation::SyntaxTree, Relation::SyntaxError]),
+            named: &[],
+            project: &project,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _symbols| {
+            seen_words = file.words.len();
+            seen_notes = <&[u8]>::from(file.notes.as_slice()).to_vec();
+            let mut sink_one = store.write_filled(&prepared);
+            let first = file.facts.fill(
+                Relation::SyntaxError,
+                &Demand::Exists,
+                file.fact_words,
+                &mut sink_one,
+            );
+            assert_eq!(
+                first,
+                FactAnswer::Answered(FillExtent::Asked),
+                "syntax error fills"
+            );
+            let slot = store
+                .filled(sink_one)
+                .unwrap_or_else(|err| panic!("filled: {err:?}"));
+            let table = store.bound(&slot);
+            filled_errors = usize::from(store.read(&table).rows());
+
+            let mut sink_two = store.write_filled(&prepared);
+            let second = file.facts.fill(
+                Relation::Function,
+                &Demand::Exists,
+                file.fact_words,
+                &mut sink_two,
+            );
+            assert_eq!(
+                second,
+                FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
+                "refuses"
+            );
+        },
+    );
+    let () = result.expect("visit succeeds");
+    assert_eq!(
+        parses.load(Ordering::SeqCst),
+        1_usize,
+        "parser runs once per file"
+    );
+    assert_eq!(
+        filled_errors, 1_usize,
+        "filled relation reads from single walk state"
+    );
+    assert_eq!(
+        seen_words, 2_usize,
+        "token words populated for SyntaxTree need"
+    );
+    assert_eq!(
+        seen_notes, b"note",
+        "notes written when NoteRequest::Wanted"
+    );
+}
+
+#[test]
+fn link_macro_and_unavailable_capability_constant() {
+    let (name, build) = crate::link!(
+        "sample",
+        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        project: StubProjectUseCase,
+        instruments: Off,
+        register: &mut RecordingRegistrar,
+    )
+    .expect("link! registers through custom LanguageRegistration");
+    assert_eq!(
+        name.as_ref(),
+        "sample",
+        "preserves registered language name"
+    );
+    assert!(!build.as_ref().is_empty(), "records crate package version");
+    let ordinary = crate::link!(
+        "sample",
+        walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
+        project: StubProjectUseCase,
+        instruments: Off,
+    )
+    .expect("link! builds ordinary LanguageConnection");
+    assert_eq!(ordinary.name().as_ref(), "sample");
+    assert!(
+        !<&str>::from(UNAVAILABLE_CAPABILITY).is_empty(),
+        "UNAVAILABLE_CAPABILITY non-empty"
+    );
+}

@@ -1,0 +1,89 @@
+description = "No `black_box` call lives outside a benchmark timing closure in replay suite modules."
+why = "In replay suite modules (`benches/suites/**/*.rs`), `black_box(...)`, `std::hint::black_box(...)`, and `core::hint::black_box(...)` belong only inside benchmark timing closures (`bench`, `bench_local`, `bench_values`, `bench_local_values`, `bench_refs`, `bench_local_refs`) to prevent dead-code elimination during timing. Calling `black_box` inside replay or oracle verification functions discards a return value without asserting anything and fakes replay coverage."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let token-edges = select l."parent" as "parent", r."text" as "text" from "syntax-child" as l join tree-tokens as r on l."child" = r."id";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let scalls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."target" as "target" from "static-call" as l;
+let scalls-imp = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", r."resolved" as "target" from scalls as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let scalls-unimp = antijoin(left=scalls, right=scalls-imp, left-on=["occurrence"], right-on=["occurrence"]);
+let scalls-res = union(left=scalls-imp, right=scalls-unimp);
+let bb-calls = select l."occurrence" as "occurrence", l."file" as "file", l."span" as "span", l."target" as "target" from scalls-res as l where l."target" = "black_box" or ends_with(l."target", "::black_box");
+let method-calls = select * from tree-nodes where kind = "method-call-expr";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let arg-lists = select * from tree-nodes where kind = "arg-list";
+let closure-exprs = select * from tree-nodes where kind = "closure-expr";
+let mcall-children = select l."id" as "mcall", r."child" as "child" from method-calls as l join "syntax-child" as r on l."id" = r."parent";
+let mcall-nrefs = select l."mcall" as "mcall", r."id" as "nref" from mcall-children as l join name-refs as r on l."child" = r."id";
+let mcall-names = select l."mcall" as "mcall", r."text" as "method" from mcall-nrefs as l join token-edges as r on l."nref" = r."parent";
+let bench-mcalls = select l."mcall" as "mcall" from mcall-names as l where glob_any(l."method", "{bench,bench_local,bench_values,bench_local_values,bench_refs,bench_local_refs}");
+let bench-mcall-children = select l."mcall" as "mcall", r."child" as "child" from bench-mcalls as l join "syntax-child" as r on l."mcall" = r."parent";
+let bench-alists = select r."id" as "id" from bench-mcall-children as l join arg-lists as r on l."child" = r."id";
+let bench-alist-desc = axis(from=bench-alists, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let bench-closures = select r."id" as "id" from bench-alist-desc as l join closure-exprs as r on l."related" = r."id";
+let bench-closure-desc = axis(from=bench-closures, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let in-bench-closure = select l."related" as "occurrence" from bench-closure-desc as l;
+let throwaway = antijoin(left=bb-calls, right=in-bench-closure, left-on=["occurrence"], right-on=["occurrence"]);
+let findings = project(from=throwaway, columns=["file", "span", "target"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{target}(..)` outside a benchmark timing closure in a replay suite"
+help = "Move `black_box` inside a `bench` / `bench_local` timing closure, or replace throwaway `black_box` calls in replay/oracle functions with real assertions against expected outputs."
+
+[given]
+include = ['**/benches/suites/**/*.rs']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+
+[[scenarios]]
+id = 'black-box-inside-bench-closures-passes'
+scenario = 'Calls to black_box, std::hint::black_box, and core::hint::black_box inside bench_local, bench, and bench_local_refs closures pass.'
+given.files.'benches/suites/sample.rs' = '''
+use std::hint::black_box;
+
+pub fn bench_ops(bencher: divan::Bencher<'_, '_>) {
+    bencher.bench_local(|| {
+        let _ = black_box(1 + 1);
+        let _ = std::hint::black_box(2 + 2);
+    });
+    bencher.bench(|| core::hint::black_box(3 + 3));
+    bencher.with_inputs(|| 4).bench_local_refs(|n| black_box(*n));
+}
+
+pub fn replay_verify(actual: usize, expected: usize) {
+    assert_eq!(actual, expected);
+}
+'''
+
+[[scenarios]]
+id = 'black-box-outside-bench-closure-flagged'
+scenario = 'Throwaway black_box calls inside replay run/verify/helper functions outside benchmark timing closures are reported.'
+given.files.'benches/suites/sample.rs' = '''
+use std::hint::black_box;
+use core::hint::black_box as hide;
+
+pub fn replay_run(x: usize) {
+    let _ = black_box(x);
+}
+
+pub fn replay_verify(actual: usize) {
+    drop(std::hint::black_box(actual));
+    let _ = core::hint::black_box(actual);
+    let _ = hide(actual);
+}
+'''
+then.findings = [
+  { path = 'benches/suites/sample.rs', line = 5 },
+  { path = 'benches/suites/sample.rs', line = 9 },
+  { path = 'benches/suites/sample.rs', line = 10 },
+  { path = 'benches/suites/sample.rs', line = 11 },
+]

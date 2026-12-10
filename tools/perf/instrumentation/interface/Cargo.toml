@@ -1,0 +1,39 @@
+[package]
+name = "idiomatic-instrumentation"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+repository = "https://github.com/idiomatic-sh/idiomatic"
+description = "A caller-defined interface for measuring operations"
+publish = true
+
+[workspace]
+resolver = "3"
+
+[lib]
+name = "instrumentation"
+
+[features]
+default = []
+recording = []
+
+[dev-dependencies]
+dhat = "=0.3.3"
+divan = "=0.1.21"
+
+[[bench]]
+name = "off"
+harness = false
+
+[profile.bench]
+debug = "line-tables-only"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+ignore_without_reason = "deny"

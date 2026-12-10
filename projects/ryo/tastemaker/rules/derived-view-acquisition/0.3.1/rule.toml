@@ -1,0 +1,38 @@
+description = "Read derived inputs through the injected PlanInputs and Resources interfaces."
+why = "Read derived inputs through the injected PlanInputs and Resources interfaces."
+query = '''
+param confined: set<string>;
+param owner-concept: string;
+let names = select file, span from "syntax-tree" where kind = "ident" and text in $confined and not glob_any(file, $owner-concept);
+emit names subject "file" key("span");
+'''
+[params.confined]
+type = "set<string>"
+description = "Implementation names confined to the scanning owner."
+[params.owner-concept]
+type = "string"
+description = "The source paths of the scanning owner."
+
+[diagnostic]
+primary = "span"
+message = "Read derived inputs through the injected PlanInputs and Resources interfaces."
+help = "Use the public contract of the owning concept."
+[given]
+include = ["**/*.rs"]
+params = { confined = ["FileInputs", "FileResources"], owner-concept = "crates/application/idiomatic-sh-ryo-execute/src/domain/scanning/**" }
+
+[[scenarios]]
+id = "scanning-owns-inputs"
+scenario = "scanning owns inputs."
+given.files."crates/application/idiomatic-sh-ryo-execute/src/domain/scanning/service.rs" = "struct FileInputs;"
+
+[[scenarios]]
+id = "consumer-borrows-interface"
+scenario = "consumer borrows interface."
+given.files."crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs" = "fn read(x: &impl PlanInputs) {}"
+
+[[scenarios]]
+id = "consumer-names-private-inputs"
+scenario = "consumer names private inputs."
+given.files."crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs" = "fn read(x: FileInputs) {}"
+then.findings = [{ path = "crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs", line = 1 }]

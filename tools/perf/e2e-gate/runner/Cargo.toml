@@ -1,0 +1,33 @@
+[package]
+name = "e2e-shootout"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[dependencies]
+ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
+ryo_rust = { package = "idiomatic-sh-ryo-rust", path = "../../../../projects/ryo/crates/languages/adapters/rust" }
+ryo_python = { package = "idiomatic-sh-ryo-python", path = "../../../../projects/ryo/crates/languages/adapters/python" }
+ryo_ryoql = { package = "idiomatic-sh-ryo-ryoql", path = "../../../../projects/ryo/crates/kernel/ryoql" }
+ryo_query = { package = "idiomatic-sh-ryo-query", path = "../../../../projects/ryo/crates/workflows/query" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface" }
+tikv-jemallocator = { version = "0.6", default-features = false, features = ["background_threads_runtime_support"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+toml = "1"
+sha2 = "0.10"
+cpu-time = "1"
+
+[features]
+jemalloc = ["dep:tikv-jemallocator"]
+
+[[bin]]
+name = "e2e-shootout"
+path = "src/main.rs"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

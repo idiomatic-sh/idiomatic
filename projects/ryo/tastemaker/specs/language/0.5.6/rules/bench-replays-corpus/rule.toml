@@ -1,0 +1,189 @@
+description = "A language's `benchmarks/provider/bench.rs` loads and replays pinned real-world files from `tests/fixtures/corpus` or `tests/fixtures/allocation`, rather than benchmarking solely synthetic generated text."
+why = "Synthetic generated modules test scaling on regular repeated code, but real-world repositories expose deep nesting, rare syntax forms, long identifier tables, and recovery paths that generated code never hits. Requiring `benchmarks/provider/bench.rs` to load pinned files from `tests/fixtures/corpus` or `tests/fixtures/allocation` (via `std::fs` or `include_str!`/`include_bytes!`) ensures every language provider benchmarks realistic inputs alongside its synthetic scaling check."
+
+query = '''
+let listed-files = select l."path" as "file" from "filesystem.file" as l;
+let files = project(from=listed-files, columns=["file"]);
+let benches = select * from files where glob_any(file, "{benchmarks/provider/bench.rs,**/benchmarks/provider/bench.rs}");
+
+let literals = project(from="string-literal", columns=["file", "value"]);
+let direct-path-lits = select * from literals where glob_any(value, "{tests/fixtures/corpus,tests/fixtures/corpus/*,*/tests/fixtures/corpus,*/tests/fixtures/corpus/*,tests/fixtures/allocation,tests/fixtures/allocation/*,*/tests/fixtures/allocation,*/tests/fixtures/allocation/*}");
+let direct-path-files = project(from=direct-path-lits, columns=["file"]);
+let fixtures-lits = select * from literals where glob_any(value, "{tests/fixtures,*/tests/fixtures}");
+let fixtures-files = project(from=fixtures-lits, columns=["file"]);
+let subdir-lits = select * from literals where glob_any(value, "{corpus,corpus/*,allocation,allocation/*}");
+let subdir-files = project(from=subdir-lits, columns=["file"]);
+let split-path-files = select l."file" as "file" from fixtures-files as l join subdir-files as r on l."file" = r."file";
+let path-files = union(left=direct-path-files, right=split-path-files);
+
+let scalls = select l."file" as "file", l."target" as "target" from "static-call" as l;
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let direct-fs-calls = select l."file" as "file" from scalls as l where glob_any(l."target", "{std::fs::read,::std::fs::read,std::fs::read_to_string,::std::fs::read_to_string,std::fs::read_dir,::std::fs::read_dir,std::fs::File::open,::std::fs::File::open}");
+let qual-calls = capture(from=scalls, path="target", pattern="{*prefix}::{method}", captures=["prefix", "method"]);
+let fs-method-calls = select l."file" as "file", l."prefix" as "prefix" from qual-calls as l where l."method" in ["read", "read_to_string", "read_dir"];
+let imp-fs-mod = select l."file" as "file" from fs-method-calls as l join imports as r on l."file" = r."file" and l."prefix" = r."binding" where r."resolved" = "std::fs" or r."resolved" = "::std::fs";
+let fs-file-open = select l."file" as "file", l."prefix" as "prefix" from qual-calls as l where l."method" = "open";
+let imp-fs-file = select l."file" as "file" from fs-file-open as l join imports as r on l."file" = r."file" and l."prefix" = r."binding" where r."resolved" = "std::fs::File" or r."resolved" = "::std::fs::File";
+let fs-file-mod = capture(from=fs-file-open, path="prefix", pattern="{mod_alias}::File", captures=["mod_alias"]);
+let imp-fs-file-mod = select l."file" as "file" from fs-file-mod as l join imports as r on l."file" = r."file" and l."mod_alias" = r."binding" where r."resolved" = "std::fs" or r."resolved" = "::std::fs";
+let imp-fs-fn = select l."file" as "file" from scalls as l join imports as r on l."file" = r."file" and l."target" = r."binding" where glob_any(r."resolved", "{std::fs::read,::std::fs::read,std::fs::read_to_string,::std::fs::read_to_string,std::fs::read_dir,::std::fs::read_dir}");
+let glob-fs-files = select l."file" as "file" from imports as l where l."resolved" = "std::fs::*" or l."resolved" = "::std::fs::*";
+let imp-fs-glob = select l."file" as "file" from scalls as l join glob-fs-files as r on l."file" = r."file" where l."target" in ["read", "read_to_string", "read_dir", "File::open"];
+
+let fs-a = union(left=direct-fs-calls, right=imp-fs-mod);
+let fs-b = union(left=fs-a, right=imp-fs-file);
+let fs-c = union(left=fs-b, right=imp-fs-file-mod);
+let fs-d = union(left=fs-c, right=imp-fs-fn);
+let fs-loader-files = union(left=fs-d, right=imp-fs-glob);
+let fs-replays = select l."file" as "file" from path-files as l join fs-loader-files as r on l."file" = r."file";
+
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let idents = select l."id" as "id", l."file" as "file", l."text" as "text" from tree-tokens as l where l."kind" = "ident";
+let macro-calls = select * from tree-nodes where kind = "macro-call";
+let paths = select * from tree-nodes where kind = "path";
+let segments = select * from tree-nodes where kind = "path-segment";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let mc-kids = select l."id" as "mc", l."file" as "file", r."child" as "child" from macro-calls as l join "syntax-child" as r on l."id" = r."parent";
+let mc-paths = select l."mc" as "mc", l."file" as "file", r."id" as "path" from mc-kids as l join paths as r on l."child" = r."id";
+let mc-path-kids = select l."mc" as "mc", l."file" as "file", r."child" as "child" from mc-paths as l join "syntax-child" as r on l."path" = r."parent";
+let mc-segs = select l."mc" as "mc", l."file" as "file", r."id" as "seg" from mc-path-kids as l join segments as r on l."child" = r."id";
+let mc-seg-kids = select l."mc" as "mc", l."file" as "file", r."child" as "child" from mc-segs as l join "syntax-child" as r on l."seg" = r."parent";
+let mc-nrefs = select l."mc" as "mc", l."file" as "file", r."id" as "nref" from mc-seg-kids as l join name-refs as r on l."child" = r."id";
+let mc-nref-kids = select l."mc" as "mc", l."file" as "file", r."child" as "child" from mc-nrefs as l join "syntax-child" as r on l."nref" = r."parent";
+let include-macro-ids = select l."mc" as "id", l."file" as "file" from mc-nref-kids as l join idents as r on l."child" = r."id" where r."text" in ["include_str", "include_bytes"];
+let token-trees = select * from tree-nodes where kind = "token-tree";
+let include-tts-rel = axis(from=include-macro-ids, relation="syntax-child", direction=descendant, domain=token-trees);
+let include-tts = select r."id" as "id", r."file" as "file" from include-tts-rel as l join token-trees as r on l."related" = r."id";
+let include-tt-children = select l."file" as "file", r."child" as "child" from include-tts as l join "syntax-child" as r on l."id" = r."parent";
+let include-tt-strings = select l."file" as "file", r."text" as "text" from include-tt-children as l join tree-tokens as r on l."child" = r."id" where r."kind" = "string";
+let include-replays = select l."file" as "file" from include-tt-strings as l where glob_any(l."text", "{*tests/fixtures/corpus*,*tests/fixtures/allocation*}");
+
+let replays = union(left=fs-replays, right=include-replays);
+let replays-paths = project(from=replays, columns=["file"]);
+let missing = antijoin(left=benches, right=replays-paths, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "this provider bench does not load pinned real-world files from `tests/fixtures/corpus` or `tests/fixtures/allocation`"
+help = "Add a workload in `benchmarks/provider/bench.rs` that loads pinned real-world fixture files from `tests/fixtures/corpus` or `tests/fixtures/allocation` (via `std::fs::read`/`read_to_string`/`read_dir` with `CARGO_MANIFEST_DIR`, or `include_str!`/`include_bytes!`) and replays them through the linked language. An ignore is never the fix."
+
+[given]
+include = ['benchmarks/provider/bench.rs']
+
+[[scenarios]]
+id = 'loads-corpus-via-fs-read'
+scenario = 'A bench that loads pinned corpus files from tests/fixtures/corpus via std::fs::read_to_string passes.'
+given.files.'benchmarks/provider/bench.rs' = '''
+use std::path::Path;
+
+#[divan::bench]
+fn corpus_replay() -> usize {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/sample.demo");
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.len()
+}
+'''
+
+[[scenarios]]
+id = 'loads-allocation-via-split-join-and-imported-fs'
+scenario = 'A bench that loads pinned allocation fixtures via split join("tests/fixtures").join("allocation") and imported fs::read_dir passes.'
+given.files.'benchmarks/provider/bench.rs' = '''
+use std::fs;
+use std::path::Path;
+
+#[divan::bench]
+fn allocation_replay() -> usize {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join("allocation");
+    fs::read_dir(dir).map_or(0, Iterator::count)
+}
+'''
+
+[[scenarios]]
+id = 'embeds-corpus-via-include-str'
+scenario = 'A bench that embeds a pinned corpus file via include_str! passes.'
+given.files.'benchmarks/provider/bench.rs' = '''
+const CORPUS_SAMPLE: &str = include_str!("../../tests/fixtures/corpus/sample.demo");
+
+#[divan::bench]
+fn corpus_replay() -> usize {
+    CORPUS_SAMPLE.len()
+}
+'''
+
+[[scenarios]]
+id = 'synthetic-only-bench-flagged'
+scenario = 'A bench that only generates synthetic text without loading corpus or allocation fixtures is flagged.'
+given.files.'benchmarks/provider/bench.rs' = '''
+fn generated(count: usize) -> String {
+    "fn f() {}\n".repeat(count)
+}
+
+#[divan::bench]
+fn generated_every_relation() -> usize {
+    generated(100).len()
+}
+'''
+then.findings = [
+  { path = 'benchmarks/provider/bench.rs' },
+]
+
+[[scenarios]]
+id = 'comment-only-mention-flagged'
+scenario = 'Mentioning tests/fixtures/corpus only in a comment does not satisfy corpus replay.'
+given.files.'benchmarks/provider/bench.rs' = '''
+// TODO: load tests/fixtures/corpus later.
+
+#[divan::bench]
+fn generated_every_relation() -> usize {
+    "fn f() {}".len()
+}
+'''
+then.findings = [
+  { path = 'benchmarks/provider/bench.rs' },
+]
+
+[[scenarios]]
+id = 'decoy-string-without-loader-flagged'
+scenario = 'Holding a string literal for tests/fixtures/corpus without reading or embedding any file is flagged.'
+given.files.'benchmarks/provider/bench.rs' = '''
+const DECOY: &str = "tests/fixtures/corpus/sample.demo";
+
+#[divan::bench]
+fn generated_every_relation() -> usize {
+    DECOY.len()
+}
+'''
+then.findings = [
+  { path = 'benchmarks/provider/bench.rs' },
+]
+
+[[scenarios]]
+id = 'unrelated-file-read-flagged'
+scenario = 'Reading an unrelated file outside tests/fixtures/corpus or tests/fixtures/allocation is flagged.'
+given.files.'benchmarks/provider/bench.rs' = '''
+#[divan::bench]
+fn reads_cargo_toml() -> usize {
+    std::fs::read_to_string("Cargo.toml").map_or(0, |s| s.len())
+}
+'''
+then.findings = [
+  { path = 'benchmarks/provider/bench.rs' },
+]
+
+[[scenarios]]
+id = 'include-str-unrelated-file-flagged'
+scenario = 'Embedding an unrelated file via include_str! outside tests/fixtures/corpus or tests/fixtures/allocation is flagged.'
+given.files.'benchmarks/provider/bench.rs' = '''
+const README: &str = include_str!("../../README.md");
+
+#[divan::bench]
+fn reads_readme() -> usize {
+    README.len()
+}
+'''
+then.findings = [
+  { path = 'benchmarks/provider/bench.rs' },
+]

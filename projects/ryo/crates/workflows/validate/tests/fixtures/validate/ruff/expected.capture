@@ -1,0 +1,9 @@
+VALIDATE	self_assignment	steps=168	relations=syntax-tree,syntax-child,expression-shape,numeric-literal,decorates,attribute-path,semantic-child	operators=Select,Join,Antijoin,Union,Replace,Axis,GroupCount,Project,GroupMin,SpanBetween,SpanBounds,Extend
+VALIDATE	deprecated_cfg_attr	steps=113	relations=syntax-tree,decorates,syntax-child,attribute-path,semantic-child	operators=Select,SourceMatches,Join,Axis,Antijoin,GroupCount,Project,Union,GroupMin,SpanBetween,SpanBounds,Replace,Extend
+VALIDATE	unknown_kind	refused=kind `no_such_syntax_kind` names no kind of corpus in query source `controls/unknown_kind.ryoql` at byte 51
+CHECK	self_assignment	relations=syntax-tree,syntax-child,expression-shape,numeric-literal,decorates,attribute-path,semantic-child	operators=Select,Join,Antijoin,Union,Replace,Axis,GroupCount,Project,GroupMin,SpanBetween,SpanBounds,Extend	located=unlocated
+CHECK	deprecated_cfg_attr	relations=syntax-tree,decorates,syntax-child,attribute-path,semantic-child	operators=Select,SourceMatches,Join,Axis,Antijoin,GroupCount,Project,Union,GroupMin,SpanBetween,SpanBounds,Replace,Extend	located=located
+CHECK	unknown_kind	relations=syntax-tree	operators=Select	located=unlocated
+JUDGE	self_assignment	steps=168	headings=id,file,span
+JUDGE	deprecated_cfg_attr	steps=113	headings=id,file,span
+JUDGE	unknown_kind	refused=kind `no_such_syntax_kind` names no kind of corpus

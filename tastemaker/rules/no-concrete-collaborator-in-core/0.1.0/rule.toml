@@ -1,0 +1,153 @@
+description = "Core, domain, engine, and workflow code does not import, reference, or construct listed concrete collaborator implementations (except as a default type parameter on a `struct`, `enum`, or `type` alias)."
+why = "Concrete adapters and no-op implementers of injected collaborator traits belong only at composition and edge roots (or in tests, benches, and fixtures). Core code accepts collaborator traits through constructor dependency injection (`&self`), keeping implementations replaceable and testable. A type-level default generic parameter such as `pub struct FileTree<I = instrumentation::Off>` is permitted so callers can omit the type parameter when composing, while all imports, static calls, value constructions, and non-default type references remain forbidden."
+
+query = '''
+param concrete-implementers: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind" from "syntax-tree" as l where l."text" != "";
+let type-decls = select l."id" as "id" from tree-nodes as l where glob_any(l."kind", "{struct,enum,type-alias}");
+let gpl-nodes = select l."id" as "id" from tree-nodes as l where l."kind" = "generic-param-list";
+let tp-nodes = select l."id" as "id" from tree-nodes as l where l."kind" = "type-param";
+let eq-tokens = select l."id" as "id" from tree-tokens as l where l."kind" = "eq";
+let decl-edges = select r."child" as "child" from type-decls as l join "syntax-child" as r on l."id" = r."parent";
+let decl-gpls = select r."id" as "gpl" from decl-edges as l join gpl-nodes as r on l."child" = r."id";
+let gpl-edges = select r."child" as "child" from decl-gpls as l join "syntax-child" as r on l."gpl" = r."parent";
+let decl-tps = select r."id" as "tp" from gpl-edges as l join tp-nodes as r on l."child" = r."id";
+let tp-edges = select l."tp" as "tp", r."child" as "child", r."ordinal" as "ord" from decl-tps as l join "syntax-child" as r on l."tp" = r."parent";
+let tp-eqs = select l."tp" as "tp", l."ord" as "eq_ord" from tp-edges as l join eq-tokens as r on l."child" = r."id";
+let tp-default-roots = select l."child" as "id" from tp-edges as l join tp-eqs as r on l."tp" = r."tp" where l."ord" > r."eq_ord";
+let default-desc = axis(from=tp-default-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let default-nodes = select l."related" as "occurrence" from default-desc as l;
+let imports = project(from="static-import", columns=["file", "span", "target"]);
+let all-refs = project(from="reference", columns=["occurrence", "file", "span", "target"]);
+let non-default-refs-raw = antijoin(left=all-refs, right=default-nodes, left-on=["occurrence"], right-on=["occurrence"]);
+let refs = project(from=non-default-refs-raw, columns=["file", "span", "target"]);
+let calls = project(from="static-call", columns=["file", "span", "target"]);
+let refs-and-calls = union(left=refs, right=calls);
+let mentions = union(left=imports, right=refs-and-calls);
+let direct = select l."file" as "file", l."span" as "span", l."target" as "target" from mentions as l where glob_any(l."target", $concrete-implementers);
+let call-heads = capture(from=mentions, path="target", pattern="{*head}::{member}", captures=["head", "member"]);
+let via-member = select l."file" as "file", l."span" as "span", l."head" as "target" from call-heads as l where glob_any(l."head", $concrete-implementers);
+let findings = union(left=direct, right=via-member);
+emit findings subject "file" key("span");
+'''
+
+[params.concrete-implementers]
+type = "set<string>"
+description = "Paths or path globs of concrete adapter or no-op collaborator implementers forbidden inside core/domain/engine code (e.g. `[\"metrics::Off\", \"*::InMemoryStore\"]`)."
+
+[diagnostic]
+primary = "span"
+message = "concrete collaborator `{target}` referenced directly inside core code"
+help = "Accept the collaborator trait via constructor dependency injection (`&self`) instead of importing, referencing, or constructing `{target}` directly; compose concrete implementations only at edge roots."
+
+[given]
+include = ['src/**/*.rs']
+exclude = ['**/composition.rs', '**/factory.rs', '**/main.rs', '**/adapters/**', '**/*_test.rs', '**/test.rs', '**/*_test/**', '**/tests/**', '**/benches/**', '**/fixtures.rs', '**/fixtures/**']
+params = { concrete-implementers = ['metrics::Off', '*::InMemoryStore'] }
+files.'src/lib.rs' = '''
+pub mod query;
+'''
+
+[[scenarios]]
+id = 'injected-trait-passes'
+scenario = 'Core code accepting collaborators via trait bounds and &self passes.'
+given.files.'src/query/service.rs' = '''
+pub trait Metrics {
+    fn record(&self, event: &str);
+}
+
+pub struct QueryService<M> {
+    metrics: M,
+}
+
+impl<M: Metrics> QueryService<M> {
+    pub fn new(metrics: M) -> Self {
+        Self { metrics }
+    }
+
+    pub fn run(&self) {
+        self.metrics.record("run");
+    }
+}
+'''
+
+[[scenarios]]
+id = 'default-generic-type-param-allowed'
+scenario = 'Type-level default generic parameters on structs, enums, and type aliases are allowed.'
+given.files.'src/query/types.rs' = '''
+pub struct Tree<M = metrics::Off> {
+    pub metrics: M,
+}
+
+pub enum Runner<M = metrics::Off> {
+    Live(M),
+}
+
+pub type DefaultTree<M = metrics::Off> = Tree<M>;
+'''
+
+[[scenarios]]
+id = 'import-qualified-reference-impl-and-static-call-flagged'
+scenario = 'Importing, referencing in values/impls/signatures, or calling an associated function on a concrete implementer in core code is reported.'
+given.files.'src/query/service.rs' = '''
+use metrics::Off;
+
+pub struct Tree<M = metrics::Off> {
+    metrics: M,
+}
+
+impl Default for Tree<metrics::Off> {
+    fn default() -> Self {
+        Self { metrics: metrics::Off }
+    }
+}
+
+pub fn with_qualified_call() {
+    let _ = store::InMemoryStore::new();
+}
+
+pub fn with_return() -> metrics::Off {
+    metrics::Off
+}
+'''
+then.findings = [
+  { path = 'src/query/service.rs', line = 1 },
+  { path = 'src/query/service.rs', line = 7 },
+  { path = 'src/query/service.rs', line = 9 },
+  { path = 'src/query/service.rs', line = 14 },
+  { path = 'src/query/service.rs', line = 17 },
+  { path = 'src/query/service.rs', line = 18 },
+]
+
+[[scenarios]]
+id = 'edge-composition-and-tests-excluded'
+scenario = 'Composition roots, factories, adapters, and tests may wire concrete implementers.'
+given.files.'src/composition.rs' = '''
+use metrics::Off;
+
+pub fn wire() -> Off {
+    Off
+}
+'''
+given.files.'src/query/service_test.rs' = '''
+use metrics::Off;
+
+#[test]
+fn exercises_with_off() {
+    let _ = Off;
+    let _ = store::InMemoryStore::new();
+}
+'''
+
+[[scenarios]]
+id = 'empty-implementers-passes'
+scenario = 'When concrete-implementers is empty, no findings are emitted.'
+given.params = { concrete-implementers = [] }
+given.files.'src/query/service.rs' = '''
+use metrics::Off;
+
+pub fn wire() -> Off {
+    Off
+}
+'''

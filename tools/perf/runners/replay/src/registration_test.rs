@@ -1,0 +1,183 @@
+//! Exercise the actual Ryo instrumentation and registration boundaries.
+use crate::{Capture, OperationId, Preparation, RecordingKit, ReplayCase, ReplayError, Suite};
+use instrumentation::{Instruments as _, PointName};
+use std::path::Path;
+
+struct Read;
+
+impl ReplayCase<RecordingKit> for Read {
+    const OPERATION: OperationId = OperationId::new("sample");
+    type Prepared = ();
+    type Expected = ();
+    type Output<'a> = ();
+    fn prepare(_: &Capture, _kit: RecordingKit) -> Result<Preparation<(), ()>, ReplayError> {
+        Ok(Preparation {
+            prepared: (),
+            expected: (),
+        })
+    }
+    fn run((): &mut ()) {}
+    fn verify<'a>((): &(), (): (), checks: &mut crate::OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check("unit-output", Ok(()));
+    }
+}
+
+#[test]
+fn binds_the_real_instruments_contract() {
+    let mut output = Vec::new();
+    let mut suite =
+        Suite::from_args(["--list"], &mut output).expect("parse the actual runner arguments");
+    suite
+        .run::<Read>(Path::new("unused"))
+        .expect("register the typed case");
+    suite.finish().expect("the registration matched");
+    assert_eq!(output, b"sample\n");
+    let kit = RecordingKit::default();
+    let point = PointName::from("sample.point");
+    let start = kit.enter(point);
+    kit.leave(
+        start,
+        &[
+            instrumentation::MeasurementCount {
+                name: "files_scanned".into(),
+                value: 17.into(),
+            },
+            instrumentation::MeasurementCount {
+                name: "files_skipped".into(),
+                value: 3.into(),
+            },
+        ],
+    );
+    let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture =
+        Capture::load(&Capture::manifest(&fixture_dir)).expect("read independent point data");
+    kit.verify_points(&capture, Read::OPERATION)
+        .expect("the facade preserved point identity and both caller-defined counts");
+    kit.outcome(point, "unexpected".into());
+    assert!(kit.verify_points(&capture, Read::OPERATION).is_err());
+    let only_outcome = RecordingKit::default();
+    only_outcome.outcome(point, "complete".into());
+    let operation = OperationId::new("sample.outcomes");
+    only_outcome
+        .verify_points(&capture, operation)
+        .expect("one outcome on a point without a span");
+    only_outcome.outcome(point, "complete".into());
+    assert!(only_outcome.verify_points(&capture, operation).is_err());
+    assert_eq!(
+        Suite::from_env(std::io::sink()).is_ok(),
+        Suite::from_args(std::env::args_os().skip(1), std::io::sink()).is_ok()
+    );
+}
+
+#[test]
+fn verifies_the_complete_set_of_tool_defined_counts() {
+    use instrumentation::MeasurementCount;
+    let point = PointName::from("sample.point");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture = Capture::load(&Capture::manifest(&directory)).expect("load independent counts");
+    let scanned = MeasurementCount {
+        name: "files_scanned".into(),
+        value: 17.into(),
+    };
+    let skipped = MeasurementCount {
+        name: "files_skipped".into(),
+        value: 3.into(),
+    };
+    let extra = MeasurementCount {
+        name: "bytes_read".into(),
+        value: 0.into(),
+    };
+    for wrong in [
+        vec![scanned],
+        vec![scanned, skipped, extra],
+        vec![
+            MeasurementCount {
+                value: 3.into(),
+                ..scanned
+            },
+            MeasurementCount {
+                value: 17.into(),
+                ..skipped
+            },
+        ],
+        vec![
+            scanned,
+            skipped,
+            MeasurementCount {
+                value: 0.into(),
+                ..scanned
+            },
+        ],
+    ] {
+        let kit = RecordingKit::default();
+        kit.leave(kit.enter(point), &wrong);
+        assert!(kit.verify_points(&capture, Read::OPERATION).is_err());
+    }
+    let kit = RecordingKit::default();
+    kit.leave(kit.enter(point), &[skipped, scanned]);
+    kit.verify_points(&capture, Read::OPERATION)
+        .expect("order is immaterial; names carry units");
+}
+
+#[test]
+fn django_adapter_records_one_build_and_rejects_an_empty_observation() {
+    use crate::{index_span, verify_snapshot};
+    use instrumentation::{Off, recording::Recorder};
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/instruments/django-index-build");
+    let capture =
+        Capture::load(&Capture::manifest(&directory)).expect("verify the original Django capture");
+    let input = index_span::restore(&capture).expect("decode one observed Ryo build");
+    assert_eq!(
+        capture
+            .operation_count(index_span::OFF_REPLAY)
+            .expect("one timed call"),
+        1
+    );
+    index_span::IndexSpan::new(Off).dispatch(&input);
+    let recorder = Recorder::default();
+    let empty = recorder.snapshot().expect("empty recorder");
+    assert!(verify_snapshot(&capture, index_span::REFERENCE, &empty).is_err());
+    index_span::IndexSpan::new(recorder.clone()).dispatch(&input);
+    let completed = recorder.snapshot().expect("complete recording");
+    verify_snapshot(&capture, index_span::REFERENCE, &completed)
+        .expect("one build with 1,043 rows in each direction");
+}
+
+/// Check the public stock comparison rejects identity and truncated input before measuring.
+#[cfg(feature = "paired-inputs")]
+#[test]
+fn refuses_an_identical_source_or_interrupted_stock_request() -> std::io::Result<()> {
+    use crate::benches::{comparison, worker};
+    let receipt = comparison::receipt_directory()?;
+    let error = comparison::qualify(&["one"], 256, &receipt, &receipt, &receipt).unwrap_err();
+    std::fs::remove_dir(receipt)?;
+    assert!(error.to_string().contains("distinct source binaries"));
+    let interrupted = worker::run(&["one"], 256, "bench", std::io::empty()).unwrap_err();
+    assert_eq!(interrupted.kind(), std::io::ErrorKind::UnexpectedEof);
+    Ok(())
+}
+
+/// A relative filename denotes the caller's file, even when a command of that name exists on PATH.
+#[cfg(all(feature = "paired-inputs", target_os = "linux"))]
+#[test]
+fn comparison_runs_the_resolved_relative_file() -> std::io::Result<()> {
+    use crate::benches::comparison;
+    let receipt = comparison::receipt_directory()?;
+    let result = comparison::qualify(&["one"], 8, Path::new("Cargo.toml"), &receipt, &receipt);
+    let errors = std::fs::read_to_string(receipt.join("reference-stock.stderr"))?;
+    std::fs::remove_dir_all(receipt)?;
+    assert!(result.is_err());
+    assert!(
+        errors.contains(
+            Path::new("Cargo.toml")
+                .canonicalize()?
+                .to_string_lossy()
+                .as_ref()
+        )
+    );
+    Ok(())
+}

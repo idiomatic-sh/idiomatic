@@ -1,0 +1,151 @@
+description = "One use case of a core: its trait interface, its implementation holding injected collaborators (static Env/generic or Arc<dyn Port>), its plain #[test] proof, and its plain types and errors."
+why = "A use case is what an edge calls: one trait declaring its method, one struct holding injected collaborators (via Env trait, static generic port/domain bounds, or Arc<dyn Port>), and plain #[test] behavioral proofs over fakes."
+conditions = { implemented = { description = "The use case implements a trait another crate declares.", rule = { rule = "implemented-use-case", include = ["use_case.rs"] } } }
+templates = [
+  { template = "acceptance-feature", file = "acceptance.feature", count = { min = 0 }, description = "Optional BDD acceptance feature." },
+  { template = "acceptance-steps", file = "acceptance.rs", count = { min = 0 }, description = "Optional colocated Cucumber steps." },
+  { template = "idiomatic.arch/interface@0.1.0", file = "interface.rs", count = { when = { condition = "implemented" }, then = 0, else = 1 }, params = { kind = "use-case", exposed = [] }, description = "The use case's trait `<Part>UseCase`." },
+  { template = "use-case", file = "use_case.rs", params = { implements = { param = "implements" } }, description = "The use case struct and its `<Part>Env` / `<Part>Ports` collaborators." },
+  { template = "use-case-service", file = "service.rs", count = { min = 0 }, description = "Optional private free-function helpers." },
+  { alias = "service-test", template = "idiomatic.arch/service-test@0.1.0", file = "service_test.rs", params = { kind = "use-case" }, count = { min = 0 }, description = "Optional focused proof of private helpers." },
+  { template = "use-case-test", file = "use_case_test.rs", params = { implements = { param = "implements" } }, description = "Plain #[test] behavioral proof run against fakes." },
+  { template = "use-case-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "Optional test support module." },
+  { template = "use-case-fixture", file = "fixtures/{*fixture}", count = { min = 0 }, description = "Optional files beneath `fixtures/`." },
+  { alias = "use-case-contract", template = "use-case-fixture", file = "fixtures/contract.rs", count = { min = 0 }, params = { fixture = "contract" }, description = "Optional SDK-facing contract check." },
+  { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Use case constants." },
+  { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "use-case" }, description = "Plain data types." },
+  { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "use-case" }, description = "Use case error enum." },
+]
+rules = [
+  { rule = "local-helpers", include = ["service.rs", "fixtures/contract.rs"], description = "Private free helpers need no independent service object." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs"], description = "Proofs execute a real subject." },
+  { rule = "implemented-shape", include = ["*.rs"], description = "An implemented use case declares no interface, types or errors of its own." },
+  { rule = "idiomatic.arch/kind-suffix@0.2.0", include = ["interface.rs"], params = { kind = "use-case", exposed = [] }, description = "Declares `<Dir>UseCase`." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declares one trait plus handles only." },
+  { rule = "use-case-methods", include = ["interface.rs", "fixtures/contract.rs"], params = { kind = "use-case" }, description = "Declares one use-case method (or several when a contract)." },
+  { rule = "use-case-ports", include = ["use_case.rs"], params = { domain-libraries = { param = "domain-libraries" } }, description = "Collaborators are injected via Env trait, static generic port/Instruments/domain bounds, or Arc<dyn Port>." },
+  { rule = "use-case-declares", include = ["use_case.rs"], description = "use_case.rs declares only `<Name>UseCaseImpl`, `<Name>Ports`, `<Name>Env` and their impls." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "No inherent impls in types.rs." },
+  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs"], description = "types.rs declares at least one type." },
+  { rule = "idiomatic.arch/public-fields@0.3.0", include = ["types.rs"], description = "All fields in types.rs are public." },
+  { rule = "idiomatic.arch/no-domain-aliases@0.1.0", include = ["types.rs", "errors.rs"], description = "Nominal types only." },
+  { rule = "idiomatic.arch/error-name@0.1.0", include = ["errors.rs"], description = "One <Name>Error enum." },
+  { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No hollow files." },
+  { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs", "acceptance.rs"], description = "Validation lives at edges." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["*.rs"], exclude = ["*_test.rs", "fixtures.rs", "fixtures/*.rs", "acceptance.rs"], description = "Only tests and fixtures read fixtures." },
+  { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["composition.rs", "fixtures.rs", "fixtures/*.rs", "*_test.rs", "acceptance.rs"], description = "Only edges and tests call factories." },
+]
+
+[params]
+domain-libraries = { type = "set<string>", description = "Library names of the product's kernel/domain crates." }
+implements = { type = "list<table>", description = "Use cases implementing a trait declared in another crate." }
+
+[given]
+at = 'src/inbound/use_cases/{use-case}'
+params = { implements = [], domain-libraries = [] }
+files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+thiserror = "2"
+'''
+files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! Greet use case contract.
+pub trait GreetUseCase {
+    fn greet(&self, name: &str) -> Result<String, super::errors::GreetError>;
+}
+'''
+files.'src/inbound/use_cases/greet/errors.rs' = '''
+//! Greet failures.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GreetError {
+    #[error("empty")]
+    Empty,
+}
+'''
+files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! Greet use case with static Env DI.
+use super::errors::GreetError;
+use super::interface::GreetUseCase;
+
+pub trait GreetEnv: Send + Sync {
+    type Names: NamesPort;
+}
+
+pub struct GreetUseCaseImpl<E: GreetEnv> {
+    names: E::Names,
+}
+
+impl<E: GreetEnv> GreetUseCaseImpl<E> {
+    pub const fn new(names: E::Names) -> Self { Self { names } }
+}
+
+impl<E: GreetEnv> GreetUseCase for GreetUseCaseImpl<E> {
+    fn greet(&self, name: &str) -> Result<String, GreetError> {
+        if name.is_empty() { return Err(GreetError::Empty); }
+        Ok(self.names.stored(name))
+    }
+}
+'''
+files.'src/inbound/use_cases/greet/use_case_test.rs' = '''
+//! Plain #[test] proof of greet.
+use super::{errors::GreetError, interface::GreetUseCase, use_case::{GreetEnv, GreetUseCaseImpl}};
+struct FakeEnv;
+impl GreetEnv for FakeEnv { type Names = FakeNames; }
+#[test]
+fn greets_and_refuses_empty() {
+    let uc = GreetUseCaseImpl::<FakeEnv>::new(FakeNames);
+    assert_eq!(uc.greet("Ada"), Ok("hello, Ada".to_owned()));
+    assert_eq!(uc.greet(""), Err(GreetError::Empty));
+}
+'''
+
+[[scenarios]]
+id = 'static-env-use-case-with-plain-test'
+scenario = 'A use case using static Env DI and plain #[test] proofs passes cleanly.'
+
+[[scenarios]]
+id = 'rejects-free-fn-in-use-case'
+scenario = 'A free helper function placed directly in use_case.rs is refused.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! Use case with misplaced helper.
+fn helper() {}
+pub struct GreetUseCaseImpl;
+'''
+then.only = ['idiomatic.arch/use-case/use-case-declares']
+then.findings = [{ rule = 'idiomatic.arch/use-case/use-case-declares', path = 'src/inbound/use_cases/greet/use_case.rs', line = 2 }]
+
+[[scenarios]]
+id = 'rejects-unbounded-generic-port'
+scenario = 'A use case struct holding an unbounded generic parameter is refused.'
+given.files.'src/inbound/use_cases/greet/use_case.rs' = '''
+//! Use case with unbounded generic field.
+pub struct GreetUseCaseImpl<N> {
+    names: N,
+}
+'''
+then.only = ['idiomatic.arch/use-case/use-case-ports']
+then.findings = [{ rule = 'idiomatic.arch/use-case/use-case-ports', path = 'src/inbound/use_cases/greet/use_case.rs', line = 3 }]
+
+[[scenarios]]
+id = 'rejects-wrong-error-name'
+scenario = 'An errors.rs enum that does not end with Error is refused.'
+given.files.'src/inbound/use_cases/greet/errors.rs' = '''
+//! Bad error name.
+pub enum GreetFailure { Empty }
+'''
+then.only = ['idiomatic.arch/error-name']
+then.findings = [{ rule = 'idiomatic.arch/error-name', path = 'src/inbound/use_cases/greet/errors.rs', line = 2 }]
+
+[[scenarios]]
+id = 'rejects-inherent-impl-in-types'
+scenario = 'An inherent impl placed in types.rs is refused.'
+given.files.'src/inbound/use_cases/greet/types.rs' = '''
+//! Plain data with misplaced behavior.
+pub struct Greeting { pub text: String }
+impl Greeting { pub fn len(&self) -> usize { self.text.len() } }
+'''
+then.only = ['idiomatic.arch/no-inherent-impls']
+then.findings = [{ rule = 'idiomatic.arch/no-inherent-impls', path = 'src/inbound/use_cases/greet/types.rs', line = 3 }]

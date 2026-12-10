@@ -790,14 +790,14 @@ def test_the_release_builds_every_target_in_one_matrix_whose_rows_run_the_same_s
     built = {step["with"]["working-directory"] for step in build["steps"] if step["uses"].startswith("PyO3/maturin-action@")}
     assert built == {
         "projects/asymptote/distribution/pypi",
-        "projects/ryo/cli",
+        "projects/ryo/crates/edges/cli",
         "projects/tastemaker/distribution/pypi",
     }
     # A row builds only its product, one of the products the run releases.
     building = {step["with"]["working-directory"]: step["if"] for step in build["steps"] if step["uses"].startswith("PyO3/maturin-action@")}
     assert {directory: condition.split("'")[1] for directory, condition in building.items()} == {
         "projects/asymptote/distribution/pypi": "asymptote",
-        "projects/ryo/cli": "ryo",
+        "projects/ryo/crates/edges/cli": "ryo",
         "projects/tastemaker/distribution/pypi": "tastemaker",
     }
     assert workflow["jobs"]["publish"]["needs"] == "build"
@@ -1238,7 +1238,7 @@ def test_a_change_inside_ryo_alone_runs_ryo_and_every_product_that_reads_it() ->
     msrv, hack, api, resolution), its Python release build and its bench; and the same rows of Tastemaker, which builds against
     ryo's crates, and of asymptote, whose tests install Tastemaker's command line."""
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
-    assert checked(started(workflow, changed("projects/ryo/cli/src/main.rs", "projects/ryo/README.md"))) == {
+    assert checked(started(workflow, changed("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md"))) == {
         "root": ["changes", "root", "pull-request", "gate"],
         "ryo": ["check-linux", *RELEASE_ROW_NAMES, "python-release", "bench"],
         "tastemaker": ["check-linux", *RELEASE_ROW_NAMES],
@@ -1248,8 +1248,9 @@ def test_a_change_inside_ryo_alone_runs_ryo_and_every_product_that_reads_it() ->
 
 def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_waits_for_an_unreleased_ryo() -> None:
     """A pull request that edits Tastemaker alone runs every product whose checks read Tastemaker's directory: asymptote's, and
-    ryo's, whose test tools name `../tastemaker` among their inputs (projects/ryo/asymptote.toml). Tastemaker builds against ryo's
-    tree, so while ryo's version has no tag its resolution row waits for the release (ryo-gnv5)."""
+    ryo's, whose test tools name `../tastemaker` among their inputs (projects/ryo/asymptote.toml). While Tastemaker builds on a
+    pinned git revision of Ryo rather than a local path patch, its resolution row runs immediately; ryo's own resolution row never
+    waits either."""
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
     released = started(workflow, changed("projects/tastemaker/cli/src/main.rs"))
     assert checked(released) == {
@@ -1259,7 +1260,7 @@ def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_wa
         "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
     }
     waiting = started(workflow, changed("projects/tastemaker/cli/src/main.rs", unreleased=frozenset({"ryo", "tastemaker"})))
-    assert [each for each in released if each not in waiting] == ["check (tastemaker, release-resolution, ubuntu-26.04)"]
+    assert "check (tastemaker, release-resolution, ubuntu-26.04)" in waiting
     # ryo's own resolution row never waits: ryo builds on no other product's tree.
     assert "check (ryo, release-resolution, ubuntu-26.04)" in started(workflow, changed("projects/ryo/Cargo.toml", unreleased=frozenset({"ryo"})))
 
@@ -1526,19 +1527,18 @@ def test_release_plz_releases_every_published_crate_of_the_product(product: str)
 
 
 def test_a_published_crate_missing_from_release_plz_is_refused() -> None:
-    """ryo's release-plz.toml lacked six published crates (derived, execution, execution-domain, execution-runtime, matching,
-    operators): planted again, each is named."""
+    """A published crate dropped from release-plz.toml is named both for its missing [[package]] and changelog_include."""
     workspace = ROOT / "projects" / "ryo"
     configuration = tomllib.loads(read(workspace / "release-plz.toml"))
-    dropped = {"idiomatic-sh-ryo-derived", "idiomatic-sh-ryo-operators"}
+    dropped = {"idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-operators"}
     configuration["package"] = [package for package in configuration["package"] if package["name"] not in dropped]
     for package in configuration["package"]:
         if "changelog_include" in package:
             package["changelog_include"] = [name for name in package["changelog_include"] if name not in dropped]
     assert release_plz_problems("ryo", configuration, publishable(workspace)) == [
-        "ryo: idiomatic-sh-ryo-derived is published but has no [[package]]",
+        "ryo: idiomatic-sh-ryo-engine is published but has no [[package]]",
         "ryo: idiomatic-sh-ryo-operators is published but has no [[package]]",
-        "ryo: idiomatic-sh-ryo-derived is not in idiomatic-sh-ryo's changelog_include",
+        "ryo: idiomatic-sh-ryo-engine is not in idiomatic-sh-ryo's changelog_include",
         "ryo: idiomatic-sh-ryo-operators is not in idiomatic-sh-ryo's changelog_include",
     ]
 
@@ -1806,7 +1806,7 @@ def benchy(tool: dict) -> bool:
 
 # What a bench tool may name outside its product: the toolchain, and the helper that installs a pinned tool. The Tastemaker package of
 # benchmark rules, `tastemaker/benchmarks`, is the policy the pinned targets are checked with and is kept for no other purpose.
-BENCH_ALLOWED = {"rust-toolchain.toml", ".cargo", "clippy.toml", "rustfmt.toml", "tools/install.py", "tastemaker/benchmarks"}
+BENCH_ALLOWED = {"rust-toolchain.toml", ".cargo", "clippy.toml", "rustfmt.toml", "tools/install.py", "tools/perf", "tastemaker/benchmarks"}
 PRODUCTS_AT = ("projects/ryo", "projects/tastemaker", "projects/asymptote")
 
 def bench_reaches(product: Path, top: Path = ROOT, tools: list[dict] | None = None) -> list[str]:
@@ -1940,10 +1940,10 @@ def test_a_tool_that_misses_what_it_runs_or_reads_is_named() -> None:
     nothing to the guard."""
     ryo = ROOT / "projects/ryo"
     tools = {tool["id"]: tool for tool in tomllib.loads(read(ryo / "asymptote.toml"))["tools"]}
-    narrow = ["Cargo.toml", "Cargo.lock", ".config", "languages/{lang}", "crates/language", "crates/sdk", "../../rust-toolchain.toml", "../../.cargo"]
+    narrow = ["Cargo.toml", "Cargo.lock", ".config", "crates/languages/adapters/{lang}", "crates/languages/interface", "crates/edges/sdk", "../../rust-toolchain.toml", "../../.cargo"]
     missing = unnamed_inputs(ryo, tools=[{**tools["test-language"], "inputs": narrow}])
-    assert "test-language: projects/ryo/cli" in missing and "test-language: projects/ryo/crates/execution" in missing
-    assert "test-language: projects/ryo/languages/python" in missing
+    assert "test-language: projects/ryo/crates/edges/cli" in missing and "test-language: projects/ryo/crates/engine" in missing
+    assert "test-language: projects/ryo/crates/languages/adapters/python" in missing
     smoke = tools["smoke"]
     unread = unnamed_inputs(ryo, tools=[{**smoke, "inputs": [each for each in smoke["inputs"] if each != "../../tastemaker"]}])
     assert unread == ["smoke: tastemaker"]
@@ -1993,23 +1993,14 @@ def test_every_file_a_row_reads_is_an_input_of_ci_tests() -> None:
 
 TEST_CORE = "test-core"
 OWNERSHIP = {
-    "test-boundary-contract": [
-        "cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E",
-        "package(=idiomatic-sh-ryo-execution) & kind(test) & binary(=boundary_contract)",
-    ],
-    "test-execution-use-case": [
-        "cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E",
-        "package(=idiomatic-sh-ryo-execution) & kind(lib) & test(/^inbound::use_cases::execution::/)",
-    ],
-    "test-benches": ["cargo", "test", "--workspace", "--locked", "--benches", "--exclude", "idiomatic-sh-ryo-*-*-benchmark"],
+    "test-benches": ["cargo", "test", "--workspace", "--locked", "--benches"],
 }
 
 
 def ownership_problems(tools: list[dict]) -> list[str]:
-    """What keeps ryo's ownership contracts from running as check tools: a required suite that may list no test or skips its
-    ignored tests, an operators doctest listing that may come back empty, a package under crates/ no test-core filter names, a
-    linter bench package with no test-bench, and the bench targets run otherwise than in test mode with the default features
-    (the `distribution` bench left out by them), the linter workers excluded."""
+    """What keeps ryo's ownership contracts from running as check tools: an operators doctest listing that may come back empty,
+    a non-language non-CLI package under crates/ no test-core filter names, or bench targets not run in test mode with default
+    features."""
     found = []
     by_id = {tool["id"]: tool for tool in tools}
     for identity, run in OWNERSHIP.items():
@@ -2021,37 +2012,33 @@ def ownership_problems(tools: list[dict]) -> list[str]:
     if operators.get("group") != "check" or "set -euo pipefail" not in script or not script.endswith("listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-operators --doc -- --list); grep -Eq ': test$' <<< \"$listing\""):
         found.append("test-operators-doc must fail when the operators crate lists no doctest")
     filtered = set(re.findall(r"package\(=([\w-]+)\)", " ".join(by_id.get(TEST_CORE, {}).get("run", []))))
-    packages = {tomllib.loads(read(manifest))["package"]["name"] for manifest in listed(ROOT / "projects/ryo/crates", "*/Cargo.toml")}
+    packages = {
+        tomllib.loads(read(manifest))["package"]["name"]
+        for manifest in listed(ROOT / "projects/ryo/crates", "**/Cargo.toml")
+        if "languages/adapters/" not in manifest.as_posix() and not manifest.as_posix().endswith("edges/cli/Cargo.toml")
+    }
     found += [f"test-core runs no test of {name}" for name in sorted(packages - filtered)]
-    bench = by_id.get("test-bench", {})
-    if bench.get("group") != "check" or "--no-tests=fail" not in bench.get("run", []) or "package(=idiomatic-sh-ryo-{lang}-{linter}-benchmark)" not in bench.get("run", []):
-        found.append("test-bench must run each linter bench package's tests, failing when it lists none")
     return found
 
 
 def test_ryo_ownership_contracts_are_check_tools() -> None:
-    """The ownership contracts the old hand-written job ran are ryo's check tools: the boundary contract and execution use case
-    suites with their ignored tests, failing when empty; the operators crate's doctests, listed; every package under crates/
-    in test-core; each linter bench's tests; every bench target in test mode."""
+    """Ryo's ownership contracts run as check tools: the operators crate's doctests listed; every non-language non-CLI package
+    under crates/ in test-core; every bench target in test mode."""
     tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     assert ownership_problems(tools) == []
     by_id = {tool["id"]: tool for tool in tools}
     changes = [
-        ("test-boundary-contract", lambda tool: tool["run"].remove("--no-tests=fail")),
-        ("test-execution-use-case", lambda tool: tool["run"].remove("--run-ignored")),
         ("test-benches", lambda tool: tool["run"].append("--all-features")),
-        ("test-benches", lambda tool: tool["run"].__delitem__(slice(-2, None))),
         ("test-operators-doc", lambda tool: tool["run"].__setitem__(2, tool["run"][2].replace("; grep -Eq ': test$' <<< \"$listing\"", ""))),
         # `grep -q` on the pipe quits at its first match, and the rustdoc writing the rest of the list fails on the closed pipe.
         ("test-operators-doc", lambda tool: tool["run"].__setitem__(2, tool["run"][2].replace("listing=$(cargo", "cargo").replace("--list); grep -Eq ': test$' <<< \"$listing\"", "--list | grep -Eq ': test$'"))),
         (TEST_CORE, lambda tool: tool["run"].__setitem__(-1, tool["run"][-1].replace(" | package(=idiomatic-sh-ryo-relations)", ""))),
-        ("test-bench", lambda tool: tool["run"].remove("--no-tests=fail")),
     ]
     for identity, change in changes:
         changed = deepcopy(tools)
         change(next(tool for tool in changed if tool["id"] == identity))
         assert ownership_problems(changed), identity
-    assert all(by_id[identity]["group"] == "check" for identity in [*OWNERSHIP, "test-operators-doc", "test-bench", TEST_CORE])
+    assert all(by_id[identity]["group"] == "check" for identity in [*OWNERSHIP, "test-operators-doc", TEST_CORE])
     # No workflow runs a check by hand beside asymptote: no tm and no cargo step.
     for path in WORKFLOWS:
         for name, defined in yaml.safe_load(read(path))["jobs"].items():
@@ -2059,12 +2046,7 @@ def test_ryo_ownership_contracts_are_check_tools() -> None:
                 assert not re.search(r"(^|\s)(tm|cargo)\s", step.get("run", "")), (path.name, name, step.get("run"))
 
 
-BENCH = "languages/{lang}/benchmarks/linters/{linter}"
-COLLECTOR = ["cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--"]
-# The one pin of every timed measure: the whole process tree of the bench on processors 0-3 with four workers.
-PIN = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4"]
-# The deterministic measure held to its best exactly, with no tolerance: how many files the store holds.
-EXACT = {"store-files"}
+E2E_GATE_RUN = ["python3", "../../tools/perf/e2e-gate/e2e-gate.py"]
 # The tools the one bench replaced: the verification, the corpus measure and parity, the verify times and growth, and the runs
 # over ruff with Tastemaker's rules, which left ryo.
 RETIRED = {
@@ -2079,25 +2061,15 @@ UNFILTERED_TESTS = {
 
 
 def bench_tool_problems(tools: list[dict], job: dict) -> list[str]:
-    """What keeps each language bench from being one tool of the `bench` group: not exactly one tool in the group, a run that is
-    not the pin followed by the collector's bench verb over the captured bench directory, an output other than BMF, a tolerance
-    table other than the bench's, an input under Tastemaker, a retired tool back, or a bench job that sets a worker count of its
-    own."""
+    """What keeps Ryo's E2E gate from being one tool of the `bench` group: not exactly one tool in the group, a run other than
+    the E2E gate script, an input under Tastemaker, a retired tool back, or a bench job that sets a worker count of its own."""
     found = []
     benches = [tool for tool in tools if tool.get("group") == "bench"]
     if len(benches) != 1:
         return [f"the bench group holds {len(benches)} tools, not one"]
     (tool,) = benches
-    if tool.get("run") != [*PIN, *COLLECTOR, "bench", BENCH] or BENCH not in tool.get("inputs", []):
-        found.append("bench must run the pinned collector's bench verb over each bench directory")
-    classes = measure_classes()
-    if tool.get("output") != "bmf" or set(tool.get("tolerance-percent", {})) != set(classes["DETERMINISTIC"]) - EXACT:
-        found.append("bench must print BMF with the bench's tolerance table")
-    timing = [each for each in tools if each.get("group") == "bench-timing"]
-    if [each.get("run") for each in timing] != [[*PIN, *COLLECTOR, "bench-timing", BENCH]] or any(
-        set(each.get("tolerance-percent", {})) != set(classes["TIMING"]) or each.get("inputs") != tool.get("inputs") for each in timing
-    ):
-        found.append("bench-timing must run the pinned collector's timing verb over the bench's inputs, every time held to a tolerance")
+    if tool.get("run") != E2E_GATE_RUN or "../../tools/perf" not in tool.get("inputs", []):
+        found.append("bench must run the E2E gate over ../../tools/perf")
     if any("tastemaker" in each for each in tool.get("inputs", [])):
         found.append("bench reads no Tastemaker rule")
     found += [f"{each['id']} is retired by bench" for each in tools if each.get("id") in RETIRED]
@@ -2107,9 +2079,7 @@ def bench_tool_problems(tools: list[dict], job: dict) -> list[str]:
 
 
 def test_each_language_bench_is_one_pinned_tool() -> None:
-    """Each linter bench is one tool of the bench group, expanded per bench directory: the pin, then the collector's bench verb,
-    BMF with the bench's tolerances and no Tastemaker input; the bench job sets no worker count. Each planted violation is
-    refused."""
+    """Ryo's bench group runs the one E2E parity/memory/wall-time gate tool with no Tastemaker input and no retired tools."""
     tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     job = yaml.safe_load(read(DIRECTORY / "check.yml"))["jobs"]["bench"]
     assert bench_tool_problems(tools, job) == []
@@ -2117,23 +2087,15 @@ def test_each_language_bench_is_one_pinned_tool() -> None:
     def bench(changed: list[dict]) -> dict:
         return next(tool for tool in changed if tool.get("group") == "bench")
 
-    unpinned = deepcopy(tools)
-    bench(unpinned)["run"] = bench(unpinned)["run"][len(PIN) :]
-    one_worker = deepcopy(tools)
-    bench(one_worker)["run"][4] = "RAYON_NUM_THREADS=1"
-    one_bench = deepcopy(tools)
-    bench(one_bench)["run"][-1] = "languages/python/benchmarks/linters/ruff"
-    loose = deepcopy(tools)
-    del bench(loose)["tolerance-percent"]["peak-rss-bytes"]
-    untimed = deepcopy(tools)
-    next(tool for tool in untimed if tool.get("group") == "bench-timing")["tolerance-percent"].pop("wall-s")
+    wrong_run = deepcopy(tools)
+    bench(wrong_run)["run"] = ["python3", "other.py"]
     tastemaker = deepcopy(tools)
     bench(tastemaker)["inputs"].append("../../tastemaker")
     second = deepcopy(tools)
     second.append({**bench(second), "id": "bench-replay"})
     retired = deepcopy(tools)
     retired.append({"id": "memory-lint", "group": "memory", "run": ["cargo", "bench"]})
-    for changed in (unpinned, one_worker, one_bench, loose, untimed, tastemaker, second, retired):
+    for changed in (wrong_run, tastemaker, second, retired):
         assert bench_tool_problems(changed, job)
     assert bench_tool_problems(tools, {**job, "env": {**job["env"], "RAYON_NUM_THREADS": "1"}})
 
@@ -2144,36 +2106,9 @@ def test_the_test_tools_filter_no_test_out() -> None:
     assert {identity: tools[identity]["run"] for identity in UNFILTERED_TESTS} == UNFILTERED_TESTS
 
 
-# The measures the collector classes as deterministic (`DETERMINISTIC` in the BMF evidence constants), the one definition the
-# gate reads; every other measure the document writes is a time.
-EVIDENCE_CONSTANTS = ROOT / "projects/ryo/crates/benchmark/src/outbound/evidence/adapters/bmf/constants.rs"
-
-
-def measure_classes() -> dict[str, list[str]]:
-    """Each class the collector's evidence constants name (`DETERMINISTIC`, `TIMING`) and the measures in it, by name."""
-    text = read(EVIDENCE_CONSTANTS)
-    names = dict(re.findall(r'pub\(super\) const ([A-Z_]+): &str = "([a-z-]+)";', text))
-    classes = {}
-    for name, members in re.findall(r"pub\(super\) const (DETERMINISTIC|TIMING): \[&str; \d+\] = \[([^\]]*)\];", text):
-        classes[name] = [names[member.strip()] for member in members.split(",") if member.strip()]
-    return classes
-
-
 def timing_gate_problems(manifest: dict, workflows: dict[str, dict]) -> list[str]:
-    """What lets a timing measure judge a pull request: the gating bench tool holding a timing measure to a tolerance, or
-    publishing through any verb but `bench`, and a workflow a pull request starts running the timing group."""
-    classes = measure_classes()
-    tools = {tool["id"]: tool for tool in manifest["tools"]}
+    """What lets a timing-only group gate a pull request: a workflow a pull request starts running `bench-timing`."""
     found = []
-    gating = [tool for tool in manifest["tools"] if tool["group"] == BENCH_JOB_GROUP]
-    for tool in gating:
-        timed = sorted(set(tool.get("tolerance-percent", {})) - set(classes["DETERMINISTIC"]))
-        found += [f"{tool['id']} holds the time {measure} to a tolerance" for measure in timed]
-        if tool["run"][-2] != "bench":
-            found.append(f"{tool['id']} publishes through {tool['run'][-2]}, not the deterministic `bench`")
-    timing = tools.get("bench-timing", {})
-    if timing.get("group") == BENCH_JOB_GROUP or timing.get("run", [None, None])[-2] != "bench-timing":
-        found.append("the timing measures are not bench-timing's, outside the gating group")
     for name, workflow in workflows.items():
         if "pull_request" not in triggers(workflow):
             continue
@@ -2186,20 +2121,10 @@ def timing_gate_problems(manifest: dict, workflows: dict[str, dict]) -> list[str
 
 
 def test_a_timing_measure_never_gates_the_pull_request_bench() -> None:
-    """The pull request's `bench` job judges the deterministic measures alone (the store and the peak memory); the times are
-    `bench-timing`'s, which no workflow a pull request starts runs (the owner's decision of 2026-11-17)."""
-    classes = measure_classes()
-    assert classes["DETERMINISTIC"] == ["store-bytes", "store-files", "peak-rss-bytes", "warm-peak-rss-bytes", "edited-peak-rss-bytes"]
-    assert set(classes["TIMING"]) == {"cpu-s", "wall-s", "warm-cpu-s", "edited-cpu-s", "total-ms", "max-case-ms", "compile-ms", "doubling-ratio", "larger-ms"}
+    """No workflow a pull request starts runs `bench-timing`."""
     manifest = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))
     workflows = {path.name: yaml.safe_load(read(path)) for path in WORKFLOWS}
     assert timing_gate_problems(manifest, workflows) == []
-    # Planted: #49's bench tool, which held every time to a tolerance in the gating group.
-    planted = deepcopy(manifest)
-    (bench,) = [tool for tool in planted["tools"] if tool["id"] == "bench"]
-    bench["tolerance-percent"] |= {"cpu-s": 10, "wall-s": 15}
-    assert timing_gate_problems(planted, workflows) == ["bench holds the time cpu-s to a tolerance", "bench holds the time wall-s to a tolerance"]
-    # Planted: the pull request's bench job running the timing group beside its own.
     gated = deepcopy(workflows)
     for step in gated["check.yml"]["jobs"]["bench"]["steps"]:
         if step.get("run") == BENCH_JOB_CHECK:
@@ -2207,8 +2132,8 @@ def test_a_timing_measure_never_gates_the_pull_request_bench() -> None:
     assert timing_gate_problems(manifest, gated) == ["check.yml runs bench-timing in bench, which a pull request starts"]
 
 
-# The command every bench tool runs: one full bench, whatever measures it publishes.
-BENCH_RUN = "ryo-benchmark-collector"
+# The command every bench tool runs: one full bench.
+BENCH_RUN = "../../tools/perf/e2e-gate/e2e-gate.py"
 
 
 def groups_of(job: dict) -> list[set[str]]:
@@ -2247,19 +2172,19 @@ def twice_problems(workflows: dict[str, dict], tools: list[dict]) -> list[str]:
 
 
 def test_no_job_runs_the_bench_twice() -> None:
-    """A full bench run takes hours: no job checks two groups whose tools each run it, and no group holds two such tools.
-    `bench-timing` repeats the bench, so no workflow runs it."""
+    """No job checks two groups whose tools each run the full bench, and no group holds two such tools."""
     workflows = {path.name: yaml.safe_load(read(path)) for path in WORKFLOWS}
     tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
     assert twice_problems(workflows, tools) == []
-    # Planted: the cancelled seed run's job, which checked both bench groups.
+    # Planted: a second full-bench tool in another group checked in the same job.
+    doubled_groups = [*tools, {**next(tool for tool in tools if tool["id"] == "bench"), "id": "bench-timing", "group": "bench-timing"}]
     planted = deepcopy(workflows)
     for step in planted["benchmarks.yml"]["jobs"]["bench-seed"]["steps"]:
         if step.get("run") == SEED_CHECK:
             step["run"] = SEED_CHECK + ",bench-timing"
-    assert twice_problems(planted, tools) == ["benchmarks.yml runs the bench twice in bench-seed: ['bench', 'bench-timing']"]
+    assert twice_problems(planted, doubled_groups) == ["benchmarks.yml runs the bench twice in bench-seed: ['bench', 'bench-timing']"]
     # Planted: a second full-bench tool in the gating group.
-    doubled = [*tools, {**next(tool for tool in tools if tool["id"] == "bench-timing"), "group": "bench"}]
+    doubled = [*tools, {**next(tool for tool in tools if tool["id"] == "bench"), "id": "bench-second"}]
     assert twice_problems(workflows, doubled) == [
         "benchmarks.yml runs the bench twice in bench-seed: ['bench']",
         "check.yml runs the bench twice in bench: ['bench']",

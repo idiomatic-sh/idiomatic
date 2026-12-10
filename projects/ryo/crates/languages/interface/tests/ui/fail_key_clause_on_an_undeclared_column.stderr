@@ -1,0 +1,10 @@
+error[E0080]: evaluation panicked: fills! key clause names a column not declared in RelationsItem::KEYS
+  --> tests/ui/fail_key_clause_on_an_undeclared_column.rs:61:1
+   |
+61 | / ryo_language::fills! {
+62 | |     BadKeyItem => TokenLink, walk(BadKeyWalk) |_file, _words, _rows| {}
+63 | |     key(Column::TokenLink(TokenLinkColumn::LinkKind)) |_file, _words, _key, _rows| {}
+64 | | }
+   | |_^ evaluation of `_` failed here
+   |
+   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `ryo_language::fills` (in Nightly builds, run with -Z macro-backtrace for more info)

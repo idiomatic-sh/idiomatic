@@ -1,0 +1,175 @@
+//! Fixed-name vocabulary checks: uniqueness, cross-file handle identity, and completeness across fixtures.
+
+use super::super::use_case::PythonWalkScratch;
+use crate::domain::token_links::constants::NEXT_TOKEN;
+use crate::fixtures::contract::ColumnSink;
+use crate::fixtures::contracts::walk as python_walk;
+use crate::fixtures::walking::{walk_words, walked_with, whole_demand};
+use crate::outbound::syntax::fixtures::library::fixture_sources;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Catalog as _, CatalogService, CellWord, CheckedNames, Connection as _, ConnectionService,
+    Dictionary, FactAnswer, FactSource, FileFacts, FileTree, FileVisit, FixedWord, Intern as _,
+    Lookup as _, Relation, TextBytes, WalkError, clear,
+};
+
+/// Checks every declared fixed name is unique and non-empty.
+pub(in super::super) fn checked<W>(_walk: &W) -> String
+where
+    W: WalkUseCase,
+{
+    let names = W::vocabulary().fixed.0;
+    if names.is_empty() {
+        return "no fixed names declared".to_owned();
+    }
+    match CheckedNames::try_from(names.as_slice()) {
+        Ok(_) => String::new(),
+        Err(error) => format!("fixed names rejected: {error}"),
+    }
+}
+
+/// Visitor filling `TokenLink` to observe the cell written for `next-token`.
+struct FirstLinkVisitor<'a> {
+    /// Shared words layer.
+    words: &'a mut Dictionary,
+    /// Captured first link kind cell.
+    cell: Option<CellWord>,
+}
+
+impl FileVisit for FirstLinkVisitor<'_> {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        let mut sink = ColumnSink::default();
+        let demand = whole_demand(Relation::TokenLink);
+        let answer = file
+            .facts
+            .fill(Relation::TokenLink, &demand, self.words, &mut sink);
+        if matches!(answer, FactAnswer::Answered(_)) {
+            self.cell = sink
+                .columns
+                .get(2_usize)
+                .and_then(|col| col.first().copied());
+        }
+    }
+}
+
+/// Verifies `next-token` writes the exact same fixed cell in two different files even after clearing words.
+pub(in super::super) fn same_cell<W>(walk: &W) -> Result<String, WalkError>
+where
+    W: WalkUseCase,
+{
+    let (mut table, mut scratch) = (FileTree::default(), W::Scratch::default());
+    let mut words = match walk_words(walk) {
+        Ok(words) => words,
+        Err(error) => return Ok(format!("walk_words failed: {error}")),
+    };
+    let mut cells = Vec::new();
+    for source in ["a = 1\n", "import os\nprint(os.name, [1, 2])\n"] {
+        clear(&mut words);
+        let _own = words.intern(TextBytes::from(source.as_bytes()));
+        let mut visitor = FirstLinkVisitor {
+            words: &mut words,
+            cell: None,
+        };
+        walked_with(
+            walk,
+            "input.py",
+            source.as_bytes(),
+            &[],
+            &mut table,
+            &mut scratch,
+            &mut visitor,
+        )?;
+        cells.push(visitor.cell);
+    }
+    let Some(first) = cells[0] else {
+        return Ok("first file produced no token link".to_owned());
+    };
+    let Some(second) = cells[1] else {
+        return Ok("second file produced no token link".to_owned());
+    };
+    if first != second {
+        return Ok(format!(
+            "cells differ across files: {first:?} vs {second:?}"
+        ));
+    }
+    let place = W::vocabulary()
+        .fixed
+        .0
+        .iter()
+        .position(|name| <&str>::from(*name) == NEXT_TOKEN);
+    let Some(at) = place else {
+        return Ok("NEXT_TOKEN not in vocabulary".to_owned());
+    };
+    let handle = FixedWord::from(u32::try_from(at).unwrap_or(u32::MAX));
+    let expected = CellWord::from(u64::from(u32::from(
+        ConnectionService.fixed(&W::vocabulary().fixed, handle),
+    )));
+    if first != expected {
+        return Ok(format!(
+            "cell {first:?} did not match fixed handle {expected:?}"
+        ));
+    }
+    let text_id = ryo_language::TextId::from(u32::try_from(u64::from(first)).unwrap_or(u32::MAX));
+    let text = <&[u8]>::from(words.text(text_id));
+    if text != NEXT_TOKEN.as_bytes() {
+        return Ok(format!("unexpected fixed text: {text:?}"));
+    }
+    Ok(String::new())
+}
+
+/// Visitor filling every catalog relation on a walked file.
+struct AllRelationsVisitor<'a> {
+    /// Shared words layer.
+    words: &'a mut Dictionary,
+}
+
+impl FileVisit for AllRelationsVisitor<'_> {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        for relation in CatalogService.all() {
+            let demand = whole_demand(*relation);
+            let mut sink = ColumnSink::default();
+            let _unused = file.facts.fill(*relation, &demand, self.words, &mut sink);
+        }
+    }
+}
+
+/// Verifies every fixed text written across all fixture sources was declared in `vocabulary().fixed`.
+pub(in super::super) fn declared() -> Result<String, WalkError> {
+    let walk = python_walk();
+    let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+    let mut words = match walk_words(&walk) {
+        Ok(words) => words,
+        Err(error) => return Ok(format!("walk_words failed: {error}")),
+    };
+    let all = CatalogService.all();
+    for (_path, bytes) in fixture_sources().map_err(|_unread| WalkError::Library)? {
+        clear(&mut words);
+        let mut visitor = AllRelationsVisitor { words: &mut words };
+        walked_with(
+            &walk,
+            "input.py",
+            &bytes,
+            all,
+            &mut table,
+            &mut scratch,
+            &mut visitor,
+        )?;
+    }
+    let held = &scratch.file.model.words.get_mut().fixed.held;
+    let mut undeclared: Vec<&str> = held
+        .iter()
+        .filter_map(|(place, handle)| handle.is_none().then_some(<&str>::from(place.0)))
+        .collect();
+    undeclared.sort_unstable();
+    if undeclared.is_empty() {
+        Ok(String::new())
+    } else {
+        Ok(format!("undeclared fixed words: {undeclared:?}"))
+    }
+}

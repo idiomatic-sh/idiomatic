@@ -1,0 +1,30 @@
+description = "The command line's Cargo build script: generates or verifies `src/languages.rs` from the workspace's language adapter directories."
+why = "Links every language the workspace holds without maintaining a hand-edited list."
+content = '''
+//! Writes or verifies `src/languages.rs` from the workspace language adapters.
+
+fn main() {}
+'''
+
+[[scenarios]]
+id = 'build-script-passes'
+scenario = 'A build script with fn main() passes.'
+given.file = 'build.rs'
+given.files.'build.rs' = '''
+//! Language linker build script.
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+}
+'''
+
+[[scenarios]]
+id = 'build-script-missing-main'
+scenario = 'A build script without fn main() fails.'
+given.file = 'build.rs'
+given.files.'build.rs' = '''
+//! Missing main.
+'''
+then.findings = [
+  { rule = 'build-script#template', path = 'build.rs' },
+]

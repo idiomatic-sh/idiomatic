@@ -1,0 +1,33 @@
+//! The `mapping` relation of the language: every object, once. The object that is the whole
+//! document is the file's root mapping, `standard`, anchored at the root; the value of a member
+//! is `inline`, and an element of an array a `sequence-member`.
+
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{JsonWalk, ModelledFile};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
+use crate::domain::walked_values::interface::WalkedValues as _;
+use crate::domain::walked_values::service::WalkedValuesService;
+use ryo_language::{Mapping, RelationsItem, TreeRead as _};
+
+/// The item the engine's fill of the relation is registered on.
+pub(crate) struct MappingItem;
+
+ryo_language::fills! {
+    MappingItem => Mapping, walk(JsonWalk) |file, _words, rows| {
+        /// One row of the relation.
+        type Row = <Mapping as RelationsItem>::Row;
+        let ModelledFile { model, syntax } = WalkedValuesService.modelled(file);
+        for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(Node::Object))) {
+            rows.write(Row {
+                id: FileViewService.node_cell(&syntax, WalkedValuesService.mapping_id(&syntax, id)),
+                kind: WalkedValuesService.mapping_kind(&syntax, id),
+                ordinal: WalkedValuesService.mapping_ordinal(&syntax, model, id),
+                owner: FileViewService.node_cell(&syntax, WalkedValuesService.holder(&syntax, id)),
+                file: syntax.file,
+            });
+        }
+    }
+}

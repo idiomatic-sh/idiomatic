@@ -1,0 +1,61 @@
+[package]
+name = "idiomatic-sh-ryo-json"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = true
+description = "JSON and JSON with comments language provider for Ryo"
+keywords = ["json", "parser", "static-analysis", "language-provider", "ryo"]
+categories = ["development-tools", "parser-implementations"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_json"
+
+[dependencies]
+ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0" }
+strum.workspace = true
+jsonc-parser = "=0.34.0"
+
+[dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[[test]]
+name = "allocation"
+harness = false
+
+[[test]]
+name = "conformance"
+harness = false
+
+[[test]]
+name = "numbered"
+harness = false
+
+[[test]]
+name = "points"
+harness = true
+
+[[test]]
+name = "routes"
+harness = false
+
+[[bench]]
+name = "provider"
+path = "benchmarks/provider/bench.rs"
+harness = false
+
+[lints]
+workspace = true
+
+# Established generated parser timing identities; native CPU/RSS are not inferred from Divan.
+[package.metadata.ryo.performance]
+schema = "divan-timing/v1"
+workloads = { generated_every_relation = [2500, 10000] }
+metrics = ["median-ns"]

@@ -1,0 +1,110 @@
+//! Plain data types crossing the `load` port boundary.
+
+use super::constants::{
+    LOAD_EMPTY_OUTCOME, LOAD_GROUP_POINT, LOAD_GROUPS_COUNT, LOAD_GROUPS_POINT, LOAD_LOADED_OUTCOME,
+};
+use instrumentation::{
+    CountName, OutcomeName, PointName, count_literal, outcome_literal, point_literal,
+};
+use ryo_operators::RuleOrdinal;
+use ryo_plan::{ContextObservation, ContextTable, RuleId, RuleRole};
+use ryo_programs::{LinkedLanguage, Parameter};
+use ryo_relations::HostedRelation;
+use ryo_ryoql::{QueryModuleCatalog, RuleText};
+
+/// One rule supplied inside a [`LoadPack`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadRule<'a> {
+    /// Rule identifier.
+    pub rule: &'a RuleId,
+    /// Whether this rule is reported or only observed by another rule.
+    pub role: RuleRole,
+    /// Source text presence for this rule.
+    pub text: &'a RuleText,
+    /// Bound parameter values.
+    pub parameters: &'a [Parameter],
+    /// Observation inputs addressed by original load ordinal.
+    pub observes: &'a [ContextObservation],
+    /// Original load position assigned before grouping or parsing.
+    pub ordinal: RuleOrdinal,
+    /// Caller-supplied load-time tables for this consumer.
+    pub tables: &'a [ContextTable],
+}
+
+/// Rules sharing one module catalog inside a [`LoadGroup`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadPack<'a> {
+    /// Shared module catalog parsed once.
+    pub modules: &'a QueryModuleCatalog,
+    /// Rules belonging to `modules`.
+    pub rules: &'a [LoadRule<'a>],
+}
+
+/// One compatible rule/schema group lowered together in a single `ryo_programs::Load::load` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadGroup<'a> {
+    /// Packs grouped by module catalog.
+    pub packs: &'a [LoadPack<'a>],
+    /// Referenced host declarations shared by this group.
+    pub hosted: &'a [HostedRelation],
+    /// Linked language facts consulted during lowering.
+    pub languages: &'a [LinkedLanguage],
+}
+
+/// Ordered admission envelope of missing compatible rule/schema groups for one call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadGroups<'a> {
+    /// Missing compatible groups in first-occurrence order.
+    pub groups: &'a [LoadGroup<'a>],
+}
+
+/// Measuring points recorded by `load` port adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoadPoint {
+    /// Entire [`super::interface::LoadPort::load`] envelope.
+    Groups,
+    /// Single group forwarded to `ryo_programs::Load::load`.
+    Group,
+}
+
+impl From<LoadPoint> for PointName {
+    fn from(point: LoadPoint) -> Self {
+        match point {
+            LoadPoint::Groups => const { point_literal(LOAD_GROUPS_POINT) },
+            LoadPoint::Group => const { point_literal(LOAD_GROUP_POINT) },
+        }
+    }
+}
+
+/// Count names recorded by `load` port adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoadCount {
+    /// Number of groups processed.
+    Groups,
+}
+
+impl From<LoadCount> for CountName {
+    fn from(count: LoadCount) -> Self {
+        match count {
+            LoadCount::Groups => const { count_literal(LOAD_GROUPS_COUNT) },
+        }
+    }
+}
+
+/// Outcome names recorded by `load` port adapters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoadOutcome {
+    /// One or more groups were loaded.
+    Loaded,
+    /// Zero groups were present in the envelope.
+    Empty,
+}
+
+impl From<LoadOutcome> for OutcomeName {
+    fn from(outcome: LoadOutcome) -> Self {
+        match outcome {
+            LoadOutcome::Loaded => const { outcome_literal(LOAD_LOADED_OUTCOME) },
+            LoadOutcome::Empty => const { outcome_literal(LOAD_EMPTY_OUTCOME) },
+        }
+    }
+}

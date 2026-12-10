@@ -11,6 +11,7 @@ from ci.release.use_case import Product
 
 # A product ships when its command line crate holds the crates.io smoke test (the `cli` spec): every product ships to crates.io.
 SHIPPED = "cli/tests/smoke.rs"
+SHIPPED_PATHS = (SHIPPED, "crates/edges/cli/tests/smoke.rs")
 # The platforms of a product that ships to npm are the directory names of its npm platform packages; a product that ships to
 # crates.io alone has the release's, the one set every product's npm platforms name (the `distribution` spec), which its GitHub
 # Release archives.
@@ -44,7 +45,16 @@ class CargoManifest(Manifest):
         self.root = root
 
     def shipped(self) -> tuple[str, ...]:
-        return tuple(sorted(path.parents[2].name for path in self.root.glob(f"projects/*/{SHIPPED}")))
+        products = self.root / "projects"
+        return tuple(
+            sorted(
+                {
+                    path.relative_to(products).parts[0]
+                    for pattern in SHIPPED_PATHS
+                    for path in products.glob(f"*/{pattern}")
+                }
+            )
+        )
 
     def read(self, product: str) -> Product:
         directory = self.root / "projects" / product

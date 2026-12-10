@@ -1,0 +1,213 @@
+//! Original two-provider delivery order observed through the running file worker.
+#![cfg(test)]
+use crate::test_observed::{Observed, Supply};
+use crate::test_streams::project;
+use crate::test_tables::TestTable;
+use crate::{
+    AntijoinArguments, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _, SetArguments,
+    StepInputs, UnionArguments,
+};
+use instrumentation::Off;
+use ryo_table::{CellKind, Shape, ShapeColumn};
+
+const SOURCE: &str =
+    "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/provider/test.rs";
+fn declared(fields: &[(&str, CellKind)]) -> Shape {
+    fields
+        .iter()
+        .map(|&(name, kind)| ShapeColumn {
+            name: name.to_owned().into(),
+            kind,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+fn observe(
+    call: &OperatorCall,
+    supply: Supply,
+) -> (Result<Vec<Vec<u64>>, OperatorFault>, Vec<u32>) {
+    let function = declared(&[
+        ("node", CellKind::Node),
+        ("name", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
+    ]);
+    let comment = declared(&[
+        ("node", CellKind::Node),
+        ("text", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
+        ("line", CellKind::Number),
+    ]);
+    let tables = vec![
+        TestTable::from_rows(&function, &[&[1, 0, 0, 1]]),
+        TestTable::from_rows(&comment, &[]),
+    ];
+    let kept = project(&["file"]);
+    let mut work = crate::test_worker::restore_graph(
+        &[
+            (&kept, &[PlanInput::Relation(0.into())]),
+            (&kept, &[PlanInput::Relation(1.into())]),
+            (
+                call,
+                &[PlanInput::Node(0.into()), PlanInput::Node(1.into())],
+            ),
+        ],
+        &[function, comment],
+        tables,
+        Off,
+    )
+    .unwrap();
+    let mut observed = Observed {
+        input: &mut work.input,
+        reads: std::cell::RefCell::default(),
+        fills: Vec::new(),
+        external: std::cell::Cell::default(),
+        supply,
+    };
+    let outcome = work
+        .driver
+        .run(
+            &work.plan,
+            work.node,
+            &mut work.worker,
+            &mut observed,
+            &mut work.context,
+        )
+        .map(
+            |()| match crate::run::service::table(&work.worker, work.node) {
+                NodeTable::Materialized(table) => table.rows_as_words(),
+                NodeTable::Empty => Vec::new(),
+                NodeTable::Absent => panic!("requested output was never made"),
+            },
+        );
+    assert_eq!(
+        observed.external.get(),
+        0,
+        "no hosted provider in this program"
+    );
+    (outcome, observed.reads.take())
+}
+
+#[test]
+fn succeeds() {
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+    });
+    crate::cases::check(
+        SOURCE,
+        "union_over_two_available_providers_publishes",
+        &(Ok(vec![vec![0]]), vec![0, 1]),
+        &observe(&union, Supply::All),
+    );
+}
+#[test]
+fn refuses() {
+    let set = SetArguments {
+        left: 0.into(),
+        right: 1.into(),
+        written_inputs: StepInputs(vec![0.into(), 1.into()]),
+    };
+    let anti = OperatorCall::Antijoin(AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["file".to_owned().into()],
+        right_on: vec!["file".to_owned().into()],
+    });
+    for (label, call, failed, history) in [
+        (
+            "union_requires_rhs_after_successful_lhs",
+            OperatorCall::Union(UnionArguments {
+                left: 0.into(),
+                right: 1.into(),
+            }),
+            1,
+            vec![0, 1],
+        ),
+        (
+            "intersection_requires_rhs_after_successful_lhs",
+            OperatorCall::Intersection(set.clone()),
+            1,
+            vec![0, 1],
+        ),
+        (
+            "difference_requires_rhs_after_successful_lhs",
+            OperatorCall::Difference(set),
+            1,
+            vec![0, 1],
+        ),
+        (
+            "antijoin_requires_rhs_after_successful_lhs",
+            anti.clone(),
+            1,
+            vec![0, 1],
+        ),
+        (
+            "antijoin_first_provider_failure_prevents_rhs_demand",
+            anti,
+            0,
+            vec![0],
+        ),
+    ] {
+        crate::cases::check(
+            SOURCE,
+            label,
+            &(Err(OperatorFault::NotRun), history),
+            &observe(&call, Supply::Refuse(failed.into())),
+        );
+    }
+}
+
+/// Provider fill and lending the resulting table are separate calls. A successful fill
+/// survives a later refusal or malformed loan until the worker ends this file.
+#[test]
+fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
+    let relation = 0.into();
+    let shape = declared(&[
+        ("node", CellKind::Node),
+        ("name", CellKind::Symbol),
+        ("file", CellKind::File),
+        ("span", CellKind::Span),
+    ]);
+    let valid = TestTable::from_rows(&shape, &[&[1, 0, 0, 1]]);
+    let short = TestTable::from_rows(&declared(&[("node", CellKind::Node)]), &[&[1]]);
+    let mut work = crate::test_worker::restore_graph(
+        &[(&project(&["file"]), &[PlanInput::Relation(relation)])],
+        &[shape],
+        vec![short],
+        Off,
+    )?;
+    let mut observed = Observed {
+        input: &mut work.input,
+        reads: std::cell::RefCell::default(),
+        fills: Vec::new(),
+        supply: Supply::Refuse(relation),
+        external: std::cell::Cell::default(),
+    };
+    let mut ask = |provider: &mut Observed<'_>, buffers: &mut _| {
+        work.driver
+            .run(&work.plan, work.node, buffers, provider, &mut work.context)
+    };
+    assert_eq!(
+        ask(&mut observed, &mut work.worker).unwrap_err(),
+        OperatorFault::NotRun
+    );
+    observed.supply = Supply::All;
+    assert_eq!(
+        ask(&mut observed, &mut work.worker).unwrap_err(),
+        OperatorFault::ShapeMismatch
+    );
+    observed.input.tables = vec![valid];
+    ask(&mut observed, &mut work.worker)?;
+    let NodeTable::Materialized(answer) = crate::run::service::table(&work.worker, work.node)
+    else {
+        panic!("the same fill must still supply the repaired table");
+    };
+    assert_eq!(answer.rows_as_words(), [[0]]);
+    assert_eq!(observed.fills, [0]);
+    crate::run::service::ended(&mut work.worker);
+    ask(&mut observed, &mut work.worker)?;
+    assert_eq!(observed.fills, [0, 0]);
+    Ok(())
+}

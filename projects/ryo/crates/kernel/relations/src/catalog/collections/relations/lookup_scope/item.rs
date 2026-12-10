@@ -1,0 +1,68 @@
+//! For each read or deletion of a name, the namespaces in which the name is looked up, nearest first.
+use crate::cells::types::{FileId, Integer, NodeId};
+use crate::terms::types::Symbol;
+use ryo_table::ByteSpan;
+/// For each read or deletion of a name, the namespaces in which the name is looked up, nearest first: an optional relation,
+/// which a language promises or says it does not read.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_relations::{lookup_scope::LookupScope, Description, DescriptionService, OptionalCapability, RelationPromise, RelationsItem};
+///
+/// assert_eq!(DescriptionService.promise_of(LookupScope::relation()), RelationPromise::Optional(OptionalCapability::LookupScope));
+/// ```
+///
+/// ```
+/// use ryo_relations::{Catalog, CatalogService, Relation, RelationLookup};
+///
+/// assert_eq!(CatalogService.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
+/// ```
+///
+/// ```
+/// use ryo_relations::{lookup_scope::LookupScopeColumn, Catalog, CatalogService, Column};
+///
+/// assert_eq!(CatalogService.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct LookupScope;
+/// Declare the reusable static lookup-path fact.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! lookup_scope {
+    ($callback:path $(, $($extra:tt)*)?) => {
+        $callback! {
+            $( $($extra)* )?
+        item LookupScope,
+        row { /// One namespace on one reference's lookup path.
+        LookupScopeRow },
+        column { /// Public fact columns.
+        LookupScopeColumn },
+        expected { /// Independently specified lookup path.
+        LookupScopeExpectedRow },
+        class Code,
+        scope File,
+        notes Unneeded,
+        form Filled(Many(Reference)),
+        size PerElement,
+        keys [Reference],
+        columns {
+        /// Read or deletion occurrence (a binding-event of kind read or delete).
+        reference Reference: NodeId => Node;
+        /// The name read or deleted.
+        name Name: Symbol => Symbol;
+        /// A namespace on the path: binding-event.scope of the events it holds; a type parameter's defines id for its scope.
+        scope Scope: NodeId => Node;
+        /// 0 for the first namespace on the path; namespaces sharing a step share a depth.
+        depth Depth: Integer => Number;
+        /// Value, type or deletion context of the reference.
+        context Context: Symbol => Symbol;
+        /// Source file defining these identities.
+        file File: FileId => File;
+        /// Reference extent.
+        span Span: ByteSpan => Span;
+        }
+        }
+    };
+}
+lookup_scope!(row_types);

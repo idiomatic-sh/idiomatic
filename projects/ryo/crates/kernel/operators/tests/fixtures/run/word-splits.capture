@@ -1,0 +1,4 @@
+case_digit_and_acronym_boundaries	HTTPServer2Go	"httpserver2|go"
+punctuation_and_unicode_lowercase	ÜberName_one-two 42Cats	"über|name|one|two|42|cats"
+separators_never_emit_empty_words	_- .	""
+a_text_splits_where_a_word_ends	Hello wor_ld, PythonProvider v2Beta	"hello|wor|ld|python|provider|v2|beta"

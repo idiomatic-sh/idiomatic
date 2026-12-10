@@ -1,0 +1,4 @@
+//! Hash-indexed row groups and distinct-row tracking for table projections.
+pub(crate) mod schema;
+#[cfg(test)]
+mod schema_test;

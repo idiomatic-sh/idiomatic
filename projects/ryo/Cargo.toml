@@ -1,23 +1,38 @@
 [workspace]
-members = ["cli", "crates/benchmark", "crates/benchmark_contracts", "crates/core", "crates/derived", "crates/execution", "crates/execution_domain", "crates/execution_runtime", "crates/language", "crates/matching", "crates/operators", "crates/query_language", "crates/relations", "crates/sdk", "crates/values", "languages/*", "languages/*/benchmarks/linters/*"]
-resolver = "3"
-# The languages not yet written: each joins the workspace, the command line and the build when its author starts it, and the compiler
-# then lists what its use cases lack. Their directories stay, with the part of each that a scaffold places.
-
-# The SDK's public API is held by the gate (step `sdk-api`): no type of an internal crate is reachable from it, it is the one recorded in
-# `listing`, and semver-checks finds nothing broken against its baseline, the workspace at ryo's newest release tag merged into the
-# checkout (`ci/scripts/checks/sdk_api.py`). `allow` is what the SDK exposes
-# of an internal crate, each entry with its reason beside it. `nightly` also runs the doctests (step `test-doc`): only a nightly
-# rustdoc checks the error code of a `compile_fail,E0…` doctest.
-[workspace.metadata.api]
-package = "idiomatic-sh-ryo-sdk"
-library = "ryo"
-nightly = "nightly-2026-08-01"
-listing = "crates/sdk/api.txt"
-allow = [
-  # The deliberate language-author contract, versioned and semver-checked with the SDK.
-  "ryo::resources::languages",
+members = [
+  "crates/edges/cli",
+  "crates/edges/sdk",
+  "crates/engine",
+  "crates/kernel/operators",
+  "crates/kernel/plan",
+  "crates/kernel/programs",
+  "crates/kernel/relations",
+  "crates/kernel/ryoql",
+  "crates/kernel/symbols",
+  "crates/kernel/table/adapters/store",
+  "crates/kernel/table/interface",
+  "crates/kernel/tree",
+  "crates/languages/interface",
+  "crates/workflows/query",
+  "crates/workflows/validate",
+  "crates/languages/adapters/css",
+  "crates/languages/adapters/go",
+  "crates/languages/adapters/html",
+  "crates/languages/adapters/json",
+  "crates/languages/adapters/markdown",
+  "crates/languages/adapters/python",
+  "crates/languages/adapters/rust",
+  "crates/languages/adapters/toml",
+  "crates/languages/adapters/typescript",
+  "../../tools/perf/runners/profiler",
+  "../../tools/perf/runners/replay",
 ]
+resolver = "3"
+
+# `nightly` runs the doctests (step `test-doc`): only a nightly rustdoc checks
+# the error code of a `compile_fail,E0…` doctest (`tools/install.py` reads this key).
+[workspace.metadata.api]
+nightly = "nightly-2026-08-01"
 
 [workspace.package]
 version = "0.2.0"
@@ -27,52 +42,48 @@ license = "MIT"
 repository = "https://github.com/idiomatic-sh/idiomatic"
 
 [workspace.dependencies]
-unicode-width = "=0.2.2"
-wait4 = "=0.2.0"
-sha2 = "=0.10.9"
-ignore = "=0.4.33"
-rayon = "=1.12.0"
-memchr = "=2.8.3"
-num-bigint = "=0.4.8"
-globset = "=0.4.18"
+cargo_metadata = "=0.23.1"
+winnow = "=0.7.15"
+cucumber = "=0.23.0"
+tokio = { version = "=1.53.1", features = ["macros", "rt"] }
+regex = "=1.13.1"
 regex-syntax = { version = "=0.8.11", default-features = false, features = ["std", "unicode"] }
 regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "meta", "hybrid", "unicode"] }
-dhat = "=0.3.3"
-libtest-mimic = "=0.8.2"
-# The allocators ruff and uv ship, pinned as ruff pins them: jemalloc where it builds, mimalloc on Windows (mimalloc v2: v3.3.2
-# crashes on Windows CPUs without POPCNT).
-mimalloc = { version = "=0.1.52", default-features = false, features = ["v2"] }
-tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"] }
-hashbrown = "=0.17.1"
-indexmap = "=2.14.2"
 heck = "=0.5.0"
-rustc-hash = "=2.1.3"
-strum = { version = "=0.27.2", features = ["derive"] }
-winnow = "=0.7.15"
-sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
-anstream = "=1.0.0"
-cargo_metadata = "=0.23.1"
-cargo-platform = "=0.3.3"
-clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
-cpu-time = "=1.0.0"
-cucumber = "=0.23.0"
+num-bigint = "=0.4.8"
+num-traits = "=0.2.19"
+unicode-width = "=0.2.2"
+sha2 = "=0.10.9"
+dhat = "=0.3.3"
+hashbrown = "=0.17.1"
 divan = "=0.1.21"
-dunce = "=1.0.5"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.151" }
-blake3 = "=1.8.6"
-postcard = { version = "=1.1.3", default-features = false, features = ["use-std"] }
-tempfile = "=3.27.0"
+rustc-hash = "=2.1.3"
+serde_json = { version = "=1.0.151", features = ["raw_value"] }
+strum = { version = "=0.27.2", features = ["derive"] }
 thiserror = "=2.0.20"
-tokio = { version = "=1.53.1", features = ["macros", "rt"] }
+cpu-time = "=1.0.0"
+serde = { version = "=1.0.229", features = ["derive"] }
 trybuild = "=1.0.120"
+bumpalo = "=3.20.3"
+blake3 = "=1.8.6"
+cargo-platform = "=0.3.3"
+globset = "=0.4.18"
+ignore = "=0.4.33"
+object = { version = "=0.37.3", default-features = false, features = ["read", "std"] }
+postcard = { version = "=1.1.3", default-features = false, features = ["use-std"] }
+rayon = "=1.12.0"
+sysinfo = { version = "=0.39.6", default-features = false, features = ["system"] }
+tempfile = "=3.27.0"
 toml = "=1.1.4"
-trycmd = "=0.15.11"
 tracing = "=0.1.44"
-tracing-chrome = "=0.7.2"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+anstream = "=1.0.0"
+clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 indicatif = "=0.18.6"
-snapbox = { version = "0.6", features = ["cmd"] }
+mimalloc = { version = "=0.1.52", default-features = false, features = ["v2"] }
+snapbox = { version = "=0.6.24", features = ["cmd"] }
+tikv-jemallocator = { version = "=0.6.1", default-features = false, features = ["background_threads_runtime_support"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }
+trycmd = "=0.15.11"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -191,13 +202,14 @@ empty_enum_variants_with_brackets = "warn"
 empty_structs_with_brackets = "warn"
 error_impl_error = "warn"
 exit = "warn"
-field_scoped_visibility_modifiers = "warn"
+# field_scoped_visibility_modifiers is off: pub(super)/pub(crate) fields provide concept-scoped encapsulation under types-shape.
 filetype_is_file = "warn"
 float_cmp_const = "warn"
 fn_to_numeric_cast_any = "warn"
 get_unwrap = "warn"
 host_endian_bytes = "warn"
 if_then_some_else_none = "warn"
+ignore_without_reason = "deny"
 indexing_slicing = "warn"
 infinite_loop = "warn"
 inline_asm_x86_att_syntax = "warn"
@@ -301,9 +313,6 @@ inherits = "release"
 
 [profile.gate]
 inherits = "dev"
-
-[profile.test.package.sysinfo]
-opt-level = 3
 
 [profile.dev]
 opt-level = 2

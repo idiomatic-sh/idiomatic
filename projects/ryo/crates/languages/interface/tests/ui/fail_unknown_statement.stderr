@@ -1,0 +1,11 @@
+error: no rules expected `write`
+  --> tests/ui/fail_unknown_statement.rs:16:13
+   |
+16 |             write {
+   |             ^^^^^ no rules expected this token in macro call
+   |
+note: while trying to match `row`
+  --> src/project/service.rs
+   |
+   |         row { $( $column:ident : $form:tt $( ( $($argument:tt)* ) )? ),+ $(,)? }
+   |         ^^^

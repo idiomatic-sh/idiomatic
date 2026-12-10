@@ -1,0 +1,6 @@
+VALIDATE	LOG009	steps=235	relations=qualified-name,source-location,comment,syntax-tree,indent-region	operators=Select,Join,Project,SourceMatches,SpanBounds,Extend,Union,Rows,Antijoin,Closure,GroupMax,GroupMin,AsOf,Capture,Replace,GroupCount,OrderedMatch
+VALIDATE	E902	steps=2	relations=filesystem.read-failure	operators=Select
+CHECK	LOG009	relations=qualified-name,source-location,comment,syntax-tree,indent-region	operators=Select,Join,Project,SourceMatches,SpanBounds,Extend,Union,Rows,Antijoin,Closure,GroupMax,GroupMin,AsOf,Capture,Replace,GroupCount,OrderedMatch	located=unlocated
+CHECK	E902	relations=filesystem.read-failure	operators=Select	located=unlocated
+JUDGE	LOG009	steps=235	headings=id,file,span
+JUDGE	E902	steps=2	headings=file,detail,span

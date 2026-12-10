@@ -1,0 +1,30 @@
+//! The `mapping` relation's cases.
+
+use super::super::interface::RelationsItem as _;
+use super::item::{Mapping, MappingRow};
+use crate::MappingKind;
+use crate::{FileId, Integer, NodeId};
+use ryo_table::CellWord;
+
+fn row() -> MappingRow {
+    MappingRow {
+        id: NodeId::from(3_u64),
+        kind: MappingKind::Dotted,
+        ordinal: Integer::from(7_i64),
+        owner: NodeId::from(11_u64),
+        file: FileId::from(13_u32),
+    }
+}
+
+#[test]
+fn a_row_is_5_numbers_in_column_order() {
+    let expected = [
+        CellWord::from(3_u64),
+        CellWord::from(4_294_902_530_u64),
+        CellWord::from(7_u64),
+        CellWord::from(11_u64),
+        CellWord::from(13_u64),
+    ];
+    let actual = Mapping::words(row());
+    crate::cases::words(&actual, &expected);
+}

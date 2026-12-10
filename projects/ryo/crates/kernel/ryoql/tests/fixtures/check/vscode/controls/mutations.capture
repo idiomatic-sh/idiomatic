@@ -1,0 +1,6 @@
+binding_needle	, names="(?:^|,)(?:[^,]*/)?bad-match-all-arg(?:,|$)"
+checking_fragment	eslint-directives
+checking_from	id: node, file: file
+checking_to	id: node, id: file
+conditions_words	identifier-token,identifier,punctuator,no-such-kind
+validation_relation	semantic-syntax

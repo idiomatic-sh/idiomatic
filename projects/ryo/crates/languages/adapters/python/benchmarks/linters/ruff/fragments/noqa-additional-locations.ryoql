@@ -1,0 +1,10 @@
+input additional_locations: relation<id: node, file: file, line: number>;
+input mappings: relation<id: node, file: file, line: number, endline: number>;
+output relation<id: node, file: file, line: number>;
+let export_parent_lines = select id, file, line from additional_locations;
+let nearest_export_mappings = as-of(left=export_parent_lines, right=mappings, left-on=[file], right-on=[file], left-order="line", right-order="line", bound=at-or-before, output={id:[left,id], file:[left,file], parent_line:[left,line], line:[right,endline]});
+let mapped_export_parents = select id, file, line from nearest_export_mappings where parent_line <= line;
+let remapped_export_parents = group-max(from=mapped_export_parents, keys=["id"], order="line");
+let unmapped_export_parents = antijoin(left=export_parent_lines,right=mapped_export_parents,left-on=["id"],right-on=["id"]);
+let located_export_parents = union(left=remapped_export_parents,right=unmapped_export_parents);
+return located_export_parents;

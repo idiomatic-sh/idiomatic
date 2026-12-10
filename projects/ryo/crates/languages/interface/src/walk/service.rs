@@ -1,0 +1,169 @@
+//! Macros expanding per-relation `Fillers` methods, `fills!` items, and `FactSource` fill arms.
+
+/// Declares how a language fills one catalog relation from its per-file state.
+///
+/// Expands to an implementation of `FillItem`, and when one or more `key(...)` clauses are
+/// present, an implementation of `KeyedFillItem` whose key columns are verified at compile time
+/// against `<Relation as RelationsItem>::KEYS`.
+#[macro_export]
+macro_rules! fills {
+    (
+        $item:ident => $relation:ty, walk ($walk:ty)
+        |$file:ident, $words:ident, $rows:ident|
+        { $($body:tt)* }
+        $(
+            key ($column:expr)
+            |$key_file:ident, $key_words:ident, $key:ident, $key_rows:ident|
+            { $($key_body:tt)* }
+        )*
+    ) => {
+        impl $crate::FillItem for $item {
+            type Walk = $walk;
+            type Relation = $relation;
+
+            fn fill(
+                $file: &mut <$walk as $crate::Fillers>::File<'_>,
+                $words: &mut $crate::Dictionary,
+                $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
+            ) {
+                $($body)*
+            }
+        }
+
+        $crate::fills! {
+            @keyed $item, $relation, $walk;
+            $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
+        }
+    };
+    (@keyed $item:ident, $relation:ty, $walk:ty;) => {};
+    (
+        @keyed $item:ident, $relation:ty, $walk:ty;
+        $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
+    ) => {
+        $crate::fills!(@no_duplicate_keys $( $column ),+);
+
+        $(
+            const _: () = {
+                const DECLARED_COLUMN: $crate::Column = $column;
+                let mut remaining = <$relation as $crate::RelationsItem>::KEYS;
+                let mut found = false;
+                while let [first, tail @ ..] = remaining {
+                    if let DECLARED_COLUMN = *first {
+                        found = true;
+                        break;
+                    }
+                    remaining = tail;
+                }
+                ::core::assert!(
+                    found,
+                    "fills! key clause names a column not declared in RelationsItem::KEYS",
+                );
+            };
+        )+
+
+        impl $crate::KeyedFillItem for $item {
+            const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
+
+            fn fill_key(
+                file: &mut <$walk as $crate::Fillers>::File<'_>,
+                words: &mut $crate::Dictionary,
+                column: $crate::Column,
+                key: $crate::CellWord,
+                rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
+            ) {
+                $(
+                    if column == $column {
+                        let ($file, $words, $key, $rows) = (file, words, key, rows);
+                        $($body)*
+                        return;
+                    }
+                )+
+            }
+        }
+    };
+    (@no_duplicate_keys) => {};
+    (@no_duplicate_keys $head:expr $( , $tail:expr )*) => {
+        $(
+            const _: () = {
+                const FIRST: $crate::Column = $head;
+                let second: $crate::Column = $tail;
+                if let FIRST = second {
+                    ::core::panic!("fills! key clause names the same column more than once");
+                }
+            };
+        )*
+        $crate::fills!(@no_duplicate_keys $( $tail ),*);
+    };
+}
+
+/// Emits one `Fillers` trait method for each `Filled` catalog relation.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! filler_method {
+    (
+        $module:ident item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
+        class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
+        columns $columns:tt
+    ) => {};
+    (
+        $module:ident item $item:ident, row { $( #[$row_doc:meta] )* $row:ident }, column $column:tt,
+        expected $expected:tt, class $class:ident, scope $scope:ident, notes $notes:ident,
+        form Filled $key:tt, size $size:ident, keys $keys:tt, columns $columns:tt
+    ) => {
+        /// Writes every row (or one declared key's rows) of this relation for the open file.
+        fn $module(
+            file: &mut Self::File<'_>,
+            words: &mut $crate::Dictionary,
+            demand: &$crate::Demand,
+            rows: &mut impl $crate::Rows<$crate::$row>,
+        ) -> $crate::Fill;
+    };
+}
+
+/// Implements every `Fillers` relation method as `Fill::Absent(AbsenceCause::NoSuchConstruct)`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! no_fillers {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( $crate::no_fillers!(@entry $module $row); )* )*
+    };
+    (@entry syntax_tree $row:ident) => {};
+    (@entry syntax_child $row:ident) => {};
+    (@entry semantic_syntax $row:ident) => {};
+    (@entry semantic_child $row:ident) => {};
+    (@entry $module:ident $row:ident) => {
+        fn $module(
+            _file: &mut Self::File<'_>,
+            _words: &mut $crate::Dictionary,
+            _demand: &$crate::Demand,
+            _rows: &mut impl $crate::Rows<$crate::$row>,
+        ) -> $crate::Fill {
+            $crate::Fill::Absent($crate::AbsenceCause::NoSuchConstruct)
+        }
+    };
+}
+
+/// Emits one absent `Fillers` method body for a `Filled` catalog relation.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! no_filler {
+    (
+        $module:ident item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
+        class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
+        columns $columns:tt
+    ) => {};
+    (
+        $module:ident item $item:ident, row { $( #[$row_doc:meta] )* $row:ident }, column $column:tt,
+        expected $expected:tt, class $class:ident, scope $scope:ident, notes $notes:ident,
+        form Filled $key:tt, size $size:ident, keys $keys:tt, columns $columns:tt
+    ) => {
+        fn $module(
+            _file: &mut Self::File<'_>,
+            _words: &mut $crate::Dictionary,
+            _demand: &$crate::Demand,
+            _rows: &mut impl $crate::Rows<$crate::$row>,
+        ) -> $crate::Fill {
+            $crate::Fill::Absent($crate::AbsenceCause::NoSuchConstruct)
+        }
+    };
+}

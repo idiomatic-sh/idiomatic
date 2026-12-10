@@ -1,0 +1,585 @@
+//! Work-group planning across requests, host/fact binding, inventory numbering, and per-entry
+//! input framing for cross-file evaluation.
+
+use super::types::{
+    BoundRequestFacts, FactBindInput, FrameEntryInput, FramedEval, LoadIndex, RequestIndex,
+    ShardScratch, WorkEntry, WorkGroupKey, WorkPlan,
+};
+use crate::cross_file::concepts::joined::service::{
+    JoinedService, build_inventory_table, build_joined_frontiers,
+};
+use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
+use crate::cross_file::concepts::last_reader::service::LastReaderService;
+use crate::cross_file::concepts::last_reader::types::ReaderItem;
+use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
+use crate::cross_file::concepts::readiness::service::{
+    ReadinessService, request_file_id, request_file_path, resolve_admitted_paths,
+};
+use crate::cross_file::concepts::repeats::types::{
+    CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
+};
+use crate::cross_file::types::{CrossFileCount, CrossFilePoint, CrossFileRun, RequestFile};
+use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::{FileBytes, ScanBinding};
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::FilePath;
+use ryo_operators::{
+    FileBuffers, HostedNumber, OperatorCatalog, PlanNodeId, RelationInput, RuleOrdinal,
+};
+use ryo_plan::RuleCut;
+use ryo_programs::{BoundEmit, Programs};
+use ryo_relations::{
+    Catalog, FileId, NameRef, Relation, RelationLookup, RelationsItem as _, RowScope,
+    filesystem_file::FilesystemFile,
+};
+use ryo_symbols::Dictionary;
+use ryo_table::{ColumnNumber, Count, Tables};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+/// Pure data key identifying one load source within a call without pointer identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum LoadSourceKey {
+    /// Load ordinal declared on the canonical [`ScanBinding`].
+    BindingLoad(Count),
+    /// Fallback when a closed rule references an out-of-range binding index.
+    Unbound(RequestIndex),
+}
+
+/// Resolves a rule's `PlanEmit` into a [`BoundEmit`] over its own prepared plan.
+#[must_use = "Pass BoundEmit to locate_emit_candidates and AnswerTable::publish."]
+pub(crate) fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
+    let plan = ryo_programs::program_plan(programs, rule);
+    let emit = ryo_programs::program_emit(programs, rule);
+    let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
+    let shape = ryo_operators::prepare::service::shape(plan, node);
+    let cols = ryo_table::table::service::columns(shape);
+    let mut keys = Vec::with_capacity(emit.key.len());
+    for key_name in &emit.key {
+        if let Some(pos) = cols.iter().position(|col| col.name == *key_name) {
+            keys.push(ColumnNumber::from(u32::try_from(pos).unwrap_or(u32::MAX)));
+        }
+    }
+    BoundEmit {
+        node,
+        subject: emit.subject_column,
+        key: keys.into_boxed_slice(),
+    }
+}
+
+/// Numbers a request's inventory in the shard's path table, reusing existing ordinals.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal::Table`] with `TooManyRows` if the path count exceeds `u32::MAX`.
+pub(crate) fn number_inventory(
+    inventory: &[FilePath],
+    shard_paths: &mut ShardPaths,
+) -> Result<Vec<FileId>, FileRefusal> {
+    let mut numbers = Vec::with_capacity(inventory.len());
+    for inv in inventory {
+        numbers.push(shard_paths.intern_path(inv)?);
+    }
+    Ok(numbers)
+}
+
+/// Absent file IDs and read byte slices extracted from accepted request files.
+struct AcceptedFileSlices<'a> {
+    /// Joined file IDs that are absent on disk.
+    missing_ids: BTreeSet<FileId>,
+    /// Joined file IDs mapped to their read source bytes.
+    file_bytes: FxHashMap<FileId, FileBytes<'a>>,
+}
+
+/// Extracts absent file IDs and read byte slices from accepted request files.
+fn partition_accepted_files<'a>(
+    accepted: &[RequestFile<'a>],
+    admitted_files: &[FileId],
+) -> AcceptedFileSlices<'a> {
+    let mut missing_ids = BTreeSet::new();
+    let mut file_bytes: FxHashMap<FileId, FileBytes<'a>> = FxHashMap::default();
+    for (req_file, &joined_id) in accepted.iter().zip(admitted_files.iter()) {
+        match req_file {
+            RequestFile::Absent { .. } => {
+                let _ins = missing_ids.insert(joined_id);
+            }
+            RequestFile::Read { bytes, .. } => {
+                let _prev = file_bytes.insert(joined_id, *bytes);
+            }
+            RequestFile::Unread { .. } => {}
+        }
+    }
+    AcceptedFileSlices {
+        missing_ids,
+        file_bytes,
+    }
+}
+
+/// Collects bound host tables in sorted `HostedNumber` order for repeat and node-reuse memos.
+fn collect_hosted_for_memo<S>(
+    binding: &ScanBinding,
+    hosted: &FxHashMap<HostedNumber, S::Table>,
+) -> Vec<HostedMemoTable<S::Table>>
+where
+    S: Tables,
+{
+    let mut out: Vec<HostedMemoTable<S::Table>> = Vec::with_capacity(hosted.len());
+    for &source in &binding.hosted {
+        if out.iter().any(|item| item.number == source.table) {
+            continue;
+        }
+        if let Some(table) = hosted.get(&source.table) {
+            out.push(HostedMemoTable {
+                number: source.table,
+                table: table.clone(),
+            });
+        }
+    }
+    out.sort_by_key(|item| item.number);
+    out
+}
+
+/// Collects joined frontier tables in sorted `InputNumber` order for repeat memo comparison.
+fn collect_carried_for_memo<S>(
+    frontiers: &FxHashMap<ryo_operators::InputNumber, S::Table>,
+) -> Vec<CarriedMemoTable<S::Table>>
+where
+    S: Tables,
+{
+    let mut out: Vec<CarriedMemoTable<S::Table>> = frontiers
+        .iter()
+        .map(|(&input, table)| CarriedMemoTable {
+            input,
+            table: table.clone(),
+        })
+        .collect();
+    out.sort_by_key(|item| item.input);
+    out
+}
+
+/// Seeds joined frontier populations for every split crossing into `buffers`, protects those
+/// carried nodes, and returns their `PlanNodeId` set.
+fn seed_carried_frontiers<S>(
+    cut: &RuleCut,
+    frontiers: &FxHashMap<ryo_operators::InputNumber, S::Table>,
+    buffers: &mut FileBuffers<S>,
+) -> FxHashSet<PlanNodeId>
+where
+    S: Tables,
+{
+    let mut carried_nodes = FxHashSet::default();
+    if let RuleCut::Split(split_cut) = cut {
+        for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
+            let node =
+                PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
+            let _ins = carried_nodes.insert(node);
+            if let Some(table) = frontiers.get(&ryo_operators::InputNumber::from(cross_idx)) {
+                ryo_operators::run::service::seed(buffers, node, table.clone());
+            }
+        }
+    }
+    let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
+    ryo_operators::run::service::protect(buffers, &carried_vec);
+    carried_nodes
+}
+
+/// Sub-service owning catalog, operator catalog, joined table materialization, last-reader
+/// counting, and instrumentation for work-group planning and per-entry input framing.
+#[derive(Debug)]
+pub(crate) struct FramingService<Cat, Op, I> {
+    /// Shared relation catalog metadata.
+    catalog: Arc<Cat>,
+    /// Joined project table materialization sub-service.
+    joined: JoinedService<Cat>,
+    /// Readiness and closed-plan validation sub-service.
+    readiness: ReadinessService<Cat, Op>,
+    /// Last-reader reference counting sub-service.
+    last_reader: LastReaderService<I>,
+    /// Measuring adapter.
+    instruments: I,
+}
+
+impl<Cat, Op, I> FramingService<Cat, Op, I>
+where
+    Cat: Catalog,
+    Op: OperatorCatalog,
+    I: Instruments + Clone,
+{
+    /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
+    pub(crate) fn new(catalog: Arc<Cat>, operators: Arc<Op>, instruments: I) -> Self {
+        let joined = JoinedService::new(Arc::clone(&catalog));
+        let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
+        let last_reader = LastReaderService::new(instruments.clone());
+        Self {
+            catalog,
+            joined,
+            readiness,
+            last_reader,
+            instruments,
+        }
+    }
+
+    /// Collects project-scope catalog relations read by `rule` in `programs`.
+    pub(crate) fn project_relations_for_rule(
+        &self,
+        programs: &Programs,
+        rule: RuleOrdinal,
+    ) -> Vec<Relation> {
+        let mut rels = Vec::new();
+        for base in ryo_programs::bases(programs, rule) {
+            if let RelationLookup::Found(rel) = self
+                .catalog
+                .relation_named(NameRef::from(base.name.as_ref()))
+                && self.catalog.scope_of(rel) == RowScope::Project
+                && !rels.contains(&rel)
+            {
+                rels.push(rel);
+            }
+        }
+        rels
+    }
+
+    /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
+    /// `(load_index, rule, binding)`.
+    pub(crate) fn plan_work_groups<S, H, O>(
+        &self,
+        run: &CrossFileRun<'_, H, O>,
+        request_pop_slots: &[ProjectPopulationSlot],
+        joined: &JoinedHandovers<S>,
+    ) -> WorkPlan
+    where
+        S: Tables,
+    {
+        let mut raw_entries = Vec::new();
+        let mut frontier_file_lists: Vec<Vec<FileId>> = Vec::new();
+        let mut file_path_lists: Vec<Vec<FilePath>> = Vec::new();
+        let mut load_indices: FxHashMap<LoadSourceKey, LoadIndex> = FxHashMap::default();
+        let mut next_load = 0_usize;
+
+        for (req_idx, req) in run.requests.iter().enumerate() {
+            let paths: Vec<FilePath> = req
+                .files
+                .iter()
+                .map(|req_file| FilePath::from(request_file_path(req_file).as_ref().to_owned()))
+                .collect();
+            let file_ids: Vec<FileId> = req.files.iter().map(request_file_id).collect();
+            for closed_rule in req.rules {
+                let load_key = run
+                    .bindings
+                    .get(usize::from(closed_rule.binding.0))
+                    .map_or(LoadSourceKey::Unbound(RequestIndex(req_idx)), |binding| {
+                        LoadSourceKey::BindingLoad(binding.load)
+                    });
+                let load = *load_indices.entry(load_key).or_insert_with(|| {
+                    let assigned = LoadIndex(next_load);
+                    next_load = next_load.saturating_add(1_usize);
+                    assigned
+                });
+                let order = Count::from(raw_entries.len());
+                let cut = ryo_programs::program_cut(req.programs, closed_rule.rule);
+                let reads_frontiers = matches!(cut, RuleCut::Split(_));
+                let rule_needs_project = !self
+                    .project_relations_for_rule(req.programs, closed_rule.rule)
+                    .is_empty();
+                let pop_slot = if rule_needs_project {
+                    request_pop_slots
+                        .get(req_idx)
+                        .cloned()
+                        .unwrap_or(ProjectPopulationSlot::None)
+                } else {
+                    ProjectPopulationSlot::None
+                };
+                frontier_file_lists.push(if reads_frontiers {
+                    file_ids.clone()
+                } else {
+                    Vec::new()
+                });
+                file_path_lists.push(paths.clone());
+                raw_entries.push((order, req_idx, load, *closed_rule, pop_slot));
+            }
+        }
+
+        let reader_items: Vec<ReaderItem<'_>> = raw_entries
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &(_, req_idx, _, closed_rule, _))| {
+                let req = run.requests.get(req_idx)?;
+                let files = file_path_lists.get(idx).map_or(&[][..], Vec::as_slice);
+                let frontier_files = frontier_file_lists.get(idx).map_or(&[][..], Vec::as_slice);
+                Some(ReaderItem {
+                    binding: closed_rule.binding,
+                    request: req.request,
+                    inventory: req.inputs.inventory,
+                    files,
+                    frontier_files,
+                })
+            })
+            .collect();
+        let tracker = self.last_reader.count_readers(&reader_items, joined);
+
+        let mut grouped_map: BTreeMap<WorkGroupKey, Vec<WorkEntry>> = BTreeMap::new();
+        for (idx, (order, req_idx, load, closed_rule, project_slot)) in
+            raw_entries.into_iter().enumerate()
+        {
+            let Some(req) = run.requests.get(req_idx) else {
+                continue;
+            };
+            let Some(&scope) = tracker.scopes.get(idx) else {
+                continue;
+            };
+            let repeat = tracker.may_repeat(scope);
+            let group_key = WorkGroupKey {
+                load,
+                rule: closed_rule.rule,
+                binding: closed_rule.binding,
+            };
+            grouped_map.entry(group_key).or_default().push(WorkEntry {
+                order,
+                request_index: RequestIndex(req_idx),
+                request: req.request,
+                binding: closed_rule.binding,
+                rule: closed_rule.rule,
+                rows: closed_rule.rows,
+                scope,
+                repeat,
+                project_slot,
+            });
+        }
+        WorkPlan {
+            tracker,
+            groups: grouped_map.into_values().collect(),
+        }
+    }
+
+    /// Fills every host table referenced by `binding.hosted` from `hosted_suppliers` into `buffers`.
+    ///
+    /// # Errors
+    ///
+    /// Preserves any original host [`FileRefusal`] or table validation error.
+    pub(crate) fn bind_request_hosts<S, H>(
+        &self,
+        binding: &ScanBinding,
+        hosted_suppliers: &[H],
+        buffers: &mut FileBuffers<S>,
+        words: &mut Dictionary,
+    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let start = self
+            .instruments
+            .enter(CrossFilePoint::EvaluateBindHosted.into());
+        let mut bound = FxHashMap::default();
+        for &source in &binding.hosted {
+            if bound.contains_key(&source.table) {
+                continue;
+            }
+            let supplier_idx = usize::from(source.supplier);
+            let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
+            let Some(host) = hosted_suppliers.get(supplier_idx) else {
+                self.instruments.leave(start, &[]);
+                return Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                ));
+            };
+            let Some(shape) = host.shapes().get(table_idx) else {
+                self.instruments.leave(start, &[]);
+                return Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                ));
+            };
+            let prepared = ryo_operators::run::service::prepare(buffers, shape);
+            let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
+            if let Err(err) = host.fill(source.table, words, &mut filler) {
+                self.instruments.leave(start, &[]);
+                return Err(err);
+            }
+            let validated = match ryo_operators::run::service::filled(buffers, filler) {
+                Ok(filled_table) => filled_table,
+                Err(err) => {
+                    self.instruments.leave(start, &[]);
+                    return Err(FileRefusal::Table(err));
+                }
+            };
+            let table = ryo_operators::run::service::bound(buffers, &validated);
+            let _prev = bound.insert(source.table, table);
+        }
+        self.instruments.leave(start, &[]);
+        Ok(bound)
+    }
+
+    /// Pre-binds `filesystem.file` and project relations for a cross-file rule evaluation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal`] if inventory synthesis or path interning fails.
+    pub(crate) fn bind_request_facts<S>(
+        &self,
+        input: &FactBindInput<'_, S>,
+        shard_paths: &mut ShardPaths,
+        words: &mut Dictionary,
+        buffers: &mut FileBuffers<S>,
+    ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
+    where
+        S: Tables,
+    {
+        let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
+        let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
+        let fs_name: &str = self.catalog.name(FilesystemFile::relation()).into();
+        let bases = ryo_programs::bases(input.programs, input.rule);
+        for base in bases {
+            let rel_input = base.input;
+            if facts.contains_key(&rel_input) {
+                continue;
+            }
+            if base.name.as_ref() == fs_name {
+                let inv_table = build_inventory_table(
+                    input.admitted_files,
+                    input.missing_ids,
+                    input.inventory_state,
+                    buffers,
+                )?;
+                let _prev = facts.insert(rel_input, inv_table);
+                continue;
+            }
+            if let RelationLookup::Found(rel) = self
+                .catalog
+                .relation_named(NameRef::from(base.name.as_ref()))
+                && self.catalog.scope_of(rel) == RowScope::Project
+                && let Some(pop) = input.population
+                && let Some(packed) = pop.tables.get(&rel)
+            {
+                let mat = self.joined.materialize_project_table(
+                    rel,
+                    pop,
+                    packed,
+                    shard_paths,
+                    words,
+                    buffers,
+                )?;
+                project_for_memo.push(ProjectMemoTable {
+                    input: rel_input,
+                    table: mat.clone(),
+                });
+                let _prev = facts.insert(rel_input, mat);
+            }
+        }
+        Ok(BoundRequestFacts {
+            facts,
+            project_for_memo,
+        })
+    }
+
+    /// Numbers inventory, validates admitted paths, binds hosts/frontiers/facts, and validates plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
+    pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
+        &self,
+        input: &FrameEntryInput<'a, S, H, O>,
+        scratch: &mut ShardScratch<S, L, I>,
+    ) -> Result<FramedEval<'a, S>, FileRefusal>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
+        let inv_result = number_inventory(input.req.inputs.inventory, &mut scratch.paths);
+        let inv_count = inv_result.as_ref().map_or(0_usize, Vec::len);
+        self.instruments.leave(
+            num_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
+            }],
+        );
+        let inv_numbers = inv_result?;
+
+        let accepted: Vec<RequestFile<'a>> = input
+            .req
+            .files
+            .iter()
+            .filter(|req_file| {
+                input
+                    .skipped
+                    .binary_search_by(|skip| {
+                        skip.as_ref().cmp(request_file_path(req_file).as_ref())
+                    })
+                    .is_err()
+            })
+            .cloned()
+            .collect();
+        let admitted_files =
+            resolve_admitted_paths(&accepted, input.req.inputs.inventory, &inv_numbers)?;
+        let hosted = self.bind_request_hosts(
+            input.binding,
+            input.req.hosted,
+            &mut scratch.buffers,
+            &mut scratch.words,
+        )?;
+        let frontiers = match input.cut {
+            RuleCut::Split(split_cut) => {
+                let file_ids: Vec<FileId> = accepted.iter().map(request_file_id).collect();
+                build_joined_frontiers(
+                    split_cut,
+                    &file_ids,
+                    input.entry.binding,
+                    input.entry.request,
+                    input.joined,
+                    &mut scratch.buffers,
+                )?
+            }
+            RuleCut::FileLocal | RuleCut::ProjectOnly => FxHashMap::default(),
+        };
+
+        let setup_start = self.instruments.enter(CrossFilePoint::EvaluateSetup.into());
+        let plan = ryo_programs::program_plan(input.req.programs, input.entry.rule);
+        let emit = bound_emit_for_rule(input.req.programs, input.entry.rule);
+        let carried_nodes = seed_carried_frontiers(input.cut, &frontiers, &mut scratch.buffers);
+        self.readiness
+            .validate_closed_plan(plan, emit.node, &carried_nodes, input.incomplete)?;
+
+        let accepted_slices = partition_accepted_files(&accepted, &admitted_files);
+        let inventory_state = if input.req.inputs.inventory.is_empty() {
+            InventoryPresence::Empty
+        } else {
+            InventoryPresence::NonEmpty
+        };
+        let fact_input = FactBindInput {
+            programs: input.req.programs,
+            rule: input.entry.rule,
+            admitted_files: &admitted_files,
+            missing_ids: &accepted_slices.missing_ids,
+            inventory_state,
+            population: input.population,
+        };
+        let bound_facts = self.bind_request_facts(
+            &fact_input,
+            &mut scratch.paths,
+            &mut scratch.words,
+            &mut scratch.buffers,
+        )?;
+        self.instruments.leave(setup_start, &[]);
+
+        let carried_for_memo = collect_carried_for_memo::<S>(&frontiers);
+        let hosted_for_memo = collect_hosted_for_memo::<S>(input.binding, &hosted);
+
+        Ok(FramedEval {
+            plan,
+            emit,
+            carried_nodes,
+            admitted_files,
+            hosted,
+            frontiers,
+            facts: bound_facts.facts,
+            project_for_memo: bound_facts.project_for_memo,
+            carried_for_memo,
+            hosted_for_memo,
+            file_bytes: accepted_slices.file_bytes,
+        })
+    }
+}

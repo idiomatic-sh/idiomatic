@@ -1,0 +1,118 @@
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub(crate) mod inbound;
+pub(crate) mod outbound;
+
+mod domain;
+mod types;
+
+pub use types::GoPoint;
+
+use crate::domain::file_view::types::GoWalk;
+use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::outbound::manifest_reading::factory::gomod;
+use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::syntax::factory::tree_sitter_go;
+use crate::outbound::syntax::interface::SyntaxPort;
+use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
+
+/// Production project environment wiring Go's manifest reader and notes codec.
+#[derive(Debug)]
+struct GoProjectPorts<M, N> {
+    /// Go manifest parser (`go.mod` / `go.work`).
+    manifest: M,
+    /// Per-file note codec (`postcard`).
+    notes: N,
+}
+
+impl<M, N> ProjectPorts for GoProjectPorts<M, N>
+where
+    M: ManifestReadingPort,
+    N: NotesPort,
+{
+    type Manifest = M;
+    type Notes = N;
+
+    fn manifest(&self) -> &Self::Manifest {
+        &self.manifest
+    }
+
+    fn notes(&self) -> &Self::Notes {
+        &self.notes
+    }
+}
+
+/// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
+fn build_walk<I>(instruments: I) -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+where
+    I: Instruments,
+{
+    GoWalk {
+        ports: WalkPorts {
+            syntax: tree_sitter_go(),
+            notes: postcard(),
+            instruments,
+        },
+    }
+}
+
+/// Builds the concrete Go project reader wired with its manifest reader and notes codec.
+fn build_project() -> ProjectContract<impl ProjectPorts> {
+    ProjectContract::new(GoProjectPorts {
+        manifest: gomod(),
+        notes: postcard(),
+    })
+}
+
+/// The Go language, composed over its ports: what an edge links to read Go.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection, FixedNamesError>
+where
+    I: Instruments,
+{
+    let walk = build_walk(instruments.clone());
+    let project = build_project();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+    )
+}
+
+/// Registers the Go language's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
+pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+where
+    I: Instruments,
+    R: LanguageRegistration,
+{
+    let walk = build_walk(instruments.clone());
+    let project = build_project();
+    ryo_language::link!(
+        domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        instruments: instruments,
+        register: registrar,
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod cases;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+#[cfg(test)]
+mod lib_test;

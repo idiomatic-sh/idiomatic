@@ -1,0 +1,43 @@
+[package]
+name = "idiomatic-sh-ryo-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "In-memory columnar table storage, size-class column pools and packed populations for Ryo"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_store"
+
+[dependencies]
+ryo_table = { package = "idiomatic-sh-ryo-table", path = "../../interface", version = "0.2.0" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../../../tools/perf/instrumentation/interface", version = "0.1.0" }
+rustc-hash.workspace = true
+
+[dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../../tools/perf/runners/replay", features = ["paired-inputs"] }
+serde.workspace = true
+serde_json.workspace = true
+dhat.workspace = true
+divan.workspace = true
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+format = 1
+corpus_matrix = true
+corpus = "dagster-io/dagster"
+corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+image = "vec"
+image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+workload = "Dagster Ruff gate, 413 selected rules, listed-disk, python-target=3.10"
+source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
+source_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
+workers = 1
+selection = "Use the gate request with the files list restricted to source. Record the worker's first Index::from_keys and its Index::get calls until the index is dropped; also retain the first 32 Key::of and Table::col calls."
+point = "table.row_lookup.build"
+rows = 1224
+lookups = 19
+starting_state = "First worker index; no retained buffers or maps. Input vector capacity 1224; fill and order capacities zero."
+encoding = "RYOREPL1 magic followed by UTF-8 JSON; row ordinals, words and column kinds are unsigned integers."
+
+[[files]]
+path = "index.bin"
+roles = ["input", "expected"]
+sha256 = "47f7f1b4d0a260f48037d5641a5c1bf76319d17ca725c201163e948b97c45826"
+
+[operations]
+"table.row_lookup.build" = 1
+"table.row_lookup.get" = 19
+"table.row_key.from_cells" = 32
+"table.schema.column_number" = 32
+
+[[points]]
+operation = "table.row_lookup.build"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 1224
+rows_out = 1224

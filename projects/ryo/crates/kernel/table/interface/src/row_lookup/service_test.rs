@@ -1,0 +1,310 @@
+use super::service::{retain_buffer, retain_map, take_buffer, take_map, take_order};
+use crate::row_lookup::service as row_lookup;
+use crate::{CellWord, IndexKey, IndexSpare, RowNumber};
+
+#[test]
+fn the_largest_supported_index_has_a_finite_last_ordinal() {
+    let count = usize::try_from(u32::MAX).expect("supported index width");
+    let mut rows = row_lookup::numbered_rows(std::iter::repeat_n((), count));
+    assert_eq!(rows.len(), count);
+    assert_eq!(rows.next_back(), Some(((), RowNumber::from(u32::MAX - 1))));
+    assert_eq!(rows.next_back(), Some(((), RowNumber::from(u32::MAX - 2))));
+    assert_eq!(rows.next(), Some(((), RowNumber::from(0))));
+    assert_eq!(rows.len(), count - 3);
+    assert_eq!(
+        row_lookup::numbered_rows(std::iter::empty::<()>()).next(),
+        None
+    );
+}
+
+#[test]
+fn an_index_answers_each_keys_rows_in_row_order() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    for base in [0, 1_u64 << 40_u32] {
+        let keys = [base + 1, base, base + 1, base + 2, base + 1].map(IndexKey::from);
+        let mut spare = IndexSpare::default();
+        let mut seen = 0;
+        let built = indexes.build(keys.iter().copied().inspect(|_| seen += 1), &mut spare);
+        assert_eq!(seen, keys.len(), "visits each input once");
+        let provided = indexes.build(keys.into_iter(), &mut spare);
+        for index in [&built, &provided] {
+            assert_eq!(
+                row_lookup::get(index, (base + 1).into()).0,
+                [0, 2, 4].map(RowNumber::from),
+                "postings retain order"
+            );
+            assert_eq!(
+                row_lookup::get(index, base.into()).0,
+                [RowNumber::from(1)],
+                "second key"
+            );
+            assert!(
+                row_lookup::get(index, u64::MAX.into()).0.is_empty(),
+                "missing key"
+            );
+        }
+    }
+    // Golden outputs from build 139's rotate/XOR/wrapping-multiply loop.
+    for (cells, expected) in [
+        (
+            &[u64::MAX, 0x1234_5678_9abc_def0][..],
+            0xce08_02f3_c99a_6e69,
+        ),
+        (
+            &[0x8000_0000_0000_0001, 0xfeed_face_dead_beef, u64::MAX],
+            0x7ca3_27e0_351a_52e2,
+        ),
+    ] {
+        let combined = row_lookup::key_of(cells.iter().copied().map(CellWord::from));
+        assert_eq!(
+            u64::from(combined),
+            expected,
+            "historical ordered key for {cells:?}"
+        );
+    }
+    let word = u64::MAX;
+    assert_eq!(
+        u64::from(row_lookup::key_of([CellWord::from(word)].into_iter())),
+        word,
+        "one-cell key is unchanged"
+    );
+    assert_eq!(
+        u64::from(row_lookup::key_of([].into_iter())),
+        0,
+        "empty key"
+    );
+    let mut spare = IndexSpare::default();
+    let keys: Vec<_> = (0_u32..1024)
+        .map(|row| IndexKey::from(u64::MAX - u64::from((row * 7) % 29)))
+        .collect();
+    let built = indexes.build(keys.iter().copied(), &mut spare);
+    for bucket in 0..29_u64 {
+        let key = IndexKey::from(u64::MAX - bucket);
+        let expected: Vec<_> = (0_u32..)
+            .zip(&keys)
+            .filter_map(|(ordinal, &seen)| (seen == key).then_some(RowNumber::from(ordinal)))
+            .collect();
+        assert_eq!(row_lookup::get(&built, key).0, expected);
+    }
+}
+
+#[test]
+fn a_given_back_index_lends_its_buffers_to_the_next() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    for base in [0, 1_u64 << 40_u32] {
+        let mut spare = IndexSpare::default();
+        let mut keys = Vec::with_capacity(128);
+        keys.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
+        let address = keys.as_ptr();
+        let index = indexes.build(keys.into_iter(), &mut spare);
+        let postings = row_lookup::get(&index, base.into()).0.as_ptr();
+        row_lookup::give_back(index, &mut spare);
+        // For dense keys 0..=62, the 64 offsets and 64 rows fit either buffer.
+        let dense_buffers = (base == 0).then(|| {
+            let row_buffer = take_buffer(&mut spare);
+            let offset_buffer = take_buffer(&mut spare);
+            assert_eq!(row_buffer.as_ptr(), postings, "retained dense rows");
+            assert!(offset_buffer.capacity() >= 64, "retained dense offsets");
+            let addresses = [row_buffer.as_ptr(), offset_buffer.as_ptr()];
+            retain_buffer(&mut spare, offset_buffer);
+            retain_buffer(&mut spare, row_buffer);
+            addresses
+        });
+        assert_eq!(
+            spare.as_ref().keys.as_ptr(),
+            address,
+            "fitting owned input was retained"
+        );
+        let reused = indexes.build(
+            (0_u32..64).map(|ordinal| IndexKey::from(base + u64::from(ordinal % 63))),
+            &mut spare,
+        );
+        assert_eq!(
+            spare.as_ref().keys.as_ptr(),
+            address,
+            "generated keys reused the same allocation"
+        );
+        if let Some(addresses) = dense_buffers {
+            assert_eq!(
+                take_buffer(&mut spare).capacity(),
+                0,
+                "warm dense build took both buffers"
+            );
+            row_lookup::give_back(reused, &mut spare);
+            let rows = take_buffer(&mut spare);
+            let offsets = take_buffer(&mut spare);
+            assert_ne!(rows.as_ptr(), offsets.as_ptr(), "independent dense buffers");
+            assert!(
+                addresses.contains(&rows.as_ptr()),
+                "dense row buffer reused"
+            );
+            assert!(
+                addresses.contains(&offsets.as_ptr()),
+                "dense offset buffer reused"
+            );
+        } else {
+            assert_eq!(
+                row_lookup::get(&reused, base.into()).0.as_ptr(),
+                postings,
+                "sparse row buffer reused"
+            );
+        }
+    }
+    let mut spare = IndexSpare::default();
+    let keys = vec![IndexKey::from(0); 65_537];
+    row_lookup::give_back(indexes.build(keys.into_iter(), &mut spare), &mut spare);
+    assert_eq!(
+        spare.as_ref().keys.capacity(),
+        0,
+        "oversized scratch is released"
+    );
+}
+
+#[test]
+fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
+    let kit = Recorder::default();
+    let indexes = crate::IndexBuilder::new(kit.clone());
+    let mut spare = IndexSpare::default();
+    let input = [IndexKey::from(7); 3];
+    row_lookup::give_back(indexes.build(input.into_iter(), &mut spare), &mut spare);
+    let original = spare.as_ref().keys.as_ptr();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let keys = input.into_iter().enumerate().map(|(pos, key)| {
+            assert_ne!(pos, 1, "interrupt after emitting one key");
+            key
+        });
+        indexes.build(keys, &mut spare)
+    }));
+    drop(interrupted.expect_err("generator interrupted"));
+    assert_eq!(
+        kit.0.lock().expect("events").len(),
+        2,
+        "an interrupted iterator never enters a postings span"
+    );
+    assert_eq!(spare.as_ref().keys.as_ptr(), original);
+    let complete = indexes.build(input.into_iter(), &mut spare);
+    assert_eq!(
+        row_lookup::get(&complete, 7.into()).0,
+        [0, 1, 2].map(RowNumber::from)
+    );
+}
+
+#[test]
+fn retained_buffers_obey_each_source_capacity_bound() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut held = IndexSpare::default();
+    retain_buffer(&mut held, Vec::with_capacity(1 << 20_u32));
+    retain_buffer(&mut held, Vec::with_capacity(1));
+    assert_eq!(
+        take_buffer(&mut held).capacity(),
+        1 << 20_u32,
+        "full buffer retained"
+    );
+    assert_eq!(
+        take_buffer(&mut held).capacity(),
+        0,
+        "excess buffer discarded"
+    );
+    retain_buffer(&mut held, Vec::with_capacity((1 << 20_u32) + 1));
+    assert_eq!(
+        take_buffer(&mut held).capacity(),
+        0,
+        "individual oversized buffer is discarded"
+    );
+    let make_map = |capacity| {
+        let mut map = rustc_hash::FxHashMap::default();
+        map.reserve(capacity);
+        map
+    };
+    retain_map(&mut held, make_map(4097));
+    assert_eq!(
+        take_map(&mut held, 0.into()).capacity(),
+        0,
+        "oversized map discarded"
+    );
+    for _ in 0_u32..65 {
+        retain_map(&mut held, make_map(2));
+    }
+    for _ in 0_u32..64 {
+        assert!(
+            take_map(&mut held, 0.into()).capacity() > 0,
+            "fitting map retained"
+        );
+    }
+    assert_eq!(
+        take_map(&mut held, 0.into()).capacity(),
+        0,
+        "excess map discarded"
+    );
+    take_order(&mut held).reserve(65_537);
+    row_lookup::give_back(
+        indexes.build(std::iter::once(u64::MAX.into()), &mut held),
+        &mut held,
+    );
+    assert_eq!(
+        take_order(&mut held).capacity(),
+        0,
+        "oversized sparse row scratch discarded"
+    );
+}
+
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Enter(PointName),
+    Leave(PointName, Vec<(&'static str, u64)>),
+}
+
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Event>>>);
+
+impl Instruments for Recorder {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> PointName {
+        self.0.lock().expect("event list").push(Event::Enter(point));
+        point
+    }
+    fn leave(&self, start: PointName, counts: &[MeasurementCount]) {
+        let mut observed: Vec<_> = counts
+            .iter()
+            .map(|count| (count.name.into(), u64::from(count.value)))
+            .collect();
+        observed.sort_unstable();
+        self.0
+            .lock()
+            .expect("event list")
+            .push(Event::Leave(start, observed));
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {
+        panic!("table emitted an unexpected outcome");
+    }
+}
+
+#[test]
+fn table_enters_every_point() {
+    let kit = Recorder::default();
+    let indexes = crate::IndexBuilder::new(kit.clone());
+    let mut spare = IndexSpare::default();
+    let keys = [11.into(); 2].into_iter().inspect(|_| {
+        assert!(
+            kit.0.lock().expect("events").is_empty(),
+            "key preparation precedes the span"
+        );
+    });
+    let built = indexes.build(keys, &mut spare);
+    assert_eq!(row_lookup::get(&built, 11.into()).0.len(), 2);
+    let empty = indexes.build(std::iter::empty(), &mut spare);
+    assert_eq!(row_lookup::get(&empty, 11.into()).0, []);
+    let point = PointName::from("table.row_lookup.build");
+    assert_eq!(
+        kit.0.lock().expect("events").as_slice(),
+        &[
+            Event::Enter(point),
+            Event::Leave(point, vec![("rows_in", 2), ("rows_out", 2)]),
+            Event::Enter(point),
+            Event::Leave(point, vec![("rows_in", 0), ("rows_out", 0)]),
+        ]
+    );
+}

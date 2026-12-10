@@ -1,0 +1,10 @@
+//! Identifier classifier contract for source-word screening.
+
+use crate::connection::concepts::vocabulary::types::WordForm;
+use ryo_table::NameText;
+
+/// Classifies candidate texts as identifiers or non-identifiers for source-word screening.
+pub trait IdentifierTest: Sync {
+    /// Classifies each element of `texts` into the matching slot of `out`.
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]);
+}
