@@ -95,7 +95,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
     let inputs = [left.reader(), right.reader()];
     let mut scan = open_candidates(
-        Candidates::Pair {
+        &Candidates::Pair {
             left: 0.into(),
             right: 0.into(),
         },
@@ -110,4 +110,84 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         hit = RowHit::Hit;
     }
     assert_eq!(visited, vec![vec![1.into(), 0.into()]]);
+}
+
+#[test]
+fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
+    use super::service::{PairDirection, candidates, pair_direction};
+    use crate::compare::types::{Membership, Scalar};
+
+    let file_eq = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
+        Box::new(Scalar::Column(1.into(), 0.into(), CellKind::File)),
+    );
+    let node_eq = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Node)),
+        Box::new(Scalar::Column(1.into(), 2.into(), CellKind::Node)),
+    );
+    let filter = || {
+        Scalar::Compare(
+            Comparator::Greater,
+            Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
+            Box::new(Scalar::Value(CellKind::Number, 10.into())),
+        )
+    };
+    // Leftmost conjunct is a filter, second is File equality, third is Node equality:
+    // planner must flatten all conjuncts and pick Node equality over File equality.
+    let condition = Scalar::And(
+        Box::new(Scalar::And(Box::new(filter()), Box::new(file_eq))),
+        Box::new(node_eq),
+    );
+    assert!(matches!(
+        candidates(&condition, 2.into()),
+        Candidates::Pair { left, right } if left == 1.into() && right == 2.into()
+    ));
+
+    // Single-source multi-conjunct: non-leftmost Member and non-File Literal preferred over File.
+    let single_file = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::File)),
+        Box::new(Scalar::Value(CellKind::File, 0.into())),
+    );
+    let single_member = Scalar::MemberSet(
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+        CellKind::Symbol,
+        crate::compare::service::build_symbol_set(&[5.into(), 9.into()]),
+        Membership::Inside,
+    );
+    let single_cond = Scalar::And(
+        Box::new(Scalar::And(Box::new(filter()), Box::new(single_file))),
+        Box::new(single_member),
+    );
+    assert!(matches!(
+        candidates(&single_cond, 1.into()),
+        Candidates::Member { column, keys }
+            if column == 1.into()
+                && keys.as_ref()
+                    == [
+                        crate::compare::types::LiteralWord(5),
+                        crate::compare::types::LiteralWord(9)
+                    ]
+    ));
+
+    // Smaller-side drive: rhs (1 row) < lhs (3 rows) drives Reversed for Unmarked,
+    // while Probed(1) stays Forward.
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    let big = TestTable::from_rows(&shape, &[&[1], &[2], &[3]]);
+    let small = TestTable::from_rows(&shape, &[&[2]]);
+    let inputs = [big.reader(), small.reader()];
+    let pair = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let unmarked = open_candidates(&pair, &ProbeMark::Unmarked, &inputs).expect("unmarked scan");
+    assert_eq!(pair_direction(&unmarked), Some(PairDirection::Reversed));
+    let probed =
+        open_candidates(&pair, &ProbeMark::Probed(1.into()), &inputs).expect("probed scan");
+    assert_eq!(pair_direction(&probed), Some(PairDirection::Forward));
 }

@@ -273,7 +273,7 @@ impl AsRef<BoundPredicate> for BoundComparison {
 }
 /// Per-function bound state, kept outside the row loop.
 #[derive(Clone, Debug)]
-pub(super) enum BoundPredicate {
+pub(crate) enum BoundPredicate {
     /// Literal leading bytes.
     Prefix(BoundBytes),
     /// Literal trailing bytes.
@@ -309,6 +309,8 @@ pub(crate) enum Scalar {
     Not(Box<Scalar>),
     /// Test a list of alternatives; the final flag selects negation.
     Member(Box<Scalar>, Vec<Scalar>, Membership),
+    /// Test against a pre-bound homogeneous literal word bitset.
+    MemberSet(Box<Scalar>, ryo_table::CellKind, SymbolSet, Membership),
     /// Match a subject against an already bound right operand.
     Test(BoundComparison, Box<Scalar>, AnswerScope),
     /// Report a fixed pattern's stored diagnostic after evaluating its operands.
@@ -326,39 +328,122 @@ pub(crate) enum Membership {
     Outside,
 }
 
+/// One deduplicated constant word encoded from a literal scalar item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct LiteralWord(pub u64);
+
+/// High 58-bit block identifier (`word / 64`) in a sparse [`SymbolSet`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockIndex(pub u64);
+
+/// 64-bit occupancy mask for one block of [`SymbolSet`] words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BitMask(pub u64);
+
+/// One populated 64-word block inside a sparse [`SymbolSet`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WordBlock {
+    /// Block index (`word / 64`).
+    pub block: BlockIndex,
+    /// Bit `word % 64` is set for each member word in this block.
+    pub bits: BitMask,
+}
+
+/// Sparse 64-bit word bitmask set for fast constant `IN` / `NOT IN` membership checks.
+#[derive(Clone, Debug)]
+pub(crate) struct SymbolSet {
+    /// Sorted blocks covering all distinct valid member words.
+    pub blocks: std::sync::Arc<[WordBlock]>,
+    /// Distinct valid member words retained for postings/bucket/stops inspection and mixed-kind fallback.
+    pub words: std::sync::Arc<[LiteralWord]>,
+}
+
 /// Only a bound test installed in a worker owns lookup results.
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AnswerScope {
     /// Shared recipe and standalone evaluation keep no row history.
     #[default]
     Shared,
-    /// `FileBuffers` owns this worker recipe across file boundaries.
-    Worker(Box<std::sync::Mutex<SymbolAnswers>>),
+    /// Slot index into the worker's lock-free `AnswerBank` inside `FileBuffers`.
+    Worker(AnswerSlot),
 }
 
-/// Results for one literal, owned by one worker. File dictionaries may number words differently.
+/// Slot identifying one bound matcher's 2-bit answer pages inside a worker's `AnswerBank`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AnswerSlot(pub usize);
+
+/// 1-based page slot index inside [`PageSlab`]; `0` denotes an untouched 512-symbol page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageSlot(pub u32);
+
+/// One 64-bit bitmap lane inside a 512-symbol [`PageBits`] block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AnswerBitLane(pub u64);
+
+/// 512-bit bitmap (`8 × 64` bits) for one page of cached symbol verdicts.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PageBits(pub [AnswerBitLane; 8]);
+
+/// Cached verdict for the active file path within one matcher's [`AnswerPages`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FileVerdict {
+    /// Active file-path word.
+    pub file: ryo_table::CellWord,
+    /// Cached matcher verdict for `file`.
+    pub outcome: PredicateOutcome,
+}
+
+/// Exclusive upper bound of immutable base-dictionary symbol IDs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BaseSymbolCount(pub u32);
+
+/// Sparse 512-symbol bitmap pages storing 2-bit verdicts (unseen / holds / fails) with zero byte copies.
 #[derive(Debug, Default)]
-pub(crate) struct SymbolAnswers {
-    /// The last spelling observed at each ID and its verdict.
-    pub ids: rustc_hash::FxHashMap<ryo_symbols::TextId, SymbolAnswer>,
-    /// The verdict survives a changed ordinal in a different file dictionary.
-    pub spellings: rustc_hash::FxHashMap<ComparedSpelling, PredicateOutcome>,
-    /// Records evaluations of the real matcher in the original reuse fixtures.
+pub(crate) struct PageSlab {
+    /// Page index -> 1-based index into `tested`; `0` means this 512-symbol page has never been queried.
+    pub slots: Vec<PageSlot>,
+    /// Populated 512-symbol pages.
+    pub tested: Vec<TestedPage>,
+    /// Exception bitmaps allocated only for pages observing both `Holds` and `Fails`.
+    pub exceptions: Vec<PageBits>,
+}
+
+/// One populated 512-symbol page of cached matcher verdicts.
+#[derive(Debug)]
+pub(crate) struct TestedPage {
+    /// Bit `i` is set iff symbol `page * 512 + i` has been evaluated.
+    pub seen: PageBits,
+    /// Outcome recorded on the first evaluation in this page.
+    pub default: PredicateOutcome,
+    /// Optional 1-based index into `PageSlab::exceptions` when a page observes the opposite outcome.
+    pub exceptions: Option<std::num::NonZeroU32>,
+}
+
+/// Worker-owned 2-bit-per-`TextId` cache for one compiled regex or glob matcher.
+#[derive(Debug, Default)]
+pub(crate) struct AnswerPages {
+    /// Verdicts for immutable base-dictionary IDs `< base_count`, retained across files.
+    pub base: PageSlab,
+    /// Verdicts for file-local IDs `>= base_count` (shifted by `id - base_count`), cleared at `ended()`.
+    pub local: PageSlab,
+    /// Last evaluated file-path word and verdict within the active file, cleared at `ended()`.
+    pub last_file: Option<FileVerdict>,
+    /// Records evaluations of the real matcher in unit tests.
     #[cfg(test)]
     pub evaluations: MatcherEvaluations,
 }
 
-/// One worker-owned copy of a tested byte spelling, shared by the ID and spelling indexes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ComparedSpelling(pub std::sync::Arc<[u8]>);
-
-/// The last confirmed spelling and result at the current file's ID.
-#[derive(Debug)]
-pub(crate) struct SymbolAnswer {
-    /// Original bytes, checked again when a file may number the vocabulary differently.
-    pub spelling: ComparedSpelling,
-    /// Result of the first evaluation of these bytes.
-    pub verdict: PredicateOutcome,
+/// All worker-owned `AnswerPages` for a single worker thread (lock-free, zero `Mutex`).
+#[derive(Debug, Default)]
+pub(crate) struct AnswerBank {
+    /// Shared frozen base dictionary whose IDs `< base_count` remain valid across files.
+    pub base: Option<ryo_symbols::FrozenDictionary>,
+    /// Exclusive upper bound of immutable base-dictionary IDs.
+    pub base_count: BaseSymbolCount,
+    /// Per-matcher answer pages indexed by `AnswerSlot`.
+    pub matchers: Vec<AnswerPages>,
+    /// Matcher slots touched with file-local IDs or file paths during the current file.
+    pub dirty_local: Vec<AnswerSlot>,
 }
 
 /// Number of actual matcher evaluations observed by the worker's regression tests.

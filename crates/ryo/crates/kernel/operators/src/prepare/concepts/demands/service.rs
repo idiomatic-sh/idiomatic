@@ -157,6 +157,42 @@ pub(crate) fn source(
         })
 }
 
+/// Whether a literal spelling is free of glob metacharacters so `GlobAny` matches exact equality.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WildcardStatus {
+    /// Contains no glob metacharacters.
+    Plain,
+    /// Contains at least one glob metacharacter.
+    HasWildcard,
+}
+
+/// Inspect a literal spelling for glob metacharacters so `GlobAny` matches exact equality only.
+fn wildcard_status(text: &crate::compare::types::LiteralText) -> WildcardStatus {
+    if text
+        .as_ref()
+        .as_bytes()
+        .iter()
+        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+    {
+        WildcardStatus::HasWildcard
+    } else {
+        WildcardStatus::Plain
+    }
+}
+
+/// Charge one literal against the screen byte budget and append it to `result`.
+fn push_literal<'a>(
+    text: &'a crate::compare::types::LiteralText,
+    result: &mut Vec<&'a crate::compare::types::LiteralText>,
+    budget: &mut GlobBudget,
+) -> Option<()> {
+    budget.bytes = usize::from(budget.bytes)
+        .checked_sub(text.as_ref().len().checked_add(1)?)?
+        .into();
+    result.push(text);
+    Some(())
+}
+
 /// The recorded file predicate is usable only when every branch describes the same source
 /// column. Build 139 bounds both the disjunction (32 calls) and the literal bytes (16 KiB).
 fn literals<'a>(
@@ -164,7 +200,7 @@ fn literals<'a>(
     result: &mut Vec<&'a crate::compare::types::LiteralText>,
     budget: &mut GlobBudget,
 ) -> Option<&'a crate::compare::types::ExpressionColumn> {
-    use crate::compare::types::{Function, PlanConstant, PlanExpression};
+    use crate::compare::types::{Comparator, Function, PlanConstant, PlanExpression};
     match expr {
         PlanExpression::Or(pair) => {
             let left = literals(&pair.left, result, budget)?;
@@ -180,11 +216,7 @@ fn literals<'a>(
                 let PlanExpression::Literal(PlanConstant::Text(text)) = candidate else {
                     return None;
                 };
-                budget.bytes = usize::from(budget.bytes)
-                    .checked_sub(text.as_ref().len().checked_add(1)?)?
-                    .into();
-                result.push(text);
-                Some(())
+                push_literal(text, result, budget)
             };
             if let PlanExpression::List(list) = pattern {
                 for term in list {
@@ -195,11 +227,47 @@ fn literals<'a>(
             }
             Some(column)
         }
+        PlanExpression::Compare(cmp) if cmp.comparator == Comparator::Equal => {
+            let ((
+                PlanExpression::Column(column),
+                PlanExpression::Literal(PlanConstant::Text(text)),
+            )
+            | (
+                PlanExpression::Literal(PlanConstant::Text(text)),
+                PlanExpression::Column(column),
+            )) = (cmp.left.as_ref(), cmp.right.as_ref())
+            else {
+                return None;
+            };
+            if wildcard_status(text) != WildcardStatus::Plain {
+                return None;
+            }
+            budget.calls = usize::from(budget.calls).checked_sub(1)?.into();
+            push_literal(text, result, budget)?;
+            Some(column)
+        }
+        PlanExpression::In(pair) => {
+            let (PlanExpression::Column(column), PlanExpression::List(items)) =
+                (pair.left.as_ref(), pair.right.as_ref())
+            else {
+                return None;
+            };
+            budget.calls = usize::from(budget.calls).checked_sub(1)?.into();
+            for term in items {
+                let PlanExpression::Literal(PlanConstant::Text(text)) = term else {
+                    return None;
+                };
+                if wildcard_status(text) != WildcardStatus::Plain {
+                    return None;
+                }
+                push_literal(text, result, budget)?;
+            }
+            Some(column)
+        }
         PlanExpression::And(_)
         | PlanExpression::Call(_)
         | PlanExpression::Column(_)
         | PlanExpression::Compare(_)
-        | PlanExpression::In(_)
         | PlanExpression::List(_)
         | PlanExpression::Literal(_)
         | PlanExpression::Not(_)

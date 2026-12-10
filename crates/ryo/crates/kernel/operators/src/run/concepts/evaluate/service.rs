@@ -86,7 +86,10 @@ where
     if let crate::kernels::concepts::recipe::types::BoundOperation::Select(selection) =
         &mut step.as_mut().data
     {
-        crate::operator_catalog::collections::operators::select::item::retain_answers(selection);
+        crate::operator_catalog::collections::operators::select::item::retain_answers(
+            selection,
+            &mut state.answers,
+        );
     }
     if state.steps.len() <= ordinal {
         state.steps.resize_with(ordinal + 1, || None);
@@ -164,6 +167,43 @@ where
     Ok(())
 }
 
+/// Release materialized file-local input tables whose sole consumer is `node` (and which are not
+/// protected or cross-file constants) once `node` has completed and dropped its frame readers.
+fn release_single_consumers<S>(
+    program: &PreparedProgram,
+    node: PlanNodeId,
+    buffers: &mut FileBuffers<S>,
+) where
+    S: Tables,
+{
+    if program.as_ref().emission != crate::prepare::types::EmissionMode::Declared {
+        return;
+    }
+    let Ok(bound) = bound_node(program, node) else {
+        return;
+    };
+    let state = buffers.as_mut();
+    for &input in &bound.inputs {
+        let ordinal = crate::prepare::concepts::demands::service::plan_index(input).0;
+        let Some(producer) = program.as_ref().nodes.get(ordinal) else {
+            continue;
+        };
+        if producer.consumers != crate::prepare::types::Consumers::Single
+            || producer.lifetime != StepScope::PerFile
+            || state.protected.get(ordinal) == Some(&crate::run::types::Retention::Complete)
+        {
+            continue;
+        }
+        if let Some(slot) = state.frame.get_mut(ordinal)
+            && matches!(slot, NodeTable::Materialized(_))
+            && let NodeTable::Materialized(handle) = std::mem::replace(slot, NodeTable::Absent)
+            && let TableHandle::Owned(table) = handle
+        {
+            state.store.release(table);
+        }
+    }
+}
+
 /// Count materialized output rows after an evaluation attempt for run-level instrumentation.
 fn published_rows<S>(
     buffers: &FileBuffers<S>,
@@ -185,10 +225,12 @@ macro_rules! evaluate_demanded {
         let excluded: Option<&[CellWord]> = $excluded;
         let start = instruments_of($self).enter(crate::run::constants::RUN.into());
         let mark = Count::from($buffers.as_ref().temporaries.len());
+        let mut evaluated = false;
         let outcome = (|| -> Result<(), OperatorFault> {
             if excluded.is_none() && !matches!(stored($buffers, $node), NodeTable::Absent) {
                 return Ok(());
             }
+            evaluated = true;
             let bound = bound_node($program, $node).map_err(|_err| OperatorFault::NotRun)?;
             let lifetime = node_lifetime(bound, &$inputs.phase());
             if let Some(fault) = &bound.fault {
@@ -291,6 +333,9 @@ macro_rules! evaluate_demanded {
             commit_output(run, $node, lifetime, answer)
         })();
         release_temporaries($buffers, mark);
+        if evaluated && excluded.is_none() && outcome.is_ok() {
+            release_single_consumers($program, $node, $buffers);
+        }
         let count = published_rows($buffers, $node, &outcome);
         instruments_of($self).leave(start, &rows_out_count(count));
         outcome

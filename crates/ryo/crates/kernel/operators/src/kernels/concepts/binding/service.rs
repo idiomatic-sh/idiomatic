@@ -46,6 +46,171 @@ pub(crate) fn compile(pattern: &LiteralText) -> Result<regex::bytes::Regex, Oper
     })
 }
 
+/// Look up or compile a byte regex inside the per-prepare pattern cache when present.
+fn compile_cached(
+    program: &PreparedProgram,
+    pattern: &LiteralText,
+) -> Result<regex::bytes::Regex, OperatorFault> {
+    let Some(cache) = &program.as_ref().compile_cache else {
+        return compile(pattern);
+    };
+    let bytes = pattern.as_ref().as_bytes();
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(cached) = guard.raw_regexes.get(bytes) {
+        return cached.clone();
+    }
+    let compiled = compile(pattern);
+    let _prior = guard.raw_regexes.insert(
+        crate::compare::schema::PatternBytes(Box::from(bytes)),
+        compiled.clone(),
+    );
+    compiled
+}
+
+/// Look up a cached single-pattern scalar predicate inside `program`'s per-prepare cache.
+fn lookup_cached_literal(
+    program: &PreparedProgram,
+    function: crate::compare::types::Function,
+    pattern: &LiteralText,
+) -> Option<Result<crate::compare::types::BoundComparison, OperatorFault>> {
+    use crate::compare::types::{BoundComparison, BoundPredicate, Function};
+    let cache = program.as_ref().compile_cache.as_ref()?;
+    let bytes = pattern.as_ref().as_bytes();
+    let guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match function {
+        Function::Matches => guard.matches.get(bytes).map(|entry| {
+            entry
+                .clone()
+                .map(BoundPredicate::Regex)
+                .map(BoundComparison::from)
+        }),
+        Function::GlobAny => guard
+            .single_globs
+            .get(bytes)
+            .map(|globs| Ok(BoundComparison::from(BoundPredicate::Globs(globs.clone())))),
+        Function::Camel
+        | Function::Concat
+        | Function::EndsWith
+        | Function::FloatTextGreaterOrEqual
+        | Function::IntegerSuccessor
+        | Function::Kebab
+        | Function::Lower
+        | Function::NaturalLess
+        | Function::NumericGreaterOrEqual
+        | Function::Pascal
+        | Function::Snake
+        | Function::StartsWith => None,
+    }
+}
+
+/// Store a compiled single-pattern scalar predicate inside `program`'s per-prepare cache.
+fn store_cached_literal(
+    program: &PreparedProgram,
+    function: crate::compare::types::Function,
+    pattern: &LiteralText,
+    compiled: &Result<crate::compare::types::BoundComparison, OperatorFault>,
+) {
+    use crate::compare::types::{BoundPredicate, Function};
+    let Some(cache) = program.as_ref().compile_cache.as_ref() else {
+        return;
+    };
+    let bytes = pattern.as_ref().as_bytes();
+    match function {
+        Function::Matches => {
+            let stored = match compiled {
+                Ok(bound) => match bound.as_ref() {
+                    BoundPredicate::Regex(re) => Some(Ok(re.clone())),
+                    BoundPredicate::Prefix(_)
+                    | BoundPredicate::Suffix(_)
+                    | BoundPredicate::Globs(_)
+                    | BoundPredicate::Natural(_)
+                    | BoundPredicate::Numeric(_)
+                    | BoundPredicate::Finite(_)
+                    | BoundPredicate::Successor(_) => None,
+                },
+                Err(fault) => Some(Err(fault.clone())),
+            };
+            if let Some(entry) = stored {
+                let mut guard = cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _prior = guard.matches.insert(
+                    crate::compare::schema::PatternBytes(Box::from(bytes)),
+                    entry,
+                );
+            }
+        }
+        Function::GlobAny => {
+            if let Ok(bound) = compiled
+                && let BoundPredicate::Globs(globs) = bound.as_ref()
+            {
+                let mut guard = cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _prior = guard.single_globs.insert(
+                    crate::compare::schema::PatternBytes(Box::from(bytes)),
+                    globs.clone(),
+                );
+            }
+        }
+        Function::Camel
+        | Function::Concat
+        | Function::EndsWith
+        | Function::FloatTextGreaterOrEqual
+        | Function::IntegerSuccessor
+        | Function::Kebab
+        | Function::Lower
+        | Function::NaturalLess
+        | Function::NumericGreaterOrEqual
+        | Function::Pascal
+        | Function::Snake
+        | Function::StartsWith => {}
+    }
+}
+
+/// Look up a cached multi-pattern glob set inside `program`'s per-prepare cache.
+fn lookup_cached_globs(
+    program: &PreparedProgram,
+    patterns: &[LiteralText],
+) -> Option<crate::compare::types::BoundComparison> {
+    use crate::compare::types::{BoundComparison, BoundPredicate};
+    let cache = program.as_ref().compile_cache.as_ref()?;
+    let guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .multi_globs
+        .get(patterns)
+        .map(|globs| BoundComparison::from(BoundPredicate::Globs(globs.clone())))
+}
+
+/// Store a compiled multi-pattern glob set inside `program`'s per-prepare cache.
+fn store_cached_globs(
+    program: &PreparedProgram,
+    patterns: &[LiteralText],
+    compiled: &Result<crate::compare::types::BoundComparison, OperatorFault>,
+) {
+    use crate::compare::types::BoundPredicate;
+    let Some(cache) = program.as_ref().compile_cache.as_ref() else {
+        return;
+    };
+    if let Ok(bound) = compiled
+        && let BoundPredicate::Globs(globs) = bound.as_ref()
+    {
+        let mut guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _prior = guard.multi_globs.insert(
+            crate::compare::schema::GlobPatternList(Box::from(patterns)),
+            globs.clone(),
+        );
+    }
+}
+
 impl<K: KernelPrepare, X: KernelPrepare> KernelPrepare for Swapped<K, X> {
     fn prepare(
         &self,
@@ -122,6 +287,16 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
             instruments_of(self).enter(crate::run::types::OperatorsPoint::PrepareStep(name).into());
         let data = if let Some(forked) = select_kernel::fork_worker_binding(program, node)? {
             Ok(forked)
+        } else if let Call::Replace(arguments) = operation {
+            Ok(BoundOperation::Pattern(compile_cached(
+                program,
+                &arguments.pattern,
+            )))
+        } else if let Call::SourceMatches(arguments) = operation {
+            Ok(BoundOperation::Pattern(compile_cached(
+                program,
+                &arguments.pattern,
+            )))
         } else if let Call::Select(arguments) = operation {
             let mut binder = begin_select(arguments);
             let mut compiled = None;
@@ -140,12 +315,27 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                         )));
                     }
                     Ok(SelectBindStep::NeedGlobs(patterns)) => {
-                        compiled = Some(compare_of(self).bind_globs(&patterns));
+                        let bound = if let Some(cached) = lookup_cached_globs(program, &patterns) {
+                            Ok(cached)
+                        } else {
+                            let fresh = compare_of(self).bind_globs(&patterns);
+                            store_cached_globs(program, &patterns, &fresh);
+                            fresh
+                        };
+                        compiled = Some(bound);
                     }
                     Ok(SelectBindStep::NeedLiteral(function, pattern)) => {
-                        compiled = Some(
-                            compare_of(self).bind(function, pattern.as_ref().as_bytes().into()),
-                        );
+                        let bound = if let Some(cached) =
+                            lookup_cached_literal(program, function, &pattern)
+                        {
+                            cached
+                        } else {
+                            let fresh =
+                                compare_of(self).bind(function, pattern.as_ref().as_bytes().into());
+                            store_cached_literal(program, function, &pattern, &fresh);
+                            fresh
+                        };
+                        compiled = Some(bound);
                     }
                     Err(fault) => break Err(fault),
                 }

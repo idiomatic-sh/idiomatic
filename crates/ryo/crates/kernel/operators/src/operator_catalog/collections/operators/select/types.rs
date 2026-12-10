@@ -15,8 +15,8 @@ pub(crate) struct ProjectedColumn {
     pub column: ColumnNumber,
 }
 
-/// The positive equality whose postings can be read before evaluating the rest of the condition.
-#[derive(Clone, Copy, Debug)]
+/// The positive equality or membership whose postings can be read before evaluating the rest of the condition.
+#[derive(Clone, Debug)]
 pub(crate) enum Candidates {
     /// Scan the source candidates in encounter order.
     All,
@@ -26,6 +26,13 @@ pub(crate) enum Candidates {
         column: ColumnNumber,
         /// Word requested by the equality predicate.
         key: CellWord,
+    },
+    /// Probe one source column for a set of literal words.
+    Member {
+        /// Ordinal of the tested column.
+        column: ColumnNumber,
+        /// Distinct literal words requested by the membership predicate.
+        keys: std::sync::Arc<[crate::compare::types::LiteralWord]>,
     },
     /// Probe one side of a two-source equality join.
     Pair {

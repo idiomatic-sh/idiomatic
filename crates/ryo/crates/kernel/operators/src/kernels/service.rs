@@ -70,7 +70,7 @@ pub(crate) fn instruments_of<C, I>(service: &KernelsService<C, I>) -> &I {
 
 impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     /// Install the comparison binder and instrumentation once.
-    pub fn new(compare: C, instruments: I) -> Self {
+    pub const fn new(compare: C, instruments: I) -> Self {
         Self {
             compare,
             instruments,
@@ -201,6 +201,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         term: &Scalar,
         columns: &[Vec<Col>],
         rows: &[RowNumber],
+        answers: &mut crate::compare::types::AnswerBank,
         res: &mut impl ScalarWords,
     ) -> Result<ScalarCell, OperatorFault>
     where
@@ -212,28 +213,31 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             }
             Scalar::Value(kind, word) => ScalarCell(*kind, *word),
             Scalar::And(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, res)?) == PredicateOutcome::Holds
-                    && verdict(self.evaluate_row(right, columns, rows, res)?)
+                verdict(self.evaluate_row(left, columns, rows, answers, res)?)
+                    == PredicateOutcome::Holds
+                    && verdict(self.evaluate_row(right, columns, rows, answers, res)?)
                         == PredicateOutcome::Holds,
             ),
             Scalar::Or(left, right) => ScalarCell::from(
-                verdict(self.evaluate_row(left, columns, rows, res)?) == PredicateOutcome::Holds
-                    || verdict(self.evaluate_row(right, columns, rows, res)?)
+                verdict(self.evaluate_row(left, columns, rows, answers, res)?)
+                    == PredicateOutcome::Holds
+                    || verdict(self.evaluate_row(right, columns, rows, answers, res)?)
                         == PredicateOutcome::Holds,
             ),
             Scalar::Not(value) => ScalarCell::from(
-                verdict(self.evaluate_row(value, columns, rows, res)?) == PredicateOutcome::Fails,
+                verdict(self.evaluate_row(value, columns, rows, answers, res)?)
+                    == PredicateOutcome::Fails,
             ),
             Scalar::Compare(op, left, right) => {
-                let lv = self.evaluate_row(left, columns, rows, res)?;
-                let rv = self.evaluate_row(right, columns, rows, res)?;
+                let lv = self.evaluate_row(left, columns, rows, answers, res)?;
+                let rv = self.evaluate_row(right, columns, rows, answers, res)?;
                 compare_cells(*op, left, right, lv, rv, res)
             }
             Scalar::Member(left, items, neg) => {
-                let subject = self.evaluate_row(left, columns, rows, res)?;
+                let subject = self.evaluate_row(left, columns, rows, answers, res)?;
                 let mut hit = false;
                 for entry in items {
-                    let alt = self.evaluate_row(entry, columns, rows, res)?;
+                    let alt = self.evaluate_row(entry, columns, rows, answers, res)?;
                     if compare(subject, alt, res) == Some(std::cmp::Ordering::Equal) {
                         hit = true;
                         break;
@@ -241,15 +245,17 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 }
                 ScalarCell::from(hit == (*neg == Membership::Inside))
             }
-            Scalar::Test(test, left, scope) => test_scalar(
-                test,
-                self.evaluate_row(left, columns, rows, res)?,
-                scope,
-                res,
-            ),
+            Scalar::MemberSet(left, kind, set, neg) => {
+                let subject = self.evaluate_row(left, columns, rows, answers, res)?;
+                crate::compare::service::evaluate_member_set(subject, *kind, set, *neg, res)
+            }
+            Scalar::Test(test, left, scope) => {
+                let value = self.evaluate_row(left, columns, rows, answers, res)?;
+                test_scalar(test, value, *scope, Some(answers), res)
+            }
             Scalar::RejectedPattern(pattern, reason, arguments) => {
                 for argument in arguments {
-                    let _value = self.evaluate_row(argument, columns, rows, res)?;
+                    let _value = self.evaluate_row(argument, columns, rows, answers, res)?;
                 }
                 return Err(OperatorFault::InvalidPattern {
                     pattern: pattern.clone(),
@@ -259,7 +265,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             Scalar::Call(function, arguments) => {
                 let mut values = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    values.push(self.evaluate_row(argument, columns, rows, res)?);
+                    values.push(self.evaluate_row(argument, columns, rows, answers, res)?);
                 }
                 let item = scalar_function(*function);
                 match item.operation {
@@ -283,6 +289,67 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         })
     }
 
+    /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
+    fn run_select_pair<S>(
+        &self,
+        select: &Selection,
+        probe: &ProbeMark,
+        inputs: &[S],
+        resources: &mut impl Resources,
+        writer: &mut (impl TableWrite + ryo_table::TableFill),
+        answers: &mut crate::compare::types::AnswerBank,
+    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>
+    where
+        S: TableRead,
+    {
+        use crate::kernels::concepts::band::schema::BandHandled;
+        use crate::operator_catalog::concepts::select_execution::service::{
+            Fallibility, has_fallible,
+        };
+        if inputs.len() != 2
+            || select.multiplicity != operators::select::types::Multiplicity::All
+            || has_fallible(&select.condition) == Fallibility::Fallible
+        {
+            return Ok(BandHandled::Fallback);
+        }
+        let columns = inputs
+            .iter()
+            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut fields = select
+            .values
+            .iter()
+            .map(|_| writer.take())
+            .collect::<Vec<_>>();
+        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
+            self.evaluate_row(term, &columns, rows, answers, resources)
+        };
+        let outcome = crate::kernels::concepts::band::service::run_pair(
+            select,
+            probe,
+            inputs,
+            &mut eval,
+            &mut |pair, eval_fn| {
+                if fields.is_empty() {
+                    writer.row(&[]);
+                    return Ok(());
+                }
+                for (field, expr) in fields.iter_mut().zip(&select.values) {
+                    let cell = eval_fn(expr, &pair)?;
+                    field.push(cell.1);
+                }
+                Ok(())
+            },
+        );
+        for mut field in fields {
+            if outcome.is_err() {
+                field.clear();
+            }
+            ryo_table::TableFill::column(writer, field);
+        }
+        outcome
+    }
+
     /// Visit rows in source order; a two-source semijoin stops consuming partners after the first match.
     fn run_select<S>(
         &self,
@@ -291,26 +358,37 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         inputs: &[S],
         resources: &mut impl Resources,
         writer: &mut (impl TableWrite + ryo_table::TableFill),
-        seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
     ) -> Result<(), OperatorFault>
     where
         S: TableRead,
     {
+        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
+            return Ok(());
+        }
+        if self.run_select_pair(
+            select,
+            &args.probe,
+            inputs,
+            resources,
+            writer,
+            scratch.answers,
+        )? == crate::kernels::concepts::band::schema::BandHandled::Handled
+        {
+            return Ok(());
+        }
         let columns = inputs
             .iter()
             .map(crate::operator_catalog::concepts::columns::service::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
-        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
-            return Ok(());
-        }
         let unique = select_kernel::distinct_columns(select, inputs)?;
-        crate::run::concepts::resources::service::clear(seen);
+        crate::run::concepts::resources::service::clear(scratch.seen);
         let mut fields = select
             .values
             .iter()
             .map(|_| writer.take())
             .collect::<Vec<_>>();
-        let mut scan = open_candidates(select.candidates, &args.probe, inputs)?;
+        let mut scan = open_candidates(&select.candidates, &args.probe, inputs)?;
         let mut last_hit = RowHit::Miss;
         let mut outcome = Ok(());
         loop {
@@ -322,7 +400,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     break;
                 }
             };
-            match self.evaluate_row(&select.condition, &columns, current, resources) {
+            match self.evaluate_row(
+                &select.condition,
+                &columns,
+                current,
+                scratch.answers,
+                resources,
+            ) {
                 Ok(cell) if verdict(cell) != PredicateOutcome::Holds => {
                     last_hit = RowHit::Miss;
                     continue;
@@ -333,7 +417,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     break;
                 }
             }
-            match select_kernel::is_repeated(unique.as_deref(), current, seen) {
+            match select_kernel::is_repeated(unique.as_deref(), current, scratch.seen) {
                 Ok(crate::run::concepts::row_groups::schema::Occurrence::Repeated) => {
                     last_hit = RowHit::Hit;
                     continue;
@@ -348,7 +432,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 writer.row(&[]);
             } else {
                 for (field, expr) in fields.iter_mut().zip(&select.values) {
-                    match self.evaluate_row(expr, &columns, current, resources) {
+                    match self.evaluate_row(expr, &columns, current, scratch.answers, resources) {
                         Ok(cell) => field.push(cell.1),
                         Err(fault) => {
                             outcome = Err(fault);
@@ -425,13 +509,17 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         term.source,
                         &filtered,
                     );
+                    let mut scratch = crate::kernels::schema::SelectScratch {
+                        seen: &mut state.projected,
+                        answers: &mut state.answers,
+                    };
                     self.run_select(
                         selection,
                         selection_key.arguments,
                         &next_readers,
                         run.resources,
                         &mut out,
-                        &mut state.projected,
+                        &mut scratch,
                     )
                 };
                 finish(&mut run.buffers.as_mut().store, out, outcome)
@@ -463,20 +551,77 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             self.instruments
                 .enter(crate::kernels::constants::SELECT_BAND.into())
         });
-        let answer = self.run_select(
-            select,
-            args,
-            sources,
-            run.resources,
-            &mut out,
-            &mut run.buffers.as_mut().projected,
-        );
+        let state = run.buffers.as_mut();
+        let mut scratch = crate::kernels::schema::SelectScratch {
+            seen: &mut state.projected,
+            answers: &mut state.answers,
+        };
+        let answer = self.run_select(select, args, sources, run.resources, &mut out, &mut scratch);
         if let Some(start) = band {
             self.instruments.leave(start, &[]);
         }
         let result = finish(&mut run.buffers.as_mut().store, out, answer)?;
         publish(run, result);
         Ok(KernelProgress::Done)
+    }
+
+    /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
+    fn step_select_pair<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        select: &Selection,
+        args: &SelectArguments,
+        state: &mut KernelState<'_, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        let condition = operators::select::item::condition(select);
+        let partner = select_kernel::partner_ordinal(&args.probe);
+        let kept_ord = select_kernel::kept_ordinal(partner);
+        if run.primary_reader.is_none()
+            && execute::missing_node(run, owner, kept_ord)?.is_none()
+            && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
+                run,
+                kept_ord,
+                condition,
+                &run.frame_slots[0],
+            )?
+        {
+            run.primary_reader = Some(bucketed);
+            state.primary_counted = PrimaryCount::Counted;
+        }
+        if let Some(done) = self.ensure_nonempty_primary(run, owner, kept_ord, state)? {
+            return Ok(done);
+        }
+        let kept = execute::take_primary(run)?;
+        let partner_slot = &run.frame_slots[1];
+        let matched = if let Some(reader) = crate::run::concepts::native_keyed::service::partner(
+            run,
+            condition,
+            partner,
+            &kept,
+            partner_slot,
+        )? {
+            reader
+        } else if let Some(id) = execute::missing_node(run, owner, partner)? {
+            run.primary_reader = Some(kept);
+            return Ok(KernelProgress::NeedNode(id));
+        } else if let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
+            run,
+            partner,
+            condition,
+            partner_slot,
+        )? {
+            bucketed
+        } else {
+            self.pull_ready(run, owner, partner, partner_slot)?
+        };
+        let sources = select_kernel::order_pair_readers(partner, kept, matched);
+        self.finish_select_readers(run, select, args, &sources)
     }
 
     /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
@@ -522,34 +667,25 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             return Ok(KernelProgress::Done);
         }
         if node.source_shapes.len() == 2 {
-            let partner = select_kernel::partner_ordinal(&args.probe);
-            if let Some(done) = self.ensure_nonempty_primary(
-                run,
-                owner,
-                select_kernel::kept_ordinal(partner),
-                state,
-            )? {
-                return Ok(done);
-            }
-            let kept = execute::take_primary(run)?;
-            let partner_slot = &run.frame_slots[1];
-            let matched = if let Some(reader) =
-                crate::run::concepts::native_keyed::service::partner(
-                    run,
-                    operators::select::item::condition(select),
-                    partner,
-                    &kept,
-                    partner_slot,
-                )? {
-                reader
-            } else if let Some(id) = execute::missing_node(run, owner, partner)? {
-                run.primary_reader = Some(kept);
+            return self.step_select_pair(run, select, args, state);
+        }
+        if node.source_shapes.len() == 1 {
+            if let Some(id) = execute::missing_node(run, owner, 0.into())? {
                 return Ok(KernelProgress::NeedNode(id));
+            }
+            let slot = OnceCell::new();
+            let source = if let Some(bucketed) =
+                crate::run::concepts::native_keyed::service::select_bucket(
+                    run,
+                    0.into(),
+                    operators::select::item::condition(select),
+                    &slot,
+                )? {
+                bucketed
             } else {
-                self.pull_ready(run, owner, partner, partner_slot)?
+                self.pull_ready(run, owner, 0.into(), &slot)?
             };
-            let sources = select_kernel::order_pair_readers(partner, kept, matched);
-            return self.finish_select_readers(run, select, args, &sources);
+            return self.finish_select_readers(run, select, args, &[source]);
         }
         let count = node.source_shapes.len();
         if let Some(id) =

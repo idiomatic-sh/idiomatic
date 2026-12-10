@@ -250,6 +250,28 @@ impl<I: Instruments> StopsService<I> {
         }
     }
 
+    /// Check whether every literal symbol word in `words` is absent from `(source, column)`.
+    fn all_fact_words_missing<S>(
+        &self,
+        probe: FactProbe<'_>,
+        words: &[crate::compare::types::LiteralWord],
+        buffers: &mut FileBuffers<S>,
+        inputs: &mut impl PlanInputs<S>,
+        resources: &mut impl Resources,
+    ) -> StopAnswer
+    where
+        S: Tables,
+    {
+        for &word in words {
+            let mut single = probe;
+            single.word = word.0.into();
+            if self.missing_fact_word(single, buffers, inputs, resources) != StopAnswer::Empty {
+                return StopAnswer::Proceed;
+            }
+        }
+        StopAnswer::Empty
+    }
+
     /// Evaluate predicate leaves against provider facts without capturing `self` in a closure.
     fn excludes_from_facts<S>(
         &self,
@@ -333,11 +355,29 @@ impl<I: Instruments> StopsService<I> {
                     StopAnswer::Proceed
                 }
             }
+            Scalar::MemberSet(left, Symbol, set, crate::compare::types::Membership::Inside)
+                if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+            {
+                self.all_fact_words_missing(
+                    FactProbe {
+                        program,
+                        bound,
+                        source: *source,
+                        column: *column,
+                        word: 0.into(),
+                    },
+                    &set.words,
+                    buffers,
+                    inputs,
+                    resources,
+                )
+            }
             Scalar::Column(..)
             | Scalar::Value(..)
             | Scalar::Compare(..)
             | Scalar::Not(_)
             | Scalar::Member(..)
+            | Scalar::MemberSet(..)
             | Scalar::Test(..)
             | Scalar::RejectedPattern(..)
             | Scalar::Call(..) => StopAnswer::Proceed,
@@ -612,11 +652,25 @@ fn excludes(
                 |item| matches!(item,Scalar::Value(Symbol,word) if missing(*source,*column,*word) == StopAnswer::Empty),
             ) { StopAnswer::Empty } else { StopAnswer::Proceed }
         }
+        Scalar::MemberSet(left, Symbol, set, crate::compare::types::Membership::Inside)
+            if let Scalar::Column(source, column, Symbol) = left.as_ref() =>
+        {
+            if set
+                .words
+                .iter()
+                .all(|&word| missing(*source, *column, word.0.into()) == StopAnswer::Empty)
+            {
+                StopAnswer::Empty
+            } else {
+                StopAnswer::Proceed
+            }
+        }
         Scalar::Column(..)
         | Scalar::Value(..)
         | Scalar::Compare(..)
         | Scalar::Not(_)
         | Scalar::Member(..)
+        | Scalar::MemberSet(..)
         | Scalar::Test(..)
         | Scalar::RejectedPattern(..) | Scalar::Call(..) => StopAnswer::Proceed,
     }

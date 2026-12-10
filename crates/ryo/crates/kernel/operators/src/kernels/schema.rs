@@ -68,3 +68,11 @@ pub(crate) struct Search {
     /// Reachable fixed points sorted before emission for the current source.
     pub found: Vec<Vertex>,
 }
+
+/// Borrowed worker scratch passed into `select` and sorted-band evaluation.
+pub(crate) struct SelectScratch<'a> {
+    /// Deduplication table for single-source distinct projections.
+    pub seen: &'a mut crate::run::concepts::row_groups::schema::DistinctRows,
+    /// Lock-free 2-bit answer pages owned by the worker.
+    pub answers: &'a mut crate::compare::types::AnswerBank,
+}

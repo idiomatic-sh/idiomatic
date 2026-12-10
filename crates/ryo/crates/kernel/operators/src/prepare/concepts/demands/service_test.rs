@@ -12,3 +12,176 @@ fn collects_empty_demands_for_empty_program() {
     collect_demands(&mut prepared, &logical, &faults).expect("empty program collects");
     assert!(prepared.as_ref().demands.is_empty());
 }
+
+fn test_select_fixture() -> (
+    ryo_table::Shape,
+    crate::operator_catalog::collections::operators::select::types::SelectArguments,
+) {
+    use crate::compare::types::SourceAlias;
+    use crate::operator_catalog::collections::operators::select::types::SelectArguments;
+    use crate::operator_catalog::concepts::arguments::types::{
+        CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
+    };
+    use ryo_table::{CellKind, Shape, ShapeColumn};
+
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: String::from("kind").into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: String::from("text").into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: String::from("field").into(),
+            kind: CellKind::Symbol,
+        },
+    ]);
+    let select = SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Every,
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+    (shape, select)
+}
+
+#[test]
+fn extracts_wildcard_free_equal_and_in_tests() {
+    use super::service::tests;
+    use crate::compare::types::{
+        Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
+        RowComparison, SourceAlias,
+    };
+    use ryo_symbols::{FrozenDictionary, Lookup as _, intern::service::layer};
+
+    let (shape, select) = test_select_fixture();
+    let col = |name: &str| {
+        PlanExpression::Column(ExpressionColumn {
+            column: name.to_owned().into(),
+            alias: SourceAlias::Unwritten,
+        })
+    };
+    let lit = |text: &str| PlanExpression::Literal(PlanConstant::Text(text.to_owned().into()));
+    let eq = |left: PlanExpression, right: PlanExpression| {
+        PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    };
+    let in_list = |name: &str, items: &[&str]| {
+        PlanExpression::In(ExpressionPair {
+            left: Box::new(col(name)),
+            right: Box::new(PlanExpression::List(
+                items.iter().map(|text| lit(text)).collect(),
+            )),
+        })
+    };
+    let mut symbols = layer(&FrozenDictionary::default());
+    let expr = PlanExpression::And(ExpressionPair {
+        left: Box::new(PlanExpression::And(ExpressionPair {
+            left: Box::new(eq(col("kind"), lit("function_definition"))),
+            right: Box::new(in_list("field", &["name", "body"])),
+        })),
+        right: Box::new(PlanExpression::Or(ExpressionPair {
+            left: Box::new(eq(lit("foo"), col("text"))),
+            right: Box::new(eq(col("text"), lit("bar"))),
+        })),
+    });
+    let mut out = Vec::new();
+    tests(&select, &[&shape], &expr, &mut symbols, &mut out);
+    assert_eq!(out.len(), 3);
+    assert_eq!(out[0].function, Function::GlobAny);
+    assert_eq!(out[0].column, 0.into());
+    assert_eq!(
+        out[0]
+            .literals
+            .iter()
+            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .collect::<Vec<_>>(),
+        vec![b"function_definition".as_slice()]
+    );
+    assert_eq!(out[1].function, Function::GlobAny);
+    assert_eq!(out[1].column, 2.into());
+    assert_eq!(
+        out[1]
+            .literals
+            .iter()
+            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .collect::<Vec<_>>(),
+        vec![b"name".as_slice(), b"body".as_slice()]
+    );
+    assert_eq!(out[2].function, Function::GlobAny);
+    assert_eq!(out[2].column, 1.into());
+    assert_eq!(
+        out[2]
+            .literals
+            .iter()
+            .map(|id| <&[u8]>::from(symbols.text(*id)))
+            .collect::<Vec<_>>(),
+        vec![b"foo".as_slice(), b"bar".as_slice()]
+    );
+}
+
+#[test]
+fn skips_wildcard_literals_in_equal_and_in() {
+    use super::service::tests;
+    use crate::compare::types::{
+        Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
+        SourceAlias,
+    };
+    use ryo_symbols::{FrozenDictionary, intern::service::layer};
+
+    let (shape, select) = test_select_fixture();
+    let col = |name: &str| {
+        PlanExpression::Column(ExpressionColumn {
+            column: name.to_owned().into(),
+            alias: SourceAlias::Unwritten,
+        })
+    };
+    let lit = |text: &str| PlanExpression::Literal(PlanConstant::Text(text.to_owned().into()));
+    let eq = |left: PlanExpression, right: PlanExpression| {
+        PlanExpression::Compare(RowComparison {
+            comparator: Comparator::Equal,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    };
+    let in_list = |name: &str, items: &[&str]| {
+        PlanExpression::In(ExpressionPair {
+            left: Box::new(col(name)),
+            right: Box::new(PlanExpression::List(
+                items.iter().map(|text| lit(text)).collect(),
+            )),
+        })
+    };
+    let mut symbols = layer(&FrozenDictionary::default());
+    for wildcard in ["a*b", "a?b", "a[0]", "a]b", "{a,b}", "a\\b"] {
+        let mut rejected = Vec::new();
+        tests(
+            &select,
+            &[&shape],
+            &eq(col("text"), lit(wildcard)),
+            &mut symbols,
+            &mut rejected,
+        );
+        assert!(rejected.is_empty(), "wildcard {wildcard} must not emit");
+        tests(
+            &select,
+            &[&shape],
+            &in_list("text", &["plain", wildcard]),
+            &mut symbols,
+            &mut rejected,
+        );
+        assert!(
+            rejected.is_empty(),
+            "In list containing {wildcard} must not emit"
+        );
+    }
+}

@@ -180,6 +180,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub made: Vec<Materialization>,
     /// Worker-local forks of prepared matchers, retained between files.
     pub steps: Vec<Option<std::sync::Arc<crate::kernels::concepts::recipe::types::PreparedStep>>>,
+    /// Lock-free 2-bit-per-`TextId` answer pages for worker-retained regex and glob matchers.
+    pub answers: crate::compare::types::AnswerBank,
     /// Lazy byte offsets of physical line starts in this file.
     pub lines: Vec<ryo_table::Count>,
     /// Reusable physical source bytes for native text extraction.

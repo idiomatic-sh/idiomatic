@@ -74,6 +74,7 @@ where
     state.fills.clear();
     state.lines.clear();
     state.known.clear();
+    crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
         nodes_made: 0.into(),
         step_runs: 0.into(),
@@ -87,6 +88,7 @@ where
     let state = buffers.as_mut();
     clear(&mut state.store, &mut state.constants);
     state.protected.clear();
+    crate::compare::service::clear_local(&mut state.answers);
 }
 /// Protect carried nodes before deciding any keyed shortcuts.
 pub fn protect<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
@@ -349,6 +351,7 @@ where
             crate::operator_catalog::collections::operators::ordered_dfs::item::Walk::default(),
         graph: crate::kernels::schema::GraphScratch::default(),
         steps: Vec::new(),
+        answers: crate::compare::types::AnswerBank::default(),
         lines: Vec::new(),
         spelling: super::types::SourceSpelling::default(),
         projected: crate::run::concepts::row_groups::schema::DistinctRows::default(),
