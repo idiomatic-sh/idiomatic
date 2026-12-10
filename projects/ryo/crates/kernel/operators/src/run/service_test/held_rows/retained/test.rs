@@ -83,6 +83,7 @@ fn real_large_then_small() {
             OperatorCall::Union(crate::UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             vec![node(1), node(2)],
         ),

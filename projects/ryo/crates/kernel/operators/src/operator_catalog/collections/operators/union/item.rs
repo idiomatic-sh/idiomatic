@@ -2,28 +2,69 @@
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::prepare::concepts::steps::types::StepNumber;
 
-/// `union`: the rows of both inputs, each once.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Copy)]
+/// `union`: the rows of two or more inputs, each once.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct UnionArguments {
-    /// The first input.
+    /// The first input (determines output column order).
     pub left: StepNumber,
     /// The second input.
     pub right: StepNumber,
+    /// Additional flattened inputs beyond the first two.
+    pub extra: Vec<StepNumber>,
 }
 
 /// The input steps read by this call, in written order.
 pub(crate) fn inputs(arguments: &UnionArguments) -> StepInputs {
-    StepInputs(vec![arguments.left, arguments.right])
+    let mut all = Vec::with_capacity(2 + arguments.extra.len());
+    all.push(arguments.left);
+    all.push(arguments.right);
+    all.extend_from_slice(&arguments.extra);
+    StepInputs(all)
 }
 
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 pub(crate) fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let [left, _right] = shapes else {
+    if shapes.len() < 2 {
+        return Err(OperatorFault::MissingInput);
+    }
+    let Some(&left) = shapes.first() else {
         return Err(OperatorFault::MissingInput);
     };
-    Ok((*left).clone())
+    Ok(left.clone())
+}
+
+/// Append one aligned or column-reordered reader into `writer`.
+fn append_aligned<S>(
+    writer: &mut S::Writer,
+    source: &impl ryo_table::TableColumns,
+    columns: Option<&[ryo_table::ColumnNumber]>,
+    numbers: &mut Vec<ryo_table::RowNumber>,
+) -> Result<(), OperatorFault>
+where
+    S: ryo_table::Tables,
+{
+    use ryo_table::TableWrite as _;
+    let Some(order) = columns else {
+        writer.append(source);
+        return Ok(());
+    };
+    let aligned = order
+        .iter()
+        .copied()
+        .enumerate()
+        .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
+        && usize::from(source.width()) == order.len();
+    if aligned {
+        writer.append(source);
+    } else {
+        let rows = crate::operator_catalog::concepts::columns::service::row_numbers(source.rows())?;
+        numbers.clear();
+        numbers.extend(rows);
+        writer.gather(source, numbers, order);
+    }
+    Ok(())
 }
 
 /// Append both inputs in encounter order and deduplicate complete rows in the store.
@@ -42,23 +83,49 @@ where
     let total = usize::from(lhs.rows())
         .checked_add(usize::from(rhs.rows()))
         .ok_or(OperatorFault::ShapeMismatch)?;
-    let aligned = right_columns
-        .iter()
-        .copied()
-        .enumerate()
-        .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
-        && usize::from(rhs.width()) == right_columns.len();
-    if !aligned {
-        let rows = crate::operator_catalog::concepts::columns::service::row_numbers(rhs.rows())?;
-        numbers.clear();
-        numbers.extend(rows);
+    let mut writer = store.write(prepared, total.into());
+    append_aligned::<S>(&mut writer, lhs, None, numbers)?;
+    append_aligned::<S>(&mut writer, rhs, Some(right_columns), numbers)?;
+    Ok(store.distinct(writer.finish()))
+}
+
+/// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
+pub(crate) fn union_many<S>(
+    store: &mut S,
+    prepared: &S::Prepared,
+    width: usize,
+    sources: &[(usize, &S::Reader<'_>)],
+    column_mappings: &[ryo_table::ColumnNumber],
+    numbers: &mut Vec<ryo_table::RowNumber>,
+) -> Result<S::Table, OperatorFault>
+where
+    S: ryo_table::Tables,
+{
+    use ryo_table::{StoredRead as _, TableWrite as _};
+    let mut total = 0_usize;
+    for &(_, reader) in sources {
+        total = total
+            .checked_add(usize::from(reader.rows()))
+            .ok_or(OperatorFault::ShapeMismatch)?;
     }
     let mut writer = store.write(prepared, total.into());
-    writer.append(lhs);
-    if aligned {
-        writer.append(rhs);
-    } else {
-        writer.gather(rhs, numbers, right_columns);
+    for &(input_idx, reader) in sources {
+        let cols = if input_idx == 0 {
+            None
+        } else {
+            let start = input_idx
+                .checked_sub(1)
+                .and_then(|offset| offset.checked_mul(width))
+                .ok_or(OperatorFault::ShapeMismatch)?;
+            let end = start
+                .checked_add(width)
+                .ok_or(OperatorFault::ShapeMismatch)?;
+            let slice = column_mappings
+                .get(start..end)
+                .ok_or(OperatorFault::ShapeMismatch)?;
+            Some(slice)
+        };
+        append_aligned::<S>(&mut writer, reader, cols, numbers)?;
     }
     Ok(store.distinct(writer.finish()))
 }
@@ -71,17 +138,20 @@ fn bind_recipe(
     inputs: &[&Shape],
     _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
-    Ok({
-        let [left, right] = inputs else {
-            return Err(OperatorFault::MissingInput);
-        };
-        crate::kernels::concepts::recipe::types::BoundOperation::Columns(
-            ryo_table::table::service::columns(left)
-                .iter()
-                .map(|col| {
-                    crate::operator_catalog::concepts::columns::service::ordinal(right, &col.name)
-                })
-                .collect::<Result<_, _>>()?,
-        )
-    })
+    let Some((&left, rest)) = inputs.split_first() else {
+        return Err(OperatorFault::MissingInput);
+    };
+    if rest.is_empty() {
+        return Err(OperatorFault::MissingInput);
+    }
+    let left_cols = ryo_table::table::service::columns(left);
+    let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
+    for &other in rest {
+        for col in left_cols {
+            mappings.push(
+                crate::operator_catalog::concepts::columns::service::ordinal(other, &col.name)?,
+            );
+        }
+    }
+    Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(mappings.into()))
 }

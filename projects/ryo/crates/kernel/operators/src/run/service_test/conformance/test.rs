@@ -37,6 +37,7 @@ fn ordered_join_and_binary_arity() {
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let answers = [&join, &union].map(|call| catalog.shape(call, &[&shape]));
     cases::check(
@@ -78,6 +79,7 @@ fn independent_ordered_bags_and_deliberately_altered_rows() {
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let combined = test_dispatch::hosted_rowset(&union, &[(1, input), (1, &[&[3], &[1]])]).unwrap();
     let name = |text: &str| ryo_table::ColumnName::from(text.to_owned());
@@ -239,6 +241,7 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     let incompatible = named("span", CellKind::Span);
     let wrong = OperatorFault::NoColumnNamed(Box::new(crate::NoColumnNamedFault {

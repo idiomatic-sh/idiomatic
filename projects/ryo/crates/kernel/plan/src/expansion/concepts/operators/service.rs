@@ -47,6 +47,7 @@ pub(crate) fn build_operator_call(
         OperatorName::Union => OperatorCall::Union(UnionArguments {
             left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
             right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
+            extra: Vec::new(),
         }),
         OperatorName::Difference => OperatorCall::Difference(SetArguments {
             left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,

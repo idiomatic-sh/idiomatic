@@ -208,6 +208,7 @@ pub(crate) fn invocation(
             op::OperatorCall::Union(op::UnionArguments {
                 left: 0.into(),
                 right: 1.into(),
+                extra: Vec::new(),
             }),
             shapes,
             tables,

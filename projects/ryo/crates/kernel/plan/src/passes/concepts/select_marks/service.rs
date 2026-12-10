@@ -11,14 +11,86 @@ use crate::passes::concepts::reachability::types::{
     JoinTestPolicy, MultiplicityView, ProbePatch, Worked,
 };
 use crate::passes::concepts::select_marks::types::{PushdownPatch, PushdownTotality};
+use rustc_hash::FxHashSet;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     Comparator, CountMark, CountedRows, ExpressionColumn, ExpressionPair, OperatorCall,
     PlanConstant, PlanExpression, ProbeMark, RowComparison, RowCondition, SelectArguments,
-    SelectedColumns, SourceAlias, StepNumber,
+    SelectedColumns, SourceAlias, StepInputs, StepNumber, UnionArguments,
 };
 use ryo_tree::Presence;
+
+/// Flatten associative single-consumer `Union` chains into N-ary unions and deduplicate inputs.
+pub(crate) fn flatten_unions(steps: &mut Steps) -> MarkCount {
+    let total = calls(steps).len();
+    let mut flattened = 0_usize;
+    for place in 0..total {
+        let step_number = StepNumber::from(place);
+        let orig = {
+            let Some(OperatorCall::Union(args)) = calls(steps).get(place) else {
+                continue;
+            };
+            let mut list = Vec::with_capacity(2 + args.extra.len());
+            list.push(args.left);
+            list.push(args.right);
+            list.extend_from_slice(&args.extra);
+            list
+        };
+        let mut flat = Vec::with_capacity(orig.len());
+        let mut seen = FxHashSet::default();
+        let mut changed = false;
+        for src in orig {
+            let can_flatten = matches!(
+                calls(steps).get(usize::from(src)),
+                Some(OperatorCall::Union(_))
+            ) && emitted(steps, src) == Presence::Absent
+                && readers(steps, src) == [step_number];
+            if can_flatten
+                && let Some(OperatorCall::Union(child)) = calls(steps).get(usize::from(src))
+            {
+                changed = true;
+                for grand in std::iter::once(child.left)
+                    .chain(std::iter::once(child.right))
+                    .chain(child.extra.iter().copied())
+                {
+                    if seen.insert(grand) {
+                        flat.push(grand);
+                    }
+                }
+            } else if seen.insert(src) {
+                flat.push(src);
+            } else {
+                changed = true;
+            }
+        }
+        if !changed {
+            continue;
+        }
+        let (call, inputs) = match flat.as_slice() {
+            [only] => (
+                OperatorCall::Union(UnionArguments {
+                    left: *only,
+                    right: *only,
+                    extra: Vec::new(),
+                }),
+                StepInputs(vec![*only, *only]),
+            ),
+            [first, second, rest @ ..] => (
+                OperatorCall::Union(UnionArguments {
+                    left: *first,
+                    right: *second,
+                    extra: rest.to_vec(),
+                }),
+                StepInputs(flat),
+            ),
+            [] => continue,
+        };
+        replace(steps, step_number, call, inputs);
+        flattened += 1;
+    }
+    MarkCount(flattened)
+}
 
 /// Mark every eligible two-source select as a semijoin.
 pub(crate) fn mark_semijoins(steps: &mut Steps) -> MarkCount {

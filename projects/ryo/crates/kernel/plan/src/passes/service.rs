@@ -4,7 +4,9 @@ use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::passes::concepts::axis_marks::service::mark_axes;
 use crate::passes::concepts::expressions::types::MarkCount;
-use crate::passes::concepts::select_marks::service::{mark_counts, mark_pushdowns, mark_semijoins};
+use crate::passes::concepts::select_marks::service::{
+    flatten_unions, mark_counts, mark_pushdowns, mark_semijoins,
+};
 use crate::passes::interface::Passes;
 use instrumentation::{Instruments, MeasurementCount};
 
@@ -29,6 +31,7 @@ impl<I> PassesService<I> {
 impl<I: Instruments> Passes for PassesService<I> {
     fn mark(&self, steps: &mut Steps) {
         let uses_start = self.instruments.enter(PlanPoint::PassUses.into());
+        let _flattened = flatten_unions(steps);
         self.instruments.leave(uses_start, &[]);
 
         let semijoin_start = self.instruments.enter(PlanPoint::PassSemijoins.into());

@@ -123,12 +123,12 @@ where
     Ok(())
 }
 
-/// Combine the two inputs with aligned column names.
-pub(crate) fn union<D, S, P, R>(
+/// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
+pub(crate) fn union_many<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    node: &BoundNode,
     step: &StepRecipe,
-    left: &S::Reader<'_>,
-    right: &S::Reader<'_>,
+    sources: &[(usize, S::Reader<'_>)],
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
@@ -136,16 +136,19 @@ where
     let BoundOperation::Columns(columns) = &step.data else {
         return Err(OperatorFault::Unbound);
     };
+    let width = ryo_table::table::service::columns(&node.shape).len();
+    let borrowed: Vec<(usize, &S::Reader<'_>)> =
+        sources.iter().map(|(idx, reader)| (*idx, reader)).collect();
     let state = run.buffers.as_mut();
-    let result = operators::union::item::union(
+    let result = operators::union::item::union_many(
         &mut state.store,
         state
             .prepared
             .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
             .and_then(Option::as_ref)
             .ok_or(OperatorFault::NotRun)?,
-        left,
-        right,
+        width,
+        &borrowed,
         columns,
         &mut state.numbers,
     )?;

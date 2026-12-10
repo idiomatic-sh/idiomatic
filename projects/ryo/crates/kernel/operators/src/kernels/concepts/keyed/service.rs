@@ -31,7 +31,9 @@ fn form<'a>(
             select::item::mapped(bound, column)
                 .map(|term| Form::Select(SelectedKey { arguments, term }))
         }
-        (OperatorCall::Union(_), BoundOperation::Columns(mapping)) => Some(Form::Union(mapping)),
+        (OperatorCall::Union(args), BoundOperation::Columns(mapping)) if args.extra.is_empty() => {
+            Some(Form::Union(mapping))
+        }
         (OperatorCall::Antijoin(arguments), _) => Some(Form::Anti(arguments)),
         _ => None,
     }

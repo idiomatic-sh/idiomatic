@@ -84,15 +84,17 @@ where
 /// Primary input ordinal for a standard operator that uses `run.primary_reader`, if any.
 pub(crate) fn primary_ordinal(call: &Call) -> Result<Option<SourceOrdinal>, OperatorFault> {
     match call {
-        Call::Base(_) | Call::Rows(_) | Call::Worklist(_) | Call::Select(_) | Call::Antijoin(_) => {
-            Ok(None)
-        }
+        Call::Base(_)
+        | Call::Rows(_)
+        | Call::Worklist(_)
+        | Call::Select(_)
+        | Call::Antijoin(_)
+        | Call::Union(_) => Ok(None),
         Call::Intersection(args) | Call::Difference(args) => {
             Ok(Some(position(&args.written_inputs, args.left)?))
         }
         Call::AsOf(_)
         | Call::OrderedMatch(_)
-        | Call::Union(_)
         | Call::OrderedDfs(_)
         | Call::SubtreeClass(_)
         | Call::Axis(_)
@@ -154,7 +156,7 @@ where
         Call::Intersection(args) | Call::Difference(args) => {
             missing_node(run, owner, position(&args.written_inputs, args.right)?)
         }
-        Call::AsOf(_) | Call::OrderedMatch(_) | Call::Union(_) | Call::OrderedDfs(_) => {
+        Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
             missing_node(run, owner, 1.into())
         }
         Call::SubtreeClass(_) if primary_nonempty => {
@@ -174,6 +176,7 @@ where
         | Call::Rows(_)
         | Call::Select(_)
         | Call::Antijoin(_)
+        | Call::Union(_)
         | Call::SubtreeClass(_)
         | Call::Axis(_)
         | Call::Capture(_)
@@ -208,8 +211,8 @@ pub(crate) fn classify(call: &Call) -> KernelDispatch<'_> {
         Call::Select(args) => KernelDispatch::Select(args),
         Call::Antijoin(args) => KernelDispatch::Antijoin(args),
         Call::RenderSyntax(args) => KernelDispatch::RenderSyntax(args),
+        Call::Union(_) => KernelDispatch::Union,
         Call::Rows(_)
-        | Call::Union(_)
         | Call::Intersection(_)
         | Call::Difference(_)
         | Call::SubtreeClass(_)
@@ -369,16 +372,16 @@ where
     let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
     let count = usize::from(extra_count(extras));
     match &node.call {
-        Call::Base(_) | Call::Rows(_) | Call::Select(_) | Call::Antijoin(_) => Ok(None),
-        Call::AsOf(_) | Call::OrderedMatch(_) | Call::Union(_) | Call::OrderedDfs(_) => {
-            Ok(if primary.is_none() {
-                Some(pull_request(0.into(), PullKind::Primary))
-            } else if count == 0 {
-                Some(pull_request(1.into(), PullKind::Standard))
-            } else {
-                None
-            })
+        Call::Base(_) | Call::Rows(_) | Call::Select(_) | Call::Antijoin(_) | Call::Union(_) => {
+            Ok(None)
         }
+        Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => Ok(if primary.is_none() {
+            Some(pull_request(0.into(), PullKind::Primary))
+        } else if count == 0 {
+            Some(pull_request(1.into(), PullKind::Standard))
+        } else {
+            None
+        }),
         Call::Intersection(args) | Call::Difference(args) => {
             if primary.is_none() {
                 Ok(Some(pull_request(
@@ -525,12 +528,6 @@ where
 {
     match &node.call {
         Call::Rows(_) => sets::rows(run, step),
-        Call::Union(_) => {
-            let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
-                return Err(OperatorFault::MissingInput);
-            };
-            sets::union(run, step, left, right)
-        }
         Call::Intersection(_) | Call::Difference(_) => {
             let hit = if matches!(node.call, Call::Intersection(_)) {
                 RowHit::Hit
@@ -591,7 +588,8 @@ where
         | Call::OrderedMatch(_)
         | Call::Select(_)
         | Call::Antijoin(_)
-        | Call::RenderSyntax(_) => Err(OperatorFault::WrongOperation),
+        | Call::RenderSyntax(_)
+        | Call::Union(_) => Err(OperatorFault::WrongOperation),
         Call::Capture(_)
         | Call::Closure(_)
         | Call::Cycles(_)

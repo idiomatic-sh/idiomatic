@@ -196,6 +196,9 @@ pub(crate) fn remap_call(
         OperatorCall::Union(args) => {
             args.left = map(args.left);
             args.right = map(args.right);
+            for extra in &mut args.extra {
+                *extra = map(*extra);
+            }
         }
         OperatorCall::Antijoin(args) => {
             args.left = map(args.left);

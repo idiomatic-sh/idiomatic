@@ -970,6 +970,85 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
     }
 
+    /// Advance an N-ary `Call::Union` over two or more inputs in a single deduplicating pass.
+    fn step_union<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        node: &BoundNode,
+        step: &StepRecipe,
+        state: &mut KernelState<'_, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        let count = node.producers.len();
+        if count == 2 {
+            if let Some(id) = self.ensure_primary(run, owner, 0.into(), state)? {
+                return Ok(KernelProgress::NeedNode(id));
+            }
+            if let Some(id) = execute::missing_node(run, owner, 1.into())? {
+                return Ok(KernelProgress::NeedNode(id));
+            }
+            let left = execute::take_primary(run)?;
+            let right = self.pull_ready(run, owner, 1.into(), &run.frame_slots[1])?;
+            let mut non_empty = Vec::with_capacity(2);
+            if usize::from(left.rows()) > 0 {
+                non_empty.push((0, left));
+            }
+            if usize::from(right.rows()) > 0 {
+                non_empty.push((1, right));
+            }
+            if non_empty.is_empty() {
+                run.output = NodeTable::Empty;
+                return Ok(KernelProgress::Done);
+            }
+            sets::union_many(run, node, step, &non_empty)?;
+            return Ok(KernelProgress::Done);
+        }
+        for ord in state.union_next..count {
+            if let Some(id) = execute::missing_node(run, owner, ord.into())? {
+                state.union_next = ord;
+                return Ok(KernelProgress::NeedNode(id));
+            }
+        }
+        state.union_next = count;
+        let mut active_ords = Vec::new();
+        for ord in 0..count {
+            if let Some(crate::prepare::types::Producer::Node(id)) = node.producers.get(ord)
+                && matches!(
+                    crate::run::concepts::inputs::service::stored(run.buffers, *id),
+                    NodeTable::Empty
+                )
+            {
+                continue;
+            }
+            active_ords.push(ord);
+        }
+        if active_ords.is_empty() {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
+        let handles = std::iter::repeat_with(OnceCell::new)
+            .take(active_ords.len())
+            .collect::<Vec<_>>();
+        let mut non_empty = Vec::with_capacity(active_ords.len());
+        for (&ord, slot) in active_ords.iter().zip(&handles) {
+            let reader = self.pull_ready(run, owner, ord.into(), slot)?;
+            if usize::from(reader.rows()) > 0 {
+                non_empty.push((ord, reader));
+            }
+        }
+        if non_empty.is_empty() {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
+        sets::union_many(run, node, step, &non_empty)?;
+        Ok(KernelProgress::Done)
+    }
+
     /// Advance one non-recursive step of kernel execution, returning `NeedNode` when an upstream run is needed.
     fn step_kernel<'r, D, Store, P, R>(
         &self,
@@ -1030,6 +1109,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 answer?;
                 Ok(KernelProgress::Done)
             }
+            KernelDispatch::Union => self.step_union(run, node, step, state),
             KernelDispatch::Standard => {
                 if let Some(prim) = execute::primary_ordinal(&node.call)?
                     && let Some(id) = self.ensure_primary(run, owner, prim, state)?
@@ -1116,6 +1196,7 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
             primary_bucket: None,
             probe_span: None,
             anti_phase: None,
+            union_next: 0,
             anti_stack: Vec::new(),
         };
         loop {

@@ -178,7 +178,10 @@ fn step_operands(call: &OperatorCall, out: &mut Vec<StepNumber>) {
         OperatorCall::SubtreeClass(args) => {
             out.extend([args.from, args.relation, args.labels, args.leaves]);
         }
-        OperatorCall::Union(args) => out.extend([args.left, args.right]),
+        OperatorCall::Union(args) => {
+            out.extend([args.left, args.right]);
+            out.extend_from_slice(&args.extra);
+        }
         OperatorCall::Words(args) => out.push(args.from),
         OperatorCall::Worklist(args) => out.extend_from_slice(&args.written_inputs.0),
     }

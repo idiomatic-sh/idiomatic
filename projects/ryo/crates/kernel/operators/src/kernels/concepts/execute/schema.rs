@@ -37,6 +37,8 @@ pub(crate) enum KernelDispatch<'a> {
     Antijoin(&'a AntijoinArguments),
     /// Instrumented syntax rendering over the primary input.
     RenderSyntax(&'a RenderSyntaxArguments),
+    /// Two-or-more-input deduplicating union.
+    Union,
     /// Standard pull-loop operator executed by `run_standard`.
     Standard,
 }
@@ -90,6 +92,8 @@ where
     pub probe_span: Option<Span>,
     /// Active antijoin probe stage once the left input is confirmed non-empty.
     pub anti_phase: Option<AntiPhase<'a, S>>,
+    /// Next unchecked input ordinal when resuming an N-ary `Call::Union` after `NeedNode`.
+    pub union_next: usize,
     /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
     pub anti_stack: Vec<PendingAnti<'a, S>>,
 }

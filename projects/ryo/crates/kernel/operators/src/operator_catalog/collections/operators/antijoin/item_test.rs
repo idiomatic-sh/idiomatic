@@ -45,6 +45,7 @@ fn physical_probe_right() -> Result<(), crate::OperatorFault> {
     let union = crate::OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
         right: 1.into(),
+        extra: Vec::new(),
     });
     for (label, call, expected, expected_index) in [
         ("an_antijoin_runs_it", anti, vec![vec![3]], true),

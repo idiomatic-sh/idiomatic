@@ -35,6 +35,7 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
     let union = OperatorCall::Union(UnionArguments {
         left: StepNumber::from(0_usize),
         right: StepNumber::from(1_usize),
+        extra: Vec::new(),
     });
 
     {
@@ -93,6 +94,7 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
     let rewritten = OperatorCall::Union(UnionArguments {
         left: StepNumber::from(0_usize),
         right: StepNumber::from(0_usize),
+        extra: Vec::new(),
     });
     replace(
         &mut steps,
@@ -136,6 +138,7 @@ fn shared_steps_hash_cons_and_remap_inputs() {
     let raw_union = OperatorCall::Union(UnionArguments {
         left: StepNumber::from(10_usize),
         right: StepNumber::from(11_usize),
+        extra: Vec::new(),
     });
     let remapped = remap_call(&raw_union, |step| {
         if step == StepNumber::from(10_usize) {
