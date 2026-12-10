@@ -3,7 +3,7 @@
 use crate::domain::file_view::types::RustFill;
 use crate::fixtures::contracts::walk;
 use crate::inbound::use_cases::walk::fixtures::{FillSummary, all_columns, fill_with};
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{CatalogMembership, Count, FactAnswer, RelationsItem, SourcePath};
 
 /// The path every source is read as, which a file cell of a row shows.
@@ -26,7 +26,7 @@ where
     match fill_with(
         &walk,
         SourcePath::from(SHOWN),
-        SourceText(source.as_bytes()),
+        SyntaxSource(source.as_bytes()),
         relation,
         all_columns(count),
     ) {

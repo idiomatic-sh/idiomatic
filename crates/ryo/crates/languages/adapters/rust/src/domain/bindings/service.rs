@@ -3,7 +3,8 @@
 
 use super::constants::NONE;
 use super::types::{
-    Annotated, Binding, Constness, LetPattern, Patternness, PossibleConstant, Preludeness, Spread,
+    Annotated, Binding, BindingSpread, Constness, LetPattern, Patternness, PossibleConstant,
+    Preludeness,
 };
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{
@@ -159,11 +160,11 @@ fn parameters_of<'a>(
 /// How many arguments the parameter at `parameter` takes: the arguments left over when it is written `...` (the Rust Reference,
 /// "External blocks": variadic functions), else one.
 #[must_use = "discarding the returned value drops computed data"]
-fn spread(tree: &Tree<'_>, parameter: ryo_language::Position) -> Spread {
+fn spread(tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
     if child(tree, parameter, Kind::Token(Token::Dot3)).is_some() {
-        Spread::Rest
+        BindingSpread::Rest
     } else {
-        Spread::One
+        BindingSpread::One
     }
 }
 
@@ -284,7 +285,7 @@ impl super::interface::Bindings for BindingsService {
         parameters_of(tree, list)
     }
 
-    fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> Spread {
+    fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
         spread(tree, parameter)
     }
 

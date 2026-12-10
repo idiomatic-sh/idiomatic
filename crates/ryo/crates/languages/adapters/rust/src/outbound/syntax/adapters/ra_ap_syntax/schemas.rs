@@ -7,7 +7,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::{Count, Offset};
@@ -387,7 +387,7 @@ syntax_kind_map! {
 }
 
 /// The text of `source`, replacing invalid UTF-8 bytes with `UNREADABLE` so byte offsets are preserved.
-pub(super) fn repaired(source: SourceText<'_>) -> Repaired<'_> {
+pub(super) fn repaired(source: SyntaxSource<'_>) -> Repaired<'_> {
     if let Ok(text) = std::str::from_utf8(source.0) {
         return Repaired(Cow::Borrowed(text));
     }

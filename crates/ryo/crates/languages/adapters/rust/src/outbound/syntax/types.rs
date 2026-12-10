@@ -10,7 +10,7 @@ pub(crate) struct OpaqueMacros<'a>(pub &'a [&'a str]);
 
 /// Rust source, as the bytes of a file, borrowed: what the port reads into a table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceText<'a>(pub &'a [u8]);
+pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
 
 /// Byte range in the tape's text buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

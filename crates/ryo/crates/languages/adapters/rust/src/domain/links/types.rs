@@ -6,7 +6,7 @@ use ryo_language::{FilePath, Offset};
 
 use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, Spelling, Unfollowed};
 use crate::domain::package_index::types::ListIndex;
-use crate::domain::packages::types::Refusal;
+use crate::domain::packages::types::PackageRefusal;
 use crate::domain::paths::types::RepoPath;
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
@@ -63,7 +63,7 @@ pub(crate) struct Packaged {
     /// The files that belong to a package, in the order of their places.
     pub files: Vec<Placed>,
     /// The manifests that could not be read: the files they would have held are missing.
-    pub refused: Vec<Refusal>,
+    pub refused: Vec<PackageRefusal>,
     /// The number of the file of each manifest the packages name: its place among the files the run lists, or after them.
     pub listed: BTreeMap<RepoPath, ryo_language::FileId>,
 }

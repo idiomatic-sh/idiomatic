@@ -2,7 +2,7 @@
 
 use crate::domain::bindings::interface::Bindings as _;
 use crate::domain::bindings::service::BindingsService;
-use crate::domain::bindings::types::Spread;
+use crate::domain::bindings::types::BindingSpread;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, RustFill, VisitScope};
@@ -64,11 +64,11 @@ impl RustFill for ParameterItem {
                     let bound = BindingsService.binding_of(&tree, parameter);
                     let (param_kind, refinement_name) =
                         match BindingsService.spread(&tree, parameter) {
-                            Spread::Rest => (
+                            BindingSpread::Rest => (
                                 ParameterKind::VariadicPositional,
                                 RefinementsService.variadic_name(),
                             ),
-                            Spread::One => (
+                            BindingSpread::One => (
                                 ParameterKind::Positional,
                                 RefinementsService.positional_name(),
                             ),

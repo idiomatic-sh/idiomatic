@@ -718,10 +718,12 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     let _profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
+    // Run all single-threaded DHAT checks before `paired_allocation_comparison`: calling
+    // `ra_ap_syntax::SourceFile::parse` lazily spawns a global `ParseNodeDropper` background
+    // thread on drop whose 100ms wakeups otherwise race with exact zero-allocation checks.
     {
         let linked =
             ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
-        paired_allocation_comparison(&linked, &samples)?;
         a_second_files_fill_allocates_no_column(&linked)?;
         a_fill_crosses_once_per_column_and_never_per_row(&linked)?;
     }
@@ -801,5 +803,11 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .curr_blocks
             .saturating_sub(before_lifecycle.curr_blocks)
     );
+
+    {
+        let linked =
+            ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+        paired_allocation_comparison(&linked, &samples)?;
+    }
     Ok(())
 }

@@ -65,7 +65,7 @@ pub(crate) struct Library {
 
 /// A manifest that cannot be read as Cargo reads it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Refusal {
+pub(crate) struct PackageRefusal {
     /// The manifest, relative to the repository root.
     pub manifest: RepoPath,
     /// Why.
@@ -106,7 +106,7 @@ pub(crate) struct Packages {
     /// The directories the workspaces write their outputs to: no package holds what lies in them.
     pub outputs: Vec<RepoPath>,
     /// The manifests that could not be read, with why: the others were read.
-    pub refused: Vec<Refusal>,
+    pub refused: Vec<PackageRefusal>,
 }
 
 /// Why a relation is read only in part, as a sentence a finding shows.

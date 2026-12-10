@@ -9,7 +9,7 @@ use super::types::{
 };
 use super::writer::service::emit;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{OpaqueMacros, Output, SourceText};
+use crate::outbound::syntax::types::{OpaqueMacros, Output, SyntaxSource};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use ryo_language::{
@@ -46,7 +46,7 @@ impl SyntaxRaApSyntaxAdapter {
     }
 
     /// Walks Rust source text into any concrete `Output` writer without dynamic dispatch.
-    pub(crate) fn walk_into(&self, text: SourceText<'_>, builder: &mut impl Output) {
+    pub(crate) fn walk_into(&self, text: SyntaxSource<'_>, builder: &mut impl Output) {
         let repaired = repaired(text);
         let whole = RustText(&repaired.0);
         let (bom_len, lex_source) = whole
@@ -130,7 +130,7 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
         }
     }
 
-    fn read(&self, text: SourceText<'_>, out: &mut impl Output) -> Result<(), WalkError> {
+    fn read(&self, text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
         self.walk_into(text, out);
         Ok(())
     }

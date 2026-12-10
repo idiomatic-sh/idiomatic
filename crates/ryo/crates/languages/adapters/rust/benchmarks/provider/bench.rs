@@ -1,5 +1,5 @@
-//! rust's workloads and the growth of its reading: a generated module, every relation asked, through
-//! the linked language.
+//! rust's workloads and the growth of its reading: a generated module and pinned real-world corpus
+//! files, every relation asked, through the linked language.
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
@@ -155,10 +155,11 @@ struct BenchWorkload<'a> {
     named: &'a [&'a ryo_language::FileRelation],
 }
 
-/// Reads `text` through the reused `reader`, filling every answered catalog relation plus `mention`.
+/// Reads `text` at `path` through the reused `reader`, filling every answered catalog relation plus `mention`.
 fn read<R>(
     reader: &mut R,
     workload: &BenchWorkload<'_>,
+    path: &str,
     text: &str,
     tree: &mut FileTree,
     symbols: &mut Symbols,
@@ -168,7 +169,7 @@ fn read<R>(
 {
     let project = EmptyProject::default();
     let walk_req = WalkRequest {
-        path: SourcePath::from("lib.rs"),
+        path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
         naming: LanguageNaming::Detected,
@@ -245,6 +246,7 @@ fn timed(text: &str) -> std::time::Duration {
         read(
             &mut *reader,
             &workload,
+            "lib.rs",
             text,
             &mut tree,
             &mut symbols,
@@ -299,10 +301,141 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, functions: usize) {
         read(
             &mut *reader,
             &workload,
+            "lib.rs",
             &text,
             &mut tree,
             &mut symbols,
             &mut out,
         );
+    });
+}
+
+/// Pinned real-world Rust corpus files loaded from `tests/fixtures/corpus`.
+const CORPUS_FILES: &[(&str, &str)] = &[
+    (
+        "ruff_cache_key.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_cache_key.rs"
+        )),
+    ),
+    (
+        "ruff_cursor.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_cursor.rs"
+        )),
+    ),
+    (
+        "ruff_lexer.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_lexer.rs"
+        )),
+    ),
+    (
+        "ruff_line_index.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_line_index.rs"
+        )),
+    ),
+    (
+        "ruff_range.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_range.rs"
+        )),
+    ),
+    (
+        "ruff_string.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_string.rs"
+        )),
+    ),
+    (
+        "ruff_vec.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ruff_vec.rs"
+        )),
+    ),
+    (
+        "ryo_links_service.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ryo_links_service.rs"
+        )),
+    ),
+    (
+        "ryo_module_tree_service.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ryo_module_tree_service.rs"
+        )),
+    ),
+    (
+        "ryo_packages_service.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ryo_packages_service.rs"
+        )),
+    ),
+    (
+        "ryo_parse_service.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ryo_parse_service.rs"
+        )),
+    ),
+    (
+        "ryo_relations_service.rs",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/corpus/ryo_relations_service.rs"
+        )),
+    ),
+];
+
+/// Replays all pinned real-world Rust files from `tests/fixtures/corpus` through the linked
+/// language, asking for every answered catalog relation plus `mention`.
+#[divan::bench]
+fn corpus_every_relation(bencher: divan::Bencher<'_, '_>) {
+    let linked_result = ryo_rust::linked(QuietKit);
+    assert!(
+        linked_result.is_ok(),
+        "ryo_rust::linked failed: {:?}",
+        linked_result.as_ref().err()
+    );
+    let Ok(linked) = linked_result else {
+        return;
+    };
+    let (answered, demands) = answered_demands(&linked);
+    let named: Vec<&ryo_language::FileRelation> =
+        linked.walk().named_declarations().iter().collect();
+    let workload = BenchWorkload {
+        answered: &answered,
+        demands: &demands,
+        named: &named,
+    };
+    let mut reader = linked.walk().open();
+    let (mut tree, mut symbols, mut out) = (
+        FileTree::default(),
+        Symbols::default(),
+        BenchSink::default(),
+    );
+    bencher.bench_local(|| {
+        for &(name, text) in CORPUS_FILES {
+            read(
+                &mut *reader,
+                &workload,
+                name,
+                text,
+                &mut tree,
+                &mut symbols,
+                &mut out,
+            );
+        }
     });
 }

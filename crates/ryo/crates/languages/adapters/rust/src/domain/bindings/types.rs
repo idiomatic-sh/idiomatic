@@ -65,7 +65,7 @@ pub(crate) enum PossibleConstant {
 
 /// How many arguments a parameter takes: one, or, for the C-variadic `...` of a foreign function, the ones left over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Spread {
+pub(crate) enum BindingSpread {
     /// One argument.
     One,
     /// The arguments left over.

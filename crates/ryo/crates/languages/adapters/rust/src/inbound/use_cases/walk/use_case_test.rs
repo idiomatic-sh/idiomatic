@@ -11,7 +11,7 @@ use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::walk;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
@@ -242,7 +242,7 @@ fn probe_error_closes_span() -> &'static str {
     let result = fill_with(
         &bad,
         SourcePath::from("sample.rs"),
-        SourceText(b"fn f() {}"),
+        SyntaxSource(b"fn f() {}"),
         Relation::Function,
         all_columns(Count::from(4_usize)),
     );
@@ -303,7 +303,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = fill_with(
                 &instance,
                 SourcePath::from("sample.rs"),
-                SourceText(b"fn alpha() {}"),
+                SyntaxSource(b"fn alpha() {}"),
                 Relation::Function,
                 all_columns(Count::from(4_usize)),
             )?;
@@ -313,7 +313,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = fill_with(
                 &instance,
                 SourcePath::from("sample.rs"),
-                SourceText(b"fn alpha() {}"),
+                SyntaxSource(b"fn alpha() {}"),
                 Relation::Function,
                 Demand::Exists,
             )?;
@@ -339,7 +339,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             drop(fill_with(
                 &bad,
                 SourcePath::from("sample.rs"),
-                SourceText(b"fn f() {}"),
+                SyntaxSource(b"fn f() {}"),
                 Relation::Function,
                 all_columns(Count::from(4_usize)),
             )?);

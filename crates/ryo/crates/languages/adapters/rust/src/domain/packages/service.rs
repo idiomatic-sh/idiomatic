@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
 use super::types::{
-    Analysis, Cause, Dependency, Diagnosed, Library, Packages, Refusal, Stage,
+    Analysis, Cause, Dependency, Diagnosed, Library, PackageRefusal, Packages, Stage,
     WorkspacePackageMembership,
 };
 
@@ -123,7 +123,7 @@ fn read(manifests: &[RepoPath], looking: &mut Looking) -> Packages {
         if covered.contains(candidate) {
             continue;
         }
-        let refuse = |reason: Reason| Refusal {
+        let refuse = |reason: Reason| PackageRefusal {
             manifest: candidate.clone(),
             reason,
         };
@@ -246,7 +246,7 @@ fn named(
 
 /// Why a manifest Cargo refused leaves the rows of a relation partly read.
 #[must_use = "discarding the returned value drops computed data"]
-fn refusal_cause(refusal: &Refusal) -> Cause {
+fn refusal_cause(refusal: &PackageRefusal) -> Cause {
     Cause::Refused {
         manifest: refusal.manifest.clone(),
         reason: refusal.reason.clone(),
@@ -256,7 +256,7 @@ fn refusal_cause(refusal: &Refusal) -> Cause {
 /// Whether a refused manifest leaves which workspace holds it unread: one a workspace above it neither holds nor leaves out
 /// is in no workspace, which is known; any other refusal leaves it unread.
 #[must_use = "discarding the returned value drops computed data"]
-fn refused_membership(refusal: &Refusal) -> Analysis {
+fn refused_membership(refusal: &PackageRefusal) -> Analysis {
     if *refusal.reason.0 == *PackagesError::NotAMember.to_string() {
         Analysis::Analyzed
     } else {
@@ -402,11 +402,11 @@ impl super::interface::Packages for PackagesService {
         named(symbols, text)
     }
 
-    fn refusal_cause(&self, refusal: &Refusal) -> Cause {
+    fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause {
         refusal_cause(refusal)
     }
 
-    fn refused_membership(&self, refusal: &Refusal) -> Analysis {
+    fn refused_membership(&self, refusal: &PackageRefusal) -> Analysis {
         refused_membership(refusal)
     }
 

@@ -7,7 +7,7 @@ use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::{OpaqueMacros, Output, SourceText};
+use crate::outbound::syntax::types::{OpaqueMacros, Output, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Decoded as _, DecodedService, DecodedText,
     ElementReads as _, ElementReadsService, Elements, ExpansionId, ExpansionMarks as _,
@@ -227,7 +227,7 @@ pub(crate) fn made_by(adapter: &impl SyntaxPort, source: &str) -> Vec<Made> {
             elements: &mut builder,
             origins: BTreeMap::new(),
         };
-        let result = adapter.read(SourceText(source.as_bytes()), &mut out);
+        let result = adapter.read(SyntaxSource(source.as_bytes()), &mut out);
         assert_eq!(result, Ok(()));
         out.origins
     };

@@ -2,7 +2,7 @@
 
 use super::check;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SourceText};
+use crate::outbound::syntax::types::{Output, SyntaxSource};
 use ryo_language::{SourceWords, WalkError};
 
 /// An adapter that makes nothing of any source.
@@ -13,7 +13,7 @@ impl SyntaxPort for Nothing {
         SourceWords::Undeclared
     }
 
-    fn read(&self, _text: SourceText<'_>, _out: &mut impl Output) -> Result<(), WalkError> {
+    fn read(&self, _text: SyntaxSource<'_>, _out: &mut impl Output) -> Result<(), WalkError> {
         Ok(())
     }
 }

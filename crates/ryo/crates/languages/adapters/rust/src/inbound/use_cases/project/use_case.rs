@@ -25,7 +25,7 @@ use crate::domain::package_index::types::ListIndex;
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
-use crate::domain::packages::types::{Packages, Refusal};
+use crate::domain::packages::types::{PackageRefusal, Packages};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{
@@ -231,7 +231,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     self.parsed(&FileText(manifest.text.as_ref().into())),
                 )
             }));
-        let mut config_refusals: Vec<Refusal> = Vec::new();
+        let mut config_refusals: Vec<PackageRefusal> = Vec::new();
         loop {
             let mut packages = PackagesService.read(&paths, &mut looking);
             if WorkspacesService.settled(&looking) == Settlement::Settled {
@@ -339,7 +339,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
         repository: &R,
         directory: &RepoPath,
         consulted: &mut Vec<ConsultedRead>,
-        config_refusals: &mut Vec<Refusal>,
+        config_refusals: &mut Vec<PackageRefusal>,
     ) -> Vec<WorkspaceConfiguration>
     where
         R: RepositoryPort,
@@ -385,7 +385,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 let config = match self.env.manifest().configuration(text) {
                     Ok(parsed) => parsed,
                     Err(error) => {
-                        config_refusals.push(Refusal {
+                        config_refusals.push(PackageRefusal {
                             manifest: config_path,
                             reason: Reason(error.to_string().into()),
                         });

@@ -7,7 +7,7 @@ use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::outbound::syntax::fixtures::contract::check;
 use crate::outbound::syntax::interface::SyntaxPort as _;
-use crate::outbound::syntax::types::{OpaqueMacros, Output, SourceText};
+use crate::outbound::syntax::types::{OpaqueMacros, Output, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
     ExpansionId, ExpansionMarks as _, ExpansionMarksService, KindBits, NameText, Offset, Position,
@@ -123,7 +123,7 @@ fn own_tree(source: &str) -> Elements {
         let mut out = TableOutput {
             elements: &mut builder,
         };
-        let result = adapter.read(SourceText(source.as_bytes()), &mut out);
+        let result = adapter.read(SyntaxSource(source.as_bytes()), &mut out);
         assert_eq!(result, Ok(()));
     }
     elements

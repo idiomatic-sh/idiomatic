@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 #[cfg(test)]
 use super::errors::PackagesError;
-use super::types::{Analysis, Cause, Dependency, Diagnosed, Refusal};
+use super::types::{Analysis, Cause, Dependency, Diagnosed, PackageRefusal};
 use crate::domain::paths::types::RepoPath;
 #[cfg(test)]
 use crate::domain::targets::types::Manifest;
@@ -32,10 +32,10 @@ pub(crate) trait Packages {
     ) -> ryo_language::Symbol;
 
     /// Why a manifest Cargo refused leaves the rows of a relation partly read.
-    fn refusal_cause(&self, refusal: &Refusal) -> Cause;
+    fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause;
 
     /// Whether a refused manifest leaves which workspace holds it unread.
-    fn refused_membership(&self, refusal: &Refusal) -> Analysis;
+    fn refused_membership(&self, refusal: &PackageRefusal) -> Analysis;
 
     /// The manifests refused that are among the `files` the run lists.
     fn diagnoses_in(

@@ -1,6 +1,6 @@
 //! Contract for the `bindings` domain concept.
 
-use super::types::{Annotated, Binding, Constness, LetPattern, PossibleConstant, Spread};
+use super::types::{Annotated, Binding, BindingSpread, Constness, LetPattern, PossibleConstant};
 use ryo_language::Tree;
 
 /// Operations provided by the `bindings` domain concept.
@@ -44,7 +44,7 @@ pub(crate) trait Bindings {
     ) -> impl Iterator<Item = ryo_language::Position> + 'a;
 
     /// How many arguments the parameter at `parameter` takes: the arguments left over when it is written `...`, else one.
-    fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> Spread;
+    fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread;
 
     /// What the parameter at `parameter` binds.
     fn binding_of(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding;

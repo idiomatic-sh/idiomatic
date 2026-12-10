@@ -2,7 +2,7 @@
 
 use super::script::{Piece, replay_output};
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SourceText};
+use crate::outbound::syntax::types::{Output, SyntaxSource};
 use ryo_language::{SourceWords, WalkError};
 
 /// Fake syntax adapter that replays its scripted `Piece` tree.
@@ -14,7 +14,7 @@ impl SyntaxPort for SyntaxFake {
         SourceWords::Undeclared
     }
 
-    fn read(&self, _text: SourceText<'_>, out: &mut impl Output) -> Result<(), WalkError> {
+    fn read(&self, _text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
         replay_output(&self.0, out);
         Ok(())
     }

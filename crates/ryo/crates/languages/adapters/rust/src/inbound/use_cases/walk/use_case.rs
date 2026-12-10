@@ -17,7 +17,7 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SourceText, Tape, TapeStep, TapeTexts, TextRange};
+use crate::outbound::syntax::types::{Output, SyntaxSource, Tape, TapeStep, TapeTexts, TextRange};
 use crate::types::RustPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -414,7 +414,7 @@ where
                 scratch_text: &mut scratch.scratch_text,
                 elements: &mut elements,
             };
-            let syntax_result = self.ports.syntax.read(SourceText(bytes), &mut dual_sink);
+            let syntax_result = self.ports.syntax.read(SyntaxSource(bytes), &mut dual_sink);
             self.ports.instruments.leave(start, &[]);
             syntax_result?;
         }

@@ -7,7 +7,7 @@ use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{Output, SourceText};
+use crate::outbound::syntax::types::{Output, SyntaxSource};
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
@@ -66,7 +66,7 @@ impl SyntaxPort for FailingSyntax {
         SourceWords::Undeclared
     }
 
-    fn read(&self, _text: SourceText<'_>, _out: &mut impl Output) -> Result<(), WalkError> {
+    fn read(&self, _text: SyntaxSource<'_>, _out: &mut impl Output) -> Result<(), WalkError> {
         Err(WalkError::Library)
     }
 }
@@ -132,7 +132,7 @@ impl FileVisit for DemandVisitor {
 pub(crate) fn fill_with<W>(
     walk: &W,
     path: SourcePath<'_>,
-    source: SourceText<'_>,
+    source: SyntaxSource<'_>,
     relation: Relation,
     demand: Demand,
 ) -> Result<FillSummary, WalkError>
