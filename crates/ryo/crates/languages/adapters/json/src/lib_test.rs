@@ -1,0 +1,167 @@
+//! Crate-level smoke tests for `ryo_json::linked`, `ryo_json::register`, `JsonPoint`, and
+//! fixture/contract wiring.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::relations::collections::relations::{
+    comment::item::CommentItem, entry::item::EntryItem, fixtures::contract::check as check_item,
+    mapping::item::MappingItem, sequence_element::item::SequenceElementItem,
+    source_location::item::SourceLocationItem, string_literal::item::StringLiteralItem,
+    syntax_error::item::SyntaxErrorItem,
+};
+use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
+use crate::fixtures::contracts::project;
+use crate::fixtures::reading::reading;
+use crate::{JsonPoint, linked, register};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    FactAnswer, FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration,
+    NumberedWalk, PointName, ProjectEngine,
+};
+
+/// Test registrar verifying that `register` passes concrete walk and project implementations.
+struct CaptureRegistrar;
+
+impl LanguageRegistration for CaptureRegistrar {
+    type Registered = LanguageName;
+
+    fn register<W, I, P>(
+        &mut self,
+        name: LanguageName,
+        _build: LanguageBuild,
+        _walk: NumberedWalk<W, I>,
+        _project: P,
+    ) -> Self::Registered
+    where
+        W: WalkUseCase,
+        I: Instruments,
+        P: ProjectEngine + 'static,
+    {
+        name
+    }
+}
+
+/// Scenarios exercising the crate's public boundary and test fixtures.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
+    Linked,
+    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    Registered,
+    /// Maps every `JsonPoint` variant into its exact `PointName`.
+    Points,
+    /// Builds the crate's typed fixtures set, exercises `reading`, `project`, and item contracts.
+    Fixtures,
+}
+
+/// Crate boundary test table.
+const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
+    Case {
+        name: CaseName("linked_links_the_language"),
+        word: Word::Succeeds,
+        input: || Scenario::Linked,
+        expect: Expect::Value("json"),
+    },
+    Case {
+        name: CaseName("register_binds_concrete_walk_and_project"),
+        word: Word::Succeeds,
+        input: || Scenario::Registered,
+        expect: Expect::Value("json"),
+    },
+    Case {
+        name: CaseName("json_point_names_match_contract"),
+        word: Word::Succeeds,
+        input: || Scenario::Points,
+        expect: Expect::Value("json.walk.syntax,json.walk.finished"),
+    },
+    Case {
+        name: CaseName("expected_fixtures_cover_all_11_relations"),
+        word: Word::Succeeds,
+        input: || Scenario::Fixtures,
+        expect: Expect::Value("11"),
+    },
+];
+
+/// Runs one crate-boundary scenario.
+fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
+    match scenario {
+        Scenario::Linked => {
+            let connection = linked(QuietKit)?;
+            Ok(if connection.name().as_ref() == "json" {
+                "json"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Registered => {
+            let mut registrar = CaptureRegistrar;
+            let name = register(QuietKit, &mut registrar)?;
+            Ok(if name.as_ref() == "json" {
+                "json"
+            } else {
+                "other"
+            })
+        }
+        Scenario::Points => {
+            let exact = <&str>::from(PointName::from(JsonPoint::WalkSyntax)) == "json.walk.syntax"
+                && <&str>::from(PointName::from(JsonPoint::WalkFinished)) == "json.walk.finished";
+            Ok(if exact {
+                "json.walk.syntax,json.walk.finished"
+            } else {
+                "mismatch"
+            })
+        }
+        Scenario::Fixtures => {
+            check_item::<CommentItem>();
+            check_item::<EntryItem>();
+            check_item::<MappingItem>();
+            check_item::<SequenceElementItem>();
+            check_item::<SourceLocationItem>();
+            check_item::<StringLiteralItem>();
+            check_item::<SyntaxErrorItem>();
+            assert!(
+                matches!(reading::<EntryItem>("{\"a\": 1}"), FactAnswer::Answered(_)),
+                "reading helper must answer EntryItem"
+            );
+            assert!(
+                project().manifests().is_empty(),
+                "JSON project contract must declare no manifests"
+            );
+            let fixtures = crate::fixtures::expected();
+            let shape_ok = match fixtures.shape {
+                Some(Shape::Walk(walk)) => !walk("{\"a\": 1}").children.is_empty(),
+                None => false,
+            };
+            let oracle_ok = fixtures
+                .oracle
+                .is_some_and(|oracle| !oracle("{\"a\": \"v\"}", &OracleRows::default()).is_empty());
+            assert!(
+                shape_ok,
+                "library walk shape fixture must parse JSON object"
+            );
+            assert!(
+                oracle_ok,
+                "serde_json oracle fixture must flag missing rows"
+            );
+            assert_eq!(
+                fixtures.kinds.len(),
+                19,
+                "all 19 JSON kinds must have samples"
+            );
+            assert!(
+                !fixtures.unfilled.is_empty(),
+                "unfilled explanations must be present"
+            );
+            Ok(if fixtures.relations.len() == 11 {
+                "11"
+            } else {
+                "other"
+            })
+        }
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

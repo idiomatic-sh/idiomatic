@@ -1,0 +1,320 @@
+//! The `jsonc_parser` adapter of the syntax port: the port's contract rows run through it, then
+//! the cases specific to it, including exact tree comparison against every RFC 8259 dump pinned in
+//! `tests/fixtures/standard/`.
+
+use super::adapter::SyntaxJsoncParserAdapter;
+use super::fixtures::projection::{bare, differences, dumped, onto, ours};
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{Decodings, OpenConstruct};
+use crate::domain::language::service::dialect;
+use crate::domain::syntax::service::{kind_name, kind_of};
+use crate::domain::syntax::types::{Dialect, Kind};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::{
+    Connection as _, ConnectionService, Count, FileId, FileTree, FrozenDictionary, Lookup as _,
+    Missing, Position, ReportText, Rows, SourcePath, SyntaxErrorRow, TextId, TreeRead as _,
+    TreeText as _, finished, layer, share, writer,
+};
+use std::path::{Path, PathBuf};
+
+/// What a row reads: a text whose elements are listed, a text whose reports are listed, a text
+/// held to a dump written out, or every file pinned.
+#[derive(Clone, Copy, Debug)]
+enum Given {
+    /// The elements of the text read as json with comments.
+    Tree(&'static str),
+    /// What the adapter reports of the text read in a dialect.
+    Reports(&'static str, Dialect),
+    /// A text and a dump of the standard's tree of it, written as the reference tool prints it.
+    Standard(&'static str, &'static str),
+    /// Every relation's input, corpus, suite, and allocation file pinned in `standard/`.
+    Pinned,
+}
+
+/// Test case input.
+type Input = Given;
+/// Rendered comparison output.
+type Value = &'static str;
+/// Test failure message.
+type Failure = String;
+
+/// The rows of what is specific to this adapter.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_member_is_a_node_with_its_name_its_colon_and_its_value"),
+        word: Word::Succeeds,
+        input: || Given::Tree("{\"a\": 1}"),
+        expect: Expect::Value(
+            "json-text object begin-object member string name-separator ws number end-object",
+        ),
+    },
+    Case {
+        name: CaseName("an_array_is_a_node_around_its_values_and_commas"),
+        word: Word::Succeeds,
+        input: || Given::Tree("[true, null]"),
+        expect: Expect::Value("json-text array begin-array true value-separator ws null end-array"),
+    },
+    Case {
+        name: CaseName("comments_are_tokens_where_they_stand"),
+        word: Word::Succeeds,
+        input: || Given::Tree("// c\n[1, /* b */ 2]"),
+        expect: Expect::Value(
+            "json-text line-comment ws array begin-array number value-separator ws block-comment ws number end-array",
+        ),
+    },
+    Case {
+        name: CaseName("a_trailing_comma_is_a_token_of_its_array"),
+        word: Word::Succeeds,
+        input: || Given::Tree("[1,]"),
+        expect: Expect::Value("json-text array begin-array number value-separator end-array"),
+    },
+    Case {
+        name: CaseName("text_the_library_cannot_read_is_still_in_the_tree"),
+        word: Word::Succeeds,
+        input: || Given::Tree("{\"a\": ]"),
+        expect: Expect::Value("json-text begin-object string name-separator ws end-array"),
+    },
+    Case {
+        name: CaseName("a_comment_in_json_is_reported"),
+        word: Word::Succeeds,
+        input: || Given::Reports("{} // c", Dialect::Strict),
+        expect: Expect::Value(
+            "comments are not allowed in JSON (RFC 8259): only a file read as json with comments has them 3-7",
+        ),
+    },
+    Case {
+        name: CaseName("a_trailing_comma_in_json_is_reported"),
+        word: Word::Succeeds,
+        input: || Given::Reports("[1,]", Dialect::Strict),
+        expect: Expect::Value(
+            "a trailing comma is not allowed in JSON (RFC 8259): only a file read as json with comments has one 2-3",
+        ),
+    },
+    Case {
+        name: CaseName("a_file_with_no_value_in_json_is_reported"),
+        word: Word::Succeeds,
+        input: || Given::Reports("\n", Dialect::Strict),
+        expect: Expect::Value("expected a value: a JSON text is one value (RFC 8259) 0-0"),
+    },
+    Case {
+        name: CaseName("comments_trailing_commas_and_no_value_are_json_with_comments"),
+        word: Word::Succeeds,
+        input: || Given::Reports("// c\n[1,]\n", Dialect::Jsonc),
+        expect: Expect::Value(""),
+    },
+    Case {
+        name: CaseName("what_the_library_cannot_read_is_reported_in_both_dialects"),
+        word: Word::Succeeds,
+        input: || Given::Reports("{\"a\": [1, 2}", Dialect::Jsonc),
+        expect: Expect::Value("Unexpected close brace on line 1 column 12 11-12"),
+    },
+    Case {
+        name: CaseName("a_control_character_in_a_string_is_reported_in_both_dialects"),
+        word: Word::Succeeds,
+        input: || Given::Reports("[\"a\tb\"]", Dialect::Jsonc),
+        expect: Expect::Value(
+            "a control character in a string must be escaped (RFC 8259, section 7) 3-4",
+        ),
+    },
+    Case {
+        name: CaseName("a_tree_that_is_not_the_standards_is_a_difference"),
+        word: Word::Succeeds,
+        input: || {
+            Given::Standard(
+                "[1]",
+                "json-text 0-3\n value 0-3\n  object 0-3\n   begin-object 0-1\n   end-object 2-3",
+            )
+        },
+        expect: Expect::Value(
+            "/json-text/array: we have `array 0-3`, the standard has `object 0-3`",
+        ),
+    },
+    Case {
+        name: CaseName(
+            "every_pinned_relation_corpus_suite_and_allocation_file_has_the_standards_tree",
+        ),
+        word: Word::Succeeds,
+        input: || Given::Pinned,
+        expect: Expect::Value(""),
+    },
+];
+
+/// The file tree the adapter walks `bytes` into, as a file read in `dialect`.
+fn read(bytes: &[u8], dialect: Dialect) -> FileTree {
+    let mut table = FileTree::default();
+    let mut builder = writer(&mut table, Count::from(64_usize));
+    let mut decodings = Decodings::default();
+    let mut open: Vec<OpenConstruct> = Vec::new();
+    SyntaxJsoncParserAdapter.read(
+        SyntaxSource(bytes),
+        dialect,
+        &mut decodings,
+        &mut open,
+        &mut builder,
+    );
+    let _built = finished(&mut builder);
+    table
+}
+
+/// Whether the table says something is wrong with the file: a diagnostic, or an `error` token.
+fn says_wrong(table: &FileTree) -> bool {
+    usize::from(table.syntax_error_count()) > 0
+        || (0..usize::from(table.element_count())).any(|at| {
+            let pos = Position::from(u32::try_from(at).unwrap_or(u32::MAX));
+            kind_of(table.kind_of(pos)) == Kind::Extra(Extra::Error)
+        })
+}
+
+/// Compares our tree of `bytes` in `dialect` against the RFC 8259 ABNF `dump`.
+fn against(bytes: &[u8], dialect: Dialect, dump: &str) -> Option<String> {
+    let elements = read(bytes, dialect);
+    if dump.starts_with("refused") {
+        return match dialect {
+            Dialect::Strict => (!says_wrong(&elements))
+                .then(|| "the standard refuses it and we read it clean".to_owned()),
+            Dialect::Jsonc => None,
+        };
+    }
+    let mut tree = Vec::new();
+    ours(&elements, Position::from(0_u32), &mut tree);
+    match (tree.pop(), dumped(dump)) {
+        (Some(mine), Some(raw)) => {
+            let mut theirs = Vec::new();
+            onto(&raw, &mut theirs);
+            theirs
+                .pop()
+                .map_or(Some("the dump has no tree".to_owned()), |standard| {
+                    differences(&bare(mine), &bare(standard), "")
+                })
+        }
+        (None, _) => Some("our tree has no root".to_owned()),
+        (_, None) => Some("the dump does not read back".to_owned()),
+    }
+}
+
+/// Collects every `.tree` dump pinned under `standard`, sorted.
+fn pinned(standard: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    let mut folders = vec![standard.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let entries = std::fs::read_dir(&folder)
+            .map_err(|err| format!("read dir {}: {err}", folder.display()))?;
+        for entry in entries {
+            let item = entry.map_err(|err| format!("read entry: {err}"))?;
+            let path = item.path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_some_and(|each| each == "tree") {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Collects `SyntaxErrorRow`s written by `ConnectionService::syntax_error_rows`.
+struct Kept(Vec<SyntaxErrorRow>);
+
+impl Rows<SyntaxErrorRow> for Kept {
+    fn write(&mut self, row: SyntaxErrorRow) {
+        self.0.push(row);
+    }
+
+    fn partial(&mut self, _cause: ReportText<'_>, _missing: Missing) {}
+
+    fn partial_at(&mut self, _file: FileId, _cause: ReportText<'_>, _missing: Missing) {}
+}
+
+/// What the adapter reports of `text` read in `dialect`: each message and byte span, one per line.
+fn reports(text: &str, dialect: Dialect) -> String {
+    let table = read(text.as_bytes(), dialect);
+    let mut words = layer(&FrozenDictionary::default());
+    let mut kept = Kept(Vec::new());
+    ConnectionService.syntax_error_rows(&table, FileId::from(0_u32), &mut words, &mut kept);
+    let lookup = share(&words);
+    kept.0
+        .iter()
+        .map(|each| {
+            let raw = <&[u8]>::from(lookup.text(TextId::from(u32::from(each.message))));
+            let msg = std::str::from_utf8(raw).unwrap_or_default();
+            format!(
+                "{msg} {}-{}",
+                u32::from(each.span.start),
+                u32::from(each.span.end)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Evaluates one `Given` scenario and returns the full owned string.
+fn evaluate(given: Input) -> Result<String, Failure> {
+    match given {
+        Given::Tree(text) => {
+            check(&SyntaxJsoncParserAdapter);
+            Ok(elements_of(&SyntaxJsoncParserAdapter, text, Dialect::Jsonc)
+                .iter()
+                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+                .collect::<Vec<_>>()
+                .join(" "))
+        }
+        Given::Reports(text, dialect) => Ok(reports(text, dialect)),
+        Given::Standard(text, dump) => {
+            Ok(against(text.as_bytes(), Dialect::Strict, dump).unwrap_or_default())
+        }
+        Given::Pinned => {
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+            let standard = fixtures.join("standard");
+            let dumps = pinned(&standard)?;
+            if dumps.is_empty() {
+                return Err("no pinned .tree dumps found under tests/fixtures/standard".to_owned());
+            }
+            let mut differing = Vec::new();
+            for dump in dumps {
+                let below = dump
+                    .strip_prefix(&standard)
+                    .map_err(|err| format!("strip prefix: {err}"))?
+                    .with_extension("");
+                let bytes = std::fs::read(fixtures.join(&below))
+                    .map_err(|err| format!("read fixture {}: {err}", below.display()))?;
+                let printed = std::fs::read_to_string(&dump)
+                    .map_err(|err| format!("read dump {}: {err}", dump.display()))?;
+                let shown = below
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if let Some(found) =
+                    against(&bytes, dialect(SourcePath::from(shown.as_str())), &printed)
+                {
+                    differing.push(format!("{shown}: {found}"));
+                }
+            }
+            Ok(differing.join("\n"))
+        }
+    }
+}
+
+/// Maps evaluated strings to static expectations without leaking heap memory.
+fn subject(given: Input) -> Result<&'static str, Failure> {
+    let value = evaluate(given)?;
+    if let Some(matched) = CASES.iter().find_map(|case| match case.expect {
+        Expect::Value(expected) if expected == value => Some(expected),
+        Expect::Value(_) | Expect::Error(_) => None,
+    }) {
+        Ok(matched)
+    } else {
+        Err(format!("unexpected output: {value}"))
+    }
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}

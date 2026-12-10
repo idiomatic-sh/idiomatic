@@ -1093,6 +1093,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-json"
+version = "0.2.0"
+dependencies = [
+ "dhat",
+ "divan",
+ "idiomatic-sh-ryo-language",
+ "jsonc-parser",
+ "serde_json",
+ "sha2",
+ "strum",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-language"
 version = "0.2.0"
 dependencies = [
@@ -1533,6 +1546,12 @@ name = "jod-thread"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a037eddb7d28de1d0fc42411f501b53b75838d313908078d6698d064f3029b24"
+
+[[package]]
+name = "jsonc-parser"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ecded084f9b9a718d39668a42657c32253663d1f6afb3fbb9134f0305f73f48"
 
 [[package]]
 name = "lazy_static"
