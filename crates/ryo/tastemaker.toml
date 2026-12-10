@@ -1700,7 +1700,7 @@ rule = "idiomatic.arch/no-cell-copies"
 include = ["crates/**/src/**/*.rs", "crates/**/tests/**/*.rs", "crates/**/benches/**/*.rs"]
 exclude = ["crates/kernel/table/interface/**", "crates/kernel/table/adapters/store/**"]
 [rules.params]
-test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/engine", "crates/engine"]
+test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine"]
 cell-types = [
   "CellWord",
   "*::CellWord",
