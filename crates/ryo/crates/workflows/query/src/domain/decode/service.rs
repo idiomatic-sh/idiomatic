@@ -2,9 +2,9 @@
 
 use super::constants::{COLUMN_HEADING, LINE_HEADING, NULL_CELL_WORD, RULE_HEADING};
 use super::types::{
-    Cell, CellNumber, CellSymbol, DecodedAnswer, EmittedColumn, EmittedRow, ProjectedRows,
-    QueryPlurality, RowKey, RowLimit, SkipReason, Skipped, Slot, TabularRow, Unknown,
-    UnknownExplanation,
+    Cell, CellNode, CellNumber, CellSymbol, DecodedAnswer, EmittedColumn, EmittedRow, NodeFile,
+    ProjectedRows, QueryPlurality, RowKey, RowLimit, SkipReason, Skipped, Slot, TabularRow,
+    Unknown, UnknownExplanation,
 };
 use crate::domain::admit::types::FlagState;
 use ryo_engine::{
@@ -60,13 +60,14 @@ fn decode_cell(kind: CellKind, word: CellWord, words: &AnswerWordsRead<'_>) -> S
                 Slot::Nothing
             } else {
                 let file_word = CellWord::from(raw >> 32_u32);
-                let position = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
-                match words.path(file_word) {
-                    AnswerWord::Known(path) => {
-                        Slot::Value(Cell::Symbol(CellSymbol::from(format!("{path}#{position}"))))
-                    }
-                    AnswerWord::Unknown => Slot::Value(Cell::Node(NodeId::from(raw))),
-                }
+                let file = match words.path(file_word) {
+                    AnswerWord::Known(path) => NodeFile::Known(FilePath::from(String::from(path))),
+                    AnswerWord::Unknown => NodeFile::Unknown,
+                };
+                Slot::Value(Cell::Node(CellNode {
+                    id: NodeId::from(raw),
+                    file,
+                }))
             }
         }
         CellKind::Span => {

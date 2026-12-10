@@ -2,9 +2,9 @@
 
 use std::io::Write as _;
 
-use crate::output::progress::ProgressSlot;
+use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Document, ProgressShown};
+use crate::output::render::types::Document;
 
 /// Renders answers as compact JSON documents, drawing progress into `slot`.
 #[derive(Clone, Debug)]

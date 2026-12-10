@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use tracing_subscriber::layer::SubscriberExt as _;
 
-use super::{Message, ProgressLine, ProgressSlot, layer};
-use crate::output::Format;
+use super::{Message, ProgressLine, ProgressShown, ProgressSlot, layer, with_progress};
 use crate::output::render::factory::render;
+use crate::output::render::types::Format;
 
 /// Keeps the message of every event it sees.
 struct Seen(Arc<Mutex<Vec<String>>>);
@@ -60,4 +60,12 @@ fn settle_succeeds_leaving_no_line() {
         ),
         "quiet render always yields ProgressLine::Silent"
     );
+}
+
+/// Repeated in-process scoped progress runs never conflict with one another.
+#[test]
+fn with_progress_runs_repeatedly_without_global_conflict() {
+    let first = with_progress(ProgressShown::Drawn(ProgressSlot::default()), || 1_u32);
+    let second = with_progress(ProgressShown::Drawn(ProgressSlot::default()), || 2_u32);
+    assert_eq!((first, second), (1_u32, 2_u32));
 }

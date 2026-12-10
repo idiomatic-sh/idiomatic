@@ -126,13 +126,31 @@ impl fmt::Display for UnknownExplanation {
     }
 }
 
+/// Whether a decoded syntax node's originating file path was resolved from the answer vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NodeFile {
+    /// Resolved repository-relative file path.
+    Known(FilePath),
+    /// File path was absent from the answer word table.
+    Unknown,
+}
+
+/// Decoded syntax node identity with its resolved file path state.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CellNode {
+    /// Raw packed syntax node identity (`file_id << 32 | node_position`).
+    pub id: NodeId,
+    /// Resolved repository-relative file path when known.
+    pub file: NodeFile,
+}
+
 /// One decoded non-null cell value inside an emitted row or tabular cell.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Cell {
     /// Repository-relative file path.
     File(FilePath),
     /// Syntax node identity.
-    Node(NodeId),
+    Node(CellNode),
     /// Byte span in a source file.
     Span(ByteSpan),
     /// Decoded UTF-8 symbol or text value.
@@ -147,7 +165,7 @@ impl fmt::Display for Cell {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::File(path) => f.write_str(path.as_ref()),
-            Self::Node(node) => write!(f, "{}", u64::from(*node)),
+            Self::Node(node) => write!(f, "{}", u64::from(node.id)),
             Self::Span(span) => write!(f, "{}..{}", u32::from(span.start), u32::from(span.end)),
             Self::Symbol(text) => f.write_str(text.as_ref()),
             Self::Number(number) => write!(f, "{number}"),

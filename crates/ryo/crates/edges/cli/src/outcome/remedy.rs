@@ -66,14 +66,6 @@ pub(crate) trait Remedy {
     fn next(&self) -> Next;
 }
 
-/// The progress line's subscriber could not be installed: another was installed first, which no
-/// command line the user writes can cause.
-impl Remedy for tracing::subscriber::SetGlobalDefaultError {
-    fn next(&self) -> Next {
-        Next::Report
-    }
-}
-
 /// A linked language declared invalid fixed names: a bug in the linked language provider.
 impl Remedy for ryo_language::FixedNamesError {
     fn next(&self) -> Next {

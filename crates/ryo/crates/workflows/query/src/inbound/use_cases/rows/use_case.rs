@@ -6,7 +6,7 @@ use super::interface::RowsUseCase;
 use super::service::{build_query_request, build_run_report, plurality_of};
 use super::types::{RowsCount, RowsOutcome, RowsPoint, RunReport, RunRequest};
 use crate::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
-use crate::application::pipeline::types::Port;
+use crate::application::pipeline::types::{Port, UnclaimedPolicy};
 use crate::domain::decode::types::QueryPlurality;
 use crate::domain::route::types::RequestHosts;
 use crate::outbound::cache::interface::CachePort;
@@ -135,7 +135,7 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
     /// Builds a [`RowsUseCaseImpl`] from its injected ports and measurement kit.
     #[must_use = "invoke rows() on the constructed RowsUseCaseImpl"]
     pub fn new(ports: RowsPorts<E>, instruments: E::Instruments) -> Self {
-        let pipeline = PipelineService::new_with_row_keeping(
+        let pipeline = PipelineService::new_with_policy(
             PipelineParts {
                 scan: ports.scan,
                 cross_file: ports.cross_file,
@@ -150,6 +150,7 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
                 instruments: instruments.clone(),
             },
             RowKeeping::EveryRow,
+            UnclaimedPolicy::Report,
         );
         Self {
             pipeline,

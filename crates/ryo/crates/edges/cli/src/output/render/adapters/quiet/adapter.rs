@@ -1,8 +1,8 @@
 //! Quiet render adapter: writes no answer and suppresses progress output.
 
-use crate::output::progress::ProgressSlot;
+use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::{Document, ProgressShown};
+use crate::output::render::types::Document;
 
 /// Suppresses stdout answers and progress lines (`--quiet`).
 #[derive(Clone, Debug)]

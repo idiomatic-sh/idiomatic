@@ -1,7 +1,7 @@
 //! crates.io: the command line crate built from source by Cargo's install, which is how a user installs
 //! it from crates.io, into a scratch root, and run. It runs only when named (tool `smoke`); nothing is
 //! published. Its real command: `query run` of a comment query over one `smoke.rs`, in a scratch repository.
-//! It holds the installed command to the languages the crate's default features link.
+//! It holds the installed command to all nine linked languages.
 
 use snapbox::cmd::Command;
 use std::path::{Path, PathBuf};

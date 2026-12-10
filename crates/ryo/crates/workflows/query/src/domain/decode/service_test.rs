@@ -2,12 +2,14 @@
 
 use super::service::{decode_answers, project_rows};
 use super::types::{
-    Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, QueryPlurality, RowKey, RowLimit, Slot,
+    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, QueryPlurality,
+    RowKey, RowLimit, Slot,
 };
 use crate::domain::admit::types::FlagState;
 use ryo_engine::AnswerWords;
 use ryo_operators::StepNumber;
 use ryo_plan::{EmitSubject, PlanEmit, RuleId, WrittenText};
+use ryo_relations::NodeId;
 use ryo_table::{
     ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, RowCount, RowNumber,
     Shape, ShapeColumn, StoredRead,
@@ -308,5 +310,44 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
             ColumnName::from("column".to_owned()),
         ],
         "single zero-row query retains headings without rule column"
+    );
+}
+
+#[test]
+fn decodes_node_cells_with_typed_node_id_and_unknown_file_state() {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: ColumnName::from("node".to_owned()),
+        kind: CellKind::Node,
+    }]);
+    let emit = PlanEmit {
+        step: StepNumber::from(0_usize),
+        subject: EmitSubject::from("node".to_owned()),
+        key: vec![ColumnName::from("node".to_owned())],
+        subject_column: ColumnNumber::from(0_u32),
+    };
+    let words = AnswerWords::new();
+    let unknown_node = (0x0000_0000_0000_00ff_u64 << 32_u32) | 9_u64;
+    let table = MockAnswers {
+        kinds: vec![CellKind::Node, CellKind::Number, CellKind::Number],
+        rows: vec![
+            vec![unknown_node, 2_u64, 1_u64],
+            vec![u64::MAX, 0_u64, 0_u64],
+        ],
+    };
+
+    let decoded = decode_answers(&rule_id("r_node"), &emit, &shape, &table, &words);
+    assert_eq!(decoded.len(), 2_usize);
+    assert_eq!(
+        decoded.first().map(|row| &row.subject),
+        Some(&Slot::Value(Cell::Node(CellNode {
+            id: NodeId::from(unknown_node),
+            file: NodeFile::Unknown,
+        }))),
+        "node cell preserves typed Cell::Node with Unknown file state"
+    );
+    assert_eq!(
+        decoded.get(1_usize).map(|row| &row.subject),
+        Some(&Slot::Nothing),
+        "NULL_CELL_WORD decodes as Slot::Nothing"
     );
 }

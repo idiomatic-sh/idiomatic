@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use ryo_language::FilePath;
 use ryo_query::{
-    Cell, CellNumber, CellSymbol, FlagState, Heading, ReadFailure, RunReport, Slot, TabularRow,
-    Unread,
+    Cell, CellNode, CellNumber, CellSymbol, FlagState, Heading, NodeFile, ReadFailure, RunReport,
+    Slot, TabularRow, Unread,
 };
+use ryo_relations::NodeId;
 use ryo_table::{ByteSpan, NO_SPAN, Offset, RowCount};
 
 use super::{CellSchema, RowsSchema, RowsSchemaError};
@@ -137,6 +138,28 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("a_node_with_known_file_prints_path_and_position"),
+        word: Word::Succeeds,
+        input: || {
+            Offered::Cell(Slot::Value(Cell::Node(CellNode {
+                id: NodeId::from((1_u64 << 32_u32) | 3_u64),
+                file: NodeFile::Known(FilePath::from("lib.rs".to_owned())),
+            })))
+        },
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("a_node_without_file_prints_raw_identity"),
+        word: Word::Succeeds,
+        input: || {
+            Offered::Cell(Slot::Value(Cell::Node(CellNode {
+                id: NodeId::from(42_u64),
+                file: NodeFile::Unknown,
+            })))
+        },
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("a_cell_with_no_value_is_nothing_and_json_null"),
         word: Word::Succeeds,
         input: || Offered::Cell(Slot::Nothing),
@@ -235,7 +258,10 @@ fn wanted(input: &Offered) -> &'static str {
         Offered::Cell(Slot::Value(Cell::Flag(_))) => "true\n\"true\"",
         Offered::Cell(Slot::Value(Cell::Span(span))) if *span == NO_SPAN => "unlocated\nnull",
         Offered::Cell(Slot::Value(Cell::Span(_))) => "3..14\n{\"start\":3,\"end\":14}",
-        Offered::Cell(Slot::Value(Cell::Node(_))) => "",
+        Offered::Cell(Slot::Value(Cell::Node(node))) if matches!(node.file, NodeFile::Known(_)) => {
+            "lib.rs#3\n\"lib.rs#3\""
+        }
+        Offered::Cell(Slot::Value(Cell::Node(_))) => "42\n\"42\"",
         Offered::Cell(Slot::Nothing) => "\nnull",
         Offered::Rows(Document::Whole, _, 5_usize, _) => {
             "{\"columns\":[\"a\",\"b\"],\"rows\":[[\"x\",{\"start\":0,\"end\":2},7,null]],\"count\":5,\"shown\":1,\"unread\":[\"f.rs: why\"]}\n"

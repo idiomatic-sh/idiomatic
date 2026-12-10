@@ -21,7 +21,7 @@ pub(super) fn answer<I>(
     render: &dyn crate::output::render::interface::Render,
     languages: ryo_language::Languages,
     kit: I,
-) -> Result<impl crate::output::Encoded, Outcome>
+) -> Result<impl crate::output::render::interface::Encoded, Outcome>
 where
     I: instrumentation::Instruments,
 {

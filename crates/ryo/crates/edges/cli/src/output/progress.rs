@@ -32,11 +32,7 @@ pub(crate) struct ProgressSlot {
 impl ProgressSlot {
     /// Clears the progress line so an answer or error starts on a clean line.
     pub(crate) fn settle(&self) {
-        let active = self
-            .line
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let active = std::mem::take(&mut *self.line.lock().unwrap_or_else(PoisonError::into_inner));
         if let Some(bar) = active {
             bar.finish_and_clear();
         }
@@ -94,23 +90,19 @@ where
     }
 }
 
-/// Installs the progress layer as the global default subscriber when stderr is a terminal and
-/// `shown` draws progress; installs nothing otherwise.
+/// Runs `body` with the progress layer installed as the scoped default subscriber when stderr is
+/// a terminal and `shown` draws progress; runs `body` directly otherwise.
 ///
-/// # Errors
-///
-/// Returns [`tracing::subscriber::SetGlobalDefaultError`] if another global subscriber was already
-/// installed in this process.
-pub(crate) fn install(
-    shown: ProgressShown,
-) -> Result<(), tracing::subscriber::SetGlobalDefaultError> {
+/// Using a scoped default instead of a process-global subscriber keeps repeated in-process CLI
+/// runs free of global-subscriber conflicts on a terminal.
+pub(crate) fn with_progress<R>(shown: ProgressShown, body: impl FnOnce() -> R) -> R {
     use tracing_subscriber::layer::SubscriberExt as _;
     match layer(shown) {
         ProgressLine::Drawn(progress) => {
             let subscriber = tracing_subscriber::registry().with(progress);
-            tracing::subscriber::set_global_default(subscriber)
+            tracing::subscriber::with_default(subscriber, body)
         }
-        ProgressLine::Silent => Ok(()),
+        ProgressLine::Silent => body(),
     }
 }
 

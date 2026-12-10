@@ -108,21 +108,25 @@ where
         Err(error) => return usage(&error),
     };
     let render = crate::output::render::factory::render(cli.output.format(), slot);
-    if let Err(error) = crate::output::progress::install(render.progress_shown()) {
-        return crate::output::fail(render.as_ref(), &error, crate::outcome::Outcome::Error);
-    }
-    let registered = match crate::languages::connections(&kit) {
-        Ok(set) => set,
-        Err(error) => {
-            return crate::output::fail(render.as_ref(), &error, crate::outcome::Outcome::Error);
+    let shown = render.progress_shown();
+    crate::output::progress::with_progress(shown, || {
+        let registered = match crate::languages::connections(&kit) {
+            Ok(set) => set,
+            Err(error) => {
+                return crate::output::fail(
+                    render.as_ref(),
+                    &error,
+                    crate::outcome::Outcome::Error,
+                );
+            }
+        };
+        let start = cli.root.map_or(here, ryo_language::RootPath::from);
+        let languages = registered.languages();
+        let edge = edge_at(start, machine, &languages, render);
+        match cli.resource {
+            Resource::Query(subcommand) => query::run(subcommand, &edge, &registered, kit),
         }
-    };
-    let start = cli.root.map_or(here, ryo_language::RootPath::from);
-    let languages = registered.languages();
-    let edge = edge_at(start, machine, &languages, render);
-    match cli.resource {
-        Resource::Query(subcommand) => query::run(subcommand, &edge, &registered, kit),
-    }
+    })
 }
 
 /// Where to report a problem, printed under the top-level help.

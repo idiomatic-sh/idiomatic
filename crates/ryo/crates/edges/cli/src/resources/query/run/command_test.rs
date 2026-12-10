@@ -21,13 +21,14 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
 
 use super::command::{RunArguments, answered, answered_with};
-use super::composition::{CliRefusal, Pool, build_ports};
+use super::composition::{Pool, build_ports};
+use super::connections::CliRefusal;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::languages::connections;
 use crate::outcome::Outcome;
-use crate::output::Format;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
+use crate::output::render::types::Format;
 use crate::resources::{CommandLine, command, edge_at, run as cli_run};
 
 /// What a row gives the command: the command line, one argument at a time.
@@ -785,5 +786,107 @@ fn query_run_crosses_lint_once() {
         err.to_string(),
         expected_err.to_string(),
         "forwarded error preserves Display text"
+    );
+}
+
+/// Counting `Render` double that tracks whether `write_with` (output/pager opening) was invoked.
+struct CountingRender {
+    /// Number of times `write_with` was called.
+    streams_opened: Arc<AtomicUsize>,
+    /// Captured bytes written through `write_with`.
+    bytes: Arc<Mutex<Vec<u8>>>,
+}
+
+impl crate::output::render::interface::Render for CountingRender {
+    fn answer(
+        &self,
+        _answer: &dyn crate::output::render::interface::Encoded,
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn write_with(
+        &self,
+        body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
+    ) -> std::io::Result<()> {
+        let _prev = self.streams_opened.fetch_add(1_usize, Ordering::SeqCst);
+        body(Box::new(Shared(Arc::clone(&self.bytes))));
+        Ok(())
+    }
+
+    fn progress_shown(&self) -> crate::output::progress::ProgressShown {
+        crate::output::progress::ProgressShown::Silent
+    }
+
+    fn document(&self) -> crate::output::render::types::Document {
+        crate::output::render::types::Document::Lines
+    }
+
+    fn settle(&self) {}
+}
+
+/// Proves `query run` executes `rows()` before opening the output stream/pager and never opens
+/// the stream/pager when `rows()` refuses or fails.
+#[test]
+fn query_run_opens_output_stream_only_after_rows_succeeds() {
+    let registered = connections(&Off).expect("linked languages register");
+    let languages = registered.languages();
+    let sample_root = RootPath::from(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(SAMPLE)
+            .to_string_lossy()
+            .into_owned(),
+    );
+
+    let fail_streams = Arc::new(AtomicUsize::new(0_usize));
+    let fail_bytes = Arc::new(Mutex::new(Vec::new()));
+    let fail_edge = edge_at(
+        sample_root.clone(),
+        WorkerCount::from(1_u32),
+        &languages,
+        Box::new(CountingRender {
+            streams_opened: Arc::clone(&fail_streams),
+            bytes: Arc::clone(&fail_bytes),
+        }),
+    );
+    let bad_args = RunArguments {
+        text: vec!["not valid ryoql".to_owned()],
+        memory_budget: 0_u64,
+        limit: 20_u64,
+    };
+    let bad_outcome = super::command::run(&bad_args, &fail_edge, &registered, Off);
+    assert_eq!(bad_outcome, Outcome::Error, "invalid query returns Error");
+    assert_eq!(
+        fail_streams.load(Ordering::SeqCst),
+        0_usize,
+        "output stream/pager must never be opened when rows() fails"
+    );
+
+    let ok_streams = Arc::new(AtomicUsize::new(0_usize));
+    let ok_bytes = Arc::new(Mutex::new(Vec::new()));
+    let ok_edge = edge_at(
+        sample_root,
+        WorkerCount::from(1_u32),
+        &languages,
+        Box::new(CountingRender {
+            streams_opened: Arc::clone(&ok_streams),
+            bytes: Arc::clone(&ok_bytes),
+        }),
+    );
+    let ok_args = RunArguments {
+        text: vec![FUNCTIONS.to_owned()],
+        memory_budget: 0_u64,
+        limit: 20_u64,
+    };
+    let ok_outcome = super::command::run(&ok_args, &ok_edge, &registered, Off);
+    assert_eq!(ok_outcome, Outcome::Success, "valid query returns Success");
+    assert_eq!(
+        ok_streams.load(Ordering::SeqCst),
+        1_usize,
+        "output stream/pager opens once after rows() succeeds"
+    );
+    assert!(
+        !ok_bytes.lock().expect("lock").is_empty(),
+        "finished report was written to output stream"
     );
 }

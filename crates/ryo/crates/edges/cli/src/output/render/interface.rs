@@ -1,6 +1,7 @@
 //! Private render contract selected once from `--format`.
 
-use crate::output::render::types::{Document, ProgressShown};
+use crate::output::progress::ProgressShown;
+use crate::output::render::types::Document;
 
 /// An answer a command prints: its text, and its JSON, which the command's own `schemas.rs` writes,
 /// the one place its shape is encoded.

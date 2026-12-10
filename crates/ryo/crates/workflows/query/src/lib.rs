@@ -24,8 +24,8 @@ pub use domain::admit::types::{
     ParameterText, ParameterValue, ProducerSelection, QueryApplicability, SourceLanguage,
 };
 pub use domain::decode::types::{
-    Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, RowKey, RowLimit, SkipDetail,
-    SkipReason, Skipped, Slot, TabularRow, Unknown, UnknownExplanation,
+    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey, RowLimit,
+    SkipDetail, SkipReason, Skipped, Slot, TabularRow, Unknown, UnknownExplanation,
 };
 pub use domain::route::types::{RequestHosts, SourceText};
 pub use inbound::use_cases::query::errors::QueryError;

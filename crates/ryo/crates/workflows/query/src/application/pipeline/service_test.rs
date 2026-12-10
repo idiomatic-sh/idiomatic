@@ -1522,3 +1522,144 @@ fn pipeline_caches_screen_requirements_propagates_round_tally_and_reuses_worker_
         "second run must still report prepared requirement_bindings > 0"
     );
 }
+
+#[test]
+fn merge_walk_unread_sorts_by_path_and_deduplicates() {
+    use super::service::merge_walk_unread;
+    use super::types::{QueryReport, Unread};
+    use crate::outbound::corpus::types::ReadFailure;
+
+    let mut report = QueryReport {
+        unread: vec![Unread {
+            path: FilePath::from("z.txt".to_owned()),
+            reason: ReadFailure::from("unreadable".to_owned()),
+        }],
+        ..QueryReport::default()
+    };
+    merge_walk_unread(
+        &mut report,
+        &[
+            Unread {
+                path: FilePath::from("a.txt".to_owned()),
+                reason: ReadFailure::from("walk err".to_owned()),
+            },
+            Unread {
+                path: FilePath::from("z.txt".to_owned()),
+                reason: ReadFailure::from("unreadable".to_owned()),
+            },
+        ],
+    );
+    let paths: Vec<&str> = report
+        .unread
+        .iter()
+        .map(|entry| entry.path.as_ref())
+        .collect();
+    assert_eq!(
+        paths,
+        vec!["a.txt", "z.txt"],
+        "merge_walk_unread must sort deterministically by path and deduplicate"
+    );
+}
+
+#[test]
+fn unclaimed_files_respect_unclaimed_policy_and_relation_provenance() {
+    use super::types::{UnclaimedPolicy, Unread};
+    use crate::domain::route::concepts::engine_plan::service_test as full_stack;
+    use crate::outbound::corpus::types::ReadFailure;
+    use ryo_engine::RowKeeping;
+
+    let repo_dir = TempDir::new().expect("tempdir");
+    fs::write(repo_dir.path().join("notes.txt"), "plain text\n").expect("write unclaimed");
+
+    let build_pipeline = |policy: UnclaimedPolicy| {
+        let parts = PipelineParts {
+            scan: RecordingScan {
+                inner: full_stack::build_scan_service(),
+                open_shares: Arc::new(std::sync::Mutex::new(Vec::new())),
+            },
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ExtLanguagePort::new(),
+            load: crate::outbound::load::factory::programs(
+                full_stack::FullProgramsLoad,
+                instrumentation::Off,
+            ),
+            corpus: ignore_corpus(
+                RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
+                Vec::new(),
+                SkippedDirectories::default(),
+                instrumentation::Off,
+            ),
+            path_globs: globset_globs(instrumentation::Off),
+            cache: CacheFake::new(),
+            session_report: SharedRoundRecorder::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: instrumentation::Off,
+        };
+        match policy {
+            UnclaimedPolicy::Ignore => {
+                PipelineService::<RecordingPipelineEnv<_, _, _, _, _, _, _, _>>::new(parts)
+            }
+            UnclaimedPolicy::Report => PipelineService::<
+                RecordingPipelineEnv<_, _, _, _, _, _, _, _>,
+            >::new_with_policy(
+                parts, RowKeeping::EveryRow, policy
+            ),
+        }
+    };
+
+    let lang_query = RyoQlQuery::try_from(QueryView::from(
+        "let funcs = select * from \"function\";\nemit funcs subject file key(span);",
+    ))
+    .expect("language query parses");
+    let fs_query = RyoQlQuery::try_from(QueryView::from(
+        "let fs = select * from \"filesystem.file\";\nemit fs subject file key(file);",
+    ))
+    .expect("filesystem query parses");
+
+    let query_rep = build_pipeline(UnclaimedPolicy::Ignore)
+        .execute(vec![full_disk_request(
+            repo_dir.path(),
+            "lang_rule",
+            lang_query.clone(),
+        )])
+        .remove(0_usize)
+        .expect("query run succeeds");
+    assert!(
+        query_rep.unread.is_empty(),
+        "QueryUseCase / SDK must not leak unclaimed files into QueryReport.unread: {:?}",
+        query_rep.unread
+    );
+
+    let rows_svc = build_pipeline(UnclaimedPolicy::Report);
+    let rows_lang_rep = rows_svc
+        .execute(vec![full_disk_request(
+            repo_dir.path(),
+            "lang_rule",
+            lang_query,
+        )])
+        .remove(0_usize)
+        .expect("rows lang run succeeds");
+    assert_eq!(
+        rows_lang_rep.unread,
+        vec![Unread {
+            path: FilePath::from("notes.txt".to_owned()),
+            reason: ReadFailure::from("no linked language reads this file".to_owned()),
+        }],
+        "RowsUseCase reports unclaimed files with explicit non-empty reason for language queries"
+    );
+
+    let rows_fs_rep = rows_svc
+        .execute(vec![full_disk_request(
+            repo_dir.path(),
+            "fs_rule",
+            fs_query,
+        )])
+        .remove(0_usize)
+        .expect("rows fs run succeeds");
+    assert!(
+        rows_fs_rep.unread.is_empty(),
+        "filesystem-only queries must not report unclaimed files as unread: {:?}",
+        rows_fs_rep.unread
+    );
+}

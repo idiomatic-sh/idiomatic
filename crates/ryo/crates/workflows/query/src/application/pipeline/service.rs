@@ -6,7 +6,7 @@
 use super::constants::{
     CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
     MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE,
-    SESSION_CACHE,
+    SESSION_CACHE, UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
 use super::types::{
@@ -15,7 +15,7 @@ use super::types::{
     ExecutedSlotReport, ExtractedInventory, FinishedObservations, HeldBytes, HeldFile,
     HeldReadFailure, ListedSlot, LoadedGroupState, ObservationCompleteness, PendingAdmission, Port,
     PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport, ReadFailureKind,
-    RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, Unread,
+    RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, UnclaimedPolicy, Unread,
 };
 use crate::domain::admit::errors::AdmitError;
 use crate::domain::admit::service::{
@@ -98,7 +98,10 @@ use ryo_plan::RuleRole;
 use ryo_programs::{
     LinkedLanguage, Programs, absent_word, bases as program_bases, symbols as program_symbols,
 };
-use ryo_relations::{Catalog as _, CatalogService, FileId, NameRef, Relation, RelationLookup};
+use ryo_relations::{
+    Catalog as _, CatalogService, Description as _, DescriptionService, FileId, NameRef,
+    Provenance, RelationLookup,
+};
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;
 use ryo_table::{Count, PackTables, WorkerShare};
@@ -251,6 +254,8 @@ pub struct PipelineService<E: PipelineEnv> {
     session: SessionCache,
     /// Per-rule duplicate-key retention policy (`OnePerKey` for lint, `EveryRow` for rows).
     row_keeping: RowKeeping,
+    /// Whether unclaimed non-code files are surfaced in `QueryReport::unread`.
+    unclaimed_policy: UnclaimedPolicy,
 }
 
 impl<E: PipelineEnv> fmt::Debug for PipelineService<E> {
@@ -715,13 +720,18 @@ fn extract_inventory(inventory: CorpusInventory) -> ExtractedInventory {
     }
 }
 
-/// Merges walk unreadables into a completed report without duplicating existing entries.
-fn merge_walk_unread(report: &mut QueryReport, walk_unread: &[Unread]) {
+/// Merges walk unreadables into a completed report without duplicating existing entries,
+/// keeping `report.unread` deterministically sorted by path.
+pub(super) fn merge_walk_unread(report: &mut QueryReport, walk_unread: &[Unread]) {
     for entry in walk_unread {
         if !report.unread.contains(entry) {
             report.unread.push(entry.clone());
         }
     }
+    report
+        .unread
+        .sort_by(|left, right| left.path.cmp(&right.path));
+    report.unread.dedup();
 }
 
 /// Encodes one completed report into a [`KeptEntry`] queued for `CachePort::keep`.
@@ -1000,16 +1010,21 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Builds a [`PipelineService`] from its injected collaborators and empty [`SessionCache`].
     #[must_use = "call execute() on the constructed PipelineService"]
     pub fn new(parts: PipelineParts<E>) -> Self {
-        Self::new_with_row_keeping(parts, RowKeeping::OnePerKey)
+        Self::new_with_policy(parts, RowKeeping::OnePerKey, UnclaimedPolicy::Ignore)
     }
 
-    /// Builds a [`PipelineService`] with an explicit [`RowKeeping`] policy.
+    /// Builds a [`PipelineService`] with explicit [`RowKeeping`] and [`UnclaimedPolicy`].
     #[must_use = "call execute() on the constructed PipelineService"]
-    pub(crate) fn new_with_row_keeping(parts: PipelineParts<E>, row_keeping: RowKeeping) -> Self {
+    pub(crate) fn new_with_policy(
+        parts: PipelineParts<E>,
+        row_keeping: RowKeeping,
+        unclaimed_policy: UnclaimedPolicy,
+    ) -> Self {
         Self {
             parts,
             session: SessionCache::default(),
             row_keeping,
+            unclaimed_policy,
         }
     }
 
@@ -2080,54 +2095,7 @@ impl<E: PipelineEnv> PipelineService<E> {
                 });
             }
         };
-        let connections = self.parts.language.connections();
-        let needs_language = (0_usize..slot.specs.len()).any(|rule_idx| {
-            let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
-            program_bases(loaded_programs, ordinal).iter().any(|base| {
-                !matches!(
-                    CatalogService.relation_named(NameRef::from(base.name.as_ref())),
-                    RelationLookup::Found(
-                        Relation::FilesystemFile
-                            | Relation::FilesystemExecutable
-                            | Relation::FilesystemReadFailure
-                            | Relation::FilesystemLineCount
-                            | Relation::FilesystemLine
-                    )
-                )
-            })
-        });
-        let mut unread: Vec<Unread> = slot
-            .files
-            .iter()
-            .zip(file_languages.iter())
-            .filter_map(|(held, file_lang)| {
-                if let Some(failure) = &held.failure {
-                    Some(Unread {
-                        path: held.path.clone(),
-                        reason: ReadFailure::from(failure.reason.clone()),
-                    })
-                } else if needs_language
-                    && slot.listed.request.source_language == SourceLanguage::Recognized
-                    && *file_lang == FileLanguage::Unclaimed
-                    && self.parts.language.reads_manifest(&held.path) != ManifestReading::Read
-                    && !connections.iter().any(|connection| {
-                        connection
-                            .project()
-                            .primary_role(SourcePath::from(held.path.as_ref()))
-                            == PrimaryFileRole::Configuration
-                    })
-                {
-                    Some(Unread {
-                        path: held.path.clone(),
-                        reason: ReadFailure::from(String::new()),
-                    })
-                } else {
-                    None
-                }
-            })
-            .collect();
-        unread.sort_by(|left, right| left.path.cmp(&right.path));
-        unread.dedup();
+        let unread = self.collect_slot_unread(slot, loaded_programs, file_languages);
         let report = QueryReport {
             rows: decoded.rows,
             unread,
@@ -2159,6 +2127,70 @@ impl<E: PipelineEnv> PipelineService<E> {
             observed_entries: finished_obs.entries,
             eligibility,
         })
+    }
+
+    /// Collects sorted, deduplicated [`Unread`] records for `slot`, reporting unclaimed non-code
+    /// files only under [`UnclaimedPolicy::Report`] when at least one rule reads a language or
+    /// project relation.
+    fn collect_slot_unread(
+        &self,
+        slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
+        loaded_programs: &Programs,
+        file_languages: &[FileLanguage],
+    ) -> Vec<Unread> {
+        let connections = self.parts.language.connections();
+        let needs_language = self.unclaimed_policy == UnclaimedPolicy::Report
+            && (0_usize..slot.specs.len()).any(|rule_idx| {
+                let ordinal = RuleOrdinal::from(u32::try_from(rule_idx).unwrap_or(u32::MAX));
+                program_bases(loaded_programs, ordinal).iter().any(|base| {
+                    match CatalogService.relation_named(NameRef::from(base.name.as_ref())) {
+                        RelationLookup::Found(relation) => matches!(
+                            DescriptionService.provenance_of(relation),
+                            Provenance::Trees | Provenance::Manifests
+                        ),
+                        RelationLookup::NotARelation => connections.iter().any(|connection| {
+                            connection
+                                .walk()
+                                .named_declarations()
+                                .iter()
+                                .any(|decl| <&str>::from(decl.name) == base.name.as_ref())
+                        }),
+                    }
+                })
+            });
+        let mut unread: Vec<Unread> = slot
+            .files
+            .iter()
+            .zip(file_languages.iter())
+            .filter_map(|(held, file_lang)| {
+                if let Some(failure) = &held.failure {
+                    Some(Unread {
+                        path: held.path.clone(),
+                        reason: ReadFailure::from(failure.reason.clone()),
+                    })
+                } else if needs_language
+                    && slot.listed.request.source_language == SourceLanguage::Recognized
+                    && *file_lang == FileLanguage::Unclaimed
+                    && self.parts.language.reads_manifest(&held.path) != ManifestReading::Read
+                    && !connections.iter().any(|connection| {
+                        connection
+                            .project()
+                            .primary_role(SourcePath::from(held.path.as_ref()))
+                            == PrimaryFileRole::Configuration
+                    })
+                {
+                    Some(Unread {
+                        path: held.path.clone(),
+                        reason: ReadFailure::from(UNCLAIMED_LANGUAGE_REASON.to_owned()),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        unread.sort_by(|left, right| left.path.cmp(&right.path));
+        unread.dedup();
+        unread
     }
 
     /// Evaluates compiled request and rule globs against the slot's canonical [`SortedPaths`].

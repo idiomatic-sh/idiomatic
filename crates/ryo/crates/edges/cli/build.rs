@@ -92,7 +92,7 @@ const TAIL: &str = "    Ok(Registered {
 ";
 
 /// Discovers every language adapter crate and regenerates `src/languages.rs` when needed.
-pub(crate) fn main() -> Result<(), String> {
+fn main() -> Result<(), String> {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     // Cargo archives carry the generated registry, but not sibling provider sources.
     // Keep directory discovery mandatory in a checkout; only Cargo's normalized package

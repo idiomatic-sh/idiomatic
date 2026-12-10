@@ -96,7 +96,7 @@ impl Remedy for ValidateSchemaError {
     }
 }
 
-impl crate::output::Encoded for AnswerSchema {
+impl crate::output::render::interface::Encoded for AnswerSchema {
     fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
         serde_json::to_writer(to, self).map_err(std::io::Error::from)
     }

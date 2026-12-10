@@ -11,8 +11,8 @@ use super::types::{
 };
 use crate::domain::admit::types::FlagState;
 use crate::domain::decode::types::{
-    Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, RowKey, SkipReason, Skipped, Slot,
-    Unknown, UnknownExplanation,
+    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
+    SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::{RuleId, WrittenText};
@@ -32,7 +32,14 @@ fn round_trips_complete_scope_payload() {
             rule: rule_id("rule_a"),
             subject: Slot::Value(Cell::File(FilePath::from("src/a.txt".to_owned()))),
             key: RowKey(vec![
-                Slot::Value(Cell::Node(NodeId::from(99_u64))),
+                Slot::Value(Cell::Node(CellNode {
+                    id: NodeId::from(99_u64),
+                    file: NodeFile::Known(FilePath::from("src/a.txt".to_owned())),
+                })),
+                Slot::Value(Cell::Node(CellNode {
+                    id: NodeId::from(100_u64),
+                    file: NodeFile::Unknown,
+                })),
                 Slot::Nothing,
             ]),
             place: Place::At {

@@ -21,10 +21,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::outcome::Outcome;
 use crate::outcome::remedy::Remedy;
-use crate::output::render::interface::Render;
-use crate::output::render::types::Document;
-
-pub(crate) use crate::output::render::types::Format;
+use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::types::{Document, Format};
 
 /// The `--format` switch every command flattens into its arguments, with `--json` and
 /// `-q/--quiet`, the spellings other command lines use.
@@ -54,8 +52,6 @@ impl FormatSwitch {
         }
     }
 }
-
-pub(crate) use crate::output::render::interface::Encoded;
 
 /// Prints `answer` through `render` and ends the command as `outcome`, or as
 /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A

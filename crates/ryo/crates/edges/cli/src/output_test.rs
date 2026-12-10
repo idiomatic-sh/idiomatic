@@ -3,7 +3,9 @@
 use super::progress::ProgressSlot;
 use super::render::adapters::markdown::adapter::MarkdownRender;
 use super::render::factory::render;
-use super::{Format, FormatSwitch, present, unwritten, written};
+use super::render::interface::Encoded;
+use super::render::types::Format;
+use super::{FormatSwitch, present, unwritten, written};
 use crate::outcome::Outcome;
 
 /// An answer of one line of text, as a command's `schemas.rs` would write it.
@@ -15,7 +17,7 @@ impl std::fmt::Display for Line {
     }
 }
 
-impl super::Encoded for Line {
+impl Encoded for Line {
     fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()> {
         serde_json::to_writer(to, self.0).map_err(std::io::Error::from)
     }

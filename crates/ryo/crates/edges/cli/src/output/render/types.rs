@@ -1,7 +1,5 @@
 //! Types shared across the private `Render` adapters.
 
-pub(crate) use crate::output::progress::ProgressShown;
-
 /// The formats an answer is printed in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Format {

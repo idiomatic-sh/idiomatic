@@ -1,6 +1,7 @@
 //! Failures returned by [`super::interface::RowsUseCase::rows`].
 
 use super::constants::MISSING_PARAMETER_MESSAGE;
+use super::types::RuleIdList;
 use crate::application::pipeline::errors::PipelineError;
 use crate::application::pipeline::types::Port;
 use crate::domain::decode::types::QueryPlurality;
@@ -37,7 +38,7 @@ pub enum RowsError {
     /// The run outgrew its resident-memory budget.
     #[error(
         "the run holds {used} bytes and the budget is {budget}, in the rules {}",
-        format_rule_ids(plans)
+        RuleIdList(plans)
     )]
     MemoryBudgetExceeded {
         /// Measured resident memory.
@@ -67,15 +68,6 @@ pub enum RowsError {
         /// Permitted budget.
         budget: FileSize,
     },
-}
-
-/// Joins rule identifiers with `", "` for budget-refusal display.
-fn format_rule_ids(plans: &[RuleId]) -> String {
-    plans
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 impl RowsError {

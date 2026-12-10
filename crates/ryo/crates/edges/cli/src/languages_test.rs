@@ -3,13 +3,14 @@
 
 use instrumentation::Off;
 use ryo_language::RootPath;
+use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
 use crate::languages::connections;
-use crate::output::Format;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
+use crate::output::render::types::Format;
 use crate::resources::edge_at;
 use crate::resources::query::run::composition::{build, pool};
 

@@ -14,8 +14,8 @@ use super::types::{
 };
 use crate::domain::admit::types::FlagState;
 use crate::domain::decode::types::{
-    Cell, CellNumber, CellSymbol, EmittedColumn, EmittedRow, RowKey, SkipDetail, SkipReason,
-    Skipped, Slot, Unknown, UnknownExplanation,
+    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
+    SkipDetail, SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
 use ryo_plan::{RuleId, WrittenText};
@@ -159,7 +159,14 @@ impl FrameWriter {
                 }
                 Cell::Node(node) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_NODE));
-                    self.write_node_id(*node);
+                    self.write_node_id(node.id);
+                    match &node.file {
+                        NodeFile::Unknown => self.write_tag(DiscriminantTag(0_u8)),
+                        NodeFile::Known(path) => {
+                            self.write_tag(DiscriminantTag(1_u8));
+                            self.write_bytes(EncodedSlice(path.as_ref().as_bytes()));
+                        }
+                    }
                 }
                 Cell::Span(span) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_SPAN));
@@ -228,7 +235,16 @@ fn decode_slot(cursor: &mut FrameCursor<'_>) -> Result<Slot, AnswerCodecError> {
         TAG_CELL_FILE => Ok(Slot::Value(Cell::File(FilePath::from(String::from(
             cursor.read_text()?,
         ))))),
-        TAG_CELL_NODE => Ok(Slot::Value(Cell::Node(cursor.read_node_id()?))),
+        TAG_CELL_NODE => {
+            let id = cursor.read_node_id()?;
+            let has_file = cursor.read_tag()?;
+            let file = match has_file.0 {
+                0_u8 => NodeFile::Unknown,
+                1_u8 => NodeFile::Known(FilePath::from(String::from(cursor.read_text()?))),
+                _ => return Err(AnswerCodecError::InvalidTag { tag: has_file }),
+            };
+            Ok(Slot::Value(Cell::Node(CellNode { id, file })))
+        }
         TAG_CELL_SPAN => {
             let start = cursor.read_offset()?;
             let end = cursor.read_offset()?;

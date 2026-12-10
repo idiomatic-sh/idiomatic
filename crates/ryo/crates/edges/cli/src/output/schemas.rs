@@ -7,9 +7,7 @@
 #[path = "schemas_test.rs"]
 mod tests;
 
-use std::io::Write as _;
-
-use ryo_query::{Cell, RunReport, Slot, Unread};
+use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
 use ryo_relations::{Cells as _, CellsService, Locatedness, UNLOCATED};
 use ryo_table::RowCount;
 
@@ -35,8 +33,8 @@ const CLOSE: &[u8] = b"]";
 const DOCUMENT_CLOSE: &[u8] = b"}\n";
 /// Between a path and why it was not read.
 const COLON: &str = ": ";
-/// Why a file was not read when no linked language reads files like it.
-const NO_LANGUAGE: &str = "no linked language reads this file";
+/// Between a node's file path and its node position when printed.
+const NODE_SEPARATOR: &str = "#";
 /// After the rows of a cut answer, once its count has been written.
 const ROWS_WORD: &[u8] = b" rows; showing ";
 /// Ends the line that says how many rows were shown.
@@ -90,7 +88,14 @@ impl std::fmt::Display for CellSchema<'_> {
             Slot::Value(Cell::Symbol(text)) => f.write_str(text.as_ref()),
             Slot::Value(Cell::Number(number)) => write!(f, "{}", number.0),
             Slot::Value(Cell::Flag(flag)) => write!(f, "{flag}"),
-            Slot::Value(Cell::Node(node)) => write!(f, "{}", u64::from(*node)),
+            Slot::Value(Cell::Node(node)) => match &node.file {
+                NodeFile::Known(path) => {
+                    f.write_str(path.as_ref())?;
+                    f.write_str(NODE_SEPARATOR)?;
+                    write!(f, "{}", u32::from(CellsService.node_position(node.id)))
+                }
+                NodeFile::Unknown => write!(f, "{}", u64::from(node.id)),
+            },
             Slot::Value(Cell::Span(span))
                 if CellsService.location(*span) == Locatedness::Absent =>
             {
@@ -115,9 +120,7 @@ impl serde::Serialize for CellSchema<'_> {
             Slot::Value(Cell::Symbol(text)) => serializer.serialize_str(text.as_ref()),
             Slot::Value(Cell::Number(number)) => serializer.serialize_i64(number.0),
             Slot::Value(Cell::Flag(flag)) => serializer.serialize_str(&flag.to_string()),
-            Slot::Value(Cell::Node(node)) => {
-                serializer.serialize_str(&u64::from(*node).to_string())
-            }
+            Slot::Value(Cell::Node(_)) => serializer.serialize_str(&Self(self.0).to_string()),
             Slot::Value(Cell::Span(span))
                 if CellsService.location(*span) == Locatedness::Located =>
             {
@@ -133,14 +136,14 @@ impl serde::Serialize for CellSchema<'_> {
 
 /// Writes a finished [`RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
 /// (`Document::Lines`) form.
-pub(crate) struct RowsSchema {
+pub(crate) struct RowsSchema<W> {
     /// Output stream receiving formatted bytes.
-    out: Box<dyn std::io::Write + Send>,
+    out: W,
     /// Whether to write one JSON document or tab-separated text lines.
     document: Document,
 }
 
-impl std::fmt::Debug for RowsSchema {
+impl<W> std::fmt::Debug for RowsSchema<W> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct(stringify!(RowsSchema))
             .field("document", &self.document)
@@ -148,10 +151,13 @@ impl std::fmt::Debug for RowsSchema {
     }
 }
 
-impl RowsSchema {
+impl<W> RowsSchema<W>
+where
+    W: std::io::Write,
+{
     /// Builds a writer targeting `out` with `document` framing.
     #[must_use = "call write_report on the constructed RowsSchema"]
-    pub(crate) fn new(out: Box<dyn std::io::Write + Send>, document: Document) -> Self {
+    pub(crate) const fn new(out: W, document: Document) -> Self {
         Self { out, document }
     }
 
@@ -176,10 +182,10 @@ impl RowsSchema {
         let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
         let unread_lines: Vec<String> = report.unread.iter().map(unread_line).collect();
         self.out.write_all(OBJECT_OPEN)?;
-        write_key(&mut *self.out, Key::Columns)?;
-        serde_json::to_writer(&mut *self.out, &names)?;
+        write_key(&mut self.out, Key::Columns)?;
+        serde_json::to_writer(&mut self.out, &names)?;
         self.out.write_all(COMMA)?;
-        write_key(&mut *self.out, Key::Rows)?;
+        write_key(&mut self.out, Key::Rows)?;
         self.out.write_all(ROW_OPEN)?;
         for (row_index, row) in report.rows.iter().enumerate() {
             if row_index > 0_usize {
@@ -190,22 +196,22 @@ impl RowsSchema {
                 if cell_index > 0_usize {
                     self.out.write_all(COMMA)?;
                 }
-                serde_json::to_writer(&mut *self.out, &CellSchema(slot))?;
+                serde_json::to_writer(&mut self.out, &CellSchema(slot))?;
             }
             self.out.write_all(CLOSE)?;
         }
         self.out.write_all(CLOSE)?;
         self.out.write_all(COMMA)?;
-        write_key(&mut *self.out, Key::Count)?;
+        write_key(&mut self.out, Key::Count)?;
         self.out
             .write_all(usize::from(report.total).to_string().as_bytes())?;
         self.out.write_all(COMMA)?;
-        write_key(&mut *self.out, Key::Shown)?;
+        write_key(&mut self.out, Key::Shown)?;
         self.out
             .write_all(usize::from(report.shown).to_string().as_bytes())?;
         self.out.write_all(COMMA)?;
-        write_key(&mut *self.out, Key::Unread)?;
-        serde_json::to_writer(&mut *self.out, &unread_lines)?;
+        write_key(&mut self.out, Key::Unread)?;
+        serde_json::to_writer(&mut self.out, &unread_lines)?;
         self.out.write_all(DOCUMENT_CLOSE)
     }
 
@@ -251,7 +257,10 @@ fn map_io_error(error: &std::io::Error) -> RowsSchemaError {
 }
 
 /// Writes the key of a JSON member and its trailing `:`.
-fn write_key(out: &mut dyn std::io::Write, name: Key) -> std::io::Result<()> {
+fn write_key<W>(out: &mut W, name: Key) -> std::io::Result<()>
+where
+    W: std::io::Write,
+{
     serde_json::to_writer(&mut *out, &name)?;
     out.write_all(KEY_END)
 }
@@ -271,11 +280,5 @@ fn grouped(number: RowCount) -> String {
 
 /// Formats an unread file entry as `<path>: <reason>`.
 fn unread_line(file: &Unread) -> String {
-    let reason = file.reason.as_ref();
-    let why = if reason.is_empty() {
-        NO_LANGUAGE
-    } else {
-        reason
-    };
-    [file.path.as_ref(), COLON, why].concat()
+    [file.path.as_ref(), COLON, file.reason.as_ref()].concat()
 }

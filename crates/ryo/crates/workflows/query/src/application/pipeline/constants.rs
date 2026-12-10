@@ -34,6 +34,8 @@ pub(super) const MISSING_PROGRAMS_MESSAGE: &str = "missing loaded programs for r
 pub(super) const MISSING_RESULT_MESSAGE: &str = "request produced no result";
 /// Fallback diagnostic when cross-file workers fail.
 pub(super) const CROSS_FILE_FAILED_MESSAGE: &str = "cross-file workers failed";
+/// Unread reason reported in `rows` mode when no linked language claims a non-code file.
+pub(super) const UNCLAIMED_LANGUAGE_REASON: &str = "no linked language reads this file";
 
 /// Measuring point covering one complete `query` batch execution.
 pub(super) const POINT_QUERY: &[u8] = b"query.query";

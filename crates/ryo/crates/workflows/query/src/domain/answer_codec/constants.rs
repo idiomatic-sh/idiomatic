@@ -1,7 +1,7 @@
 //! Discriminant tags, digest widths, and domain-separation labels for cached answer framing.
 
 /// Five-byte framed payload header identifying the current answer codec layout.
-pub(crate) const CODEC_HEADER: [u8; 5] = *b"RYQA\x01";
+pub(crate) const CODEC_HEADER: [u8; 5] = *b"RYQA\x02";
 
 /// Byte width of a truncated cache key matching `KeptKey`.
 pub const DIGEST_KEY_BYTES: usize = 16_usize;

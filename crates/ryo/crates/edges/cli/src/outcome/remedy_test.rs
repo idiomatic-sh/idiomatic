@@ -1,7 +1,7 @@
 //! Proves what the user does next about each error a command can end with.
 
 use super::{Next, Remedy as _, RemedyText};
-use crate::resources::query::run::schemas::RunError as RunQueryRefusal;
+use crate::resources::query::run::schemas::RunSchemaError as RunQueryRefusal;
 use crate::resources::query::validate::schemas::ValidateSchemaError as ValidateQueryRefusal;
 use ryo_query::{Message, RowsError};
 use ryo_ryoql::{Attribution, ByteOffset, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};

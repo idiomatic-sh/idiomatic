@@ -128,6 +128,15 @@ pub struct Unread {
     pub reason: ReadFailure,
 }
 
+/// Policy controlling whether unclaimed non-code files are surfaced in [`QueryReport::unread`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnclaimedPolicy {
+    /// Omit unclaimed files from `unread` (`QueryUseCase` / SDK).
+    Ignore,
+    /// Report unclaimed non-code files when a rule reads language relations (`RowsUseCase`).
+    Report,
+}
+
 /// One query execution request over a repository corpus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CorpusQueryRequest {

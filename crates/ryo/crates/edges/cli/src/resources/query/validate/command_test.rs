@@ -6,9 +6,9 @@ use super::command::{ValidateArguments, answer};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::languages::connections;
 use crate::outcome::Outcome;
-use crate::output::Format;
 use crate::output::progress::ProgressSlot;
 use crate::output::render::factory::render;
+use crate::output::render::types::Format;
 
 /// What a row gives the command: the command line, one argument at a time.
 type Input = Vec<&'static str>;

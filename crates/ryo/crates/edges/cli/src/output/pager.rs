@@ -1,4 +1,7 @@
-//! A long answer on a terminal goes through the injected pager command (`less -FRX` by default).
+//! A long answer on a terminal goes through the user's pager, `PAGER` or `less -FRX`, as
+//! git, gh and jj page (clig.dev, Output). `PAGER` is the one environment variable a
+//! command line reads, the `pager` exception `no-env-reads` names; this module, which
+//! starts the pager, is the terminal's boundary.
 //! Missing pager executables fall back to writing straight to stdout; other spawn or wait errors
 //! propagate to the caller.
 
@@ -28,6 +31,29 @@ impl PagerCommand {
         }
     }
 
+    /// Resolves the pager from the `PAGER` environment variable, falling back to `less -FRX` when
+    /// unset and returning `None` when empty or `cat`.
+    #[must_use = "inject the resolved Option<PagerCommand> into TerminalRender"]
+    pub(crate) fn from_env() -> Option<Self> {
+        Self::from_var(std::env::var_os("PAGER"))
+    }
+
+    /// Parses `variable` (`PAGER`) into a pager command: unset yields `less -FRX`, empty or
+    /// `cat` yields `None` (no paging), and any other value splits on whitespace.
+    #[must_use = "use the parsed Option<PagerCommand> to decide whether to spawn a pager"]
+    pub(crate) fn from_var(variable: Option<std::ffi::OsString>) -> Option<Self> {
+        let Some(variable) = variable else {
+            return Some(Self::default_less());
+        };
+        let text = variable.to_string_lossy();
+        let mut words = text.split_whitespace();
+        let program = words.next().filter(|word| *word != "cat")?;
+        Some(Self {
+            program: program.to_owned(),
+            args: words.map(str::to_owned).collect(),
+        })
+    }
+
     /// Builds a [`std::process::Command`] from this pager specification.
     #[must_use = "spawn the configured pager command"]
     pub(crate) fn command(&self) -> std::process::Command {
@@ -38,23 +64,22 @@ impl PagerCommand {
 }
 
 /// Writes `answer`'s text through `pager` when stdout is a terminal, styled as stdout would be,
-/// and straight to stdout otherwise or when the pager executable is not installed. A pager the
-/// user quit early (`BrokenPipe`) took what they wanted.
+/// and straight to stdout otherwise or when paging is disabled or the pager executable is not
+/// installed. A pager the user quit early (`BrokenPipe`) took what they wanted.
 ///
 /// # Errors
 ///
 /// Returns an I/O error if writing to stdout fails or spawning/waiting on the pager fails for
 /// reasons other than `NotFound` or `BrokenPipe`.
 pub(crate) fn page_display(
-    pager: &PagerCommand,
+    pager: Option<&PagerCommand>,
     answer: &dyn std::fmt::Display,
 ) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
-    let child = if stdout.is_terminal() {
-        spawned(pager.command())?
-    } else {
-        None
+    let child = match pager.filter(|_| stdout.is_terminal()) {
+        Some(configured) => spawned(configured.command())?,
+        None => None,
     };
     let Some(mut child) = child else {
         let mut locked = anstream::stdout().lock();
@@ -76,23 +101,22 @@ pub(crate) fn page_display(
 }
 
 /// Streams what `body` writes through `pager` when stdout is a terminal, and straight to stdout
-/// otherwise or when the pager executable is not installed. Closes the pipe after `body` returns
-/// and waits for the pager to exit.
+/// otherwise or when paging is disabled or the pager executable is not installed. Closes the pipe
+/// after `body` returns and waits for the pager to exit.
 ///
 /// # Errors
 ///
 /// Returns an I/O error if spawning or waiting on the pager fails for reasons other than
 /// `NotFound`.
 pub(crate) fn page_with(
-    pager: &PagerCommand,
+    pager: Option<&PagerCommand>,
     body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
 ) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
-    let child = if stdout.is_terminal() {
-        spawned(pager.command())?
-    } else {
-        None
+    let child = match pager.filter(|_| stdout.is_terminal()) {
+        Some(configured) => spawned(configured.command())?,
+        None => None,
     };
     let Some(mut child) = child else {
         body(Box::new(std::io::BufWriter::new(anstream::stdout())));

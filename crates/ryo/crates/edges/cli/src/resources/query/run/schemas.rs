@@ -9,7 +9,7 @@ use ryo_ryoql::{QueryView, RyoQlQuery};
 
 /// Why the arguments were refused, or the queries could not be answered.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum RunError {
+pub(crate) enum RunSchemaError {
     /// A query text is empty.
     #[error("the query text is empty")]
     BlankText,
@@ -36,13 +36,13 @@ pub(super) struct RunSchema {
 }
 
 impl TryFrom<RunSchema> for RunRequest {
-    type Error = RunError;
+    type Error = RunSchemaError;
 
     fn try_from(schema: RunSchema) -> Result<Self, Self::Error> {
         let mut queries = Vec::with_capacity(schema.texts.len());
         for each in &schema.texts {
             let query = RyoQlQuery::try_from(QueryView::from(each.as_str()))
-                .map_err(|_refused| RunError::BlankText)?;
+                .map_err(|_refused| RunSchemaError::BlankText)?;
             queries.push(query);
         }
         let capped = usize::try_from(schema.limit).unwrap_or(usize::MAX);
@@ -58,8 +58,12 @@ impl TryFrom<RunSchema> for RunRequest {
 ///
 /// # Errors
 ///
-/// Returns [`RunError::BlankText`] if any query text is empty or whitespace-only.
-pub(super) fn request(root: String, texts: &[String], limit: u64) -> Result<RunRequest, RunError> {
+/// Returns [`RunSchemaError::BlankText`] if any query text is empty or whitespace-only.
+pub(super) fn request(
+    root: String,
+    texts: &[String],
+    limit: u64,
+) -> Result<RunRequest, RunSchemaError> {
     RunRequest::try_from(RunSchema {
         root,
         texts: texts.to_vec(),
@@ -75,13 +79,13 @@ pub(super) fn memory(bytes: u64) -> MemoryBudget {
     })
 }
 
-/// Maps an output stream I/O failure to [`RunError`].
-#[must_use = "propagate stream write failure as RunError"]
-pub(super) fn unwritten(error: &std::io::Error) -> RunError {
+/// Maps an output stream I/O failure to [`RunSchemaError`].
+#[must_use = "propagate stream write failure as RunSchemaError"]
+pub(super) fn unwritten(error: &std::io::Error) -> RunSchemaError {
     if error.kind() == std::io::ErrorKind::BrokenPipe {
-        RunError::OutputClosed
+        RunSchemaError::OutputClosed
     } else {
-        RunError::Output(error.to_string())
+        RunSchemaError::Output(error.to_string())
     }
 }
 
@@ -89,35 +93,38 @@ pub(super) fn unwritten(error: &std::io::Error) -> RunError {
 ///
 /// # Errors
 ///
-/// Returns any error other than [`RunError::OutputClosed`].
-pub(super) fn delivered(ended: Result<(), RunError>) -> Result<(), RunError> {
+/// Returns any error other than [`RunSchemaError::OutputClosed`].
+pub(super) fn delivered(ended: Result<(), RunSchemaError>) -> Result<(), RunSchemaError> {
     match ended {
-        Err(RunError::OutputClosed) => Ok(()),
+        Err(RunSchemaError::OutputClosed) => Ok(()),
         other => other,
     }
 }
 
-/// Writes `report` to `out` in `document` framing, translating stream errors to [`RunError`].
+/// Writes `report` to `out` in `document` framing, translating stream errors to [`RunSchemaError`].
 ///
 /// # Errors
 ///
-/// Returns [`RunError::OutputClosed`] on `BrokenPipe` or [`RunError::Output`] on any
+/// Returns [`RunSchemaError::OutputClosed`] on `BrokenPipe` or [`RunSchemaError::Output`] on any
 /// other stream error.
-pub(super) fn write_report(
+pub(super) fn write_report<W>(
     report: &RunReport,
-    out: Box<dyn std::io::Write + Send>,
+    out: W,
     document: Document,
-) -> Result<(), RunError> {
+) -> Result<(), RunSchemaError>
+where
+    W: std::io::Write,
+{
     RowsSchema::new(out, document)
         .write_report(report)
         .map_err(|error| match error {
-            RowsSchemaError::Closed => RunError::OutputClosed,
-            RowsSchemaError::Failed { reason } => RunError::Output(reason),
+            RowsSchemaError::Closed => RunSchemaError::OutputClosed,
+            RowsSchemaError::Failed { reason } => RunSchemaError::Output(reason),
         })
 }
 
 /// What the user does next about a refusal of the arguments or run.
-impl Remedy for RunError {
+impl Remedy for RunSchemaError {
     fn next(&self) -> Next {
         match self {
             Self::BlankText => Next::Fix(RemedyText::from(PASS_TEXT_REMEDY)),

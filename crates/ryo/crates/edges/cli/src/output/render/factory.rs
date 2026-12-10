@@ -13,7 +13,7 @@ use crate::output::render::types::Format;
 #[must_use = "store the chosen Render in Edge"]
 pub(crate) fn render(format: Format, slot: ProgressSlot) -> Box<dyn Render> {
     match format {
-        Format::Terminal => Box::new(TerminalRender::new(slot, PagerCommand::default_less())),
+        Format::Terminal => Box::new(TerminalRender::new(slot, PagerCommand::from_env())),
         Format::Json => Box::new(JsonRender::new(slot)),
         Format::Markdown => Box::new(MarkdownRender::new(slot)),
         Format::Quiet => Box::new(QuietRender::new(slot)),

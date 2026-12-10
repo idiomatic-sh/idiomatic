@@ -24,3 +24,6 @@ pub(super) const MISSING_PARAMETER_MESSAGE: &str = "missing parameter";
 /// Diagnostic wording when the pipeline returns an empty answer vector for a rows request.
 pub(super) const EMPTY_PIPELINE_RESULT_MESSAGE: &str =
     "pipeline returned no result for rows request";
+
+/// Separator placed between rule identifiers in memory-budget error messages.
+pub(super) const RULE_ID_SEPARATOR: &str = ", ";

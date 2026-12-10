@@ -2,6 +2,7 @@
 
 use super::constants::{
     COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
+    RULE_ID_SEPARATOR,
 };
 use crate::application::pipeline::types::{CorpusQueryRequest, Unread};
 use crate::domain::decode::types::{RowLimit, TabularRow};
@@ -47,6 +48,21 @@ pub(super) struct PlannedRowsRequest {
     pub(super) rule_ids: Vec<RuleId>,
     /// Pipeline query request constructed for the batch.
     pub(super) query_request: CorpusQueryRequest,
+}
+
+/// Formats rule identifiers separated by [`RULE_ID_SEPARATOR`] directly into a formatter.
+pub(super) struct RuleIdList<'a>(pub(super) &'a [RuleId]);
+
+impl core::fmt::Display for RuleIdList<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for (index, id) in self.0.iter().enumerate() {
+            if index > 0_usize {
+                f.write_str(RULE_ID_SEPARATOR)?;
+            }
+            write!(f, "{id}")?;
+        }
+        Ok(())
+    }
 }
 
 /// Closed vocabulary of `rows` measuring points mapped to `instrumentation::PointName`.
