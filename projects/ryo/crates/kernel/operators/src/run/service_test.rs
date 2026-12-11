@@ -266,6 +266,7 @@ mod axis;
 mod axis_layout;
 mod contract_timing;
 mod cross_kind;
+mod differential;
 mod fed;
 mod held_rows;
 mod kinds;

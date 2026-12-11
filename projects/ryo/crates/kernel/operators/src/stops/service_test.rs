@@ -127,13 +127,18 @@ fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
 fn file_path_mismatch_stops_only_the_open_file() {
     let schema = shape(&[("file", CellKind::File)]);
     let source = TestTable::from_rows(&schema, &[&[17]]);
+    let catalog = PlanInput::Catalog {
+        input: 0.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+    };
     for (path, expected) in [
         ("other/file.py", StopAnswer::Empty),
         ("django/input.py", StopAnswer::Proceed),
     ] {
         let mut work = worker::restore(
             &select(equals("file", path)),
-            [PlanInput::Relation(0.into())],
+            [catalog],
             std::slice::from_ref(&schema),
             vec![source.clone()],
             Off,
@@ -143,6 +148,72 @@ fn file_path_mismatch_stops_only_the_open_file() {
         work.input.closed = true;
         assert_eq!(stop(&mut work), StopAnswer::Proceed);
     }
+}
+
+#[test]
+fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
+    let schema = shape(&[("file", CellKind::File), ("id", CellKind::Node)]);
+    let left_rows = TestTable::from_rows(&schema, &[&[0, 1], &[u64::MAX, 2]]);
+    let right_rows = TestTable::from_rows(&schema, &[&[1, 1]]);
+    let neq_files = PlanExpression::Compare(RowComparison {
+        comparator: crate::Comparator::NotEqual,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Written("l".to_owned().into()),
+            column: "file".to_owned().into(),
+        })),
+        right: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Written("r".to_owned().into()),
+            column: "file".to_owned().into(),
+        })),
+    });
+    let join_call = OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                alias: SourceAlias::Written("l".to_owned().into()),
+                step: 0.into(),
+            },
+            SelectSource {
+                alias: SourceAlias::Written("r".to_owned().into()),
+                step: 1.into(),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![crate::SelectItem {
+                name: "id".to_owned().into(),
+                value: PlanExpression::Column(ExpressionColumn {
+                    alias: SourceAlias::Written("l".to_owned().into()),
+                    column: "id".to_owned().into(),
+                }),
+            }]
+            .into(),
+        ),
+        condition: RowCondition::Tested(neq_files.into()),
+        count: crate::CountMark::Unmarked,
+        probe: crate::ProbeMark::Unmarked,
+    });
+    let mut work = worker::restore_graph(
+        &[(
+            &join_call,
+            &[PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
+        )],
+        &[schema.clone(), schema],
+        vec![left_rows, right_rows],
+        Off,
+    )
+    .unwrap();
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Proceed,
+        "FileDomain::General must not substitute open_file for CellKind::File columns in StopsService"
+    );
+    let NodeTable::Materialized(table) = worker::execute(&mut work).unwrap() else {
+        panic!("expected non-empty rows for l.file != r.file over General relation");
+    };
+    assert_eq!(
+        table.rows_as_words(),
+        vec![vec![1], vec![2]],
+        "foreign and absent file rows must survive l.file != r.file"
+    );
 }
 
 #[test]
@@ -185,14 +256,12 @@ fn stops_leaf_order() {
         right: Box::new(equals("file", "elsewhere.py")),
     });
     let source = TestTable::from_rows(&schema, &[&[7, 0]]);
-    let mut work = worker::restore(
-        &select(test),
-        [PlanInput::Relation(0.into())],
-        &[schema],
-        vec![source],
-        Off,
-    )
-    .unwrap();
+    let catalog = PlanInput::Catalog {
+        input: 0.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+    };
+    let mut work = worker::restore(&select(test), [catalog], &[schema], vec![source], Off).unwrap();
     work.input.fail_next_fill = true;
     assert_eq!(stop(&mut work), StopAnswer::Empty);
     assert!(

@@ -227,3 +227,164 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     );
     Ok(())
 }
+
+/// Wrapper around `TableRead` that counts every candidate row inspected inside `TableRead::find`.
+struct ProbeCountingReader<'a, R> {
+    /// Underlying right-hand table reader.
+    inner: &'a R,
+    /// Total candidate rows visited across all `find` callbacks.
+    probes: &'a std::cell::Cell<usize>,
+}
+
+impl<R: ryo_table::StoredRead> ryo_table::StoredRead for ProbeCountingReader<'_, R> {
+    fn width(&self) -> ryo_table::Count {
+        self.inner.width()
+    }
+    fn rows(&self) -> ryo_table::RowCount {
+        self.inner.rows()
+    }
+    fn kind(&self, column: ryo_table::ColumnNumber) -> ryo_table::CellKind {
+        self.inner.kind(column)
+    }
+    fn cell(
+        &self,
+        row: ryo_table::RowNumber,
+        column: ryo_table::ColumnNumber,
+    ) -> ryo_table::CellWord {
+        self.inner.cell(row, column)
+    }
+}
+
+impl<R: ryo_table::TableColumns> ryo_table::TableColumns for ProbeCountingReader<'_, R> {
+    type Cursor<'a>
+        = R::Cursor<'a>
+    where
+        Self: 'a;
+    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+        self.inner.column(column)
+    }
+}
+
+impl<R: ryo_table::TableRead> ryo_table::TableRead for ProbeCountingReader<'_, R> {
+    fn matching(
+        &self,
+        column: ryo_table::ColumnNumber,
+        key: ryo_table::CellWord,
+        into: &mut Vec<ryo_table::RowNumber>,
+    ) {
+        self.inner.matching(column, key, into);
+    }
+    fn rows_of(
+        &self,
+        column: ryo_table::ColumnNumber,
+        key: ryo_table::CellWord,
+    ) -> ryo_table::MatchedRows<'_> {
+        self.inner.rows_of(column, key)
+    }
+    fn find(
+        &self,
+        column: ryo_table::ColumnNumber,
+        key: ryo_table::CellWord,
+        mut hit: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+    ) -> ryo_table::RowHit {
+        self.inner.find(column, key, |row| {
+            self.probes.set(self.probes.get().saturating_add(1));
+            hit(row)
+        })
+    }
+}
+
+/// Proves skewed multi-key `Antijoin` (`col 0 = constant`, `N = 200` vs `4N = 800`) trips the
+/// dynamic composite-hash fallback after O(1) postings visits instead of scanning O(N^2) entries.
+#[test]
+fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
+-> Result<(), crate::OperatorFault> {
+    use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _, Tables as _};
+    let schema = Shape::from(vec![
+        ShapeColumn {
+            name: "grp".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "item".to_owned().into(),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: "tag".to_owned().into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let keys = vec![
+        "grp".to_owned().into(),
+        "item".to_owned().into(),
+        "tag".to_owned().into(),
+    ];
+    let args = crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: keys.clone(),
+        right_on: keys,
+    };
+    let run_count = |count: usize| -> Result<(usize, usize), crate::OperatorFault> {
+        let left_rows: Vec<[u64; 3]> = (0..count)
+            .map(|idx| {
+                let num = u64::try_from(idx).unwrap();
+                [7_u64, num, num * 3]
+            })
+            .collect();
+        let right_rows: Vec<[u64; 3]> = (0..count)
+            .map(|idx| {
+                let num = u64::try_from(idx).unwrap();
+                let item = if idx.is_multiple_of(2) {
+                    num
+                } else {
+                    num + 10_000
+                };
+                [7_u64, item, num * 3]
+            })
+            .collect();
+        let left = crate::test_tables::TestTable::from_rows(
+            &schema,
+            &left_rows
+                .iter()
+                .map(<[u64; 3]>::as_slice)
+                .collect::<Vec<_>>(),
+        );
+        let right = crate::test_tables::TestTable::from_rows(
+            &schema,
+            &right_rows
+                .iter()
+                .map(<[u64; 3]>::as_slice)
+                .collect::<Vec<_>>(),
+        );
+        let probes = std::cell::Cell::new(0_usize);
+        let right_reader = right.reader();
+        let counted_right = ProbeCountingReader {
+            inner: &right_reader,
+            probes: &probes,
+        };
+        let mut store = crate::test_tables::Store::<false>::default();
+        let prepared = store.prepare(&schema);
+        let mut writer = store.write(&prepared, count.into());
+        super::item::run_with_elision(
+            &args,
+            &left.reader(),
+            &counted_right,
+            &schema,
+            &schema,
+            crate::operator_catalog::concepts::arguments::types::FileDomain::General,
+            &mut writer,
+        )?;
+        let out = writer.finish();
+        Ok((out.rows_as_words().len(), probes.get()))
+    };
+    let (small_rows, small_probes) = run_count(200)?;
+    let (quad_rows, quad_probes) = run_count(800)?;
+    assert_eq!(small_rows, 100, "exact unmatched row count at N=200");
+    assert_eq!(quad_rows, 400, "exact unmatched row count at 4N=800");
+    assert!(
+        small_probes > 0 && small_probes <= 128 && quad_probes <= 128,
+        "skewed multi-key Antijoin must switch to composite hash after bounded postings visits, got N=200: {small_probes}, 4N=800: {quad_probes}"
+    );
+    Ok(())
+}
