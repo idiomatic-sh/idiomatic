@@ -153,6 +153,16 @@ run = ["bash", "-c", "set -o pipefail; cargo metadata --no-deps --locked --forma
 timeout-seconds = 7200
 
 [[tools]]
+id = "memory-allocation"
+groups = ["memory", "pr", "pr-test"]
+# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
+# across all four isolated `idiomatic-sh-asymptote-core` allocation workloads, emitted as Asymptote BMF JSON.
+run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-asymptote-core --all-features --test allocations -- --test-threads=1 --nocapture | python3 -c 'import json, sys; expected = {\"bmf_parse_and_judge\", \"junit_xml_parse\", \"lock_fold_and_reconcile\", \"sarif_parse_and_judge\"}; measures = {\"max-bytes\", \"total-blocks\"}; doc = {}; [(doc.setdefault(parts[1], {}).update({k: {\"value\": int(v)}}) if k not in doc.get(parts[1], {}) else (_ for _ in ()).throw(AssertionError(f\"duplicate metric {parts[1]}/{k}\"))) for line in sys.stdin if line.startswith(\"ASYMPTOTE_DHAT_BMF\\t\") for parts in [line.strip().split(\"\\t\")] for item in parts[2:] for k, v in [item.split(\"=\", 1)]]; assert set(doc) in (expected,) and all(set(m) in (measures,) for m in doc.values()), f\"unexpected dhat benchmarks: {sorted(doc)}\"; print(json.dumps(doc, indent=2, sort_keys=True))'"]
+output = "bmf"
+tolerance-percent = { max-bytes = 5, total-blocks = 5 }
+timeout-seconds = 3600
+
+[[tools]]
 id = "build"
 groups = ["build"]
 # Compile reusable test/doc artifacts before independent quality and speed jobs.

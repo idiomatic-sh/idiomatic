@@ -36,6 +36,7 @@ nix.workspace = true
 [dev-dependencies]
 cargo_metadata.workspace = true
 cucumber.workspace = true
+dhat.workspace = true
 tokio.workspace = true
 # The crate itself, with its fixtures: its tests need them, and no test is run with a flag.
 idiomatic-sh-asymptote-core = { path = ".", features = ["fixtures"] }
