@@ -42,6 +42,8 @@ enum Question {
     Refused(&'static str),
     /// What is said on stderr, `--quiet` included, for a tool that failed and a fix that failed, in this layout.
     Said(Layout),
+    /// What is said on stderr for a failing exit tool with empty vs multi-line diagnostic tail.
+    SaidTail(&'static str),
     /// The arguments after `check`, held to the groups the tools declare (`lint`, `perf`).
     Known(Vec<&'static str>),
     /// The JSON of a run with a new violation an in-source ignore suppresses, a resolved record and an unjudged one.
@@ -287,6 +289,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::Said(Layout::Workspace),
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "crates/a: lint: fix exited 2: cannot fix\ncrates/a: bench: failed: exited 4: TOOL-ERR",
+        )),
+    },
+    Case {
+        name: CaseName("a_failed_tool_with_an_empty_tail_has_no_trailing_colon"),
+        word: Word::Succeeds,
+        input: || Question::SaidTail(""),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("ci-tests: failed: exited 1")),
+    },
+    Case {
+        name: CaseName("a_failed_tool_with_a_multiline_tail_prints_all_lines"),
+        word: Word::Succeeds,
+        input: || {
+            Question::SaidTail("ci/foo_test.py:42: AssertionError\nFAILED ci/foo_test.py::test_x")
+        },
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "ci-tests: failed: exited 1: ci/foo_test.py:42: AssertionError\nFAILED ci/foo_test.py::test_x",
         )),
     },
     Case {
@@ -636,6 +654,31 @@ fn subject(question: Input) -> Result<Value, Failure> {
         }
         Question::FailureJson => failure_json()?,
         Question::Said(layout) => said(layout),
+        Question::SaidTail(tail) => {
+            let mut checked = report(Verdict::Undetermined);
+            checked.runs.push(ToolRun {
+                failure_output:
+                    asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+                run: Run {
+                    tool: ToolId("ci-tests".into()),
+                    status: Status::Failed(RunFailure::Exited {
+                        code: Code(1),
+                        stderr: Tail(tail.into()),
+                    }),
+                    inventory: Inventory::Undeclared,
+                    reported: std::collections::BTreeSet::new(),
+                },
+                reuse: Reuse::Ran,
+            });
+            super::said(
+                Layout::Product,
+                &[super::CheckedSchema {
+                    path: ".".to_owned(),
+                    answer: Ok(checked),
+                }],
+            )
+            .join("\n")
+        }
         Question::Unanswered => {
             let products = vec![(".".to_owned(), Err(CheckError::NoHead))];
             return answered(Layout::Product, products, None)

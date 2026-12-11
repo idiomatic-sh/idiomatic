@@ -1,7 +1,9 @@
-//! How much of a failed tool's stderr is kept.
+//! How much of a failed tool's output is kept.
 
-/// The lines of stderr a failure keeps.
+/// The lines of output a failure keeps.
 pub const TAIL_LINES: usize = 20;
+/// The most bytes of output a failure tail keeps, from its end.
+pub const TAIL_BYTES: usize = 8192;
 /// What joins the lines kept.
 pub const NEWLINE: &str = "\n";
 /// The word a violation the lock accepts is said with, and the name of the records an operation accepts.

@@ -11,7 +11,7 @@ use crate::domain::violations::types::{Key, RuleId, ToolId, Violation};
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Problem(pub Box<str>);
 
-/// The last lines a tool wrote to stderr.
+/// The last lines a tool wrote to stderr, or to stdout when an exit-status tool wrote no stderr.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Tail(pub Box<str>);
 

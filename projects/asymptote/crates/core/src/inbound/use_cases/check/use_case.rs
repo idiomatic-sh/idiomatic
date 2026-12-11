@@ -127,7 +127,7 @@ impl CheckUseCaseImpl {
             Ending::Exited(code) => code.0,
             Ending::Signalled => {
                 return failed(Failure::Signalled {
-                    stderr: tail(&Tail(stderr.0.clone())),
+                    stderr: super::service::diagnostic_tail(tool.output, &stderr, &stdout),
                 });
             }
             Ending::TimedOut => {
@@ -138,10 +138,6 @@ impl CheckUseCaseImpl {
             Ending::Unstartable(problem) => {
                 return failed(Failure::Unstartable(Problem(problem.0)));
             }
-        };
-        let exited = Failure::Exited {
-            code: Code(code),
-            stderr: tail(&Tail(stderr.0.clone())),
         };
         let mut measurements: Vec<Measurement> = Vec::new();
         let (violations, inventory) = match tool.output {
@@ -176,7 +172,12 @@ impl CheckUseCaseImpl {
                     }
                 }
             }
-            Output::ExitStatus | Output::Sarif | Output::Bmf => return failed(exited),
+            Output::ExitStatus | Output::Sarif | Output::Bmf => {
+                return failed(Failure::Exited {
+                    code: Code(code),
+                    stderr: super::service::diagnostic_tail(tool.output, &stderr, &stdout),
+                });
+            }
         };
         completed(&tool.id, violations, inventory, measurements)
     }
@@ -230,19 +231,7 @@ impl CheckUseCaseImpl {
                     directory: root.clone(),
                     timeout: tool.timeout,
                 });
-                let stderr = tail(&Tail(completion.stderr.0));
-                let failure = match completion.ending {
-                    Ending::Exited(code) if code.0 == 0_i32 => return None,
-                    Ending::Exited(code) => Failure::Exited {
-                        code: Code(code.0),
-                        stderr,
-                    },
-                    Ending::Signalled => Failure::Signalled { stderr },
-                    Ending::TimedOut => Failure::TimedOut {
-                        after: tool.timeout,
-                    },
-                    Ending::Unstartable(problem) => Failure::Unstartable(Problem(problem.0)),
-                };
+                let failure = super::service::fix_failure(completion, tool.timeout)?;
                 Some(FailedFix {
                     tool: tool.id.clone(),
                     failure,

@@ -4,8 +4,11 @@ use super::types::{Reuse, SelectedTools, ToolRun};
 use crate::application::accepted_state::types::LockChanges;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::repository::types::{ChangedPaths, Targets};
+use crate::outbound::tools::types::{Captured, Completion, Ending};
+use asymptote_values::domain::judgement::service::{tail, tail_or_stdout};
+use asymptote_values::domain::judgement::types::{Code, Failure, Problem, Tail};
 use asymptote_values::domain::manifest::service::selects;
-use asymptote_values::domain::manifest::types::{Groups, Running, Target, Tool};
+use asymptote_values::domain::manifest::types::{Groups, Output, Running, Seconds, Target, Tool};
 use asymptote_values::domain::reports::service::retained;
 use asymptote_values::domain::reports::types::Scanned;
 use asymptote_values::domain::violations::types::ToolId;
@@ -93,4 +96,31 @@ pub(super) fn select(
         }
     }
     SelectedTools { tools, excluded }
+}
+
+/// The failure tail kept for `output`: `stderr` first, falling back to `stdout` for exit-status tools whose `stderr`
+/// says nothing. Structured outputs keep `stderr` alone so machine payloads are not dumped as text.
+pub(super) fn diagnostic_tail(output: Output, stderr: &Captured, stdout: &Captured) -> Tail {
+    match output {
+        Output::ExitStatus => tail_or_stdout(&Tail(stderr.0.clone()), &Tail(stdout.0.clone())),
+        Output::Sarif | Output::Bmf => tail(&Tail(stderr.0.clone())),
+    }
+}
+
+/// How a fix command failed, or `None` when it exited 0: fix commands carry no structured stdout, so an empty or
+/// whitespace-only stderr falls back to stdout.
+pub(super) fn fix_failure(completion: Completion, timeout: Seconds) -> Option<Failure> {
+    if matches!(completion.ending, Ending::Exited(code) if code.0 == 0_i32) {
+        return None;
+    }
+    let stderr = tail_or_stdout(&Tail(completion.stderr.0), &Tail(completion.stdout.0));
+    Some(match completion.ending {
+        Ending::Exited(code) => Failure::Exited {
+            code: Code(code.0),
+            stderr,
+        },
+        Ending::Signalled => Failure::Signalled { stderr },
+        Ending::TimedOut => Failure::TimedOut { after: timeout },
+        Ending::Unstartable(problem) => Failure::Unstartable(Problem(problem.0)),
+    })
 }
