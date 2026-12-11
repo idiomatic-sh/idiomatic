@@ -32,16 +32,23 @@ pub struct ReplaySuite<W = io::Stdout> {
     options: ReplayOptions,
     /// Records whether the command matched a registered workload.
     selection: Selection,
+    /// Verified measurements buffered for Asymptote BMF JSON emission.
+    bmf: crate::report::BmfCollector,
 }
 
 impl<W: Write> ReplaySuite<W> {
-    /// Read Cargo's bench arguments and report to the supplied output.
+    /// Read Cargo's bench arguments (plus optional `RYO_REPLAY_FORMAT`) and report to the supplied output.
     ///
     /// # Errors
     ///
-    /// Reports invalid command-line options.
+    /// Reports invalid command-line options or an invalid `RYO_REPLAY_FORMAT` value.
     pub fn from_env(output: W) -> Result<Self, ReplayError> {
-        Self::from_args(std::env::args_os().skip(1), output)
+        let mut options = arguments::parse_os(std::env::args_os().skip(1))?;
+        arguments::apply_env_format(
+            &mut options,
+            std::env::var_os("RYO_REPLAY_FORMAT").as_deref(),
+        )?;
+        Ok(Self::with_options(options, output))
     }
 
     /// Parse the given replay options and collect the report into the chosen output.
@@ -53,11 +60,21 @@ impl<W: Write> ReplaySuite<W> {
         args: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
         output: W,
     ) -> Result<Self, ReplayError> {
-        Ok(Self {
-            report: Transcript::new(output),
-            options: arguments::parse_os(args)?,
+        Ok(Self::with_options(arguments::parse_os(args)?, output))
+    }
+
+    /// Construct a suite from validated options without inspecting the process environment.
+    fn with_options(options: ReplayOptions, output: W) -> Self {
+        let report = match options.mode {
+            OutputMode::List | OutputMode::Sample => Transcript::new(output),
+            OutputMode::Bmf => Transcript::silent(output),
+        };
+        Self {
+            report,
+            options,
             selection: Selection::Unmatched,
-        })
+            bmf: crate::report::BmfCollector::default(),
+        }
     }
     /// Restore, run and check every selected sample.
     ///
@@ -213,7 +230,7 @@ impl<W: Write> ReplaySuite<W> {
         self.measurements(C::OPERATION, corpus, sample, capture, elapsed, &observed)
     }
 
-    /// Publish the legacy pricing rows only after each requirement in this sample passes.
+    /// Publish the legacy pricing rows or buffer BMF metrics only after each requirement in this sample passes.
     fn measurements(
         &mut self,
         id: crate::operation::OperationId,
@@ -223,6 +240,22 @@ impl<W: Write> ReplaySuite<W> {
         elapsed: collector::Elapsed,
         observed: &Observations,
     ) -> Result<(), ReplayError> {
+        if matches!(self.options.mode, OutputMode::Bmf) {
+            let wall_ns = u64::try_from(elapsed.wall.as_nanos()).unwrap_or(u64::MAX);
+            let cpu_ns = u64::try_from(elapsed.cpu.as_nanos()).unwrap_or(u64::MAX);
+            let active_points = u64::try_from(
+                observed
+                    .points
+                    .values()
+                    .filter(|totals| totals.counts.calls.0 != 0)
+                    .count(),
+            )
+            .unwrap_or(u64::MAX);
+            let answer_count = capture.reference().declared_count(id).map(|count| count.0);
+            self.bmf
+                .record(id, corpus, wall_ns, cpu_ns, active_points, answer_count);
+            return Ok(());
+        }
         let operation = <&str>::from(id);
         let sample = sample.0;
         if let Some(count) = capture.reference().declared_count(id) {
@@ -286,11 +319,16 @@ impl<W: Write> ReplaySuite<W> {
     /// Includes the failed check count and first failure; the preceding report contains each verdict.
     pub fn finish(self) -> Result<(), ReplayError> {
         if matches!(self.selection, Selection::Unmatched) {
-            Err(ReplayProblem::NoCases.into())
-        } else if matches!(self.options.mode, OutputMode::List) {
-            Ok(())
-        } else {
-            self.report.finish()
+            return Err(ReplayProblem::NoCases.into());
+        }
+        match self.options.mode {
+            OutputMode::List => Ok(()),
+            OutputMode::Sample => self.report.finish(),
+            OutputMode::Bmf => {
+                let mut writer = self.report.into_writer_if_passed()?;
+                self.bmf.write_json(&mut writer)?;
+                Ok(())
+            }
         }
     }
 }

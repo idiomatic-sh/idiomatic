@@ -396,3 +396,147 @@ pub(crate) fn qualify(
         "Package targets observed at the two measured sizes. Overlap with the reference is inconclusive for small regressions."
     )
 }
+
+/// Convert a `u64` to `f64` without `as` casts by combining its 32-bit halves.
+fn u64_to_f64(value: u64) -> f64 {
+    const TWO_POW_32: f64 = 4_294_967_296.0_f64;
+    let high = u32::try_from(value >> 32_u32).unwrap_or(0_u32);
+    let low = u32::try_from(value & 0xffff_ffff_u64).unwrap_or(0_u32);
+    f64::from(high) * TWO_POW_32 + f64::from(low)
+}
+
+/// Non-negative finite BMF JSON number (exact integer when integral, float for half-steps).
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(untagged)]
+enum BmfNumber {
+    /// Exact non-negative integer measurement.
+    Integer(u64),
+    /// Non-negative finite floating-point measurement.
+    Float(f64),
+}
+
+/// One Asymptote BMF metric entry (`value` plus optional `lower_value` and `upper_value` spread).
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+struct BmfMetric {
+    /// Median (or exact deterministic) value judged by Asymptote.
+    value: BmfNumber,
+    /// Minimum observed value across samples when more than one sample was taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lower_value: Option<BmfNumber>,
+    /// Maximum observed value across samples when more than one sample was taken.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upper_value: Option<BmfNumber>,
+}
+
+impl BmfMetric {
+    /// Exact single-point measurement with no spread bounds.
+    const fn exact(value: u64) -> Self {
+        Self {
+            value: BmfNumber::Integer(value),
+            lower_value: None,
+            upper_value: None,
+        }
+    }
+
+    /// Compute the median and min/max spread across one or more non-negative samples.
+    fn from_samples(samples: &[u64]) -> Option<Self> {
+        let mut sorted = samples.to_vec();
+        sorted.sort_unstable();
+        let low = *sorted.first()?;
+        let high = *sorted.last()?;
+        let len = sorted.len();
+        if len == 1 {
+            return Some(Self::exact(low));
+        }
+        let value = if len.is_multiple_of(2) {
+            let left = *sorted.get(len / 2 - 1)?;
+            let right = *sorted.get(len / 2)?;
+            let diff = right - left;
+            let mid = left + diff / 2;
+            if diff.is_multiple_of(2) {
+                BmfNumber::Integer(mid)
+            } else {
+                BmfNumber::Float(u64_to_f64(mid) + 0.5_f64)
+            }
+        } else {
+            BmfNumber::Integer(*sorted.get(len / 2)?)
+        };
+        Some(Self {
+            value,
+            lower_value: Some(BmfNumber::Integer(low)),
+            upper_value: Some(BmfNumber::Integer(high)),
+        })
+    }
+}
+
+/// Verified per-case replay samples accumulated for Asymptote BMF emission.
+#[derive(Debug, Default)]
+struct BmfCaseSamples {
+    /// Observed wall-clock durations in nanoseconds.
+    wall_ns: Vec<u64>,
+    /// Observed thread CPU durations in nanoseconds.
+    cpu_ns: Vec<u64>,
+    /// Number of active instrumentation points observed in the verified sample.
+    points: u64,
+    /// Declared operation / answer count from the capture manifest, when present.
+    answer_count: Option<u64>,
+}
+
+/// Collects verified replay measurements across all selected cases for BMF JSON output.
+#[derive(Debug, Default)]
+pub(crate) struct BmfCollector {
+    /// Per-case accumulated samples keyed by `<operation>` or `<operation>/<corpus>`.
+    cases: BTreeMap<String, BmfCaseSamples>,
+}
+
+impl BmfCollector {
+    /// Record one verified sample for `(operation, corpus)`.
+    pub(crate) fn record(
+        &mut self,
+        operation: crate::operation::OperationId,
+        corpus: Option<crate::operation::CorpusName>,
+        wall_ns: u64,
+        cpu_ns: u64,
+        points: u64,
+        answer_count: Option<u64>,
+    ) {
+        let operation_name: &str = operation.into();
+        let key = corpus.map_or_else(
+            || operation_name.to_owned(),
+            |corpus_name| format!("{operation_name}/{corpus_name}"),
+        );
+        let entry = self.cases.entry(key).or_default();
+        entry.wall_ns.push(wall_ns);
+        entry.cpu_ns.push(cpu_ns);
+        entry.points = points;
+        if let Some(count) = answer_count {
+            entry.answer_count = Some(count);
+        }
+    }
+
+    /// Serialize all collected measurements as Asymptote Bencher Metric Format JSON.
+    pub(crate) fn write_json(&self, output: &mut impl io::Write) -> io::Result<()> {
+        let mut document: BTreeMap<&str, BTreeMap<&'static str, BmfMetric>> = BTreeMap::new();
+        for (benchmark, case) in &self.cases {
+            let mut measures: BTreeMap<&'static str, BmfMetric> = BTreeMap::new();
+            if let Some(cpu) = BmfMetric::from_samples(&case.cpu_ns) {
+                let _: Option<BmfMetric> = measures.insert("cpu_ns", cpu);
+            }
+            if let Some(wall) = BmfMetric::from_samples(&case.wall_ns) {
+                let _: Option<BmfMetric> = measures.insert("wall_ns", wall);
+            }
+            let _: Option<BmfMetric> = measures.insert("points", BmfMetric::exact(case.points));
+            if let Some(count) = case.answer_count {
+                let _: Option<BmfMetric> = measures.insert("answer_count", BmfMetric::exact(count));
+            }
+            if !measures.is_empty() {
+                drop(document.insert(benchmark.as_str(), measures));
+            }
+        }
+        if document.is_empty() {
+            return Err(io::Error::other("no BMF measurements collected"));
+        }
+        serde_json::to_writer_pretty(&mut *output, &document).map_err(io::Error::other)?;
+        writeln!(output)
+    }
+}

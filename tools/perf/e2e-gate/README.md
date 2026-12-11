@@ -1,23 +1,26 @@
 # Ryo E2E Parity, Performance & Peak RSS Gate
 
-Fast (~3s) automated end-to-end regression gate verifying exact oracle finding parity, zero errors/unknowns/unread, warm-cache determinism, wall-time budgets, and Peak RSS budgets against cached real-world repositories.
+Automated end-to-end regression gate verifying exact oracle finding parity, bounded unknowns, zero errors/unread, warm-cache determinism, wall-time budgets, and Peak RSS budgets against cached real-world repositories across Python, Rust, TypeScript, and 9-language relational Tastemaker packs.
 
 ## Usage
 
 ```bash
-# Build the in-repo release harness (tools/perf/e2e-gate/runner/Cargo.toml) and run the default fast gate (~3s):
+# Build the in-repo release harness (tools/perf/e2e-gate/runner/Cargo.toml) and run the fast gate:
 python3 tools/perf/e2e-gate/e2e-gate.py --build
 
-# Default fast gate (~3s) using a built binary (discovers tools/perf/e2e-gate/runner/target/release/e2e-shootout):
-python3 tools/perf/e2e-gate/e2e-gate.py
+# Default fast gate (fastapi, ripgrep, vite, tastemaker-on-ryo; 10w cold + warm):
+python3 tools/perf/e2e-gate/e2e-gate.py --fast
 
-# Full matrix (ripgrep, fastapi, django, pandas, dagster, ruff-mixed; 1w + 10w cold + warm)
+# Full symmetric giant matrix (django, dagster, ruff, polars, vscode, typescript, tastemaker-on-ryo; 1w + 10w cold + warm):
 python3 tools/perf/e2e-gate/e2e-gate.py --full
+
+# Emit Asymptote Bencher Metric Format (BMF) JSON to stdout:
+python3 tools/perf/e2e-gate/e2e-gate.py --fast --bmf
 
 # Build manually with jemalloc (or set CARGO_TARGET_DIR):
 cargo build --manifest-path tools/perf/e2e-gate/runner/Cargo.toml --release --features jemalloc
 
-# Explicit binary / evidence paths (or set RYO_E2E_BINARY, RYO_EVIDENCE_ROOT, RYO_TARGETS_CACHE)
+# Explicit binary / evidence paths (or set RYO_E2E_BINARY, RYO_EVIDENCE_ROOT, RYO_TARGETS_CACHE):
 python3 tools/perf/e2e-gate/e2e-gate.py --binary path/to/e2e-shootout --evidence-root path/to/build
 ```
 

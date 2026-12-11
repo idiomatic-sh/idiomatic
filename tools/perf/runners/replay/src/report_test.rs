@@ -398,3 +398,290 @@ fn two_percent_requires_all_fourteen_and_keeps_reference_checks() {
         );
     }
 }
+
+/// Mirror of Asymptote's exact wire schema (`deny_unknown_fields` + spread invariants).
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AsymptoteMetricSchema {
+    value: f64,
+    #[serde(default)]
+    lower_value: Option<f64>,
+    #[serde(default)]
+    upper_value: Option<f64>,
+}
+
+/// Verify a serialized BMF JSON document satisfies every Asymptote acceptance rule.
+fn parse_asymptote_bmf(
+    json: &str,
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, AsymptoteMetricSchema>> {
+    let parsed: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, AsymptoteMetricSchema>,
+    > = serde_json::from_str(json).expect("valid Asymptote BMF JSON");
+    assert!(
+        !parsed.is_empty(),
+        "BMF document must hold at least one benchmark"
+    );
+    let mut count = 0_usize;
+    for (benchmark, measures) in &parsed {
+        assert!(!benchmark.is_empty(), "benchmark name must be non-empty");
+        for (measure, metric) in measures {
+            assert!(!measure.is_empty(), "measure name must be non-empty");
+            for number in [Some(metric.value), metric.lower_value, metric.upper_value]
+                .into_iter()
+                .flatten()
+            {
+                assert!(
+                    number.is_finite() && number >= 0.0_f64,
+                    "{benchmark}/{measure} has invalid number {number}"
+                );
+            }
+            if let Some(lower) = metric.lower_value {
+                assert!(
+                    lower <= metric.value,
+                    "{benchmark}/{measure}: lower_value {lower} > value {}",
+                    metric.value
+                );
+            }
+            if let Some(upper) = metric.upper_value {
+                assert!(
+                    upper >= metric.value,
+                    "{benchmark}/{measure}: upper_value {upper} < value {}",
+                    metric.value
+                );
+            }
+            count += 1;
+        }
+    }
+    assert!(count > 0, "BMF document must hold at least one measurement");
+    parsed
+}
+
+/// Assert exact IEEE-754 equality on a parsed BMF metric without `float_cmp`.
+fn assert_metric(
+    metric: &AsymptoteMetricSchema,
+    value: f64,
+    lower: Option<f64>,
+    upper: Option<f64>,
+) {
+    assert_eq!(metric.value.to_bits(), value.to_bits());
+    assert_eq!(
+        metric.lower_value.map(f64::to_bits),
+        lower.map(f64::to_bits)
+    );
+    assert_eq!(
+        metric.upper_value.map(f64::to_bits),
+        upper.map(f64::to_bits)
+    );
+}
+
+#[test]
+fn bmf_collector_emits_exact_asymptote_schema_with_spreads() {
+    let mut collector = crate::report::BmfCollector::default();
+    let op = crate::OperationId::new("operators.project");
+    // Single sample: exact values without spread bounds.
+    collector.record(op, None, 1_500, 1_200, 3, Some(15));
+    // Odd sample count (3): integer median + min/max spread.
+    let corpus_odd = crate::CorpusName::new("django");
+    collector.record(op, Some(corpus_odd), 3_000, 2_400, 2, Some(7));
+    collector.record(op, Some(corpus_odd), 1_000, 1_000, 2, Some(7));
+    collector.record(op, Some(corpus_odd), 2_000, 2_000, 2, Some(7));
+    // Even sample count (2) with odd difference: half-step float median + min/max spread.
+    let corpus_even = crate::CorpusName::new("fastapi");
+    collector.record(op, Some(corpus_even), 100, 50, 0, None);
+    collector.record(op, Some(corpus_even), 103, 52, 0, None);
+
+    let mut buffer = Vec::new();
+    collector
+        .write_json(&mut buffer)
+        .expect("serialize BMF JSON");
+    let text = String::from_utf8(buffer).expect("UTF-8 BMF JSON");
+    let doc = parse_asymptote_bmf(&text);
+
+    let single = doc
+        .get("operators.project")
+        .expect("single capture benchmark");
+    assert_metric(&single["wall_ns"], 1_500.0_f64, None, None);
+    assert_metric(&single["cpu_ns"], 1_200.0_f64, None, None);
+    assert_metric(&single["points"], 3.0_f64, None, None);
+    assert_metric(&single["answer_count"], 15.0_f64, None, None);
+
+    let odd = doc
+        .get("operators.project/django")
+        .expect("odd-sample corpus benchmark");
+    assert_metric(
+        &odd["wall_ns"],
+        2_000.0_f64,
+        Some(1_000.0_f64),
+        Some(3_000.0_f64),
+    );
+    assert_metric(
+        &odd["cpu_ns"],
+        2_000.0_f64,
+        Some(1_000.0_f64),
+        Some(2_400.0_f64),
+    );
+    assert_metric(&odd["points"], 2.0_f64, None, None);
+    assert_metric(&odd["answer_count"], 7.0_f64, None, None);
+
+    let even = doc
+        .get("operators.project/fastapi")
+        .expect("even-sample corpus benchmark");
+    assert_metric(
+        &even["wall_ns"],
+        101.5_f64,
+        Some(100.0_f64),
+        Some(103.0_f64),
+    );
+    assert_metric(&even["cpu_ns"], 51.0_f64, Some(50.0_f64), Some(52.0_f64));
+    assert_metric(&even["points"], 0.0_f64, None, None);
+    assert!(!even.contains_key("answer_count"));
+
+    // Empty collector must be refused rather than emitting `{}`.
+    let mut empty = Vec::new();
+    let err = crate::report::BmfCollector::default()
+        .write_json(&mut empty)
+        .expect_err("empty BMF document must fail");
+    assert!(err.to_string().contains("no BMF measurements"));
+}
+
+struct BmfCase;
+
+impl crate::ReplayCase<crate::RecordingKit> for BmfCase {
+    const OPERATION: crate::OperationId = crate::OperationId::new("bmf.sample");
+    type Prepared = crate::RecordingKit;
+    type Expected = u64;
+    type Output<'a> = u64;
+
+    fn prepare(
+        capture: &crate::Capture,
+        kit: crate::RecordingKit,
+    ) -> Result<crate::Preparation<crate::RecordingKit, u64>, crate::ReplayError> {
+        Ok(crate::Preparation {
+            prepared: kit,
+            expected: capture.operation_count(Self::OPERATION)?,
+        })
+    }
+
+    fn run(state: &mut crate::RecordingKit) -> u64 {
+        use instrumentation::{Instruments as _, MeasurementCount, PointName};
+        let point = PointName::from("bmf.point");
+        let start = state.enter(point);
+        state.leave(
+            start,
+            &[MeasurementCount {
+                name: "items".into(),
+                value: 4.into(),
+            }],
+        );
+        2
+    }
+
+    fn verify<'a>(expected: &u64, actual: u64, checks: &mut crate::OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "exact-count",
+            if *expected == actual {
+                Ok(())
+            } else {
+                Err(crate::ReplayError::new("count mismatch"))
+            },
+        );
+    }
+}
+
+#[test]
+fn bmf_replay_suite_emits_valid_json_and_fails_cleanly_on_error() {
+    use crate::{Capture, Suite};
+
+    let dir = std::env::temp_dir().join(format!("ryo-replay-bmf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp capture dir");
+    let manifest = Capture::manifest(&dir);
+    let source = r#"
+corpus_revision = "1111111111111111111111111111111111111111"
+engine_revision = "2222222222222222222222222222222222222222"
+[[files]]
+path = "input.txt"
+roles = ["input", "expected"]
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+[operations]
+"bmf.sample" = 2
+[[points]]
+operation = "bmf.sample"
+point = "bmf.point"
+calls = 1
+counts = { items = 4 }
+"#;
+    std::fs::write(dir.join("input.txt"), b"abc").expect("write input");
+    std::fs::write(&manifest, source).expect("write manifest");
+
+    let mut bmf_out = Vec::new();
+    let mut suite = Suite::from_args(["--bmf", "--samples", "3"], &mut bmf_out).expect("bmf suite");
+    suite.run::<BmfCase>(&manifest).expect("run bmf case");
+    suite.finish().expect("finish bmf suite");
+    let bmf_text = String::from_utf8(bmf_out).expect("UTF-8 BMF");
+    assert!(
+        !bmf_text.contains("CHECK\t"),
+        "no text checks in BMF stdout"
+    );
+    assert!(!bmf_text.contains("REPLAY\t"), "no text rows in BMF stdout");
+    let doc = parse_asymptote_bmf(&bmf_text);
+    let bench = doc.get("bmf.sample").expect("bmf.sample benchmark");
+    assert!(bench["wall_ns"].lower_value.is_some());
+    assert!(bench["wall_ns"].upper_value.is_some());
+    assert!(bench["cpu_ns"].lower_value.is_some());
+    assert!(bench["cpu_ns"].upper_value.is_some());
+    assert_metric(&bench["points"], 1.0_f64, None, None);
+    assert_metric(&bench["answer_count"], 2.0_f64, None, None);
+
+    // A failing oracle in --bmf mode must fail finish() and emit nothing on stdout.
+    std::fs::write(
+        &manifest,
+        source.replace("\"bmf.sample\" = 2", "\"bmf.sample\" = 9"),
+    )
+    .expect("write failing manifest");
+    let mut failed_out = Vec::new();
+    let mut failing_suite =
+        Suite::from_args(["--bmf", "--samples", "1"], &mut failed_out).expect("failing suite");
+    failing_suite
+        .run::<BmfCase>(&manifest)
+        .expect("record failing sample");
+    let err = failing_suite
+        .finish()
+        .expect_err("oracle mismatch must fail in BMF mode");
+    assert!(err.to_string().contains("replay checks failed"));
+    assert!(
+        failed_out.is_empty(),
+        "failed BMF run must not emit partial JSON or CHECK lines"
+    );
+
+    std::fs::remove_dir_all(&dir).expect("clean temp capture dir");
+}
+
+#[test]
+fn bmf_env_format_respects_list_and_rejects_unknown() {
+    let mut opts = crate::arguments::parse(Vec::new()).expect("default options");
+    crate::arguments::apply_env_format(&mut opts, Some(std::ffi::OsStr::new("bmf")))
+        .expect("bmf env");
+    assert!(matches!(opts.mode, crate::arguments::OutputMode::Bmf));
+
+    let mut list_opts = crate::arguments::parse(vec![String::from("--list")]).expect("list");
+    crate::arguments::apply_env_format(&mut list_opts, Some(std::ffi::OsStr::new("bmf")))
+        .expect("list wins over env");
+    assert!(matches!(list_opts.mode, crate::arguments::OutputMode::List));
+
+    let mut text_opts = crate::arguments::parse(Vec::new()).expect("text");
+    crate::arguments::apply_env_format(&mut text_opts, Some(std::ffi::OsStr::new("text")))
+        .expect("text env");
+    assert!(matches!(
+        text_opts.mode,
+        crate::arguments::OutputMode::Sample
+    ));
+
+    let bad =
+        crate::arguments::apply_env_format(&mut text_opts, Some(std::ffi::OsStr::new("yaml")))
+            .expect_err("invalid format must fail");
+    assert!(bad.to_string().contains("unknown RYO_REPLAY_FORMAT"));
+}

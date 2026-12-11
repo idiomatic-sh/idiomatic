@@ -126,6 +126,8 @@ pub(crate) struct SampleNumber(pub usize);
 pub(crate) struct Transcript<W> {
     /// Shared destination for checks, IDs and measurements.
     output: W,
+    /// Whether to write human-readable `CHECK` and `CHECK-SUMMARY` lines.
+    emit: bool,
     /// Count every unmet requirement while retaining just its first diagnostic for the exit error.
     failed: usize,
     /// Successful decisions across the invocation.
@@ -143,6 +145,17 @@ impl<W: Write> Transcript<W> {
     pub(crate) const fn new(output: W) -> Self {
         Self {
             output,
+            emit: true,
+            failed: 0,
+            passed: 0,
+            first: None,
+        }
+    }
+    /// Open a report that tracks every verdict silently so stdout remains machine-readable JSON.
+    pub(crate) const fn silent(output: W) -> Self {
+        Self {
+            output,
+            emit: false,
             failed: 0,
             passed: 0,
             first: None,
@@ -200,18 +213,25 @@ impl<W: Write> Transcript<W> {
         }
     }
     /// Emit each diagnostic before returning an aggregate exit verdict.
-    pub(crate) fn finish(mut self) -> Result<(), ReplayError> {
-        writeln!(
-            self.output,
-            "CHECK-SUMMARY\tpassed={}\tfailed={}",
-            self.passed, self.failed
-        )?;
+    pub(crate) fn finish(self) -> Result<(), ReplayError> {
+        let _writer = self.into_writer_if_passed()?;
+        Ok(())
+    }
+    /// Emit summary if enabled and return the underlying writer when every requirement passed.
+    pub(crate) fn into_writer_if_passed(mut self) -> Result<W, ReplayError> {
+        if self.emit {
+            writeln!(
+                self.output,
+                "CHECK-SUMMARY\tpassed={}\tfailed={}",
+                self.passed, self.failed
+            )?;
+        }
         match self.first {
             Some(first) => Err(ReplayError::new(format!(
                 "{} replay checks failed; first: {first}",
                 self.failed
             ))),
-            None => Ok(()),
+            None => Ok(self.output),
         }
     }
     /// Keep the total and write the structured row immediately, propagating output failures.
@@ -233,13 +253,16 @@ impl<W: Write> Transcript<W> {
                 self.first = Some(format!("{operation} {name} {context}: {detail}"));
             }
         }
-        write_check(
-            &mut self.output,
-            passed,
-            operation,
-            name,
-            &format!("{context} {detail}"),
-        )
+        if self.emit {
+            write_check(
+                &mut self.output,
+                passed,
+                operation,
+                name,
+                &format!("{context} {detail}"),
+            )?;
+        }
+        Ok(())
     }
 }
 

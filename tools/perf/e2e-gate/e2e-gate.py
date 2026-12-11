@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Automated E2E parity, determinism, wall-time, and Peak RSS gate for Ryo.
 
-Default mode runs cached `ripgrep` (Rust, all 70 Clippy rules) and `fastapi`
-(Python, all 413 Ruff rules incl. RUF100) on 10 workers (cold + warm cache) in
-~3 seconds. Pass `--full` to also run `django`, `pandas`, `dagster`, and
-`ruff-mixed` with both 1-worker and 10-worker determinism checks.
+Default (`--fast`) mode runs `fastapi` (Python, 413 Ruff rules), `ripgrep`
+(Rust, 70 Clippy rules), `vite` (TypeScript, 96 oxlint rules), and
+`tastemaker-on-ryo` (9-language relational, 366 rules) on 10 workers (cold +
+warm cache). Pass `--full` to run the symmetric giant multi-language matrix
+(`django`, `dagster`, `ruff`, `polars`, `vscode`, `typescript`,
+`tastemaker-on-ryo`) with both 1-worker and 10-worker determinism checks.
+Pass `--bmf` to emit Asymptote Bencher Metric Format JSON to stdout.
 """
 from __future__ import annotations
 
@@ -163,6 +166,7 @@ def build_base_args(
     targets_cache: Path,
     py_pack: Path,
     rs_pack: Path,
+    ts_pack: Path,
 ) -> tuple[list[str], Path | None]:
     if "repo_rel" in cfg:
         repo_path = evidence_root / cfg["repo_rel"]
@@ -172,6 +176,8 @@ def build_base_args(
         raise FileNotFoundError(f"target repo missing: {repo_path}")
 
     args = [str(binary), "--mode", cfg["mode"], "--repo-root", str(repo_path)]
+    if "subdir" in cfg:
+        args += ["--subdir", str(cfg["subdir"])]
     if "files_rel" in cfg:
         files_path = evidence_root / cfg["files_rel"]
         if not files_path.is_file():
@@ -186,6 +192,8 @@ def build_base_args(
         args += ["--python-pack", str(py_pack), "--include-ruf100"]
     if cfg.get("use_rust_pack"):
         args += ["--rust-pack", str(rs_pack)]
+    if cfg.get("use_typescript_pack"):
+        args += ["--typescript-pack", str(ts_pack)]
     if "tastemaker_pack_rel" in cfg:
         tm_pack = evidence_root / cfg["tastemaker_pack_rel"]
         if not tm_pack.is_file():
@@ -211,12 +219,13 @@ def evaluate_target(
     targets_cache: Path,
     py_pack: Path,
     rs_pack: Path,
+    ts_pack: Path,
     workers: int,
     include_1w: bool,
     work_dir: Path,
 ) -> tuple[list[dict], list[str]]:
     base_args, oracle_path = build_base_args(
-        binary, cfg, evidence_root, targets_cache, py_pack, rs_pack
+        binary, cfg, evidence_root, targets_cache, py_pack, rs_pack, ts_pack
     )
     failures: list[str] = []
     rows: list[dict] = []
@@ -315,6 +324,7 @@ def evaluate_target(
         {
             "target": name,
             "pass": f"cold {workers}w",
+            "files": p_cold["files_listed"],
             "rules": p_cold["rules_loaded"],
             "parity": parity_str,
             "wall_s": cold_wall_s,
@@ -383,6 +393,7 @@ def evaluate_target(
         {
             "target": name,
             "pass": f"warm {workers}w",
+            "files": p_warm["files_listed"],
             "rules": p_warm["rules_loaded"],
             "parity": f"{p_warm['rows_emitted']} rows",
             "wall_s": warm_wall_s,
@@ -437,6 +448,7 @@ def evaluate_target(
             {
                 "target": name,
                 "pass": "cold 1w",
+                "files": p_1w["files_listed"],
                 "rules": p_1w["rules_loaded"],
                 "parity": f"{p_1w['rows_emitted']} rows",
                 "wall_s": w1_wall_s,
@@ -453,9 +465,23 @@ def evaluate_target(
     return rows, failures
 
 
+def format_bmf(rows: list[dict]) -> dict[str, dict[str, dict[str, float]]]:
+    """Encode gate measurements in Asymptote Bencher Metric Format (BMF)."""
+    doc: dict[str, dict[str, dict[str, float]]] = {}
+    for row in rows:
+        pass_slug = row["pass"].replace(" ", "-")
+        bench_name = f"{row['target']}/{pass_slug}"
+        doc[bench_name] = {
+            "wall_s": {"value": round(max(0.0, float(row["wall_s"])), 6)},
+            "cpu_s": {"value": round(max(0.0, float(row["cpu_s"])), 6)},
+            "peak_rss_mb": {"value": round(max(0.0, float(row["rss_mb"])), 3)},
+        }
+    return doc
+
+
 def print_table(rows: list[dict], total_wall_s: float) -> None:
     header = (
-        f"{'Target':<18} {'Pass':<9} {'Rules':>5} {'Parity':>11} "
+        f"{'Target':<18} {'Pass':<9} {'Files':>6} {'Rules':>5} {'Parity':>13} "
         f"{'Wall (s)':>16} {'CPU (s)':>8} {'Peak RSS (MB)':>18} "
         f"{'Det':>9} {'Status':>6}"
     )
@@ -468,8 +494,8 @@ def print_table(rows: list[dict], total_wall_s: float) -> None:
         rss_col = f"{row['rss_mb']:.1f}/{row['rss_budget_mb']:.0f}"
         status = "PASS" if row["ok"] else "FAIL"
         print(
-            f"{row['target']:<18} {row['pass']:<9} {row['rules']:>5} "
-            f"{row['parity']:>11} {wall_col:>16} {row['cpu_s']:>8.3f} "
+            f"{row['target']:<18} {row['pass']:<9} {row['files']:>6} {row['rules']:>5} "
+            f"{row['parity']:>13} {wall_col:>16} {row['cpu_s']:>8.3f} "
             f"{rss_col:>18} {row['det']:>9} {status:>6}"
         )
     print(sep)
@@ -481,9 +507,19 @@ def main(argv: list[str] | None = None) -> int:
         description="Automated E2E parity + wall-time + Peak RSS gate for Ryo."
     )
     parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Run fast matrix (fastapi, ripgrep, vite, tastemaker-on-ryo) with 10w cold + warm passes (default).",
+    )
+    parser.add_argument(
         "--full",
         action="store_true",
-        help="Run full matrix (ripgrep, fastapi, django, pandas, dagster, ruff-mixed) with 1w + 10w passes.",
+        help="Run full symmetric giant matrix (django, dagster, ruff, polars, vscode, typescript, tastemaker-on-ryo) with 1w + 10w passes.",
+    )
+    parser.add_argument(
+        "--bmf",
+        action="store_true",
+        help="Emit Asymptote Bencher Metric Format (BMF) JSON to stdout instead of the summary table.",
     )
     parser.add_argument(
         "--target",
@@ -534,8 +570,9 @@ def main(argv: list[str] | None = None) -> int:
 
     py_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "python" / "benchmarks" / "linters" / "ruff"
     rs_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "rust" / "benchmarks" / "linters" / "clippy"
-    if not py_pack.is_dir() or not rs_pack.is_dir():
-        print(f"ERROR: linter packs missing ({py_pack}, {rs_pack})", file=sys.stderr)
+    ts_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "typescript" / "benchmarks" / "linters" / "oxlint"
+    if not py_pack.is_dir() or not rs_pack.is_dir() or not ts_pack.is_dir():
+        print(f"ERROR: linter packs missing ({py_pack}, {rs_pack}, {ts_pack})", file=sys.stderr)
         return 2
 
     workers = args.workers or int(config["defaults"]["workers"])
@@ -567,6 +604,7 @@ def main(argv: list[str] | None = None) -> int:
                 targets_cache=targets_cache,
                 py_pack=py_pack,
                 rs_pack=rs_pack,
+                ts_pack=ts_pack,
                 workers=workers,
                 include_1w=args.full,
                 work_dir=work_dir,
@@ -575,7 +613,8 @@ def main(argv: list[str] | None = None) -> int:
             all_failures.extend(failures)
 
     total_wall_s = time.monotonic() - t_start
-    print_table(all_rows, total_wall_s)
+    if not args.bmf:
+        print_table(all_rows, total_wall_s)
 
     if all_failures:
         print("\nGATE FAILED:", file=sys.stderr)
@@ -583,7 +622,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {msg}", file=sys.stderr)
         return 1
 
-    print("GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, all wall/RSS budgets met.")
+    if args.bmf:
+        print(json.dumps(format_bmf(all_rows), indent=2, sort_keys=True))
+    else:
+        print("GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, all wall/RSS budgets met.")
     return 0
 
 
