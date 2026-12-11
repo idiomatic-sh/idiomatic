@@ -49,7 +49,7 @@ run = ["cargo", "test", "--locked"]
 
 ### Optional tool keys
 
-- `target` is one Git glob relative to the manifest. An untargeted check participates in full and revision checks. Explicit paths, `--diff working-tree`, and `--diff staged` select only checks with a matching target.
+- `target` is one Git `:(glob)` relative to the manifest (Git pathspecs do **not** support `{a,b}` brace alternation — use separate patterns or a broader prefix instead). An untargeted check participates in full and revision checks. Explicit paths, `--diff working-tree`, and `--diff staged` select only checks with a matching target.
 - `output` accepts `"sarif"` for findings or `"bmf"` for measurements. Omit it for pass/fail commands.
 - `fix` is a literal command that `check --fix` runs before `run`.
 - `timeout-seconds` limits execution time and defaults to 600 seconds.

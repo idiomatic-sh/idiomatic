@@ -1,0 +1,25 @@
+---
+name: perf-iteration
+description: Profile, run crate-local replay loops with Asymptote BMF ratchets, and benchmark across symmetric multi-language corpora.
+---
+
+# Perf iteration
+
+Bounce between an **outer loop** (whole program) and an **inner loop** (captured cut of a hot crate), ratcheting wins with Asymptote BMF.
+
+## Outer loop (whole program)
+
+- **Profile first:** Use `tools/perf/runners/profiler` + built-in instrumentation + Linux `perf` / Peak RSS. Never guess.
+- **Symmetric corpora:** Keep the same repo count per major language (e.g. 2 complex external giants/lang locally, 1 fast smoke/lang for CI, plus relational dogfood).
+- **Capture a cut:** Run the full program once to capture real boundary inputs/outputs for the hottest crate(s).
+
+## Inner loop (hot crate cut)
+
+- Iterate in 1–3s inside the hot crate using `benches/` replay (`tools/perf/runners/replay`) and `dhat` `allocations` tests instead of full-repo runs on every edit.
+- Emit **Asymptote BMF** (`output = "bmf"`) and ratchet floors down (`asymptote check` / `asymptote down`), separating deterministic allocation/count locks from noisy wall timers.
+
+## When to bounce
+
+- **Outer loop** drives step-change architectural leaps across crates; **inner loop** extracts proven local headroom inside one hot crate.
+- Exit the inner loop as soon as returns diminish or the bottleneck moves — don't micro-polish a crate that's no longer a top outer-loop cost.
+- Bounce back to the outer loop to verify macro Wall/CPU/RSS + parity, ratchet floors, and re-profile for the next bottleneck.

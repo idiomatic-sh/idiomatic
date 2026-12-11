@@ -19,6 +19,10 @@ Keep logic with the code that needs it. Give a shared concept a small interface 
 - When absence changes a caller’s decision, model it as a named domain outcome. For example, represent a payment as `Pending` or `Settled(date)`. Avoid sentinel values and mode flags that make callers reconstruct the distinction.
 - Keep signatures required by an external protocol, such as Rust’s `Iterator::next` returning `None` at exhaustion.
 
+## Commit to one execution path
+
+Do not introduce optional dual backends, opt-in fast/slow modes, or special-case execution paths that split built-in inputs from user-supplied inputs. Dual paths double maintenance and create confusing failure modes. Either commit fully to one unified design that serves every input, or do not add the mechanism.
+
 ## Configure dependencies at construction
 
 Let the code that assembles the application (the composition root) read configuration, choose implementations, and inject the capability each service or adapter needs at construction. A constructor makes that dependency visible. A global or service locator hides it.
