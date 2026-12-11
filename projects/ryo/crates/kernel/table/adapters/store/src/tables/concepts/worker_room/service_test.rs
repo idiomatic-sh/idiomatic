@@ -55,6 +55,12 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     let reused = rooms.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
     assert_eq!(reused.len(), 0);
+
+    // Dropping all strong PieceBlock references releases the cached weak entry immediately.
+    drop(b1);
+    drop(b2);
+    let b3 = rooms.piece_block(&packed);
+    assert_eq!(b3.rows, RowCount::from(3));
 }
 
 /// Builds a 5-column packed block covering Constant, Sequence, Ordered, Unsorted, and Full encodings.

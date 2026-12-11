@@ -45,7 +45,8 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
     ];
     let mut resources = PhaseResources {
         symbols: &mut dict,
-        paths: &paths,
+        base_paths: &paths,
+        extra_paths: &[],
         absent: TextId::from(5_u32),
     };
     // Empty path at a valid slot is valid for capture_path.

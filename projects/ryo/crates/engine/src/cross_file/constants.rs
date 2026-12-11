@@ -121,6 +121,14 @@ pub(crate) const CLOSED_POPULATION_LIMIT: usize = 64;
 /// Maximum retained on-disk source bytes kept per shard in `LocateCache` before FIFO eviction.
 pub(crate) const LOCATE_DISK_BYTE_BUDGET: usize = 16_usize * 1024_usize * 1024_usize;
 
+/// Maximum bound host or materialized project tables cached per cross-file shard.
+pub(crate) const MAX_SHARD_CACHED_TABLES: usize = 32_usize;
+
+/// Maximum cumulative cell count (`rows * width`) retained across all cached host and project
+/// tables in one cross-file shard (`~2 MiB` raw cells), preventing large single-use tables
+/// from pinning RAM across unrelated heavy rules.
+pub(crate) const MAX_SHARD_CACHED_CELLS: usize = 262_144_usize;
+
 /// Sentinel cell word representing a null cell across all table encodings.
 pub(crate) const NULL_WORD: u64 = u64::MAX;
 

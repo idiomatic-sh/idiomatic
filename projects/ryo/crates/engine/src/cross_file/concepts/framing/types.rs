@@ -21,10 +21,10 @@ use ryo_operators::{
 };
 use ryo_plan::RuleCut;
 use ryo_programs::{BoundEmit, Programs};
-use ryo_relations::FileId;
+use ryo_relations::{FileId, Relation};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{Count, Tables};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Index into `CrossFileRun.requests`.
@@ -97,9 +97,80 @@ where
     pub groups: &'r [Vec<WorkEntry>],
 }
 
+/// Whether a candidate table fits inside the shard's cached cell budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CacheAdmission {
+    /// Candidate cells fit inside the budget and were charged.
+    Admitted,
+    /// Candidate would exceed the shard cell budget; skip caching.
+    OverBudget,
+}
+
+/// Pure inputs for binding a request's host tables inside a shard.
+pub(crate) struct HostBindRequest<'a, H> {
+    /// Request index within `CrossFileRun.requests`.
+    pub request_index: RequestIndex,
+    /// Canonical scan binding declaring hosted sources.
+    pub binding: &'a ScanBinding,
+    /// Host table suppliers for this request.
+    pub hosted_suppliers: &'a [H],
+    /// Joined inventory file ordinals used to remap `CellKind::File` cells.
+    pub inv_numbers: &'a [FileId],
+}
+
+/// Cache key identifying one bound host table for a request inside a cross-file shard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ShardHostKey {
+    /// Request index within `CrossFileRun.requests`.
+    pub request_index: RequestIndex,
+    /// Host supplier ordinal on that request.
+    pub supplier: Count,
+    /// Hosted table ordinal within that supplier.
+    pub table: HostedNumber,
+}
+
+/// Cache key identifying one materialized closed project relation inside a cross-file shard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct ShardProjectKey {
+    /// Active closed population slot within the current `cross_file` call.
+    pub population_slot: Count,
+    /// Catalog project relation materialized into worker tables.
+    pub relation: Relation,
+}
+
+/// Bounded per-shard cache of immutable bound host tables, materialized project tables, and
+/// numbered request inventories so repeated cross-file rules reuse tables and their lazy indexes.
+pub(crate) struct ShardTableCache<S>
+where
+    S: Tables,
+{
+    /// Cached bound host tables keyed by `(request_index, supplier, table)`.
+    pub host_tables: BTreeMap<ShardHostKey, S::Table>,
+    /// Cached materialized project tables keyed by `(population_slot, relation)`.
+    pub project_tables: BTreeMap<ShardProjectKey, S::Table>,
+    /// Cached joined inventory numbering per request index.
+    pub inventory_numbers: FxHashMap<RequestIndex, Vec<FileId>>,
+    /// Cumulative cell count (`rows * width`) currently retained in `host_tables` and `project_tables`.
+    pub cached_cells: Count,
+}
+
+impl<S> Default for ShardTableCache<S>
+where
+    S: Tables,
+{
+    fn default() -> Self {
+        Self {
+            host_tables: BTreeMap::new(),
+            project_tables: BTreeMap::new(),
+            inventory_numbers: FxHashMap::default(),
+            cached_cells: Count::from(0_usize),
+        }
+    }
+}
+
 /// Mutable per-shard scratch buffers, dictionary, path tables, and locator cache reused across
 /// all groups executed on one worker shard.
-pub(crate) struct ShardScratch<S, L, I>
+pub(crate) struct ShardScratch<'a, S, L, I>
 where
     S: Tables,
 {
@@ -107,12 +178,14 @@ where
     pub buffers: FileBuffers<S>,
     /// Worker-local symbol dictionary seeded from the coordinator's shared dictionary.
     pub words: Dictionary,
-    /// Worker-local repository path table indexed by file ordinal.
-    pub paths: ShardPaths,
+    /// Shard path table borrowing the coordinator's read-only joined paths with a small overlay.
+    pub paths: ShardPaths<'a>,
     /// Shared answer-side symbol table.
     pub answer_words: AnswerWords,
     /// Per-file locator cache cloned from the template locator.
     pub locate_cache: LocateCache<L, I>,
+    /// Bounded cache of immutable bound host/project tables and inventory numbers for this shard.
+    pub table_cache: ShardTableCache<S>,
 }
 
 /// Per-program-group repeat and intermediate-node reuse memos.
@@ -149,6 +222,8 @@ where
     pub missing_ids: &'a BTreeSet<FileId>,
     /// Whether the declared project inventory is empty or non-empty.
     pub inventory_state: InventoryPresence,
+    /// Active closed population slot when `population` is `Some`.
+    pub population_slot: Option<Count>,
     /// Optional closed project population collected for this request.
     pub population: Option<&'a CollectedPopulation<S::Packed>>,
 }

@@ -1,7 +1,7 @@
 //! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
 
 use super::service::{FramingService, number_inventory};
-use super::types::{FactBindInput, WorkEntry};
+use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
@@ -101,9 +101,17 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
         shapes: vec![shape.clone()],
         fail: None,
     }];
+    let mut cache = ShardTableCache::default();
+    let ok_req = HostBindRequest {
+        request_index: RequestIndex(0_usize),
+        binding: &binding,
+        hosted_suppliers: &ok_host,
+        inv_numbers: &[],
+    };
     let bound = svc
-        .bind_request_hosts(&binding, &ok_host, &[], &mut buffers, &mut words)
+        .bind_request_hosts_cached(&ok_req, &mut buffers, &mut words, &mut cache)
         .expect("ok");
+    cache.release_all(&mut buffers);
     assert!(bound.contains_key(&HostedNumber::from(0_u32)));
 
     let err_host = [MockHost {
@@ -112,8 +120,14 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
             "host failed".to_owned(),
         ))),
     }];
+    let err_req = HostBindRequest {
+        request_index: RequestIndex(1_usize),
+        binding: &binding,
+        hosted_suppliers: &err_host,
+        inv_numbers: &[],
+    };
     let err = svc
-        .bind_request_hosts(&binding, &err_host, &[], &mut buffers, &mut words)
+        .bind_request_hosts_cached(&err_req, &mut buffers, &mut words, &mut cache)
         .expect_err("must fail");
     assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "host failed"));
 }
@@ -186,9 +200,17 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
         rows: vec![(0_u64, 10_u64), (1_u64, 20_u64)],
     }];
     let inv_numbers = [FileId::from(105_u32), FileId::from(209_u32)];
+    let mut cache = ShardTableCache::default();
+    let req = HostBindRequest {
+        request_index: RequestIndex(0_usize),
+        binding: &binding,
+        hosted_suppliers: &host,
+        inv_numbers: &inv_numbers,
+    };
     let bound = svc
-        .bind_request_hosts(&binding, &host, &inv_numbers, &mut buffers, &mut words)
+        .bind_request_hosts_cached(&req, &mut buffers, &mut words, &mut cache)
         .expect("remap ok");
+    cache.release_all(&mut buffers);
     let table = bound
         .get(&HostedNumber::from(0_u32))
         .expect("hosted table present");
@@ -214,7 +236,8 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
 
 #[test]
 fn number_inventory_assigns_and_reuses_path_ordinals() {
-    let mut paths = ShardPaths::default();
+    let base_ids = FxHashMap::default();
+    let mut paths = ShardPaths::borrowing(&[], &base_ids);
     let inv = [
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
@@ -223,7 +246,7 @@ fn number_inventory_assigns_and_reuses_path_ordinals() {
     let n2 = number_inventory(&inv, &mut paths).expect("n2 ok");
     assert_eq!(n1, vec![FileId::from(0_u32), FileId::from(1_u32)]);
     assert_eq!(n2, vec![FileId::from(0_u32), FileId::from(1_u32)]);
-    assert_eq!(paths.paths.len(), 2_usize);
+    assert_eq!(paths.len(), Count::from(2_usize));
 }
 
 struct EmptyHost;
@@ -500,11 +523,13 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     );
     let admitted_files = [FileId::from(0_u32)];
     let missing_ids = BTreeSet::new();
-    let mut shard_paths = ShardPaths::default();
+    let base_ids = FxHashMap::default();
+    let mut shard_paths = ShardPaths::borrowing(&[], &base_ids);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let factory = TestStore::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut table_cache = ShardTableCache::default();
 
     let bound = svc
         .bind_request_facts(
@@ -514,11 +539,13 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
                 admitted_files: &admitted_files,
                 missing_ids: &missing_ids,
                 inventory_state: InventoryPresence::NonEmpty,
+                population_slot: None,
                 population: None,
             },
             &mut shard_paths,
             &mut words,
             &mut buffers,
+            &mut table_cache,
         )
         .expect("bind_request_facts must succeed");
 

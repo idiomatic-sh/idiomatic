@@ -26,6 +26,10 @@ use std::sync::Arc;
 
 /// Maximum number of sorted key scratch vectors kept per worker room.
 const MAX_KEY_SCRATCH: usize = 16;
+/// Maximum retained capacity of a single recycled key scratch vector (64K cells = 512 KiB).
+const MAX_KEY_SCRATCH_CAP: usize = 65_536;
+/// Threshold above which dead weak `PieceBlock` entries are pruned before growing the cache map.
+const PIECE_BLOCK_PRUNE_THRESHOLD: usize = 1024;
 
 impl Default for RoomId {
     fn default() -> Self {
@@ -104,11 +108,11 @@ impl<I> RoomService<I> {
         renumber_block(packed, files, words, &mut self.room.schemas.borrow_mut())
     }
 
-    /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across populations.
+    /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across live populations.
     pub(crate) fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
         let packed_id = packed.id();
         let mut blocks = self.room.piece_blocks.borrow_mut();
-        if let Some(existing) = blocks.get(&packed_id) {
+        if let Some(existing) = blocks.get(&packed_id).and_then(std::rc::Weak::upgrade) {
             debug_assert_eq!(
                 &existing.shape,
                 packed.shape(),
@@ -124,7 +128,10 @@ impl<I> RoomService<I> {
                 packed.home(),
                 "cached PieceBlock home must match PackedTable with identical PackedId"
             );
-            return Rc::clone(existing);
+            return existing;
+        }
+        if blocks.len() >= PIECE_BLOCK_PRUNE_THRESHOLD && blocks.len() == blocks.capacity() {
+            blocks.retain(|_id, weak| weak.strong_count() > 0);
         }
         let shape = self.intern_shape(packed.shape());
         let block = Rc::new(PieceBlock {
@@ -136,7 +143,7 @@ impl<I> RoomService<I> {
             postings: OnceCell::new(),
             identity_rows: OnceCell::new(),
         });
-        let _previous = blocks.insert(packed_id, Rc::clone(&block));
+        let _previous = blocks.insert(packed_id, Rc::downgrade(&block));
         block
     }
 
@@ -323,9 +330,10 @@ impl<I: Instruments> RoomService<I> {
 }
 
 impl WorkerRoom {
-    /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops.
+    /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
+    /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
     pub(crate) fn return_key_scratch(&self, mut vector: Vec<CellWord>) {
-        if vector.capacity() == 0 {
+        if vector.capacity() == 0 || vector.capacity() > MAX_KEY_SCRATCH_CAP {
             return;
         }
         vector.clear();

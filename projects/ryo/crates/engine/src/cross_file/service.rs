@@ -343,7 +343,7 @@ where
             .requests
             .first()
             .map(|req| ryo_programs::symbols(req.programs));
-        let joined = match self
+        let mut joined = match self
             .carry
             .join_handovers(handed, base_prefix, &mut coord_store)
         {
@@ -355,12 +355,18 @@ where
         };
 
         let collected = self.collect_request_populations(&run, &mut coord_store, &joined, retained);
+        // Release the coordinator store, LanguageNotes, and ManifestText before shard evaluation.
+        drop(coord_store);
+        joined.clear_collection_inputs();
         let work_plan = self
             .framing
             .plan_work_groups(&run, &collected.pop_slots, &joined);
 
         let share_start = self.instruments.enter(CrossFilePoint::Share.into());
-        let shared_words = ryo_symbols::intern::service::share(&joined.words);
+        let shared_words = ryo_symbols::intern::service::freeze(std::mem::replace(
+            &mut joined.words,
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
+        ));
         self.instruments.leave(share_start, &[]);
 
         let spread_result = {

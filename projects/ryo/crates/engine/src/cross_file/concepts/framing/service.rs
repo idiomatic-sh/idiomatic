@@ -2,8 +2,9 @@
 //! input framing for cross-file evaluation.
 
 use super::types::{
-    BoundRequestFacts, FactBindInput, FileSource, FrameEntryInput, FramedEval, LoadIndex,
-    RequestIndex, ShardScratch, WorkEntry, WorkGroupKey, WorkPlan,
+    BoundRequestFacts, CacheAdmission, FactBindInput, FileSource, FrameEntryInput, FramedEval,
+    HostBindRequest, LoadIndex, RequestIndex, ShardHostKey, ShardProjectKey, ShardScratch,
+    ShardTableCache, WorkEntry, WorkGroupKey, WorkPlan,
 };
 use crate::cross_file::concepts::joined::service::{
     JoinedService, build_inventory_table, build_joined_frontiers,
@@ -18,6 +19,7 @@ use crate::cross_file::concepts::readiness::service::{
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
+use crate::cross_file::constants::{MAX_SHARD_CACHED_CELLS, MAX_SHARD_CACHED_TABLES};
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, CrossFileRun, RequestFile};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::errors::FileRefusal;
@@ -41,6 +43,37 @@ use ryo_table::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+impl<S> ShardTableCache<S>
+where
+    S: Tables,
+{
+    /// Releases every cached host and project table back through `buffers` before shard drop.
+    pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
+        let host_tables = std::mem::take(&mut self.host_tables);
+        for (_key, table) in host_tables {
+            ryo_operators::run::service::release(buffers, table);
+        }
+        let project_tables = std::mem::take(&mut self.project_tables);
+        for (_key, table) in project_tables {
+            ryo_operators::run::service::release(buffers, table);
+        }
+        self.inventory_numbers.clear();
+        self.cached_cells = Count::from(0_usize);
+    }
+
+    /// Charges `cells` against the shard cache budget if it fits within [`MAX_SHARD_CACHED_CELLS`].
+    fn try_reserve_cells(&mut self, cells: Count) -> CacheAdmission {
+        let Some(next) = usize::from(self.cached_cells).checked_add(usize::from(cells)) else {
+            return CacheAdmission::OverBudget;
+        };
+        if next > MAX_SHARD_CACHED_CELLS {
+            return CacheAdmission::OverBudget;
+        }
+        self.cached_cells = Count::from(next);
+        CacheAdmission::Admitted
+    }
+}
 
 /// Pure data key identifying one load source within a call without pointer identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,7 +112,7 @@ pub(crate) fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> Bou
 /// Returns [`FileRefusal::Table`] with `TooManyRows` if the path count exceeds `u32::MAX`.
 pub(crate) fn number_inventory(
     inventory: &[FilePath],
-    shard_paths: &mut ShardPaths,
+    shard_paths: &mut ShardPaths<'_>,
 ) -> Result<Vec<FileId>, FileRefusal> {
     let mut numbers = Vec::with_capacity(inventory.len());
     for inv in inventory {
@@ -94,6 +127,71 @@ struct AcceptedFileSlices<'a> {
     missing_ids: BTreeSet<FileId>,
     /// Joined file IDs mapped to resident bytes or deferred disk paths.
     file_sources: FxHashMap<FileId, FileSource<'a>>,
+}
+
+/// Filters out syntax-rejected request files when `skipped` is non-empty.
+fn filter_skipped_files<'a>(
+    files: &[RequestFile<'a>],
+    skipped: &[FilePath],
+) -> Vec<RequestFile<'a>> {
+    files
+        .iter()
+        .filter(|req_file| {
+            skipped
+                .binary_search_by(|skip| skip.as_ref().cmp(request_file_path(req_file).as_ref()))
+                .is_err()
+        })
+        .cloned()
+        .collect()
+}
+
+/// Remaps `CellKind::File` cells in a bound host table using `inv_numbers` and releases `raw_table`.
+fn remap_host_file_columns<S>(
+    shape: &ryo_table::Shape,
+    prepared: &S::Prepared,
+    raw_table: S::Table,
+    inv_numbers: &[FileId],
+    buffers: &mut FileBuffers<S>,
+) -> Result<S::Table, FileRefusal>
+where
+    S: Tables,
+{
+    let cols = ryo_table::table::service::columns(shape);
+    if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
+        return Ok(raw_table);
+    }
+    let mut remapped_filler = ryo_operators::run::service::write_filled(buffers, prepared);
+    {
+        let reader = ryo_operators::run::service::read(buffers, &raw_table);
+        let rc = usize::from(reader.rows());
+        for (col_idx, col) in cols.iter().enumerate() {
+            let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+            let cursor = reader.column(cn);
+            let mut out_col = remapped_filler.take();
+            out_col.reserve(rc);
+            for row_idx in 0_usize..rc {
+                let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                let cell = cursor.at(rn);
+                let mapped = if col.kind == CellKind::File {
+                    let idx = usize::try_from(u64::from(cell)).unwrap_or(usize::MAX);
+                    inv_numbers
+                        .get(idx)
+                        .map_or(cell, |&id| CellWord::from(u64::from(u32::from(id))))
+                } else {
+                    cell
+                };
+                out_col.push(mapped);
+            }
+            remapped_filler.column(out_col);
+        }
+    }
+    ryo_operators::run::service::release(buffers, raw_table);
+    let remapped_validated = ryo_operators::run::service::filled(buffers, remapped_filler)
+        .map_err(FileRefusal::Table)?;
+    Ok(ryo_operators::run::service::bound(
+        buffers,
+        &remapped_validated,
+    ))
 }
 
 /// Extracts absent file IDs and source descriptors from accepted request files.
@@ -259,18 +357,19 @@ where
         S: Tables,
     {
         let mut raw_entries = Vec::new();
-        let mut frontier_file_lists: Vec<Vec<FileId>> = Vec::new();
-        let mut file_path_lists: Vec<Vec<FilePath>> = Vec::new();
+        let mut request_paths: Vec<Vec<FilePath>> = Vec::with_capacity(run.requests.len());
+        let mut request_file_ids: Vec<Vec<FileId>> = Vec::with_capacity(run.requests.len());
         let mut load_indices: FxHashMap<LoadSourceKey, LoadIndex> = FxHashMap::default();
         let mut next_load = 0_usize;
 
         for (req_idx, req) in run.requests.iter().enumerate() {
-            let paths: Vec<FilePath> = req
-                .files
-                .iter()
-                .map(|req_file| FilePath::from(request_file_path(req_file).as_ref().to_owned()))
-                .collect();
-            let file_ids: Vec<FileId> = req.files.iter().map(request_file_id).collect();
+            request_paths.push(
+                req.files
+                    .iter()
+                    .map(|req_file| FilePath::from(request_file_path(req_file).as_ref().to_owned()))
+                    .collect(),
+            );
+            request_file_ids.push(req.files.iter().map(request_file_id).collect());
             for closed_rule in req.rules {
                 let load_key = run
                     .bindings
@@ -284,36 +383,42 @@ where
                     assigned
                 });
                 let order = Count::from(raw_entries.len());
-                let cut = ryo_programs::program_cut(req.programs, closed_rule.rule);
-                let reads_frontiers = matches!(cut, RuleCut::Split(_));
-                let rule_needs_project = !self
+                let reads_frontiers = matches!(
+                    ryo_programs::program_cut(req.programs, closed_rule.rule),
+                    RuleCut::Split(_)
+                );
+                let pop_slot = if self
                     .project_relations_for_rule(req.programs, closed_rule.rule)
-                    .is_empty();
-                let pop_slot = if rule_needs_project {
+                    .is_empty()
+                {
+                    ProjectPopulationSlot::None
+                } else {
                     request_pop_slots
                         .get(req_idx)
                         .cloned()
                         .unwrap_or(ProjectPopulationSlot::None)
-                } else {
-                    ProjectPopulationSlot::None
                 };
-                frontier_file_lists.push(if reads_frontiers {
-                    file_ids.clone()
-                } else {
-                    Vec::new()
-                });
-                file_path_lists.push(paths.clone());
-                raw_entries.push((order, req_idx, load, *closed_rule, pop_slot));
+                raw_entries.push((
+                    order,
+                    req_idx,
+                    load,
+                    *closed_rule,
+                    reads_frontiers,
+                    pop_slot,
+                ));
             }
         }
 
         let reader_items: Vec<ReaderItem<'_>> = raw_entries
             .iter()
-            .enumerate()
-            .filter_map(|(idx, &(_, req_idx, _, closed_rule, _))| {
+            .filter_map(|&(_, req_idx, _, closed_rule, reads_frontiers, _)| {
                 let req = run.requests.get(req_idx)?;
-                let files = file_path_lists.get(idx).map_or(&[][..], Vec::as_slice);
-                let frontier_files = frontier_file_lists.get(idx).map_or(&[][..], Vec::as_slice);
+                let files = request_paths.get(req_idx).map_or(&[][..], Vec::as_slice);
+                let frontier_files = if reads_frontiers {
+                    request_file_ids.get(req_idx).map_or(&[][..], Vec::as_slice)
+                } else {
+                    &[]
+                };
                 Some(ReaderItem {
                     binding: closed_rule.binding,
                     request: req.request,
@@ -326,32 +431,28 @@ where
         let tracker = self.last_reader.count_readers(&reader_items, joined);
 
         let mut grouped_map: BTreeMap<WorkGroupKey, Vec<WorkEntry>> = BTreeMap::new();
-        for (idx, (order, req_idx, load, closed_rule, project_slot)) in
+        for (idx, (order, req_idx, load, closed_rule, _reads_frontiers, project_slot)) in
             raw_entries.into_iter().enumerate()
         {
-            let Some(req) = run.requests.get(req_idx) else {
-                continue;
-            };
-            let Some(&scope) = tracker.scopes.get(idx) else {
-                continue;
-            };
-            let repeat = tracker.may_repeat(scope);
-            let group_key = WorkGroupKey {
-                load,
-                rule: closed_rule.rule,
-                binding: closed_rule.binding,
-            };
-            grouped_map.entry(group_key).or_default().push(WorkEntry {
-                order,
-                request_index: RequestIndex(req_idx),
-                request: req.request,
-                binding: closed_rule.binding,
-                rule: closed_rule.rule,
-                rows: closed_rule.rows,
-                scope,
-                repeat,
-                project_slot,
-            });
+            if let (Some(req), Some(&scope)) = (run.requests.get(req_idx), tracker.scopes.get(idx))
+            {
+                let key = WorkGroupKey {
+                    load,
+                    rule: closed_rule.rule,
+                    binding: closed_rule.binding,
+                };
+                grouped_map.entry(key).or_default().push(WorkEntry {
+                    order,
+                    request_index: RequestIndex(req_idx),
+                    request: req.request,
+                    binding: closed_rule.binding,
+                    rule: closed_rule.rule,
+                    rows: closed_rule.rows,
+                    scope,
+                    repeat: tracker.may_repeat(scope),
+                    project_slot,
+                });
+            }
         }
         WorkPlan {
             tracker,
@@ -359,18 +460,18 @@ where
         }
     }
 
-    /// Fills every host table referenced by `binding.hosted` from `hosted_suppliers` into `buffers`.
+    /// Fills every host table referenced by `req.binding.hosted` from `req.hosted_suppliers` into `buffers`,
+    /// reusing shard-cached immutable host tables (and their lazy column indexes) when available.
     ///
     /// # Errors
     ///
     /// Preserves any original host [`FileRefusal`] or table validation error.
-    pub(crate) fn bind_request_hosts<S, H>(
+    pub(crate) fn bind_request_hosts_cached<S, H>(
         &self,
-        binding: &ScanBinding,
-        hosted_suppliers: &[H],
-        inv_numbers: &[FileId],
+        req: &HostBindRequest<'_, H>,
         buffers: &mut FileBuffers<S>,
         words: &mut Dictionary,
+        table_cache: &mut ShardTableCache<S>,
     ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
     where
         S: Tables,
@@ -380,13 +481,22 @@ where
             .instruments
             .enter(CrossFilePoint::EvaluateBindHosted.into());
         let mut bound = FxHashMap::default();
-        for &source in &binding.hosted {
+        for &source in &req.binding.hosted {
             if bound.contains_key(&source.table) {
+                continue;
+            }
+            let cache_key = ShardHostKey {
+                request_index: req.request_index,
+                supplier: source.supplier,
+                table: source.table,
+            };
+            if let Some(cached) = table_cache.host_tables.get(&cache_key) {
+                let _prev = bound.insert(source.table, cached.clone());
                 continue;
             }
             let supplier_idx = usize::from(source.supplier);
             let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-            let Some(host) = hosted_suppliers.get(supplier_idx) else {
+            let Some(host) = req.hosted_suppliers.get(supplier_idx) else {
                 self.instruments.leave(start, &[]);
                 return Err(FileRefusal::Operator(
                     ryo_operators::OperatorFault::MissingInput,
@@ -412,48 +522,31 @@ where
                 }
             };
             let raw_table = ryo_operators::run::service::bound(buffers, &validated);
-            let cols = ryo_table::table::service::columns(shape);
-            let has_file_col = cols.iter().any(|col| col.kind == CellKind::File);
-            let table = if has_file_col && !inv_numbers.is_empty() {
-                let mut remapped_filler =
-                    ryo_operators::run::service::write_filled(buffers, &prepared);
-                {
-                    let reader = ryo_operators::run::service::read(buffers, &raw_table);
-                    let rc = usize::from(reader.rows());
-                    for (col_idx, col) in cols.iter().enumerate() {
-                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-                        let cursor = reader.column(cn);
-                        let mut out_col = remapped_filler.take();
-                        out_col.reserve(rc);
-                        for row_idx in 0_usize..rc {
-                            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                            let cell = cursor.at(rn);
-                            let mapped = if col.kind == CellKind::File {
-                                let idx = usize::try_from(u64::from(cell)).unwrap_or(usize::MAX);
-                                inv_numbers
-                                    .get(idx)
-                                    .map_or(cell, |&id| CellWord::from(u64::from(u32::from(id))))
-                            } else {
-                                cell
-                            };
-                            out_col.push(mapped);
-                        }
-                        remapped_filler.column(out_col);
-                    }
+            let table = match remap_host_file_columns(
+                shape,
+                &prepared,
+                raw_table,
+                req.inv_numbers,
+                buffers,
+            ) {
+                Ok(table) => table,
+                Err(err) => {
+                    self.instruments.leave(start, &[]);
+                    return Err(err);
                 }
-                ryo_operators::run::service::release(buffers, raw_table);
-                let remapped_validated =
-                    match ryo_operators::run::service::filled(buffers, remapped_filler) {
-                        Ok(filled_table) => filled_table,
-                        Err(err) => {
-                            self.instruments.leave(start, &[]);
-                            return Err(FileRefusal::Table(err));
-                        }
-                    };
-                ryo_operators::run::service::bound(buffers, &remapped_validated)
-            } else {
-                raw_table
             };
+            let table_cells = {
+                let reader = ryo_operators::run::service::read(buffers, &table);
+                Count::from(
+                    usize::from(reader.rows())
+                        .saturating_mul(usize::from(reader.width()).max(1_usize)),
+                )
+            };
+            if table_cache.host_tables.len() < MAX_SHARD_CACHED_TABLES
+                && table_cache.try_reserve_cells(table_cells) == CacheAdmission::Admitted
+            {
+                let _cached = table_cache.host_tables.insert(cache_key, table.clone());
+            }
             let _prev = bound.insert(source.table, table);
         }
         self.instruments.leave(start, &[]);
@@ -468,9 +561,10 @@ where
     pub(crate) fn bind_request_facts<S>(
         &self,
         input: &FactBindInput<'_, S>,
-        shard_paths: &mut ShardPaths,
+        shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
         buffers: &mut FileBuffers<S>,
+        table_cache: &mut ShardTableCache<S>,
     ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
     where
         S: Tables,
@@ -478,8 +572,7 @@ where
         let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
         let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
         let fs_name: &str = self.catalog.name(FilesystemFile::relation()).into();
-        let bases = ryo_programs::bases(input.programs, input.rule);
-        for base in bases {
+        for base in ryo_programs::bases(input.programs, input.rule) {
             let rel_input = base.input;
             if facts.contains_key(&rel_input) {
                 continue;
@@ -501,14 +594,37 @@ where
                 && let Some(pop) = input.population
                 && let Some(packed) = pop.tables.get(&rel)
             {
-                let mat = self.joined.materialize_project_table(
-                    rel,
-                    pop,
-                    packed,
-                    shard_paths,
-                    words,
-                    buffers,
-                )?;
+                let cache_key = input
+                    .population_slot
+                    .map(|population_slot| ShardProjectKey {
+                        population_slot,
+                        relation: rel,
+                    });
+                let mat = if let Some(key) = cache_key
+                    && let Some(cached) = table_cache.project_tables.get(&key)
+                {
+                    cached.clone()
+                } else {
+                    let built = self.joined.materialize_project_table(
+                        rel,
+                        pop,
+                        packed,
+                        shard_paths,
+                        words,
+                        buffers,
+                    )?;
+                    let cells = Count::from(
+                        usize::from(packed.rows())
+                            .saturating_mul(usize::from(packed.width()).max(1_usize)),
+                    );
+                    if let Some(key) = cache_key
+                        && table_cache.project_tables.len() < MAX_SHARD_CACHED_TABLES
+                        && table_cache.try_reserve_cells(cells) == CacheAdmission::Admitted
+                    {
+                        let _cached = table_cache.project_tables.insert(key, built.clone());
+                    }
+                    built
+                };
                 project_for_memo.push(ProjectMemoTable {
                     input: rel_input,
                     table: mat.clone(),
@@ -522,22 +638,33 @@ where
         })
     }
 
-    /// Numbers inventory, validates admitted paths, binds hosts/frontiers/facts, and validates plan.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
-    pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
+    /// Resolves or caches the joined inventory numbering for `request_index` while recording
+    /// `CrossFilePoint::JoinedNumber`.
+    fn resolve_inventory_numbers<S, L>(
         &self,
-        input: &FrameEntryInput<'a, S, H, O>,
-        scratch: &mut ShardScratch<S, L, I>,
-    ) -> Result<FramedEval<'a, S>, FileRefusal>
+        request_index: RequestIndex,
+        inventory: &[FilePath],
+        scratch: &mut ShardScratch<'_, S, L, I>,
+    ) -> Result<Vec<FileId>, FileRefusal>
     where
         S: Tables,
-        H: HostTables,
     {
         let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
-        let inv_result = number_inventory(input.req.inputs.inventory, &mut scratch.paths);
+        let inv_result =
+            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&request_index) {
+                Ok(cached.clone())
+            } else {
+                let computed = number_inventory(inventory, &mut scratch.paths);
+                if let Ok(numbers) = &computed
+                    && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
+                {
+                    let _prev = scratch
+                        .table_cache
+                        .inventory_numbers
+                        .insert(request_index, numbers.clone());
+                }
+                computed
+            };
         let inv_count = inv_result.as_ref().map_or(0_usize, Vec::len);
         self.instruments.leave(
             num_start,
@@ -546,30 +673,48 @@ where
                 value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
             }],
         );
-        let inv_numbers = inv_result?;
+        inv_result
+    }
 
-        let accepted: Vec<RequestFile<'a>> = input
-            .req
-            .files
-            .iter()
-            .filter(|req_file| {
-                input
-                    .skipped
-                    .binary_search_by(|skip| {
-                        skip.as_ref().cmp(request_file_path(req_file).as_ref())
-                    })
-                    .is_err()
-            })
-            .cloned()
-            .collect();
+    /// Numbers inventory, validates admitted paths, binds hosts/frontiers/facts, and validates plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
+    pub(crate) fn frame_ready_entry<'a, S, H, O, L>(
+        &self,
+        input: &FrameEntryInput<'a, S, H, O>,
+        scratch: &mut ShardScratch<'_, S, L, I>,
+    ) -> Result<FramedEval<'a, S>, FileRefusal>
+    where
+        S: Tables,
+        H: HostTables,
+    {
+        let inv_numbers = self.resolve_inventory_numbers(
+            input.entry.request_index,
+            input.req.inputs.inventory,
+            scratch,
+        )?;
+        let filtered_accepted: Vec<RequestFile<'a>>;
+        let accepted: &[RequestFile<'a>] = if input.skipped.is_empty() {
+            input.req.files
+        } else {
+            filtered_accepted = filter_skipped_files(input.req.files, input.skipped);
+            &filtered_accepted
+        };
         let admitted_files =
-            resolve_admitted_paths(&accepted, input.req.inputs.inventory, &inv_numbers)?;
-        let hosted = self.bind_request_hosts(
-            input.binding,
-            input.req.hosted,
-            &inv_numbers,
+            resolve_admitted_paths(accepted, input.req.inputs.inventory, &inv_numbers)?;
+        let host_req = HostBindRequest {
+            request_index: input.entry.request_index,
+            binding: input.binding,
+            hosted_suppliers: input.req.hosted,
+            inv_numbers: &inv_numbers,
+        };
+        let hosted = self.bind_request_hosts_cached(
+            &host_req,
             &mut scratch.buffers,
             &mut scratch.words,
+            &mut scratch.table_cache,
         )?;
         let frontiers = match input.cut {
             RuleCut::Split(split_cut) => {
@@ -593,11 +738,15 @@ where
         self.readiness
             .validate_closed_plan(plan, emit.node, &carried_nodes, input.incomplete)?;
 
-        let accepted_slices = partition_accepted_files(&accepted, &admitted_files);
+        let accepted_slices = partition_accepted_files(accepted, &admitted_files);
         let inventory_state = if input.req.inputs.inventory.is_empty() {
             InventoryPresence::Empty
         } else {
             InventoryPresence::NonEmpty
+        };
+        let population_slot = match input.entry.project_slot {
+            ProjectPopulationSlot::Active(slot) => Some(slot),
+            ProjectPopulationSlot::None | ProjectPopulationSlot::Refused(_) => None,
         };
         let fact_input = FactBindInput {
             programs: input.req.programs,
@@ -605,6 +754,7 @@ where
             admitted_files: &admitted_files,
             missing_ids: &accepted_slices.missing_ids,
             inventory_state,
+            population_slot,
             population: input.population,
         };
         let bound_facts = self.bind_request_facts(
@@ -612,6 +762,7 @@ where
             &mut scratch.paths,
             &mut scratch.words,
             &mut scratch.buffers,
+            &mut scratch.table_cache,
         )?;
         self.instruments.leave(setup_start, &[]);
 

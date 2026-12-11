@@ -392,3 +392,87 @@ fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
         [RowNumber::from(1)]
     );
 }
+
+#[test]
+fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+
+    // 1. Empty input builds an empty index without disturbing spare buffers.
+    let empty = indexes.build(std::iter::empty(), &mut spare);
+    assert_eq!(row_lookup::get(&empty, IndexKey::from(0)).0, []);
+    assert_eq!(row_lookup::get(&empty, IndexKey::from(u64::MAX)).0, []);
+    row_lookup::give_back(empty, &mut spare);
+
+    // 2. Seed a small pooled map, then run a high-cardinality (> MAP_CAPACITY = 4096) sparse build.
+    //    Verify exact order preservation for unique + duplicated keys AND that the pooled small
+    //    map is preserved instead of being evicted and discarded by the oversized build.
+    let small_sparse = [0_u64, 1_u64 << 40_u32, 0_u64].map(IndexKey::from);
+    row_lookup::give_back(
+        indexes.build(small_sparse.into_iter(), &mut spare),
+        &mut spare,
+    );
+    assert_eq!(spare.as_ref().maps.len(), 1_usize, "small map pooled");
+
+    let count = 5_000_usize;
+    let mut keys = Vec::with_capacity(count);
+    for idx in 0..count {
+        let raw = if idx % 5 == 0 {
+            // Heavy duplicate key near u64::MAX
+            u64::MAX - 1
+        } else if idx % 7 == 0 {
+            // Exact NULL sentinel
+            u64::MAX
+        } else {
+            // High-bit-only differing keys (node-id-like `(file << 32) | 7`)
+            (u64::try_from(idx).expect("idx fits u64") << 32_u32) | 7_u64
+        };
+        keys.push(IndexKey::from(raw));
+    }
+    let built = indexes.build(keys.iter().copied(), &mut spare);
+    assert!(
+        built.as_ref().offsets.is_empty() && !built.as_ref().spans.is_empty(),
+        "high-bit wide keys must use the sparse layout"
+    );
+    assert_eq!(
+        spare.as_ref().maps.len(),
+        1_usize,
+        "oversized sparse build must not evict pooled small map"
+    );
+
+    // Verify duplicated keys preserve exact ascending row order.
+    let expected_dup: Vec<RowNumber> = (0..count)
+        .filter(|idx| idx % 5 == 0)
+        .map(|idx| RowNumber::from(u32::try_from(idx).expect("row fits u32")))
+        .collect();
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(u64::MAX - 1)).0,
+        expected_dup.as_slice()
+    );
+
+    let expected_null: Vec<RowNumber> = (0..count)
+        .filter(|idx| idx % 5 != 0 && idx % 7 == 0)
+        .map(|idx| RowNumber::from(u32::try_from(idx).expect("row fits u32")))
+        .collect();
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(u64::MAX)).0,
+        expected_null.as_slice()
+    );
+
+    // Verify unique high-bit keys (length == 1 fast path) and absent probes.
+    for idx in [1_usize, 2, 3, 4, 6, 4_999] {
+        if idx % 5 != 0 && idx % 7 != 0 {
+            let key = IndexKey::from((u64::try_from(idx).expect("idx fits u64") << 32_u32) | 7_u64);
+            assert_eq!(
+                row_lookup::get(&built, key).0,
+                &[RowNumber::from(u32::try_from(idx).expect("row fits u32"))]
+            );
+        }
+    }
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from((999_999_u64 << 32_u32) | 7_u64)).0,
+        []
+    );
+    assert_eq!(row_lookup::get(&built, IndexKey::from(0_u64)).0, []);
+    row_lookup::give_back(built, &mut spare);
+}

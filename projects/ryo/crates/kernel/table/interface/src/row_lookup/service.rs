@@ -12,6 +12,7 @@ use super::types::{
 use crate::table::types::{CellWord, Count, MatchedRows, RowNumber};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 impl From<TablePoint> for instrumentation::PointName {
     fn from(point: TablePoint) -> Self {
@@ -114,7 +115,15 @@ struct DenseLayout {
 /// Selects the dense CSR or sparse hash postings representation for the input words.
 fn postings(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     if keys.is_empty() {
-        return sparse(keys, spare);
+        return PostingStorage {
+            base: IndexKey::from(0),
+            present_buckets: Count::from(0),
+            null_bucket: NullBucket::Absent,
+            offsets: Vec::new(),
+            spans: FxHashMap::default(),
+            rows: Vec::new(),
+        }
+        .into();
     }
     let mut lo = u64::MAX;
     let mut hi = 0_u64;
@@ -281,21 +290,32 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     let mut spans = take_map(spare, Count::from(keys.len()));
     let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
     let order = take_order(spare);
-    for (key, ordinal) in numbered_rows(keys.iter()) {
-        let span = spans.entry(*key).or_insert(PostingRange {
-            start: u32::from(ordinal).into(),
-            length: 0.into(),
-        });
-        order.push(RowNumber::from(u32::from(span.start)));
-        span.start = u32::from(ordinal).into();
-        span.length = (u32::from(span.length) + 1).into();
+    order.reserve_exact(keys.len());
+    for (&key, ordinal) in numbered_rows(keys.iter()) {
+        let ord = u32::from(ordinal);
+        match spans.entry(key) {
+            Entry::Vacant(slot) => {
+                let _inserted = slot.insert(PostingRange {
+                    start: ord.into(),
+                    length: 1.into(),
+                });
+                order.push(ordinal);
+            }
+            Entry::Occupied(mut slot) => {
+                let span = slot.get_mut();
+                order.push(RowNumber::from(u32::from(span.start)));
+                span.start = ord.into();
+                span.length = (u32::from(span.length) + 1).into();
+            }
+        }
     }
+    rows.reserve_exact(keys.len().saturating_sub(rows.len()));
     rows.resize(keys.len(), RowNumber::from(0));
     let mut offset = 0_u32;
     let mut unfilled = rows.as_mut_slice();
-    for ((key, first_link), ordinal) in numbered_rows(keys.iter().zip(order.iter())) {
+    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(order.iter())) {
         // A key's first source row links to itself. Lay out its group exactly once.
-        if *first_link != ordinal {
+        if first_link != ordinal {
             continue;
         }
         let Some(span) = spans.get_mut(key) else {
@@ -306,10 +326,18 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
             unfilled.split_at_mut(usize::try_from(length).unwrap_or_default());
         unfilled = remaining;
         let mut row = RowNumber::from(u32::from(span.start));
-        for output in posting.iter_mut().rev() {
-            *output = row;
-            if let Some(previous) = order.get(usize::try_from(u32::from(row)).unwrap_or_default()) {
-                row = *previous;
+        if length == 1 {
+            if let Some(only) = posting.first_mut() {
+                *only = row;
+            }
+        } else {
+            for output in posting.iter_mut().rev() {
+                *output = row;
+                if let Some(&previous) =
+                    order.get(usize::try_from(u32::from(row)).unwrap_or_default())
+                {
+                    row = previous;
+                }
             }
         }
         span.start = offset.into();
@@ -437,11 +465,16 @@ fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
     }
 }
 
-/// Takes a cleared sparse map, reserving up to the build limit for its input.
+/// Takes a cleared sparse map, reserving up to the build limit for its input without evicting
+/// pooled small maps on oversized builds that `retain_map` would subsequently discard.
 pub(super) fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexKey, PostingRange> {
-    let spare = spare.as_mut();
-    let mut map = spare.maps.pop().unwrap_or_default();
-    map.reserve(usize::from(count).min(SCRATCH_CAPACITY));
+    let need = usize::from(count);
+    let mut map = if need <= MAP_CAPACITY {
+        spare.as_mut().maps.pop().unwrap_or_default()
+    } else {
+        FxHashMap::default()
+    };
+    map.reserve(need.min(SCRATCH_CAPACITY));
     map
 }
 

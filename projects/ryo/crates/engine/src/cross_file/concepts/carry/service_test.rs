@@ -521,3 +521,134 @@ fn missing_destination_absent_returns_missing_public_null() {
     );
     assert_eq!(res.err(), Some(TableError::MissingPublicNull));
 }
+
+fn assert_joined_equivalent(
+    baseline: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore>,
+    candidate: &crate::cross_file::concepts::joined::types::JoinedHandovers<TestStore>,
+    workers: usize,
+) {
+    assert_eq!(
+        baseline.paths, candidate.paths,
+        "paths match for {workers}w"
+    );
+    assert_eq!(
+        baseline.words.count(),
+        candidate.words.count(),
+        "word count matches for {workers}w"
+    );
+    let word_count = u32::try_from(u64::from(baseline.words.count())).unwrap_or(0_u32);
+    for slot in 0_u32..word_count {
+        let id = TextId::from(slot);
+        assert_eq!(
+            <&[u8]>::from(baseline.words.text(id)),
+            <&[u8]>::from(candidate.words.text(id)),
+            "word slot {slot} matches for {workers}w"
+        );
+    }
+    for file_raw in 0_u32..8_u32 {
+        let key = BlockKey {
+            file: FileId::from(file_raw),
+            block: CarriedBlock::from(0_u32),
+        };
+        let b_base = baseline.get_block(key).expect("baseline block");
+        let b_cand = candidate.get_block(key).expect("candidate block");
+        for col in 0_u32..2_u32 {
+            assert_eq!(
+                b_base.cell(RowNumber::from(0_u32), ColumnNumber::from(col)),
+                b_cand.cell(RowNumber::from(0_u32), ColumnNumber::from(col)),
+                "cell ({file_raw}, {col}) matches for {workers}w"
+            );
+        }
+        assert_eq!(
+            baseline.manifests.get(&FileId::from(file_raw)),
+            candidate.manifests.get(&FileId::from(file_raw)),
+            "manifest matches for file {file_raw} on {workers}w"
+        );
+        assert_eq!(
+            baseline.notes.contains_key(&FileId::from(file_raw)),
+            candidate.notes.contains_key(&FileId::from(file_raw)),
+            "notes presence matches for file {file_raw} on {workers}w"
+        );
+    }
+}
+
+#[test]
+fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_maps() {
+    let factory = Store::default();
+    let carry_svc = CarryService::new(Off);
+    let mut base_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
+    let frozen = ryo_symbols::intern::service::freeze(base_dict);
+    let reason = UnknownName {
+        reason: UnknownReason::from(1_u8),
+        text: ReasonName::from("unresolved"),
+    };
+    let vocabs = [TransferVocabulary {
+        language: LanguageNumber::from(0_u32),
+        reasons: std::slice::from_ref(&reason),
+    }];
+    let paths = [
+        SourcePath::from("f0.rs"),
+        SourcePath::from("f1.rs"),
+        SourcePath::from("f2.rs"),
+        SourcePath::from("f3.rs"),
+        SourcePath::from("f4.rs"),
+        SourcePath::from("f5.rs"),
+        SourcePath::from("f6.rs"),
+        SourcePath::from("f7.rs"),
+    ];
+    let payloads: [&[u8]; 8] = [
+        b"omega", b"alpha", b"shared", b"delta", b"beta", b"shared", b"gamma", b"alpha",
+    ];
+
+    let build_joined = |worker_count: usize, reverse_workers: bool| {
+        let mut workers: Vec<Handover<TestStore>> = std::iter::repeat_with(|| {
+            Handover::<TestStore>::new(&frozen, AbsentWord::Known(absent_id), &vocabs)
+        })
+        .take(worker_count)
+        .collect();
+        let mut buf =
+            ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+        for (file_idx, &word) in payloads.iter().enumerate() {
+            let worker_idx = file_idx % worker_count;
+            let file_raw = u32::try_from(file_idx).expect("file_idx fits u32");
+            send_worker_file(
+                &mut buf,
+                &frozen,
+                absent_id,
+                &paths,
+                &mut workers[worker_idx],
+                &WorkerFileInput {
+                    file_raw,
+                    word,
+                    notes: (file_idx % 2 == 0).then_some(word),
+                    manifest: (file_idx % 3 == 0).then_some("m = 1"),
+                },
+            );
+        }
+        for (idx, worker) in workers.iter_mut().enumerate() {
+            if idx % 2 == 0 {
+                carry_svc.finalize_handover(worker);
+                assert_eq!(u64::from(worker.words.count()), 0_u64);
+                assert!(worker.path_ids.is_empty());
+                assert!(worker.reserved_reasons.is_empty());
+                // Double finalization must be idempotent and preserve packed word buffers.
+                carry_svc.finalize_handover(worker);
+                assert_eq!(u64::from(worker.words.count()), 0_u64);
+            }
+        }
+        if reverse_workers {
+            workers.reverse();
+        }
+        let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
+        carry_svc
+            .join_handovers(Handovers(workers), Some(&frozen), &mut coord)
+            .expect("consuming join succeeds")
+    };
+
+    let baseline = build_joined(1_usize, false);
+    for (workers, reverse) in [(2_usize, false), (4_usize, true), (8_usize, true)] {
+        let candidate = build_joined(workers, reverse);
+        assert_joined_equivalent(&baseline, &candidate, workers);
+    }
+}

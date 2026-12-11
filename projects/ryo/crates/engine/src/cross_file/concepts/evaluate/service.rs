@@ -2,13 +2,13 @@
 //! seeding, and `AnswerTable::publish` driver.
 
 use super::types::{
-    MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput, RepeatSeeded,
+    LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput, RepeatSeeded,
     SharedOperators,
 };
 use crate::cross_file::concepts::budget::interface::RuleBudget;
 use crate::cross_file::concepts::framing::service::FramingService;
 use crate::cross_file::concepts::framing::types::{
-    FrameEntryInput, FramedEval, GroupMemos, ShardData, ShardScratch, WorkEntry,
+    FrameEntryInput, FramedEval, GroupMemos, ShardData, ShardScratch, ShardTableCache, WorkEntry,
 };
 use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources, ShardPaths};
 use crate::cross_file::concepts::last_reader::service::LastReaderService;
@@ -46,7 +46,7 @@ use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::RuleCut;
 use ryo_relations::Catalog;
-use ryo_table::{CellWord, Count, StoreFactory, StoredRead as _, Tables, WorkerShare};
+use ryo_table::{CellWord, Count, PackTables, StoreFactory, StoredRead as _, Tables, WorkerShare};
 use ryo_tree::{Line, LineColumn, Locate};
 use std::sync::Arc;
 
@@ -217,28 +217,30 @@ where
                 WorkerShare(Count::from(step)),
             ),
             words: ryo_symbols::intern::service::seeded(data.shared_words),
-            paths: ShardPaths {
-                paths: data.joined.paths.clone(),
-                path_ids: data.joined.path_ids.clone(),
-            },
+            paths: ShardPaths::borrowing(&data.joined.paths, &data.joined.path_ids),
             answer_words: AnswerWords::new(),
             locate_cache: LocateCache::new(self.locate.clone(), self.instruments.clone()),
+            table_cache: ShardTableCache::default(),
         };
 
-        for group in data.groups.iter().skip(shard_idx).step_by(step) {
-            let mut memos = GroupMemos {
-                evaluated: EvaluatedMemo::default(),
-                reuse: NodeReuseMemo::new(Count::from(group.len())),
-            };
-            for entry in group {
-                let result = self.evaluate_work_entry(data, entry, &mut scratch, &mut memos);
-                self.last_reader
-                    .release_after_reader(data.tracker, entry.order, data.joined);
-                let answer = result?;
-                answers.push_tagged(entry.order, answer);
+        let run_result = (|| -> Result<JobAnswers<F::Store>, CrossFileError> {
+            for group in data.groups.iter().skip(shard_idx).step_by(step) {
+                let mut memos = GroupMemos {
+                    evaluated: EvaluatedMemo::default(),
+                    reuse: NodeReuseMemo::new(Count::from(group.len())),
+                };
+                for entry in group {
+                    let result = self.evaluate_work_entry(data, entry, &mut scratch, &mut memos);
+                    self.last_reader
+                        .release_after_reader(data.tracker, entry.order, data.joined);
+                    let answer = result?;
+                    answers.push_tagged(entry.order, answer);
+                }
             }
-        }
-        Ok(answers)
+            Ok(answers)
+        })();
+        scratch.table_cache.release_all(&mut scratch.buffers);
+        run_result
     }
 
     /// Evaluates one work entry inside a shard, always calling `request_ended` on every exit.
@@ -246,7 +248,7 @@ where
         &self,
         data: &ShardData<'_, F::Store, H, O>,
         entry: &WorkEntry,
-        scratch: &mut ShardScratch<F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<CrossFileAnswer<F::Store>, CrossFileError>
     where
@@ -353,7 +355,7 @@ where
     fn evaluate_ready_entry<H, O>(
         &self,
         input: &ReadyEntryInput<'_, F::Store, H, O>,
-        scratch: &mut ShardScratch<F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
     where
@@ -401,7 +403,7 @@ where
             carried_for_memo: &framed.carried_for_memo,
             project_for_memo: &framed.project_for_memo,
             hosted_for_memo: &framed.hosted_for_memo,
-            paths: &scratch.paths.paths,
+            paths: &scratch.paths,
             file_sources: &framed.file_sources,
             words: &scratch.words,
             answer_words: &scratch.answer_words,
@@ -437,7 +439,7 @@ where
         input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
-        scratch: &mut ShardScratch<F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I>,
         memos: &GroupMemos<F::Store>,
     ) -> Vec<NodeReuseCandidate>
     where
@@ -485,7 +487,7 @@ where
         input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
-        scratch: &mut ShardScratch<F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RepeatSeeded, FileRefusal>
     where
@@ -535,7 +537,8 @@ where
         };
         let mut phase_resources = PhaseResources {
             symbols: &mut scratch.words,
-            paths: &scratch.paths.paths,
+            base_paths: scratch.paths.base_paths,
+            extra_paths: &scratch.paths.extra_paths,
             absent: ryo_programs::absent_word(input.req.programs),
         };
         self.completeness
@@ -570,6 +573,46 @@ where
         Ok(RepeatSeeded::Fresh)
     }
 
+    /// Locates candidate emit rows when the emit node materialized a table.
+    fn locate_emit_table<O>(
+        &self,
+        buffers: &mut FileBuffers<F::Store>,
+        req: &PublishRequest<'_, F::Store>,
+        observe: &O,
+        locate_cache: &mut LocateCache<L, I>,
+    ) -> Result<Option<LocatedEmit<<F::Store as PackTables>::Table>>, FileRefusal>
+    where
+        O: CrossFileSource,
+    {
+        let shape = ryo_operators::prepare::service::shape(req.plan, req.emit.node);
+        let NodeTable::Materialized(table) =
+            ryo_operators::run::service::table(buffers, req.emit.node)
+        else {
+            return Ok(None);
+        };
+        let loc_start = self.instruments.enter(CrossFilePoint::Locate.into());
+        let located = locate_cache.locate_emit_candidates(
+            buffers,
+            &table,
+            shape,
+            req.emit,
+            req.file_sources,
+            observe,
+        );
+        let rows_len = located.as_ref().map_or(0_usize, Vec::len);
+        self.instruments.leave(
+            loc_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(rows_len).unwrap_or(u64::MAX)),
+            }],
+        );
+        Ok(Some(LocatedEmit {
+            places: located?,
+            table,
+        }))
+    }
+
     /// Locates candidate emit rows, admits repeat memo entries when eligible, and publishes the
     /// deduplicated [`AnswerTable`] through [`AnswerTable::publish`].
     ///
@@ -590,37 +633,22 @@ where
         let publish_start = self
             .instruments
             .enter(CrossFilePoint::EvaluatePublish.into());
-        let shape = ryo_operators::prepare::service::shape(req.plan, req.emit.node);
-        let materialized = ryo_operators::run::service::table(buffers, req.emit.node);
-        let (places, raw_rows, table_for_memo) = match materialized {
-            NodeTable::Absent | NodeTable::Empty => (Vec::new(), 0_usize, None),
-            NodeTable::Materialized(tbl) => {
-                let loc_start = self.instruments.enter(CrossFilePoint::Locate.into());
-                let located = locate_cache.locate_emit_candidates(
-                    buffers,
-                    &tbl,
-                    shape,
-                    req.emit,
-                    req.file_sources,
-                    observe,
-                );
-                let rows_len = located.as_ref().map_or(0_usize, Vec::len);
-                self.instruments.leave(
-                    loc_start,
-                    &[MeasurementCount {
-                        name: CrossFileCount::RowsIn.into(),
-                        value: CountAmount::from(u64::try_from(rows_len).unwrap_or(u64::MAX)),
-                    }],
-                );
-                let places = located?;
-                let count = places.len();
-                (places, count, Some(tbl))
-            }
+        let Some(LocatedEmit { places, table }) =
+            self.locate_emit_table(buffers, req, observe, locate_cache)?
+        else {
+            self.instruments.leave(
+                publish_start,
+                &[MeasurementCount {
+                    name: CrossFileCount::RowsOut.into(),
+                    value: CountAmount::from(0_u64),
+                }],
+            );
+            return Ok(RuleAnswer::Empty {
+                partial: Vec::new(),
+            });
         };
 
-        if req.admit_memo == MemoAdmissionGate::Offer
-            && let Some(tbl) = table_for_memo.as_ref()
-        {
+        if req.admit_memo == MemoAdmissionGate::Offer {
             let _admitted = try_remember(
                 evaluated_memo,
                 buffers,
@@ -629,17 +657,15 @@ where
                     inputs: req.carried_for_memo,
                     project: req.project_for_memo,
                     hosted: req.hosted_for_memo,
-                    output: tbl,
-                    answer_rows: Count::from(raw_rows),
+                    output: &table,
+                    answer_rows: Count::from(places.len()),
                 },
             );
         }
 
-        let source_paths: Vec<SourcePath<'_>> = req
-            .paths
-            .iter()
-            .map(|path| SourcePath::from(path.as_ref()))
-            .collect();
+        let mut source_paths: Vec<SourcePath<'_>> =
+            Vec::with_capacity(usize::from(req.paths.len()));
+        source_paths.extend(req.paths.iter().map(|path| SourcePath::from(path.as_ref())));
         let published = AnswerTable::<F::Store>::publish(
             PublishAnswers {
                 words: req.answer_words,

@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
 use ryo_relations::{FileId, UnknownName};
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
-use ryo_table::{CellWord, ColumnNumber, Count, Half, Tables};
+use ryo_table::{CellWord, ColumnNumber, Count, Tables};
 use std::fmt;
 
 /// A word slot index in a worker's transfer-world dictionary.
@@ -52,12 +52,18 @@ pub(crate) struct CarryBlock<'t, B, T> {
     pub retained: &'t [ColumnNumber],
 }
 
-/// Per-worker canonical file and word renumbering tables produced during handover join.
-pub(crate) struct CanonicalMaps {
-    /// Worker-local file ID -> joined canonical file ID per worker.
-    pub file_maps: Vec<Vec<Half>>,
-    /// Worker-local word ID -> joined canonical word ID per worker.
-    pub word_maps: Vec<Vec<Half>>,
+/// Exclusive ending byte offset into [`PackedSuffix::bytes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SuffixEnd(pub usize);
+
+/// Flat contiguous storage for finalized transfer-world word spellings using two allocations
+/// instead of one heap allocation per word.
+#[derive(Debug, Default)]
+pub(crate) struct PackedSuffix {
+    /// Concatenated raw byte spellings of all stored words.
+    pub bytes: Bytes,
+    /// Cumulative exclusive ending byte offsets into `bytes` (one entry per stored word).
+    pub ends: Vec<SuffixEnd>,
 }
 
 /// The packing capability and numbering for one source and destination.
@@ -113,9 +119,9 @@ where
     /// File identifier passed to `CrossFileSink`.
     pub file: FileId,
     /// Packed carried blocks published for this file in publication order.
-    pub blocks: Vec<CarriedEntry<S::Packed>>,
+    pub blocks: Box<[CarriedEntry<S::Packed>]>,
     /// Cut frontiers emitted for this file.
-    pub frontiers: Vec<FrontierRecord>,
+    pub frontiers: Box<[FrontierRecord]>,
     /// Per-file project notes if `notes` was called.
     pub notes: Option<LanguageNotes>,
     /// Manifest text if `manifest` was called.
@@ -143,8 +149,10 @@ where
     pub(crate) path_ids: FxHashMap<FilePath, FileId>,
     /// Committed non-silent file records in worker visitation order.
     pub(crate) records: Vec<FileHandoverRecord<S>>,
+    /// Reserved vocabulary word spellings between `prefix.count()` and `prefix_count`, captured on finalization.
+    pub(crate) reserved_prefix: PackedSuffix,
     /// Finalized suffix word spellings past `prefix_count`, populated by `receive`.
-    pub(crate) finalized_suffix: Vec<Bytes>,
+    pub(crate) finalized_suffix: PackedSuffix,
     /// Whether `receive` has finalized this shard's suffix.
     pub(crate) finalized: FinalizeState,
 }
