@@ -14,40 +14,82 @@ use crate::scan::concepts::file_relations::service::{
 };
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, GroupTableCopy,
+    LanguageWalkSnapshot,
 };
 use crate::scan::concepts::file_visit::types::{
-    AskedFirstIndex, AskedMaskWord, FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
+    FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontIndexState, UpfrontMaskWord,
+    UpfrontRelationIndex,
 };
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
-use ryo_language::FillCompleteness;
 use ryo_operators::Demand;
 use ryo_plan::BindingNumber;
 use ryo_relations::{FactForm, Relation, RelationName, RowScope};
 use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
 use ryo_tree::{Presence, TreeRead as _};
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Stack-resident bitmask capacity in 64-bit words (covers up to 256 `asked_first` relations with zero heap allocation).
-const INLINE_ASKED_WORDS: usize = 4_usize;
+/// Stack-resident bitmask capacity in 64-bit words (covers up to 256 upfront relations with zero heap allocation).
+const INLINE_UPFRONT_WORDS: usize = 4_usize;
 
-/// Precomputes the per-binding bitmask over `asked_first` once per group during `share`.
-#[must_use = "Store the built AskedFirstIndex on PreparedGroup for zero-allocation upfront relation collection."]
-pub(crate) fn build_asked_first_index(
+/// Whether `rel` must be populated before `Screen::checks` rather than filled lazily on first demand.
+///
+/// Language-provided file-scoped semantic relations (`FactForm::Filled`, `RowScope::File`, non-Engine,
+/// covered by the walk) are NEVER upfront: cheap syntax witnesses run first in `Screen::checks` and
+/// semantic relations fill lazily only when a surviving rule reaches them.
+#[must_use = "Check upfront eligibility before eagerly filling a catalog relation."]
+pub(crate) fn is_upfront_relation(
+    catalog: &CatalogSnapshot,
+    walk: &LanguageWalkSnapshot,
+    rel: Relation,
+) -> Presence {
+    let eligible = matches!(catalog.fact_form(rel), Some(FactForm::NodeTable(_)))
+        || walk.absent_coverage.contains(&rel)
+        || catalog.engine_kind(rel).is_some()
+        || catalog.scope_of(rel) == RowScope::Project;
+    if eligible {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Precomputes the per-binding bitmask over upfront-eligible non-semantic relations once per group during `share`.
+#[must_use = "Store the built UpfrontRelationIndex on PreparedGroup for zero-allocation upfront relation collection."]
+pub(crate) fn build_upfront_relation_index(
+    catalog: &CatalogSnapshot,
+    walk: &LanguageWalkSnapshot,
     bound: &ryo_programs::BoundPrograms,
     binding_count: Count,
-    asked_first: &[Relation],
-) -> AskedFirstIndex {
+) -> UpfrontRelationIndex {
     let count = usize::from(binding_count);
-    if asked_first.is_empty() || count == 0_usize {
-        return AskedFirstIndex::default();
+    let mut eligible_set = BTreeSet::new();
+    for dense_idx in 0_usize..count {
+        let binding_num = BindingNumber(Count::from(dense_idx));
+        let Ok(reads) = ryo_programs::reads(bound, binding_num) else {
+            continue;
+        };
+        for filled in &reads.filled {
+            if is_upfront_relation(catalog, walk, filled.relation) == Presence::Present {
+                let _inserted = eligible_set.insert(filled.relation);
+            }
+        }
     }
-    let words_per_binding = asked_first.len().div_ceil(64_usize);
-    let mut bits = vec![AskedMaskWord(0_u64); count.saturating_mul(words_per_binding)];
+    let relations: Box<[Relation]> = eligible_set.into_iter().collect();
+    if relations.is_empty() || count == 0_usize {
+        return UpfrontRelationIndex {
+            state: UpfrontIndexState::Built,
+            relations,
+            words_per_binding: Count::from(0_usize),
+            bits: Box::new([]),
+        };
+    }
+    let words_per_binding = relations.len().div_ceil(64_usize);
+    let mut bits = vec![UpfrontMaskWord(0_u64); count.saturating_mul(words_per_binding)];
     for dense_idx in 0_usize..count {
         let binding_num = BindingNumber(Count::from(dense_idx));
         let Ok(reads) = ryo_programs::reads(bound, binding_num) else {
@@ -55,24 +97,25 @@ pub(crate) fn build_asked_first_index(
         };
         let base = dense_idx.saturating_mul(words_per_binding);
         for filled in &reads.filled {
-            if let Ok(pos) = asked_first.binary_search(&filled.relation)
+            if let Ok(pos) = relations.binary_search(&filled.relation)
                 && let Some(slot) = bits.get_mut(base.saturating_add(pos / 64_usize))
             {
                 slot.0 |= 1_u64 << (pos % 64_usize);
             }
         }
     }
-    AskedFirstIndex {
+    UpfrontRelationIndex {
+        state: UpfrontIndexState::Built,
+        relations,
         words_per_binding: Count::from(words_per_binding),
         bits: bits.into_boxed_slice(),
     }
 }
 
-/// Emits every `asked_first` relation whose bit is set in `words` into `upfront` and `seen`.
-fn emit_asked_first_bits(
-    asked_first: &[Relation],
-    words: &[AskedMaskWord],
-    seen: &mut FxHashSet<Relation>,
+/// Emits every upfront-eligible relation whose bit is set in `words` into `upfront`.
+fn emit_upfront_bits(
+    relations: &[Relation],
+    words: &[UpfrontMaskWord],
     upfront: &mut Vec<Relation>,
 ) {
     for (word_idx, &initial_word) in words.iter().enumerate() {
@@ -80,9 +123,7 @@ fn emit_asked_first_bits(
         while word != 0_u64 {
             let bit = usize::try_from(word.trailing_zeros()).unwrap_or(0_usize);
             let rel_idx = word_idx.saturating_mul(64_usize).saturating_add(bit);
-            if let Some(&rel) = asked_first.get(rel_idx)
-                && seen.insert(rel)
-            {
+            if let Some(&rel) = relations.get(rel_idx) {
                 upfront.push(rel);
             }
             word &= word.wrapping_sub(1_u64);
@@ -90,36 +131,12 @@ fn emit_asked_first_bits(
     }
 }
 
-/// Fallback collection when a manually constructed group has no precomputed [`AskedFirstIndex`].
-fn collect_unindexed_asked_first(
-    group: &PreparedGroup,
-    asked_first: &[Relation],
+/// Unions the precomputed upfront bitmasks for all non-`Skip` bindings into `target`.
+fn union_upfront_masks(
+    index: &UpfrontRelationIndex,
     binding_nums: &[BindingNumber],
     verdicts: &[Verdict],
-    seen: &mut FxHashSet<Relation>,
-    upfront: &mut Vec<Relation>,
-) {
-    for (&verdict, &binding_num) in verdicts.iter().zip(binding_nums.iter()) {
-        if verdict == Verdict::Skip {
-            continue;
-        }
-        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
-            continue;
-        };
-        for filled in &reads.filled {
-            if asked_first.contains(&filled.relation) && seen.insert(filled.relation) {
-                upfront.push(filled.relation);
-            }
-        }
-    }
-}
-
-/// Unions the precomputed `asked_first` bitmasks for all non-`Skip` bindings into `target`.
-fn union_asked_first_masks(
-    index: &AskedFirstIndex,
-    binding_nums: &[BindingNumber],
-    verdicts: &[Verdict],
-    target: &mut [AskedMaskWord],
+    target: &mut [UpfrontMaskWord],
 ) {
     let wpb = usize::from(index.words_per_binding);
     for (&verdict, &binding_num) in verdicts.iter().zip(binding_nums.iter()) {
@@ -135,42 +152,38 @@ fn union_asked_first_masks(
     }
 }
 
-/// Collects catalog relations that must be filled before the checks pass runs.
+/// Collects non-semantic catalog relations that must be populated before the checks pass runs.
+///
+/// Covered language-provided file-scoped semantic relations are never collected here; they fill
+/// lazily on first demand inside `Screen::checks` or operator evaluation after syntax witnesses run.
 #[must_use = "Fill every returned catalog relation before invoking Screen::checks."]
 pub(crate) fn collect_upfront_relations(
     catalog: &CatalogSnapshot,
     group: &PreparedGroup,
     binding_nums: &[BindingNumber],
     verdicts: &[Verdict],
-    fills_complete: FillCompleteness,
 ) -> Vec<Relation> {
     let mut upfront = Vec::new();
-    let mut seen: FxHashSet<Relation> = FxHashSet::default();
-    let asked_first = group.screens.asked_first();
-    if fills_complete == FillCompleteness::Complete && !asked_first.is_empty() {
-        let index = &group.asked_first_index;
+    let index = &group.upfront_index;
+    if index.state == UpfrontIndexState::Built {
         let wpb = usize::from(index.words_per_binding);
-        if wpb > 0_usize && wpb <= INLINE_ASKED_WORDS {
-            let mut union = [AskedMaskWord(0_u64); INLINE_ASKED_WORDS];
-            if let Some(active) = union.get_mut(..wpb) {
-                union_asked_first_masks(index, binding_nums, verdicts, active);
-                emit_asked_first_bits(asked_first, active, &mut seen, &mut upfront);
-            }
-        } else if wpb > INLINE_ASKED_WORDS {
-            let mut union = vec![AskedMaskWord(0_u64); wpb];
-            union_asked_first_masks(index, binding_nums, verdicts, &mut union);
-            emit_asked_first_bits(asked_first, &union, &mut seen, &mut upfront);
-        } else {
-            collect_unindexed_asked_first(
-                group,
-                asked_first,
-                binding_nums,
-                verdicts,
-                &mut seen,
-                &mut upfront,
-            );
+        if wpb == 0_usize {
+            return upfront;
         }
+        if wpb <= INLINE_UPFRONT_WORDS {
+            let mut union = [UpfrontMaskWord(0_u64); INLINE_UPFRONT_WORDS];
+            if let Some(active) = union.get_mut(..wpb) {
+                union_upfront_masks(index, binding_nums, verdicts, active);
+                emit_upfront_bits(&index.relations, active, &mut upfront);
+            }
+        } else {
+            let mut union = vec![UpfrontMaskWord(0_u64); wpb];
+            union_upfront_masks(index, binding_nums, verdicts, &mut union);
+            emit_upfront_bits(&index.relations, &union, &mut upfront);
+        }
+        return upfront;
     }
+    let mut seen: FxHashSet<Relation> = FxHashSet::default();
     for (&verdict, &binding_num) in verdicts.iter().zip(binding_nums.iter()) {
         if verdict == Verdict::Skip {
             continue;
@@ -180,11 +193,9 @@ pub(crate) fn collect_upfront_relations(
         };
         for filled in &reads.filled {
             let rel = filled.relation;
-            let eager = fills_complete != FillCompleteness::Complete
-                || matches!(catalog.fact_form(rel), Some(FactForm::NodeTable(_)))
-                || group.walk.absent_coverage.contains(&rel)
-                || catalog.engine_kind(rel).is_some();
-            if eager && seen.insert(rel) {
+            if is_upfront_relation(catalog, &group.walk, rel) == Presence::Present
+                && seen.insert(rel)
+            {
                 upfront.push(rel);
             }
         }
@@ -359,13 +370,7 @@ pub(crate) fn fill_group_upfront<S, P, O, F>(
     P: ProjectTables,
     F: FactAccess,
 {
-    let upfront = collect_upfront_relations(
-        ctx.catalog,
-        ctx.group,
-        ctx.binding_nums,
-        ctx.verdicts,
-        ctx.fills_complete,
-    );
+    let upfront = collect_upfront_relations(ctx.catalog, ctx.group, ctx.binding_nums, ctx.verdicts);
     let mut provider_fills = Vec::new();
     for rel in upfront {
         if let Some(engine_kind) = ctx.catalog.engine_kind(rel) {

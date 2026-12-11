@@ -22,8 +22,8 @@ use crate::screen::interface::Screen;
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage, Verdict};
 use instrumentation::Instruments;
 use ryo_language::{
-    ByteSlice, FactSource, FileProject, FillCompleteness, NumberedFile, SymbolTable, SymbolText,
-    Symbols, SyntaxCompleteness,
+    ByteSlice, FactSource, FileProject, NumberedFile, SymbolTable, SymbolText, Symbols,
+    SyntaxCompleteness,
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{BindingNumber, RuleCut};
@@ -71,7 +71,7 @@ impl ScreenedFile {
 
 /// Computes [`LendState`] from a borrowed [`FileLend`].
 #[must_use = "Use LendState to control contents screening, up-front filling, and checks."]
-pub(crate) fn lend_completeness<F>(lend: &mut FileLend<'_, '_, F>) -> LendState
+pub(crate) fn lend_completeness<F>(lend: &FileLend<'_, '_, F>) -> LendState
 where
     F: FactAccess,
 {
@@ -98,7 +98,6 @@ where
                     fields: cov(syntax_ok),
                     words: cov(lexical_ok),
                 },
-                fills_complete: file.facts.fills_are_complete(),
             }
         }
         FileLend::NotLent => LendState {
@@ -108,7 +107,6 @@ where
                 fields: ProjectionCoverage::Complete,
                 words: ProjectionCoverage::Complete,
             },
-            fills_complete: FillCompleteness::Complete,
         },
     }
 }
@@ -328,7 +326,7 @@ where
         worker_group
             .fact_cache
             .release_all(&mut worker_group.buffers);
-        worker_group.fact_cache = FileFactCache::new(catalog_len, ctx.lend_state.fills_complete);
+        worker_group.fact_cache = FileFactCache::new(catalog_len);
         let vocab = if group.fixed_field_words.as_slice().is_empty() {
             FieldVocabulary::PerFile
         } else {
@@ -579,7 +577,6 @@ where
             entries,
             binding_nums: &binding_nums,
             verdicts: &verdicts,
-            fills_complete: ctx.lend_state.fills_complete,
             language_name: ctx.language_name,
             source_bytes: Count::from(<&[u8]>::from(ctx.source_bytes).len()),
             file: ctx.file,
@@ -708,7 +705,7 @@ where
             return ScreenedFile::new(results);
         }
 
-        let lend_state = lend_completeness(&mut lend);
+        let lend_state = lend_completeness(&lend);
         let source_bytes = match file.read {
             FileRead::Available { bytes, .. } => bytes,
             FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),

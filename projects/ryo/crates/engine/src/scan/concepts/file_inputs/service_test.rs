@@ -186,10 +186,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         vec![InputSource::Filled(rel)],
         Vec::new(),
     );
-    let cache = FileFactCache::new(
-        Count::from(CatalogService.all().len()),
-        FillCompleteness::Complete,
-    );
+    let cache = FileFactCache::new(Count::from(CatalogService.all().len()));
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
     let buffers_cell = RefCell::new(&mut buffers);
@@ -372,10 +369,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
 
     for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
         let mut facts = ModeFacts { mode };
-        let mut cache = FileFactCache::new(
-            Count::from(CatalogService.all().len()),
-            FillCompleteness::Complete,
-        );
+        let mut cache = FileFactCache::new(Count::from(CatalogService.all().len()));
         let facts_cell = RefCell::new(&mut facts);
         let file_words_cell = RefCell::new(&mut file_words);
         let word_cache_cell = RefCell::new(WordTranslationCache::default());
@@ -544,10 +538,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let walk = LanguageWalkSnapshot::default();
     let (bound, base_node) = prepare_supply_tree_plan(&snapshot, &mut dict);
-    let cache = FileFactCache::new(
-        Count::from(CatalogService.all().len()),
-        FillCompleteness::Complete,
-    );
+    let cache = FileFactCache::new(Count::from(CatalogService.all().len()));
     let hosted = BTreeMap::new();
     let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
 
@@ -714,10 +705,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         .input_relations
         .insert(RelationInput::from(1_u32), Relation::SyntaxTree);
     let (cache, hosted, view_dict) = (
-        FileFactCache::new(
-            Count::from(CatalogService.all().len()),
-            FillCompleteness::Complete,
-        ),
+        FileFactCache::new(Count::from(CatalogService.all().len())),
         BTreeMap::new(),
         ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
     );

@@ -260,7 +260,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
@@ -270,10 +270,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     let mut worker_group = GroupWorkerState::<TestStore> {
         buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
-        fact_cache: FileFactCache::new(
-            Count::from(CatalogService.all().len()),
-            FillCompleteness::Complete,
-        ),
+        fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),

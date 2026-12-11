@@ -313,7 +313,7 @@ fn empty_group() -> PreparedGroup {
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
@@ -402,7 +402,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(places.len()),
         requirement_programs: Count::from(0_usize),
@@ -1167,7 +1167,55 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
+    struct ChecksReadingFunctionScreen;
+    impl Screen for ChecksReadingFunctionScreen {
+        fn prepare_screens(
+            &self,
+            _: &Programs,
+            _: &ScreenRequirements,
+            _: &BoundPrograms,
+            _: &[RuleOrdinal],
+            _: ScreenTarget<'_>,
+            _: &mut impl Intern,
+        ) -> Screens {
+            Screens::empty()
+        }
+        fn contents<F>(
+            &self,
+            _: &Screens,
+            _: &[BindingNumber],
+            _: &F,
+            _: &mut ScreenScratch,
+            _: &mut [Verdict],
+        ) where
+            F: ScreenFile,
+        {
+        }
+        fn checks<F>(
+            &self,
+            _: &Screens,
+            _: &[BindingNumber],
+            file: &F,
+            _: &mut ScreenScratch,
+            _: &mut [Verdict],
+        ) where
+            F: ScreenFile,
+        {
+            let _rows = file.facts(Relation::Function);
+        }
+    }
+    struct ChecksFunctionPassEnv;
+    impl ScreeningPassEnv for ChecksFunctionPassEnv {
+        type Screen = ChecksReadingFunctionScreen;
+        type Symbols = SymbolTableService;
+        type Instruments = Off;
+    }
+
+    let pass = ScreeningPassService::<ChecksFunctionPassEnv>::new(
+        ChecksReadingFunctionScreen,
+        SymbolTableService,
+        Off,
+    );
     let file_lend = match &mut lent_opt {
         Some(lf) => crate::scan::concepts::screening_pass::types::FileLend::Lent(lf.as_walk()),
         None => crate::scan::concepts::screening_pass::types::FileLend::NotLent,
@@ -1177,7 +1225,12 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 
-    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let eval_svc = EvaluationService::new(
+        ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off),
+        EmptyRunner,
+        OperatorCatalogService::new(Off),
+        Off,
+    );
     let (mut findings, mut sink) = (FileAnswers::default(), |_: SinkEvent<'_, '_, TestStore>| {
         Ok(())
     });

@@ -17,9 +17,7 @@ use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenWord,
     WordMatch, WordScan,
 };
-use ryo_language::{
-    ByteSlice, FactAnswer, FillCompleteness, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY,
-};
+use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
     FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,
@@ -67,7 +65,7 @@ where
 {
     /// Creates an empty cache sized to `relation_count` catalog slots.
     #[must_use = "Keep the FileFactCache for the duration of one file visit."]
-    pub(crate) fn new(relation_count: Count, completeness: FillCompleteness) -> Self {
+    pub(crate) fn new(relation_count: Count) -> Self {
         Self {
             slots: core::iter::repeat_with(OnceCell::new)
                 .take(usize::from(relation_count))
@@ -76,7 +74,6 @@ where
             partials: RefCell::new(Vec::new()),
             lazy_failed_relations: RefCell::new(Vec::new()),
             lazy_state: Cell::new(LazyFillState::Clean),
-            completeness,
         }
     }
 
@@ -113,12 +110,6 @@ where
     #[must_use = "Fail affected job slots when a lazy fill did not complete."]
     pub(crate) fn lazy_state(&self) -> LazyFillState {
         self.lazy_state.get()
-    }
-
-    /// Reports whether lazy first-use fills are permitted on this file.
-    #[must_use = "Check completeness before invoking FactSource::fill lazily."]
-    pub(crate) const fn fill_completeness(&self) -> FillCompleteness {
-        self.completeness
     }
 
     /// Returns a cloned snapshot of all recorded partial reads.
@@ -366,15 +357,7 @@ where
                 }
             }
             Some(RelationSlot::Absent(_)) => RowsKnown::NoRows,
-            Some(RelationSlot::Refused(_)) => RowsKnown::Unknown,
-            None => {
-                let _can_lazy = self.cache.fill_completeness() == FillCompleteness::Complete
-                    && !matches!(
-                        self.catalog.fact_form(relation),
-                        Some(FactForm::NodeTable(_))
-                    );
-                RowsKnown::Unknown
-            }
+            Some(RelationSlot::Refused(_)) | None => RowsKnown::Unknown,
         }
     }
 
@@ -388,7 +371,6 @@ where
         };
         if slot.get().is_none()
             && !self.walk.project_supplied.contains(&relation)
-            && self.cache.fill_completeness() == FillCompleteness::Complete
             && let (Some(provider), Some(buffers_cell), RunWordsView::Lazy(words_cell)) = (
                 self.provider.as_ref(),
                 self.lazy_buffers,
@@ -593,18 +575,13 @@ where
             let _set = slot_cell.set(RelationSlot::Absent(empty));
             return Ok(());
         };
-        let timing = if self.cache.fill_completeness() == FillCompleteness::Complete {
-            FillTiming::Lazy
-        } else {
-            FillTiming::Eager
-        };
         let req = CatalogFillRequest {
             catalog: self.catalog,
             relation: rel,
             demand,
             provider,
             facts: self.cache,
-            timing,
+            timing: FillTiming::Lazy,
         };
         fill_catalog_relation(&req, buffers, symbols)
             .map_err(|err| record_refusal(self.refusal_out, &err))

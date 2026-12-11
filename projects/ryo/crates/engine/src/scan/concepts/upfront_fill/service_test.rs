@@ -13,7 +13,9 @@ use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, Wor
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
-use crate::scan::concepts::file_visit::types::{AskedFirstIndex, GroupWorkerState, PreparedGroup};
+use crate::scan::concepts::file_visit::types::{
+    GroupWorkerState, PreparedGroup, UpfrontRelationIndex,
+};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
@@ -23,8 +25,8 @@ use crate::scan::types::{
 use crate::screen::types::{ScreenScratch, Screens, Verdict};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{
-    FilePath, FileProject, FillCompleteness, LanguageNaming, NoteRequest, ObservedEntries,
-    ObservedEntryState, ProjectSearchScope, RootPath, SourcePath,
+    FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, RootPath, SourcePath,
 };
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut};
@@ -53,7 +55,7 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: AskedFirstIndex::default(),
+        upfront_index: UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(1_usize),
         requirement_programs: Count::from(0_usize),
@@ -82,13 +84,12 @@ fn collect_upfront_relations_skips_excluded_bindings_and_builds_entry() {
         &group,
         &[BindingNumber(Count::from(0_usize))],
         &[Verdict::Skip],
-        FillCompleteness::Complete,
     );
     assert_eq!(rels, []);
 }
 
 #[test]
-fn collect_upfront_relations_keeps_covered_filled_lazy_when_complete() {
+fn collect_upfront_relations_keeps_covered_filled_semantic_relations_lazy() {
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let all = CatalogService.all();
     let node_rel = *all
@@ -151,32 +152,12 @@ fn collect_upfront_relations_keeps_covered_filled_lazy_when_complete() {
     let _inserted = walk.absent_coverage.insert(absent_rel);
     let group = make_group(bound, walk);
 
-    let complete = collect_upfront_relations(
-        &snapshot,
-        &group,
-        &[binding_num],
-        &[Verdict::Run],
-        FillCompleteness::Complete,
-    );
-    assert!(complete.contains(&node_rel), "node tables filled up front");
-    assert!(complete.contains(&absent_rel), "absent rel filled up front");
+    let upfront = collect_upfront_relations(&snapshot, &group, &[binding_num], &[Verdict::Run]);
+    assert!(upfront.contains(&node_rel), "node tables filled up front");
+    assert!(upfront.contains(&absent_rel), "absent rel filled up front");
     assert!(
-        !complete.contains(&covered_lazy_rel),
-        "covered filled relation must remain lazy when fills are complete"
-    );
-
-    let incomplete = collect_upfront_relations(
-        &snapshot,
-        &group,
-        &[binding_num],
-        &[Verdict::Run],
-        FillCompleteness::Incomplete,
-    );
-    assert!(incomplete.contains(&node_rel));
-    assert!(incomplete.contains(&absent_rel));
-    assert!(
-        incomplete.contains(&covered_lazy_rel),
-        "incomplete fills must fill every demanded relation up front"
+        !upfront.contains(&covered_lazy_rel),
+        "covered provider-filled semantic relations must remain lazy before Screen::checks"
     );
 }
 
@@ -278,10 +259,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let mut worker_group = GroupWorkerState {
         buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
-        fact_cache: FileFactCache::new(
-            Count::from(CatalogService.all().len()),
-            FillCompleteness::Incomplete,
-        ),
+        fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
@@ -323,7 +301,6 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         entries: &entries,
         binding_nums: &[binding_num],
         verdicts: &[Verdict::Run],
-        fills_complete: FillCompleteness::Incomplete,
         language_name: &lang,
         source_bytes: Count::from(0_usize),
         file: &file,
@@ -348,10 +325,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store> {
     GroupWorkerState {
         buffers: ryo_operators::run::service::open(stores, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
-        fact_cache: FileFactCache::new(
-            Count::from(CatalogService.all().len()),
-            FillCompleteness::Complete,
-        ),
+        fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
@@ -439,7 +413,6 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
             entries: &entries,
             binding_nums: &[binding_num],
             verdicts: &[verdict],
-            fills_complete: FillCompleteness::Complete,
             language_name: &lang,
             source_bytes: Count::from(sample_bytes.len()),
             file: &file,
@@ -473,8 +446,8 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
 }
 
 #[test]
-fn collect_upfront_relations_fills_only_asked_first_relations_of_surviving_bindings() {
-    use super::service::build_asked_first_index;
+fn collect_upfront_relations_defers_asked_first_semantic_fills_and_indexes_upfront_only() {
+    use super::service::build_upfront_relation_index;
 
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let filled_rels: Vec<Relation> = CatalogService
@@ -495,7 +468,7 @@ fn collect_upfront_relations_fills_only_asked_first_relations_of_surviving_bindi
 
     let b0 = BindingNumber(Count::from(0_usize));
     let b1 = BindingNumber(Count::from(1_usize));
-    let make_entry = |binding: BindingNumber, rel: Relation| BindEntry {
+    let make_entry = |binding: BindingNumber, rels: &[Relation]| BindEntry {
         rule: RuleOrdinal::from(0_u32),
         binding,
         result: Ok(BoundRule {
@@ -506,10 +479,14 @@ fn collect_upfront_relations_fills_only_asked_first_relations_of_surviving_bindi
             },
             cut: RuleCut::FileLocal,
             reads: RuleReads {
-                filled: Box::new([FilledRead {
-                    relation: rel,
-                    demand: ryo_operators::Demand::Exists,
-                }]),
+                filled: rels
+                    .iter()
+                    .copied()
+                    .map(|relation| FilledRead {
+                        relation,
+                        demand: ryo_operators::Demand::Exists,
+                    })
+                    .collect(),
                 declared: Box::new([]),
                 tree: Box::new([]),
                 hosted: Box::new([]),
@@ -521,25 +498,24 @@ fn collect_upfront_relations_fills_only_asked_first_relations_of_surviving_bindi
         PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
         Vec::new(),
-        vec![make_entry(b0, rel_a), make_entry(b1, rel_b)],
+        vec![
+            make_entry(b0, &[rel_a, Relation::FilesystemLine]),
+            make_entry(b1, &[rel_b, Relation::FilesystemFile]),
+        ],
     );
+    let walk = LanguageWalkSnapshot::default();
     let asked_first: Box<[Relation]> = vec![rel_a, rel_b].into_boxed_slice();
-    let index = build_asked_first_index(&bound, Count::from(2_usize), &asked_first);
-    let mut group = make_group(bound, LanguageWalkSnapshot::default());
+    let index = build_upfront_relation_index(&snapshot, &walk, &bound, Count::from(2_usize));
+    let mut group = make_group(bound, walk);
     group.screens.asked_first = asked_first;
-    group.asked_first_index = index;
+    group.upfront_index = index;
 
-    let rels = collect_upfront_relations(
-        &snapshot,
-        &group,
-        &[b0, b1],
-        &[Verdict::Skip, Verdict::Run],
-        FillCompleteness::Complete,
-    );
+    let rels =
+        collect_upfront_relations(&snapshot, &group, &[b0, b1], &[Verdict::Skip, Verdict::Run]);
     assert_eq!(
         rels,
-        vec![rel_b],
-        "only asked_first relations read by non-Skip bindings must be filled upfront"
+        vec![Relation::FilesystemFile],
+        "covered asked_first semantic relations must stay lazy; only upfront-eligible relations of non-Skip bindings are collected"
     );
 
     let all_skipped = collect_upfront_relations(
@@ -547,7 +523,6 @@ fn collect_upfront_relations_fills_only_asked_first_relations_of_surviving_bindi
         &group,
         &[b0, b1],
         &[Verdict::Skip, Verdict::Skip],
-        FillCompleteness::Complete,
     );
     assert_eq!(all_skipped, []);
 }

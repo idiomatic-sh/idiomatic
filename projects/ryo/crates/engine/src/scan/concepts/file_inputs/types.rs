@@ -8,7 +8,7 @@ use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
-use ryo_language::{FillCompleteness, SourcePath};
+use ryo_language::SourcePath;
 use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
 use ryo_relations::{FileId, LanguageName, Relation};
@@ -86,8 +86,6 @@ where
     pub lazy_failed_relations: RefCell<Vec<Relation>>,
     /// Set if a lazy first-use fill failed validation or violated provider invariants.
     pub lazy_state: Cell<LazyFillState>,
-    /// Whether this file allows lazy first-use fills (`Complete` allows lazy fills).
-    pub completeness: FillCompleteness,
 }
 
 /// Bundled read-only parameters for [`super::service::fill_catalog_relation`].

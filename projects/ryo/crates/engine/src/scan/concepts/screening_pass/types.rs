@@ -9,7 +9,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
-use ryo_language::{Bytes, FieldNames, FileCompleteness, FillCompleteness, SourcePath, Symbols};
+use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
 use ryo_relations::{FileId, LanguageName, Relation, Symbol};
 use ryo_symbols::{Dictionary, TextId};
@@ -100,15 +100,13 @@ pub(crate) enum FieldVocabulary {
     PerFile,
 }
 
-/// Extracted parse recovery, projection completeness, and fill completeness of a [`FileLend`].
+/// Extracted parse recovery and projection completeness of a [`FileLend`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LendState {
     /// Syntax parse recovery classification.
     pub parse: ParseRecovery,
     /// Projection completeness flags for contents screening.
     pub completeness: Completeness,
-    /// Whether every fill of this file is guaranteed complete.
-    pub fills_complete: FillCompleteness,
 }
 
 /// Optional lazy fill handles wired into `FileInputs` during the post-fill checks pass.

@@ -16,7 +16,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
-use crate::scan::concepts::upfront_fill::service::build_asked_first_index;
+use crate::scan::concepts::upfront_fill::service::build_upfront_relation_index;
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
 };
@@ -29,7 +29,7 @@ use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Coverage, FileRelation, FillCompleteness};
+use ryo_language::{Coverage, FileRelation};
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource, TreeNeed};
@@ -376,8 +376,8 @@ where
                 }
             }
         }
-        let asked_first_index =
-            build_asked_first_index(&bound, Count::from(places.len()), screens.asked_first());
+        let upfront_index =
+            build_upfront_relation_index(catalog, &vocab.walk, &bound, Count::from(places.len()));
         let release_schedule = build_release_schedule(&bound, Count::from(places.len()));
         let requirement_programs = screens.requirement_programs();
         let frozen_dict = ryo_symbols::intern::service::freeze(dict);
@@ -396,7 +396,7 @@ where
             refusals,
             cut_places,
             crossings,
-            asked_first_index,
+            upfront_index,
             release_schedule,
             requirement_bindings: Count::from(requirement_bindings),
             requirement_programs,
@@ -702,7 +702,7 @@ where
             GroupWorkerState {
                 buffers,
                 dictionary,
-                fact_cache: FileFactCache::new(rel_count, FillCompleteness::Complete),
+                fact_cache: FileFactCache::new(rel_count),
                 file_word_cache: WordTranslationCache::default(),
                 named_word_cache: WordTranslationCache::default(),
                 reserved,
