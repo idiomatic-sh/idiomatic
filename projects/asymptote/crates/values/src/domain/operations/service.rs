@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::constants::COMPACT_AT;
 use super::errors::OperationsError;
 use super::types::{
-    Count, Decision, Descent, Folded, Lineage, LockChanges, Maximal, Operation, OperationId,
-    PerfDecision, PerfKey, PerfMaximal, PerfRecord, Record, Removal, Shape,
+    Count, Decision, Descent, Folded, Lineage, Maximal, Operation, OperationId, PerfDecision,
+    PerfKey, PerfMaximal, PerfRecord, Record, Removal, Shape,
 };
 use crate::domain::violations::types::{Id, Standing, ToolId};
 
@@ -433,9 +433,9 @@ fn diff_tools<K, V>(
     }
 }
 
-/// The tools whose accepted or performance records differ between `before` and `after`.
+/// The tools whose accepted records, record origins, or performance records differ between `before` and `after`.
 #[must_use]
-pub fn changed_tools(before: &Folded, after: &Folded) -> LockChanges {
+pub fn changed_tools(before: &Folded, after: &Folded) -> BTreeSet<ToolId> {
     let mut tools = BTreeSet::new();
     let prior_records: BTreeMap<&Id, &Record> = before
         .records
@@ -453,6 +453,11 @@ pub fn changed_tools(before: &Folded, after: &Folded) -> LockChanges {
         |record| &record.key.tool,
         &mut tools,
     );
+    for record in &after.records {
+        if before.origins.get(&record.id) != after.origins.get(&record.id) {
+            let _inserted = tools.insert(record.key.tool.clone());
+        }
+    }
     let prior_perf: BTreeMap<&PerfKey, &PerfRecord> = before
         .perf
         .iter()
@@ -469,9 +474,5 @@ pub fn changed_tools(before: &Folded, after: &Folded) -> LockChanges {
         |record| &record.key.tool,
         &mut tools,
     );
-    if tools.is_empty() {
-        LockChanges::None
-    } else {
-        LockChanges::Tools(tools)
-    }
+    tools
 }

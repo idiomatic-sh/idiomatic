@@ -158,7 +158,6 @@ pub fn check(adapter: &impl RepositoryPort) {
                 let range = crate::outbound::repository::types::ChangedPaths::Commits {
                     merge_base: Revision("HEAD^".into()),
                     head: head.clone(),
-                    against: Revision("HEAD^".into()),
                 };
                 let targets = crate::outbound::repository::types::Targets(
                     [Pathspec("a.rs".into())].into_iter().collect(),

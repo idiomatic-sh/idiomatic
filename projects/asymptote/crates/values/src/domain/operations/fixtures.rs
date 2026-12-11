@@ -1,13 +1,13 @@
 //! The test support of the `operations` concept: the records and operations its tests fold, and the scenes that span
 //! several folds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::errors::OperationsError;
 use super::service::{changed_tools, fold, settled, shape, snapshot};
 use super::types::{
-    BenchmarkName, Count, Day, Folded, LockChanges, MeasureName, Number, Operation, OperationId,
-    PerfKey, PerfRecord, Provenance, Reason, Record, Removal, Shape,
+    BenchmarkName, Count, Day, Folded, MeasureName, Number, Operation, OperationId, PerfKey,
+    PerfRecord, Provenance, Reason, Record, Removal, Shape,
 };
 use crate::domain::violations::types::{
     Fingerprint, Id, Key, Level, MessageText, RepoPath, RuleId, Standing, ToolId,
@@ -336,7 +336,7 @@ pub fn perf_removal_across_snapshot() -> Result<String, OperationsError> {
     ))
 }
 
-/// Comparing two folded locks names only the tools whose accepted or performance records changed.
+/// Comparing two folded locks names only the tools whose accepted records, origins, or performance records changed.
 ///
 /// # Errors
 ///
@@ -344,39 +344,53 @@ pub fn perf_removal_across_snapshot() -> Result<String, OperationsError> {
 pub fn changed_lock_tools() -> Result<String, OperationsError> {
     let mut beta = other(1, "one");
     beta.key.tool = ToolId("beta".into());
-    let base = fold(&BTreeMap::from([(
+    let initial = (
         id("0"),
-        operation(&[], vec![record(1, "one"), beta.clone()], Vec::new()),
-    )]))?;
+        operation(&[], vec![record(1, "one"), beta], Vec::new()),
+    );
+    let base = fold(&BTreeMap::from([initial.clone()]))?;
     let same = changed_tools(&base, &base);
-    let mut updated_record = record(2, "more");
-    updated_record.key.tool = ToolId("t".into());
     let after_record = fold(&BTreeMap::from([
+        initial.clone(),
         (
-            id("0"),
-            operation(&[], vec![record(1, "one"), beta], Vec::new()),
+            id("1"),
+            operation(&["0"], vec![record(2, "more")], Vec::new()),
         ),
-        (id("1"), operation(&["0"], vec![updated_record], Vec::new())),
     ]))?;
     let only_t = changed_tools(&base, &after_record);
+    let after_origin = fold(&BTreeMap::from([
+        initial,
+        (
+            id("1"),
+            operation(&["0"], vec![record(1, "one")], Vec::new()),
+        ),
+    ]))?;
+    let origin_t = if base.records == after_origin.records {
+        changed_tools(&base, &after_origin)
+    } else {
+        BTreeSet::new()
+    };
     let mut perf_after = base.clone();
     let mut bench_perf = perf(90.0_f64);
     bench_perf.key.tool = ToolId("bench".into());
     perf_after.perf.push(bench_perf);
     let only_bench = changed_tools(&base, &perf_after);
-    let format = |changes: &LockChanges| match changes {
-        LockChanges::None => "none".to_owned(),
-        LockChanges::All => "all".to_owned(),
-        LockChanges::Tools(tools) => tools
-            .iter()
-            .map(|tool| &*tool.0)
-            .collect::<Vec<_>>()
-            .join(","),
+    let format = |tools: &BTreeSet<ToolId>| {
+        if tools.is_empty() {
+            "none".to_owned()
+        } else {
+            tools
+                .iter()
+                .map(|tool| &*tool.0)
+                .collect::<Vec<_>>()
+                .join(",")
+        }
     };
     Ok(format!(
-        "same={}; record={}; perf={}",
+        "same={}; record={}; origin={}; perf={}",
         format(&same),
         format(&only_t),
+        format(&origin_t),
         format(&only_bench),
     ))
 }
