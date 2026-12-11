@@ -168,7 +168,7 @@ where
 }
 
 /// Iterative state machine phase for keyed restriction pushdown in `step_select_pair`.
-pub(crate) enum PairProbePhase<S>
+pub(crate) enum PairProbePhase<'a, S>
 where
     S: Tables,
 {
@@ -188,7 +188,7 @@ where
         /// Output node ID of the closed partition-keyed subgraph.
         target_id: PlanNodeId,
         /// All nodes inside the closed subgraph to clear from `frame` and `known` on completion.
-        subgraph_nodes: Vec<PlanNodeId>,
+        subgraph_nodes: &'a [PlanNodeId],
     },
     /// Unwinding `pair_stack` with an optional restricted child table.
     Unwind {

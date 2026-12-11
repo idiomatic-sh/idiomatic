@@ -327,6 +327,30 @@ pub(crate) enum EmissionMode {
     Declared,
 }
 
+/// Key identifying one `(node, column)` target for precomputed partition-keyed subgraph lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PartitionTarget {
+    /// Output node ID rooted by the closed partition-keyed subgraph.
+    pub node: PlanNodeId,
+    /// Output column carrying the partition key.
+    pub column: ryo_table::ColumnNumber,
+}
+
+/// Precomputed static boundary metadata for a closed partition-keyed subgraph rooted at `(target, col)`.
+#[derive(Clone, Debug)]
+pub(crate) struct StaticPartitionEntry {
+    /// Plan node ID of the boundary `Select` entry inside the closed subgraph.
+    pub entry_id: PlanNodeId,
+    /// Input ordinal of `entry_id` reading the partitioned boundary source.
+    pub keyed_source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    /// Column on `keyed_source` restricted by the driving keys.
+    pub keyed_col: ryo_table::ColumnNumber,
+    /// External `Producer::Node` inputs read by the closed subgraph that must be ready first.
+    pub external_nodes: Box<[PlanNodeId]>,
+    /// All plan node IDs inside the closed subgraph (cleaned from `frame` and `known` on exit).
+    pub subgraph_nodes: Box<[PlanNodeId]>,
+}
+
 /// Resolved node records and demand indexes shared by workers.
 #[derive(Default, Debug)]
 pub(crate) struct BoundGraph {
@@ -340,6 +364,8 @@ pub(crate) struct BoundGraph {
     pub refused: Vec<RuleFault>,
     /// Emission declaration mode governing single-consumer intermediate table release.
     pub emission: EmissionMode,
+    /// Precomputed static closed partition-keyed subgraphs keyed by `PartitionTarget`.
+    pub partition_subgraphs: rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry>,
     /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
     /// cleared to `None` before preparation returns.
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
@@ -391,17 +417,17 @@ pub(crate) enum MultiplicityBlindness {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SubgraphWeight(pub u16);
 
-/// 128-bit bitmask of `RelationInput` ordinals (`< 128`) feeding a node's upstream DAG.
+/// 64-bit bitmask of `RelationInput` ordinals (`< 64`) feeding a node's upstream DAG.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RelationMask(pub u128);
+pub(crate) struct RelationMask(pub u64);
 
-/// Whether a node's upstream DAG depends on any `RelationInput` with ordinal `>= 128`.
+/// Whether a node's upstream DAG depends on any `RelationInput` with ordinal `>= 64`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RelationOverflow {
     /// All upstream `RelationInput` ordinals fit inside `RelationMask`.
     #[default]
     Bounded,
-    /// At least one upstream `RelationInput` has ordinal `>= 128`.
+    /// At least one upstream `RelationInput` has ordinal `>= 64`.
     Overflow,
 }
 
@@ -412,6 +438,17 @@ pub(crate) struct RelationDeps {
     pub mask: RelationMask,
     /// Whether any upstream `RelationInput` has ordinal `>= 128`.
     pub overflow: RelationOverflow,
+}
+
+/// Whether keyed partner restriction from a two-source `Select` can reach a heavy closed
+/// partition-keyed subgraph (precomputed once at `prepare` time).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ProbeReachability {
+    /// No heavy closed partition-keyed subgraph is reachable through keyed pushdown.
+    #[default]
+    None,
+    /// Node is a heavy closed partition subgraph or feeds one through pushable `Select`/`Antijoin`.
+    HeavyPartition,
 }
 
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
@@ -431,6 +468,8 @@ pub(crate) struct NodeProfile {
     pub multiplicity_blind: MultiplicityBlindness,
     /// Upstream `RelationInput` dependencies for per-relation stop-cache invalidation.
     pub relation_deps: RelationDeps,
+    /// Whether keyed partner pushdown can reach a heavy closed partition-keyed subgraph.
+    pub probe_reachable: ProbeReachability,
 }
 
 /// Metadata for one numbered operator with resolved producer references.

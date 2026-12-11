@@ -112,7 +112,7 @@ where
     state.released_nodes.clear();
     state.fills.clear();
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
-    state.empty_fills_overflow = crate::run::types::StopEpoch(0);
+    state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     state.lines.clear();
     clear_known(&mut state.known, &mut state.known_epoch);
     crate::compare::service::clear_local(&mut state.answers);
@@ -132,7 +132,7 @@ where
     state.released_nodes.clear();
     state.fills.clear();
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
-    state.empty_fills_overflow = crate::run::types::StopEpoch(0);
+    state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     clear_known(&mut state.known, &mut state.known_epoch);
 }
 /// Release request-wide seeded and constant results, plus per-program node bindings.
@@ -488,7 +488,7 @@ where
         known: Vec::new(),
         known_epoch: super::types::StopEpoch(1),
         empty_fills_mask: super::types::EmptyRelationMask(0),
-        empty_fills_overflow: super::types::StopEpoch(0),
+        empty_fills_overflow: super::types::OverflowEpoch(0),
         constants: std::collections::BTreeMap::new(),
         protected: rustc_hash::FxHashSet::default(),
         made: Vec::new(),

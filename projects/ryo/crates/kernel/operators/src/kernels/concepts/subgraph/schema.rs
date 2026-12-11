@@ -15,6 +15,7 @@ pub(crate) enum SlotAvailability {
 }
 
 /// Single partitioned boundary `Select` entry of a closed partition-keyed subgraph.
+#[derive(Clone, Copy)]
 pub(crate) struct PartitionEntry<'a> {
     /// Plan node ID of the boundary `Select` entry inside the closed subgraph.
     pub entry_id: PlanNodeId,
@@ -27,7 +28,7 @@ pub(crate) struct PartitionEntry<'a> {
     /// Column on `keyed_source` restricted by the driving keys.
     pub keyed_col: ColumnNumber,
     /// External `Producer::Node` inputs read by the closed subgraph that must be ready first.
-    pub external_nodes: Vec<PlanNodeId>,
+    pub external_nodes: &'a [PlanNodeId],
     /// All plan node IDs inside the closed subgraph (cleaned from `frame` and `known` on exit).
-    pub subgraph_nodes: Vec<PlanNodeId>,
+    pub subgraph_nodes: &'a [PlanNodeId],
 }

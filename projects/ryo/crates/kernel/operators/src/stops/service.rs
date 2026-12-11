@@ -123,7 +123,7 @@ impl<I: Instruments> StopsService<I> {
                 crate::run::types::KnownStop {
                     epoch: crate::run::types::StopEpoch(0),
                     seen_empty_mask: crate::run::types::EmptyRelationMask(0),
-                    seen_overflow: crate::run::types::StopEpoch(0),
+                    seen_overflow: crate::run::types::OverflowEpoch(0),
                     answer: StopAnswer::Proceed,
                 },
             );

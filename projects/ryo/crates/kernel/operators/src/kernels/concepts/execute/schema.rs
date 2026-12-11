@@ -79,6 +79,18 @@ where
     },
 }
 
+/// Heap-boxed resumable state for rare two-source `Call::Select` keyed partner pushdown, keeping
+/// the stack-resident `KernelState` compact across the 99.9% of steps that never probe.
+pub(crate) struct PairProbeState<'a, S>
+where
+    S: Tables,
+{
+    /// Active keyed partner pushdown phase for two-source `Call::Select`.
+    pub phase: Option<PairProbePhase<'a, S>>,
+    /// Pending derived `Select`/`Antijoin` frames during two-source `Select` keyed pushdown.
+    pub stack: Vec<PendingPairFrame<'a, S>>,
+}
+
 /// Resumable state held across `NeedNode` suspensions of one `Kernels::kernel` call.
 pub(crate) struct KernelState<'a, S, Span>
 where
@@ -96,8 +108,6 @@ where
     pub union_next: usize,
     /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
     pub anti_stack: Vec<PendingAnti<'a, S>>,
-    /// Active keyed partner pushdown phase for two-source `Call::Select`.
-    pub pair_phase: Option<PairProbePhase<S>>,
-    /// Pending derived `Select`/`Antijoin` frames during two-source `Select` keyed pushdown.
-    pub pair_stack: Vec<PendingPairFrame<'a, S>>,
+    /// Lazily allocated keyed partner pushdown state for heavy two-source `Call::Select` steps.
+    pub pair_probe: Option<Box<PairProbeState<'a, S>>>,
 }

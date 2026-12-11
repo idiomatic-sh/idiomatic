@@ -246,6 +246,16 @@ fn retained_buffers_obey_each_source_capacity_bound() {
         0,
         "oversized sparse row scratch discarded"
     );
+    held.as_mut().fill.reserve(65_537);
+    row_lookup::give_back(
+        indexes.build(std::iter::once(0.into()), &mut held),
+        &mut held,
+    );
+    assert_eq!(
+        held.as_ref().fill.capacity(),
+        0,
+        "oversized dense cursor scratch discarded"
+    );
 }
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -337,15 +347,10 @@ fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
         row_lookup::get(&built, IndexKey::from(u64::MAX)).0.len(),
         10
     );
-    assert!(
-        row_lookup::get(&built, IndexKey::from(base - 1))
-            .0
-            .is_empty()
-    );
-    assert!(
-        row_lookup::get(&built, IndexKey::from(base + 250))
-            .0
-            .is_empty(),
+    assert_eq!(row_lookup::get(&built, IndexKey::from(base - 1)).0, []);
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(base + 250)).0,
+        [],
         "max_present + 1 must not alias the trailing NULL bucket"
     );
 }

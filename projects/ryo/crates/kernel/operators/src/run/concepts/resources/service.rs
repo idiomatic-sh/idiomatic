@@ -114,12 +114,13 @@ pub(crate) fn count_word(count: RowCount) -> ryo_table::CellWord {
         .into()
 }
 
-/// Bijective single-word `FxHash`: `mix_word(a) == mix_word(b)` iff `a == b`.
+/// Odd 64-bit multiplicative constant for bijective single-word mixing (`ODD_K_64 & 1 == 1`).
+pub(crate) const ODD_K_64: u64 = 0xf135_7aea_2e62_a9c5;
+
+/// Bijective 64-bit single-word mix: `mix_word(a) == mix_word(b)` iff `a == b` on all targets.
 #[inline]
 fn mix_word(word: ryo_table::CellWord) -> GroupHash {
-    let mut hasher = rustc_hash::FxHasher::default();
-    hasher.write_u64(u64::from(word));
-    GroupHash(hasher.finish())
+    GroupHash(u64::from(word).wrapping_mul(ODD_K_64).rotate_left(26))
 }
 
 /// Standard two-word `FxHash` without loop overhead.
@@ -198,7 +199,8 @@ fn insert_single_bijective(
     Occurrence::Repeated
 }
 
-/// Keep first occurrences in input order. Even equal full hashes require equality on all columns.
+/// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
+/// multi-column keys compare all projected columns on equal full hashes.
 pub(crate) fn first_rows(
     keys: &mut DistinctRows,
     columns: &[impl ColumnRead],
@@ -267,8 +269,8 @@ pub(crate) fn first_rows(
     }
 }
 
-/// Maximum distinct-row slot capacity retained between calls (4096 × 16B = 64 KiB, L1/L2 friendly).
-const MAX_RETAINED_DISTINCT_SLOTS: usize = 4_096;
+/// Maximum distinct-row slot capacity retained between calls (16384 × 16B = 256 KiB).
+const MAX_RETAINED_DISTINCT_SLOTS: usize = 16_384;
 
 /// Initial power-of-two slot count when allocating a `DistinctRows` table.
 const INITIAL_DISTINCT_SLOTS: usize = 16;
@@ -371,7 +373,8 @@ pub(crate) fn membership(
     ryo_table::RowHit::Miss
 }
 
-/// Keep only the first input row for each projected tuple, comparing actual cells on a collision.
+/// Keep only the first input row for each projected tuple (bijective 64-bit mixing for 1-column
+/// keys; full cell comparison on hash match for multi-column keys).
 #[inline]
 pub(crate) fn first(
     keys: &mut DistinctRows,
@@ -459,6 +462,102 @@ pub(crate) fn first(
             }
             Occurrence::Repeated
         }
+    }
+}
+
+/// Keep only the first row across selected output field slices (`active` column indices),
+/// using direct slice access and 1-column bijective hashing without closure overhead.
+#[inline]
+pub(crate) fn first_output_fields<C>(
+    keys: &mut DistinctRows,
+    fields: &[C],
+    active: &[ryo_table::ColumnNumber],
+    row: RowNumber,
+) -> Occurrence
+where
+    C: AsRef<[ryo_table::CellWord]>,
+{
+    let idx_of =
+        |col: ryo_table::ColumnNumber| usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+    match active {
+        [c0] => {
+            let word = fields
+                .get(idx_of(*c0))
+                .map_or_else(|| u64::MAX.into(), |col| slice_at(col.as_ref(), row));
+            insert_single_bijective(keys, word, row)
+        }
+        [c0, c1] => {
+            let (Some(s0), Some(s1)) = (
+                fields.get(idx_of(*c0)).map(AsRef::as_ref),
+                fields.get(idx_of(*c1)).map(AsRef::as_ref),
+            ) else {
+                return Occurrence::Repeated;
+            };
+            if keys.slots.is_empty()
+                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+            {
+                grow_distinct(keys);
+            }
+            let (w0, w1) = (slice_at(s0, row), slice_at(s1, row));
+            let hash = hash_pair(w0, w1);
+            let mask = keys.slots.len() - 1;
+            let epoch = keys.epoch;
+            let mut idx = slot_index(hash, DistinctMask(mask)).0;
+            while let Some(slot) = keys.slots.get_mut(idx) {
+                if slot.epoch != epoch {
+                    *slot = DistinctSlot { epoch, row, hash };
+                    keys.len += 1;
+                    return Occurrence::First;
+                }
+                if slot.hash == hash && slice_at(s0, slot.row) == w0 && slice_at(s1, slot.row) == w1
+                {
+                    return Occurrence::Repeated;
+                }
+                idx = (idx + 1) & mask;
+            }
+            Occurrence::Repeated
+        }
+        [c0, c1, c2] => {
+            let (Some(s0), Some(s1), Some(s2)) = (
+                fields.get(idx_of(*c0)).map(AsRef::as_ref),
+                fields.get(idx_of(*c1)).map(AsRef::as_ref),
+                fields.get(idx_of(*c2)).map(AsRef::as_ref),
+            ) else {
+                return Occurrence::Repeated;
+            };
+            if keys.slots.is_empty()
+                || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+            {
+                grow_distinct(keys);
+            }
+            let (w0, w1, w2) = (slice_at(s0, row), slice_at(s1, row), slice_at(s2, row));
+            let hash = hash_triple(w0, w1, w2);
+            let mask = keys.slots.len() - 1;
+            let epoch = keys.epoch;
+            let mut idx = slot_index(hash, DistinctMask(mask)).0;
+            while let Some(slot) = keys.slots.get_mut(idx) {
+                if slot.epoch != epoch {
+                    *slot = DistinctSlot { epoch, row, hash };
+                    keys.len += 1;
+                    return Occurrence::First;
+                }
+                if slot.hash == hash
+                    && slice_at(s0, slot.row) == w0
+                    && slice_at(s1, slot.row) == w1
+                    && slice_at(s2, slot.row) == w2
+                {
+                    return Occurrence::Repeated;
+                }
+                idx = (idx + 1) & mask;
+            }
+            Occurrence::Repeated
+        }
+        _ => first_by_cell(keys, active.len().into(), row, |col, at| {
+            active
+                .get(usize::from(col))
+                .and_then(|&field_col| fields.get(idx_of(field_col)))
+                .map_or_else(|| u64::MAX.into(), |column| slice_at(column.as_ref(), at))
+        }),
     }
 }
 

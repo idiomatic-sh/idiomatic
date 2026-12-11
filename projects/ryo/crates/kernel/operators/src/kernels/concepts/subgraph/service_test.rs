@@ -1,12 +1,12 @@
 //! Verify closed partition-keyed subgraph detection and frame-slot vacancy checks.
 use super::schema::SlotAvailability;
-use super::service::{partition_subgraph_entry, subgraph_slots_availability};
+use super::service::subgraph_slots_availability;
 use crate::compare::types::ExpressionPair;
 use crate::operator_catalog::concepts::arguments::types::{ItemStorage, SelectItem, SharedItems};
+use crate::prepare::concepts::subgraph::service::compute_static_partition_entry;
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, PlanNodeId, StepScope};
-use crate::run::types::RunPhase;
 use crate::test_operations::workload;
 use crate::test_worker::{self, execute};
 use crate::{
@@ -24,14 +24,7 @@ fn slot_availability_and_partition_entry_respect_memo_state() {
         subgraph_slots_availability(&work.worker, &[work.node]),
         SlotAvailability::Vacant
     );
-    let _entry = partition_subgraph_entry(
-        &work.plan,
-        &work.worker,
-        &RunPhase::File(0.into()),
-        work.node,
-        0.into(),
-    )
-    .expect("partition_subgraph_entry succeeds on valid node");
+    let _entry = compute_static_partition_entry(&work.plan, work.node, 0.into());
     let output = execute(&mut work).expect("select executes");
     assert!(matches!(
         output,
@@ -158,20 +151,14 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     let plan = PrepareService::new(test_worker::kernels(Off), Off)
         .prepare(&logical, &[], &mut dictionary)
         .expect("prepare self-join graph");
-    let worker = crate::run::service::open(
-        &crate::test_tables::Store::<false>::default(),
-        ryo_table::WorkerShare(1.into()),
-    );
-    let entry =
-        partition_subgraph_entry(&plan, &worker, &RunPhase::File(0.into()), join_id, 0.into())
-            .expect("partition_subgraph_entry succeeds")
-            .expect("self-join root forms a single-entry partition subgraph");
+    let entry = compute_static_partition_entry(&plan, join_id, 0.into())
+        .expect("self-join root forms a single-entry partition subgraph");
     assert_eq!(entry.entry_id, join_id);
     assert_eq!(usize::from(entry.keyed_source), 1);
-    assert_eq!(entry.subgraph_nodes, vec![join_id]);
+    assert_eq!(entry.subgraph_nodes.as_ref(), &[join_id]);
     assert_eq!(
-        entry.external_nodes,
-        vec![filtered_id],
+        entry.external_nodes.as_ref(),
+        &[filtered_id],
         "unpartitioned left self-join edge must prune shared producer into external_nodes"
     );
 }

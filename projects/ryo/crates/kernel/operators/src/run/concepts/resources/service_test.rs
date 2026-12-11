@@ -1,9 +1,53 @@
-//! Verify capture path wrapping and native byte borrowing.
-use super::service::{bytes, capture_path};
+//! Verify capture path wrapping, native byte borrowing, and bijective 1-column distinct hashing.
+use super::service::{ODD_K_64, bytes, capture_path, first, first_rows};
+use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+use ryo_table::{CellWord, ColumnRead, RowNumber};
 use std::{path::Path, sync::Arc};
+
+#[derive(Clone, Copy)]
+struct SliceColumn<'a>(&'a [CellWord]);
+
+impl ColumnRead for SliceColumn<'_> {
+    fn at(&self, row: RowNumber) -> CellWord {
+        self.0
+            .get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or_else(|| u64::MAX.into())
+    }
+
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Contiguous(self.0)
+    }
+}
 
 #[test]
 fn preserves_native_capture_path_bytes() {
     let path = capture_path(Arc::from(Path::new("dir/file")));
     assert_eq!(<&[u8]>::from(bytes(&path)), b"dir/file");
+}
+
+#[test]
+fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
+    assert_eq!(ODD_K_64 & 1, 1, "bijective multiplier must be odd");
+    let words = [
+        CellWord::from(0x0000_0001_0000_0042_u64),
+        CellWord::from(0x0000_0002_0000_0042_u64),
+        CellWord::from(0x0000_0001_0000_0042_u64),
+    ];
+    let col = SliceColumn(&words);
+    let mut keys = DistinctRows::default();
+    assert!(first(&mut keys, &[col], RowNumber::from(0)) == Occurrence::First);
+    assert!(
+        first(&mut keys, &[col], RowNumber::from(1)) == Occurrence::First,
+        "distinct upper 32 bits must never collide in 1-col DistinctRows"
+    );
+    assert!(first(&mut keys, &[col], RowNumber::from(2)) == Occurrence::Repeated);
+    let mut out = Vec::new();
+    first_rows(
+        &mut keys,
+        &[col],
+        [0_u32, 1, 2].into_iter().map(RowNumber::from),
+        &mut out,
+    );
+    assert_eq!(out, vec![RowNumber::from(0), RowNumber::from(1)]);
 }

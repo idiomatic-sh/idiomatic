@@ -12,8 +12,8 @@ use crate::prepare::types::{
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape};
 
 /// Whether a projection preserves uniqueness or may introduce duplicate rows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum KeyUniqueness {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeyUniqueness {
     /// Output rows are guaranteed unique without deduplication.
     Unique,
     /// Output rows may contain duplicates and require deduplication.
@@ -114,6 +114,9 @@ fn source_unique_key(
                     let in_key = source_unique_key(program, up, 0.into(), next_depth)?;
                     mapped_unique_output(up, 0.into(), in_key)
                 }
+                Call::Select(_) if up.producers.len() == 2 => {
+                    pair_unique_output_key(program, up, next_depth)
+                }
                 Call::Project(_)
                 | Call::Antijoin(_)
                 | Call::Order(_)
@@ -122,8 +125,7 @@ fn source_unique_key(
                 | Call::SpanBetween(_)
                 | Call::RenderSyntax(_)
                 | Call::FitsRendered(_)
-                | Call::Replace(_)
-                | Call::Capture(_) => {
+                | Call::Replace(_) => {
                     let in_key = source_unique_key(program, up, 0.into(), next_depth)?;
                     mapped_unique_output(up, 0.into(), in_key)
                 }
@@ -142,6 +144,7 @@ fn source_unique_key(
                 Call::Select(_)
                 | Call::AsOf(_)
                 | Call::Axis(_)
+                | Call::Capture(_)
                 | Call::Closure(_)
                 | Call::Cycles(_)
                 | Call::Follow(_)
@@ -164,12 +167,99 @@ fn source_unique_key(
     }
 }
 
+/// Derive a guaranteed per-file unique output key column through a 1-to-at-most-1 two-source `Select`.
+fn pair_unique_output_key(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    depth: Count,
+) -> Option<ColumnNumber> {
+    use crate::kernels::concepts::recipe::types::BoundOperation;
+    let BoundOperation::Select(selection) = &node.binding.as_deref()?.as_ref().data else {
+        return None;
+    };
+    let k0 = source_unique_key(program, node, 0.into(), depth);
+    let k1 = source_unique_key(program, node, 1.into(), depth);
+    if k0.is_none() && k1.is_none() {
+        return None;
+    }
+    let mut conjuncts = Vec::new();
+    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
+        &selection.condition,
+        &mut conjuncts,
+    );
+    let mut eq_on_k1 = false;
+    let mut eq_on_k0 = false;
+    let mut eq_k0_k1 = false;
+    for conjunct in conjuncts {
+        let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
+            continue;
+        };
+        let (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) =
+            (left.as_ref(), right.as_ref())
+        else {
+            continue;
+        };
+        if lk != rk || *lk == CellKind::File {
+            continue;
+        }
+        let pair_cols = if usize::from(*ls) == 0 && usize::from(*rs) == 1 {
+            Some((*lc, *rc))
+        } else if usize::from(*rs) == 0 && usize::from(*ls) == 1 {
+            Some((*rc, *lc))
+        } else {
+            None
+        };
+        if let Some((c0, c1)) = pair_cols {
+            if k1 == Some(c1) {
+                eq_on_k1 = true;
+            }
+            if k0 == Some(c0) {
+                eq_on_k0 = true;
+            }
+            if k0 == Some(c0) && k1 == Some(c1) {
+                eq_k0_k1 = true;
+            }
+        }
+    }
+    if eq_on_k1 {
+        if let Some(key0) = k0
+            && let Some(out) = mapped_unique_output(node, 0.into(), key0)
+        {
+            return Some(out);
+        }
+        if eq_k0_k1
+            && let Some(key1) = k1
+            && let Some(out) = mapped_unique_output(node, 1.into(), key1)
+        {
+            return Some(out);
+        }
+    }
+    if eq_on_k0 {
+        if let Some(key1) = k1
+            && let Some(out) = mapped_unique_output(node, 1.into(), key1)
+        {
+            return Some(out);
+        }
+        if eq_k0_k1
+            && let Some(key0) = k0
+            && let Some(out) = mapped_unique_output(node, 0.into(), key0)
+        {
+            return Some(out);
+        }
+    }
+    None
+}
+
 /// Report whether input `input_ord` of `node` produces distinct rows (no duplicate tuples).
-fn source_is_distinct(
+pub(super) fn source_is_distinct(
     program: &PreparedProgram,
     node: &BoundNode,
     input_ord: SourceOrdinal,
+    depth: Count,
 ) -> KeyUniqueness {
+    if usize::from(depth) >= 16 {
+        return KeyUniqueness::NonUnique;
+    }
     let idx = usize::from(input_ord);
     match (node.sources.get(idx), node.producers.get(idx)) {
         (Some(BoundSource::Tree { .. } | BoundSource::Catalog { .. }), _) => KeyUniqueness::Unique,
@@ -177,21 +267,42 @@ fn source_is_distinct(
             let Some(up) = program.as_ref().nodes.get(plan_index(*up_id).0) else {
                 return KeyUniqueness::NonUnique;
             };
-            if matches!(
-                &up.call,
+            match &up.call {
                 Call::Project(_)
-                    | Call::Union(_)
-                    | Call::Difference(_)
-                    | Call::Intersection(_)
-                    | Call::GroupCount(_)
-                    | Call::GroupDigest(_)
-                    | Call::GroupMin(_)
-                    | Call::GroupMax(_)
-                    | Call::GroupOrdinal(_)
-            ) {
-                KeyUniqueness::Unique
-            } else {
-                KeyUniqueness::NonUnique
+                | Call::Union(_)
+                | Call::Difference(_)
+                | Call::Intersection(_)
+                | Call::GroupCount(_)
+                | Call::GroupDigest(_)
+                | Call::GroupOrdinal(_) => KeyUniqueness::Unique,
+                Call::GroupMin(_) | Call::GroupMax(_) => {
+                    source_is_distinct(program, up, 0.into(), Count::from(usize::from(depth) + 1))
+                }
+                Call::Antijoin(_)
+                | Call::AsOf(_)
+                | Call::Axis(_)
+                | Call::Base(_)
+                | Call::Capture(_)
+                | Call::Closure(_)
+                | Call::Cycles(_)
+                | Call::Extend(_)
+                | Call::FitsRendered(_)
+                | Call::Follow(_)
+                | Call::Order(_)
+                | Call::OrderedDfs(_)
+                | Call::OrderedMatch(_)
+                | Call::Prefixes(_)
+                | Call::Rank(_)
+                | Call::RenderSyntax(_)
+                | Call::Replace(_)
+                | Call::Rows(_)
+                | Call::Select(_)
+                | Call::SourceMatches(_)
+                | Call::SpanBetween(_)
+                | Call::SpanBounds(_)
+                | Call::SubtreeClass(_)
+                | Call::Words(_)
+                | Call::Worklist(_) => KeyUniqueness::NonUnique,
             }
         }
         _ => KeyUniqueness::NonUnique,
@@ -228,7 +339,7 @@ fn keeps_all_columns(
 }
 
 /// Report whether a two-source projection preserves row uniqueness through a 1-to-at-most-1 equijoin.
-fn preserves_pair_unique_key(
+pub(super) fn preserves_pair_unique_key(
     program: &PreparedProgram,
     node_id: PlanNodeId,
     condition: &Scalar,
@@ -293,13 +404,23 @@ fn preserves_pair_unique_key(
     });
     let unique_0 = keeps_0
         || (eq_k0_k1 && keeps_1)
-        || (source_is_distinct(program, node, 0.into()) == KeyUniqueness::Unique
+        || (source_is_distinct(program, node, 0.into(), Count::from(0)) == KeyUniqueness::Unique
             && keeps_all_columns(node, 0.into(), values) == KeyUniqueness::Unique);
     let unique_1 = keeps_1
         || (eq_k0_k1 && keeps_0)
-        || (source_is_distinct(program, node, 1.into()) == KeyUniqueness::Unique
+        || (source_is_distinct(program, node, 1.into(), Count::from(0)) == KeyUniqueness::Unique
             && keeps_all_columns(node, 1.into(), values) == KeyUniqueness::Unique);
-    if (eq_on_k1 && unique_0) || (eq_on_k0 && unique_1) {
+    let probed_side = if let Call::Select(args) = &node.call
+        && let crate::operator_catalog::concepts::arguments::types::ProbeMark::Probed(ord) =
+            args.probe
+    {
+        Some(usize::from(ord))
+    } else {
+        None
+    };
+    let one_per_0 = eq_on_k1 || probed_side == Some(1);
+    let one_per_1 = eq_on_k0 || probed_side == Some(0);
+    if (one_per_0 && unique_0) || (one_per_1 && unique_1) {
         KeyUniqueness::Unique
     } else {
         KeyUniqueness::NonUnique
@@ -471,7 +592,10 @@ pub(crate) fn select_multiplicity(
             .as_ref()
             .nodes
             .get(plan_index(node).0)
-            .is_some_and(|bound| bound.profile.multiplicity_blind == MultiplicityBlindness::Blind)
+            .is_some_and(|bound| {
+                bound.lifetime == StepScope::PerFile
+                    && bound.profile.multiplicity_blind == MultiplicityBlindness::Blind
+            })
         && values.len()
             < shapes
                 .iter()

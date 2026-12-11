@@ -24,6 +24,7 @@ fn form<'a>(
     column: ColumnNumber,
 ) -> Option<Form<'a>> {
     use crate::kernels::concepts::recipe::types::BoundOperation;
+    use crate::operator_catalog::concepts::arguments::types::ProbeMark;
     match (&node.call, &node.binding.as_deref()?.as_ref().data) {
         (OperatorCall::Select(arguments), BoundOperation::Select(bound))
             if arguments.count != CountMark::Counted
@@ -33,8 +34,22 @@ fn form<'a>(
                 })
                 && !matches!(node.producers.as_slice(), [Producer::Node(first), Producer::Node(other)] if first == other) =>
         {
-            select::item::mapped(bound, column)
-                .map(|term| Form::Select(SelectedKey { arguments, term }))
+            let term = select::item::mapped(bound, column)?;
+            if let ProbeMark::Probed(probed) = arguments.probe
+                && term.source == probed
+            {
+                let equijoined = node.producers.len() == 2
+                    && crate::prepare::concepts::subgraph::service::equijoin_partner_column(
+                        bound,
+                        term.source,
+                        term.column,
+                    )
+                    .is_some();
+                if !equijoined {
+                    return None;
+                }
+            }
+            Some(Form::Select(SelectedKey { arguments, term }))
         }
         (OperatorCall::Union(args), BoundOperation::Columns(mapping)) if args.extra.is_empty() => {
             Some(Form::Union(mapping))
@@ -509,6 +524,7 @@ pub(crate) fn pair_probe_target<'a, S>(
     phase: &RunPhase<'_>,
     target_id: PlanNodeId,
     target_col: ColumnNumber,
+    driver_rows: ryo_table::RowCount,
 ) -> Result<Option<PairTarget<'a>>, OperatorFault>
 where
     S: Tables,
@@ -525,8 +541,12 @@ where
     };
     let consumer_ok = producer.consumers == crate::prepare::types::Consumers::Single
         || (producer.consumers == crate::prepare::types::Consumers::Shared
+            && usize::from(producer.consumer_count)
+                <= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_CONSUMERS
             && producer.profile.subgraph_weight.0
-                >= crate::kernels::concepts::subgraph::service::SHARED_PROBE_MIN_WEIGHT);
+                >= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MIN_WEIGHT
+            && usize::from(driver_rows)
+                <= crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS);
     if !consumer_ok
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
@@ -557,6 +577,9 @@ where
     }))
 }
 
+/// Minimum static subgraph weight required before attempting two-source `Select` keyed pushdown.
+pub(crate) const PAIR_PROBE_MIN_WEIGHT: u16 = 48;
+
 /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
 pub(crate) fn pair_probe_eligibility<S>(
     program: &PreparedProgram,
@@ -569,16 +592,11 @@ pub(crate) fn pair_probe_eligibility<S>(
 where
     S: Tables,
 {
-    const LIGHT_SELECT_MAX_DRIVER_ROWS: usize = 256;
-    const HEAVY_SUBGRAPH_MIN_WEIGHT: u16 = 8;
-    const SUBGRAPH_ENTRY_MIN_WEIGHT: u16 = 4;
-    if let Some(target) = pair_probe_target(program, buffers, phase, target_id, target_col)? {
-        let lightweight_select = matches!(target.form, Form::Select(_))
-            && target.node.profile.subgraph_weight.0 < HEAVY_SUBGRAPH_MIN_WEIGHT;
-        if lightweight_select && usize::from(driver_rows) > LIGHT_SELECT_MAX_DRIVER_ROWS {
-            return Ok(ProbeEligibility::Skip);
-        }
-        return Ok(ProbeEligibility::Eligible);
+    const DIRECT_PROBE_MAX_DRIVER_ROWS: usize = 64;
+    const SUBGRAPH_MAX_DRIVER_ROWS: usize = 128;
+    let driver_count = usize::from(driver_rows);
+    if driver_count > SUBGRAPH_MAX_DRIVER_ROWS {
+        return Ok(ProbeEligibility::Skip);
     }
     let Some(node) = program
         .as_ref()
@@ -587,13 +605,27 @@ where
     else {
         return Err(OperatorFault::MissingInput);
     };
-    if node.profile.subgraph_weight.0 < SUBGRAPH_ENTRY_MIN_WEIGHT {
+    if node.profile.probe_reachable != crate::prepare::types::ProbeReachability::HeavyPartition
+        || node.profile.subgraph_weight.0 < PAIR_PROBE_MIN_WEIGHT
+    {
         return Ok(ProbeEligibility::Skip);
     }
-    if crate::kernels::concepts::subgraph::service::partition_subgraph_entry(
-        program, buffers, phase, target_id, target_col,
-    )?
-    .is_some()
+    if driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS
+        && pair_probe_target(program, buffers, phase, target_id, target_col, driver_rows)?.is_some()
+    {
+        return Ok(ProbeEligibility::Eligible);
+    }
+    if let Some(entry) =
+        crate::kernels::concepts::subgraph::service::lookup_partition_subgraph_entry(
+            program,
+            buffers,
+            phase,
+            target_id,
+            target_col,
+            driver_rows,
+        )
+        && entry.subgraph_nodes.len()
+            >= crate::prepare::concepts::subgraph::service::HEAVY_PARTITION_MIN_NODES
     {
         Ok(ProbeEligibility::Eligible)
     } else {

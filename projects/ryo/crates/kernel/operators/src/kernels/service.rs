@@ -11,7 +11,7 @@ use crate::compare::service::{
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PrimaryCount, PullKind,
+    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
 use crate::kernels::concepts::keyed::schema::{
@@ -69,6 +69,74 @@ enum EmptyEmit {
     NoneYet,
     /// One empty row has already been emitted.
     Emitted,
+}
+
+/// Active output column ordinals participating in two-source `Select` deduplication, avoiding heap
+/// allocation for the common `<= 4` column projections.
+enum ActiveDedupCols {
+    /// Up to four column ordinals stored inline on the stack.
+    Inline {
+        /// Inline storage of active column ordinals.
+        cols: [ryo_table::ColumnNumber; 4],
+        /// Number of populated entries in `cols` (`0..=4`).
+        len: ryo_table::Count,
+    },
+    /// Heap fallback for projections wider than four non-elided columns.
+    Spilled(Vec<ryo_table::ColumnNumber>),
+}
+
+impl ActiveDedupCols {
+    /// Collect output column ordinals for deduplication, eliding `CellKind::File` when `elide_file`.
+    fn collect(
+        values: &[Scalar],
+        phase: crate::kernels::concepts::band::schema::PairPhase,
+    ) -> Self {
+        let elide_file =
+            phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean;
+        let mut inline = [ryo_table::ColumnNumber::from(0_u32); 4];
+        let mut len = 0_usize;
+        let mut spilled: Option<Vec<ryo_table::ColumnNumber>> = None;
+        for (idx, expr) in values.iter().enumerate() {
+            let Ok(col_u32) = u32::try_from(idx) else {
+                continue;
+            };
+            let is_file = matches!(expr, Scalar::Column(_, _, ryo_table::CellKind::File));
+            if elide_file && is_file {
+                continue;
+            }
+            let col = ryo_table::ColumnNumber::from(col_u32);
+            if let Some(vec) = &mut spilled {
+                vec.push(col);
+            } else if let Some(slot) = inline.get_mut(len) {
+                *slot = col;
+                len += 1;
+            } else {
+                let mut vec = Vec::with_capacity(values.len());
+                vec.extend_from_slice(&inline);
+                vec.push(col);
+                spilled = Some(vec);
+            }
+        }
+        if let Some(vec) = spilled {
+            Self::Spilled(vec)
+        } else {
+            if len == 0 && !values.is_empty() {
+                len = 1;
+            }
+            Self::Inline {
+                cols: inline,
+                len: ryo_table::Count::from(len),
+            }
+        }
+    }
+
+    /// Borrow the active column ordinals as a contiguous slice.
+    fn as_slice(&self) -> &[ryo_table::ColumnNumber] {
+        match self {
+            Self::Inline { cols, len } => cols.get(..usize::from(*len)).unwrap_or(&[]),
+            Self::Spilled(vec) => vec.as_slice(),
+        }
+    }
 }
 
 /// Result of advancing a two-source `Select` keyed partner pushdown state machine.
@@ -477,6 +545,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     }
 
     /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
+    #[inline(never)]
     fn run_select_pair_distinct<S>(
         &self,
         spec: SelectSpec<'_>,
@@ -502,6 +571,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .iter()
             .map(|_| writer.take())
             .collect::<Vec<_>>();
+        let active_dedup_cols = ActiveDedupCols::collect(&select.values, spec.phase);
+        let active_slice = active_dedup_cols.as_slice();
         let mut empty_emit = EmptyEmit::NoneYet;
         let seen = &mut *scratch.seen;
         let answers = &mut *scratch.answers;
@@ -533,20 +604,15 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     let word = eval_proj(proj, &pair, eval_fn)?;
                     field.push(word);
                 }
-                let dup = Self::check_output_duplicate(
+                let next_row = RowNumber::from(
+                    u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                );
+                let dup = crate::run::concepts::resources::service::first_output_fields(
                     seen,
-                    ryo_table::Count::from(fields.len()),
-                    ryo_table::Count::from(row_index),
-                    |col, at| {
-                        fields
-                            .get(usize::from(col))
-                            .and_then(|column| {
-                                column.get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
-                            })
-                            .copied()
-                            .unwrap_or_else(|| u64::MAX.into())
-                    },
-                )?;
+                    &fields,
+                    active_slice,
+                    next_row,
+                );
                 if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
                     for field in &mut fields {
                         let _discarded = field.pop();
@@ -912,7 +978,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn descend_pair_anti<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
-        state: &mut KernelState<'r, Store, I::Start>,
+        probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         anti_args: &'r AntijoinArguments,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
@@ -931,7 +997,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             policy,
         } = descent;
         if let Some(missing) = execute::missing_node(run, target_id, 0.into())? {
-            state.pair_phase = Some(PairProbePhase::Descend {
+            probe.phase = Some(PairProbePhase::Descend {
                 target_id,
                 target_col,
                 keys,
@@ -942,13 +1008,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let left_slot = OnceCell::new();
         let left_reader = self.pull_ready(run, target_id, 0.into(), &left_slot)?;
         let source_rows = usize::from(left_reader.rows());
-        let min_ratio = if target_node.profile.subgraph_weight.0 >= 8 {
-            2
-        } else {
-            4
-        };
-        if source_rows != 0 && keys.len().saturating_mul(min_ratio) >= source_rows {
-            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+        if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
+            probe.phase = Some(PairProbePhase::Unwind { current: None });
             return Ok(None);
         }
         let Some(left_shape) = target_node.source_shapes.first() else {
@@ -965,7 +1026,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let filtered_rows = run.buffers.as_ref().store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
             crate::run::service::counted(run.buffers, target_id);
-            state.pair_phase = Some(PairProbePhase::Unwind {
+            probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
             return Ok(None);
@@ -1003,13 +1064,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         } else {
             None
         };
-        state.pair_stack.push(PendingPairFrame::Anti {
+        probe.stack.push(PendingPairFrame::Anti {
             id: target_id,
             node: target_node,
             args: anti_args,
             filtered_left,
         });
-        state.pair_phase = Some(match next_descend {
+        probe.phase = Some(match next_descend {
             Some((next_id, next_col, next_keys)) => PairProbePhase::Descend {
                 target_id: next_id,
                 target_col: next_col,
@@ -1025,7 +1086,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn descend_pair_select<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
-        state: &mut KernelState<'r, Store, I::Start>,
+        probe: &mut PairProbeState<'r, Store>,
         descent: PairDescent<'r, Store>,
         sel_key: crate::kernels::concepts::keyed::schema::SelectedKey<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
@@ -1046,7 +1107,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let keyed_ord = sel_key.term.source;
         let other_ord = select_order::kept_ordinal(keyed_ord);
         if let Some(missing) = execute::missing_node(run, target_id, keyed_ord)? {
-            state.pair_phase = Some(PairProbePhase::Descend {
+            probe.phase = Some(PairProbePhase::Descend {
                 target_id,
                 target_col,
                 keys,
@@ -1057,13 +1118,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(run, target_id, keyed_ord, &keyed_slot)?;
         let source_rows = usize::from(keyed_reader.rows());
-        let min_ratio = if target_node.profile.subgraph_weight.0 >= 8 {
-            2
-        } else {
-            4
-        };
-        if source_rows != 0 && keys.len().saturating_mul(min_ratio) >= source_rows {
-            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+        if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
+            probe.phase = Some(PairProbePhase::Unwind { current: None });
             return Ok(None);
         }
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
@@ -1082,7 +1138,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(filtered_source);
             crate::run::service::counted(run.buffers, target_id);
             let empty = keyed::empty_table_of(run.buffers, target_id, &target_node.shape)?;
-            state.pair_phase = Some(PairProbePhase::Unwind {
+            probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
             });
             return Ok(None);
@@ -1111,14 +1167,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         } else {
             None
         };
-        state.pair_stack.push(PendingPairFrame::Select {
+        probe.stack.push(PendingPairFrame::Select {
             id: target_id,
             node: target_node,
             args: sel_key.arguments,
             other_source: other_ord,
             filtered_source,
         });
-        state.pair_phase = Some(match eq_next {
+        probe.phase = Some(match eq_next {
             Some((next_id, next_col, next_keys)) => PairProbePhase::Descend {
                 target_id: next_id,
                 target_col: next_col,
@@ -1276,11 +1332,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Ok(table)
     }
 
-    /// Unwind one top frame of `state.pair_stack`, returning `NeedNode` if a fallback input is absent.
+    /// Unwind one top frame of `probe.stack`, returning `NeedNode` if a fallback input is absent.
     fn unwind_one_pair_frame<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
-        state: &mut KernelState<'r, Store, I::Start>,
+        probe: &mut PairProbeState<'r, Store>,
         current: Option<Store::Table>,
     ) -> Result<Option<PairProbeOutcome<Store::Table>>, OperatorFault>
     where
@@ -1288,13 +1344,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
-        match state.pair_stack.last() {
+        match probe.stack.last() {
             Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
                 let missing_id = *frame_id;
                 if current.is_none()
                     && let Some(missing) = execute::missing_node(run, missing_id, 1.into())?
                 {
-                    state.pair_phase = Some(PairProbePhase::Unwind { current });
+                    probe.phase = Some(PairProbePhase::Unwind { current });
                     return Ok(Some(PairProbeOutcome::NeedNode(missing)));
                 }
                 let Some(PendingPairFrame::Anti {
@@ -1302,12 +1358,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     node,
                     args,
                     filtered_left,
-                }) = state.pair_stack.pop()
+                }) = probe.stack.pop()
                 else {
                     return Err(OperatorFault::NotRun);
                 };
                 let table = self.unwind_pair_anti(run, id, node, args, filtered_left, current)?;
-                state.pair_phase = Some(PairProbePhase::Unwind {
+                probe.phase = Some(PairProbePhase::Unwind {
                     current: Some(table),
                 });
                 Ok(None)
@@ -1321,7 +1377,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 if current.is_none()
                     && let Some(missing) = execute::missing_node(run, missing_id, missing_ord)?
                 {
-                    state.pair_phase = Some(PairProbePhase::Unwind { current });
+                    probe.phase = Some(PairProbePhase::Unwind { current });
                     return Ok(Some(PairProbeOutcome::NeedNode(missing)));
                 }
                 let Some(PendingPairFrame::Select {
@@ -1330,7 +1386,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     args,
                     other_source,
                     filtered_source,
-                }) = state.pair_stack.pop()
+                }) = probe.stack.pop()
                 else {
                     return Err(OperatorFault::NotRun);
                 };
@@ -1341,7 +1397,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     other_source,
                 };
                 let table = self.unwind_pair_select(run, frame, filtered_source, current)?;
-                state.pair_phase = Some(PairProbePhase::Unwind {
+                probe.phase = Some(PairProbePhase::Unwind {
                     current: Some(table),
                 });
                 Ok(None)
@@ -1431,7 +1487,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn descend_partition_subgraph<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
-        state: &mut KernelState<'r, Store, I::Start>,
+        probe: &mut PairProbeState<'r, Store>,
         descent: SubgraphDescent<Store>,
         entry: crate::kernels::concepts::subgraph::schema::PartitionEntry<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
@@ -1451,12 +1507,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             keys,
             policy,
         } = descent;
-        for ext_id in &entry.external_nodes {
+        for ext_id in entry.external_nodes {
             if matches!(
                 crate::run::service::rows(run.buffers, *ext_id),
                 NodeRows::Absent
             ) {
-                state.pair_phase = Some(PairProbePhase::Descend {
+                probe.phase = Some(PairProbePhase::Descend {
                     target_id,
                     target_col,
                     keys,
@@ -1465,17 +1521,17 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 return Ok(Some(*ext_id));
             }
         }
-        if subgraph_slots_availability(run.buffers, &entry.subgraph_nodes)
+        if subgraph_slots_availability(run.buffers, entry.subgraph_nodes)
             != SlotAvailability::Vacant
         {
-            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+            probe.phase = Some(PairProbePhase::Unwind { current: None });
             return Ok(None);
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(run, entry.entry_id, entry.keyed_source, &keyed_slot)?;
         let source_rows = usize::from(keyed_reader.rows());
-        if source_rows != 0 && keys.len().saturating_mul(2) >= source_rows {
-            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+        if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(2) >= source_rows) {
+            probe.phase = Some(PairProbePhase::Unwind { current: None });
             return Ok(None);
         }
         let Some(keyed_shape) = entry
@@ -1502,7 +1558,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 StepScope::PerFile,
             );
             crate::run::service::counted(run.buffers, entry.entry_id);
-            state.pair_phase = Some(PairProbePhase::RunSubgraph {
+            probe.phase = Some(PairProbePhase::RunSubgraph {
                 target_id,
                 subgraph_nodes: entry.subgraph_nodes,
             });
@@ -1519,7 +1575,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         };
         crate::run::service::install(run.buffers, entry.entry_id, installed, StepScope::PerFile);
         crate::run::service::counted(run.buffers, entry.entry_id);
-        state.pair_phase = Some(PairProbePhase::RunSubgraph {
+        probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
         });
@@ -1527,10 +1583,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     }
 
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
+    #[cold]
+    #[inline(never)]
     fn advance_pair_probe<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
-        state: &mut KernelState<'r, Store, I::Start>,
+        probe: &mut PairProbeState<'r, Store>,
     ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault>
     where
         Store: Tables,
@@ -1538,33 +1596,36 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         R: Resources,
     {
         loop {
-            match state.pair_phase.take() {
+            match probe.phase.take() {
                 Some(PairProbePhase::Descend {
                     target_id,
                     target_col,
                     keys,
                     policy,
                 }) => {
-                    if state.pair_stack.len() >= 8 {
-                        state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+                    if probe.stack.len() >= 8 {
+                        probe.phase = Some(PairProbePhase::Unwind { current: None });
                         continue;
                     }
+                    let key_rows = ryo_table::RowCount::from(keys.len());
                     let Some(target) = keyed::pair_probe_target(
                         run.program,
                         run.buffers,
                         &run.inputs.phase(),
                         target_id,
                         target_col,
+                        key_rows,
                     )?
                     else {
                         if let Some(entry) =
-                            crate::kernels::concepts::subgraph::service::partition_subgraph_entry(
+                            crate::kernels::concepts::subgraph::service::lookup_partition_subgraph_entry(
                                 run.program,
                                 run.buffers,
                                 &run.inputs.phase(),
                                 target_id,
                                 target_col,
-                            )?
+                                key_rows,
+                            )
                         {
                             let sub = SubgraphDescent {
                                 target_id,
@@ -1573,13 +1634,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                                 policy,
                             };
                             if let Some(missing) =
-                                self.descend_partition_subgraph(run, state, sub, entry)?
+                                self.descend_partition_subgraph(run, probe, sub, entry)?
                             {
                                 return Ok(PairProbeOutcome::NeedNode(missing));
                             }
                             continue;
                         }
-                        state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+                        probe.phase = Some(PairProbePhase::Unwind { current: None });
                         continue;
                     };
                     let descent = PairDescent {
@@ -1591,13 +1652,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     };
                     let suspended = match target.form {
                         Form::Anti(anti_args) => {
-                            self.descend_pair_anti(run, state, descent, anti_args)?
+                            self.descend_pair_anti(run, probe, descent, anti_args)?
                         }
                         Form::Select(sel_key) => {
-                            self.descend_pair_select(run, state, descent, sel_key)?
+                            self.descend_pair_select(run, probe, descent, sel_key)?
                         }
                         Form::Union(_) => {
-                            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+                            probe.phase = Some(PairProbePhase::Unwind { current: None });
                             None
                         }
                     };
@@ -1621,11 +1682,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         }
                         NodeTable::Absent => None,
                     };
-                    crate::run::service::clear_temporary_subgraph(run.buffers, &subgraph_nodes);
-                    state.pair_phase = Some(PairProbePhase::Unwind { current: owned });
+                    crate::run::service::clear_temporary_subgraph(run.buffers, subgraph_nodes);
+                    probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
-                    if let Some(outcome) = self.unwind_one_pair_frame(run, state, current)? {
+                    if let Some(outcome) = self.unwind_one_pair_frame(run, probe, current)? {
                         return Ok(outcome);
                     }
                 }
@@ -1635,6 +1696,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     }
 
     /// Attempt or resume keyed restriction of a derived partner node for a two-source `Select`.
+    #[cold]
+    #[inline(never)]
     fn try_select_pair_probe<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
@@ -1649,14 +1712,24 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
-        if state.pair_phase.is_some() {
-            return self.advance_pair_probe(run, state);
+        if let Some(probe) = state.pair_probe.as_deref_mut() {
+            let outcome = self.advance_pair_probe(run, probe)?;
+            if !matches!(outcome, PairProbeOutcome::NeedNode(_)) {
+                state.pair_probe = None;
+            }
+            return Ok(outcome);
         }
         let Some(crate::prepare::types::Producer::Node(partner_id)) =
             node.producers.get(usize::from(partner))
         else {
             return Ok(PairProbeOutcome::Fallback);
         };
+        if !matches!(
+            crate::run::service::rows(run.buffers, *partner_id),
+            crate::run::types::NodeRows::Absent
+        ) {
+            return Ok(PairProbeOutcome::Fallback);
+        }
         let Some(eq_cols) = keyed::pair_equijoin_columns(select, partner, &node.source_shapes)
         else {
             return Ok(PairProbeOutcome::Fallback);
@@ -1683,13 +1756,20 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .as_ref()
             .store
             .each_key(kept_table, eq_cols.kept);
-        state.pair_phase = Some(PairProbePhase::Descend {
-            target_id: *partner_id,
-            target_col: eq_cols.partner,
-            keys,
-            policy: NullKeyPolicy::SkipNull,
-        });
-        self.advance_pair_probe(run, state)
+        let probe = state.pair_probe.insert(Box::new(PairProbeState {
+            phase: Some(PairProbePhase::Descend {
+                target_id: *partner_id,
+                target_col: eq_cols.partner,
+                keys,
+                policy: NullKeyPolicy::SkipNull,
+            }),
+            stack: Vec::new(),
+        }));
+        let outcome = self.advance_pair_probe(run, probe)?;
+        if !matches!(outcome, PairProbeOutcome::NeedNode(_)) {
+            state.pair_probe = None;
+        }
+        Ok(outcome)
     }
 
     /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
@@ -1733,7 +1813,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         let kept = execute::take_primary(run)?;
         let partner_slot = &run.frame_slots[1];
-        let (matched, partner_bucket) = if state.pair_phase.is_none()
+        let (matched, partner_bucket) = if state.pair_probe.is_none()
             && let Some(reader) = crate::run::concepts::native_keyed::service::partner(
                 run,
                 condition,
@@ -1742,7 +1822,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 partner_slot,
             )? {
             (reader, None)
-        } else if state.pair_phase.is_none()
+        } else if state.pair_probe.is_none()
             && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
                 run,
                 partner,
@@ -1752,7 +1832,26 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         {
             (bucketed.reader, Some(bucketed.column))
         } else {
-            match self.try_select_pair_probe(run, node, select, partner, kept_ord, state)? {
+            let probe_candidate = state.pair_probe.is_some()
+                || matches!(
+                    node.producers.get(usize::from(partner)),
+                    Some(crate::prepare::types::Producer::Node(partner_id))
+                        if run
+                            .program
+                            .as_ref()
+                            .nodes
+                            .get(crate::prepare::concepts::demands::service::plan_index(*partner_id).0)
+                            .is_some_and(|target| {
+                                target.profile.probe_reachable
+                                    == crate::prepare::types::ProbeReachability::HeavyPartition
+                            })
+                );
+            let outcome = if probe_candidate {
+                self.try_select_pair_probe(run, node, select, partner, kept_ord, state)?
+            } else {
+                PairProbeOutcome::Fallback
+            };
+            match outcome {
                 PairProbeOutcome::NeedNode(id) => {
                     run.primary_reader = Some(kept);
                     return Ok(KernelProgress::NeedNode(id));
@@ -2236,19 +2335,21 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(owned);
         }
         keyed::release_pending(run.buffers, std::mem::take(&mut state.anti_stack));
-        match state.pair_phase.take() {
-            Some(PairProbePhase::Unwind {
-                current: Some(owned),
-            }) => {
-                run.buffers.as_mut().store.release(owned);
+        if let Some(mut probe) = state.pair_probe.take() {
+            match probe.phase.take() {
+                Some(PairProbePhase::Unwind {
+                    current: Some(owned),
+                }) => {
+                    run.buffers.as_mut().store.release(owned);
+                }
+                Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
+                    crate::run::service::clear_temporary_subgraph(run.buffers, subgraph_nodes);
+                }
+                Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
+                | None => {}
             }
-            Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
-                crate::run::service::clear_temporary_subgraph(run.buffers, &subgraph_nodes);
-            }
-            Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
-            | None => {}
+            keyed::release_pending_pairs(run.buffers, std::mem::take(&mut probe.stack));
         }
-        keyed::release_pending_pairs(run.buffers, std::mem::take(&mut state.pair_stack));
         self.leave_probe(&mut state);
     }
 }
@@ -2291,8 +2392,7 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
             anti_phase: None,
             union_next: 0,
             anti_stack: Vec::new(),
-            pair_phase: None,
-            pair_stack: Vec::new(),
+            pair_probe: None,
         };
         loop {
             match self.step_kernel(run, node, step.as_ref(), &mut state) {

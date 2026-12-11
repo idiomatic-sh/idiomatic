@@ -147,12 +147,49 @@ struct SubgraphProfile {
     subgraph_weight: crate::prepare::types::SubgraphWeight,
 }
 
-/// Classify the static structural weight of `call` given already-bound upstream profiles.
+/// Per-operator structural cost contribution for unique-DAG subgraph weight estimation.
+fn operator_self_weight(
+    call: &OperatorCall,
+    input_count: ryo_table::Count,
+) -> crate::prepare::types::SubgraphWeight {
+    let weight = if matches!(
+        call,
+        OperatorCall::Closure(_)
+            | OperatorCall::Cycles(_)
+            | OperatorCall::Worklist(_)
+            | OperatorCall::OrderedDfs(_)
+            | OperatorCall::SubtreeClass(_)
+            | OperatorCall::Axis(_)
+    ) {
+        8
+    } else if matches!(
+        call,
+        OperatorCall::Antijoin(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+    ) {
+        4
+    } else if usize::from(input_count) > 1 {
+        2
+    } else {
+        1
+    };
+    crate::prepare::types::SubgraphWeight(weight)
+}
+
+/// Classify the static structural weight of `call` over unique upstream DAG nodes (preventing
+/// exponential inflation on shared diamonds).
 fn compute_subgraph_cost(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
     graph: &PreparedProgram,
 ) -> SubgraphProfile {
+    const MAX_WALKED_NODES: usize = 256;
     let is_heavy_op = matches!(
         call,
         OperatorCall::Closure(_)
@@ -172,51 +209,38 @@ fn compute_subgraph_cost(
                 up.profile.heavy_traversal == crate::prepare::types::TraversalCost::Heavy
             }))
     });
-    let self_weight: u16 = if is_heavy_op {
-        256
-    } else if matches!(
-        call,
-        OperatorCall::Antijoin(_)
-            | OperatorCall::GroupCount(_)
-            | OperatorCall::GroupDigest(_)
-            | OperatorCall::GroupMax(_)
-            | OperatorCall::GroupMin(_)
-            | OperatorCall::GroupOrdinal(_)
-            | OperatorCall::SpanBetween(_)
-            | OperatorCall::SpanBounds(_)
-    ) {
-        4
-    } else if inputs.len() > 1 {
-        2
-    } else {
-        1
-    };
-    let upstream_weight = inputs.iter().fold(0_u16, |acc, input| {
-        let added = match input {
-            PlanInput::Node(id) => graph
-                .as_ref()
-                .nodes
-                .get(plan_index(*id).0)
-                .map_or(0_u16, |up| up.profile.subgraph_weight.0),
-            PlanInput::Tree(_)
-            | PlanInput::Catalog { .. }
-            | PlanInput::Relation(_)
-            | PlanInput::Frontier(_)
-            | PlanInput::Hosted(_)
-            | PlanInput::Supplied(_)
-            | PlanInput::Observation(_) => 0_u16,
+    let mut total_weight = operator_self_weight(call, inputs.len().into()).0;
+    let mut visited = rustc_hash::FxHashSet::default();
+    let mut stack = Vec::new();
+    for input in inputs {
+        if let PlanInput::Node(id) = *input
+            && visited.insert(id)
+        {
+            stack.push(id);
+        }
+    }
+    while let Some(id) = stack.pop() {
+        let Some(up) = graph.as_ref().nodes.get(plan_index(id).0) else {
+            continue;
         };
-        acc.saturating_add(added)
-    });
+        total_weight = total_weight
+            .saturating_add(operator_self_weight(&up.call, up.producers.len().into()).0);
+        if visited.len() >= MAX_WALKED_NODES {
+            continue;
+        }
+        for &up_in in &up.inputs {
+            if visited.len() < MAX_WALKED_NODES && visited.insert(up_in) {
+                stack.push(up_in);
+            }
+        }
+    }
     SubgraphProfile {
         heavy_traversal: if is_heavy_op || upstream_heavy {
             crate::prepare::types::TraversalCost::Heavy
         } else {
             crate::prepare::types::TraversalCost::Light
         },
-        subgraph_weight: crate::prepare::types::SubgraphWeight(
-            self_weight.saturating_add(upstream_weight),
-        ),
+        subgraph_weight: crate::prepare::types::SubgraphWeight(total_weight),
     }
 }
 
@@ -226,22 +250,22 @@ fn compute_relation_deps(
     graph: &PreparedProgram,
 ) -> crate::prepare::types::RelationDeps {
     use crate::prepare::types::{RelationDeps, RelationMask, RelationOverflow};
-    let mut rel_mask: u128 = 0;
+    let mut rel_mask: u64 = 0;
     let mut rel_overflow = RelationOverflow::Bounded;
     for input in inputs {
         match *input {
             PlanInput::Catalog { input: rel, .. } | PlanInput::Relation(rel) => {
                 let ord = u32::from(rel);
-                if ord < u128::BITS {
-                    rel_mask |= 1_u128 << ord;
+                if ord < u64::BITS {
+                    rel_mask |= 1_u64 << ord;
                 } else {
                     rel_overflow = RelationOverflow::Overflow;
                 }
             }
             PlanInput::Tree(tree) => {
                 let ord = u32::from(tree.relation);
-                if ord < u128::BITS {
-                    rel_mask |= 1_u128 << ord;
+                if ord < u64::BITS {
+                    rel_mask |= 1_u64 << ord;
                 } else {
                     rel_overflow = RelationOverflow::Overflow;
                 }
@@ -340,6 +364,7 @@ fn compute_node_profile(
         },
         multiplicity_blind: crate::prepare::types::MultiplicityBlindness::Observing,
         relation_deps,
+        probe_reachable: crate::prepare::types::ProbeReachability::None,
     }
 }
 

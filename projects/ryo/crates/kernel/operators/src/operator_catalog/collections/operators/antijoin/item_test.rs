@@ -174,3 +174,56 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), c
     );
     Ok(())
 }
+
+#[test]
+fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
+-> Result<(), crate::OperatorFault> {
+    use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _, Tables as _};
+    let left_shape = Shape::from(vec![
+        ShapeColumn {
+            name: "node".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "tag".to_owned().into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let right_shape = Shape::from(vec![
+        ShapeColumn {
+            name: "node".to_owned().into(),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: "tag".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+    ]);
+    let args = crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["node".to_owned().into(), "tag".to_owned().into()],
+        right_on: vec!["node".to_owned().into(), "tag".to_owned().into()],
+    };
+    let left = crate::test_tables::TestTable::from_rows(&left_shape, &[&[1_u64, 10_u64]]);
+    let right = crate::test_tables::TestTable::from_rows(&right_shape, &[&[1_u64, 20_u64]]);
+    let mut store = crate::test_tables::Store::<false>::default();
+    let prepared = store.prepare(&left_shape);
+    let mut writer = store.write(&prepared, 1.into());
+    super::item::run_with_elision(
+        &args,
+        &left.reader(),
+        &right.reader(),
+        &left_shape,
+        &right_shape,
+        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean,
+        &mut writer,
+    )?;
+    let out = writer.finish();
+    assert_eq!(
+        out.rows_as_words(),
+        vec![vec![1_u64, 10_u64]],
+        "mismatched CellKind pair must NOT be dropped as CellKind::File under SingleFileClean"
+    );
+    Ok(())
+}

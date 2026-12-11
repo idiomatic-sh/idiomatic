@@ -184,11 +184,13 @@ where
     if newly_filled && usize::from(reader.rows()) == 0 {
         let state = buffers.as_mut();
         let rel_ord = u32::from(source.relation);
-        if rel_ord < u128::BITS {
-            state.empty_fills_mask.0 |= 1_u128 << rel_ord;
+        if rel_ord < u64::BITS {
+            state.empty_fills_mask.0 |= 1_u64 << rel_ord;
+        } else if let Some(next) = state.empty_fills_overflow.0.checked_add(1) {
+            state.empty_fills_overflow = crate::run::types::OverflowEpoch(next);
         } else {
-            state.empty_fills_overflow =
-                crate::run::types::StopEpoch(state.empty_fills_overflow.0.wrapping_add(1));
+            state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
+            clear_known(&mut state.known, &mut state.known_epoch);
         }
     }
     Ok(reader)

@@ -1371,6 +1371,57 @@ fn oriented_pairs(direction: PairDirection, pairs: &[CrossEquality]) -> Oriented
     OrientedKeyColumns { driver, partner }
 }
 
+/// Whether sampling a partner table's primary equijoin column reveals skewed high-fanout buckets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BucketSkew {
+    /// Sampled buckets are small; cached single-column `TableIndex` probing is selective.
+    Selective,
+    /// At least one sampled bucket exceeds the fanout threshold; composite hashing avoids blowup.
+    Skewed,
+}
+
+/// Sample up to 8 evenly spaced rows of `partner` on `partner_col` to detect skewed buckets.
+fn partner_bucket_skew<S>(
+    partner: &S,
+    partner_col: ColumnNumber,
+    partner_total: ryo_table::RowCount,
+) -> BucketSkew
+where
+    S: TableRead,
+{
+    const SAMPLE_COUNT: usize = 8;
+    const SKEW_BUCKET_THRESHOLD: usize = 64;
+    let total = usize::from(partner_total);
+    let cursor = partner.column(partner_col);
+    let step = (total / SAMPLE_COUNT).max(1);
+    for sample in 0..SAMPLE_COUNT {
+        let idx = sample.saturating_mul(step);
+        if idx >= total {
+            break;
+        }
+        let Ok(row_u32) = u32::try_from(idx) else {
+            break;
+        };
+        let key = cursor.at(RowNumber::from(row_u32));
+        if key == CellWord::from(u64::MAX) {
+            continue;
+        }
+        let mut visits = 0_usize;
+        let _hit = partner.find(partner_col, key, |_| {
+            visits += 1;
+            if visits > SKEW_BUCKET_THRESHOLD {
+                ryo_table::RowHit::Hit
+            } else {
+                ryo_table::RowHit::Miss
+            }
+        });
+        if visits > SKEW_BUCKET_THRESHOLD {
+            return BucketSkew::Skewed;
+        }
+    }
+    BucketSkew::Selective
+}
+
 /// Select the partner lookup strategy (`LocalIndex`, `TableIndex` with bitmap, or plain `TableIndex`).
 fn choose_partner_probe<'a, 'c, S, E>(
     input: PartnerChoiceInput<'a, '_, S>,
@@ -1427,7 +1478,11 @@ where
         .non_file_pairs
         .iter()
         .any(|eq| matches!(eq.kind, CellKind::Node | CellKind::Span));
-    let composite_worthwhile = !has_high_card_key || partner_total >= 512;
+    let composite_worthwhile = !has_high_card_key
+        || (partner_total >= 1_024
+            && usize::from(input.driver_est) >= 512
+            && partner_bucket_skew(input.partner, input.partner_col, input.partner.rows())
+                == BucketSkew::Skewed);
     if input.non_file_pairs.len() >= 2
         && composite_worthwhile
         && partner_total > 0
