@@ -16,7 +16,7 @@ use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{
-    FlowPresence, FlowWant, PatternWant, SyntaxSource, WalkBuffers, Wants,
+    FlowPresence, FlowWant, PatternWant, SemanticWant, SyntaxSource, WalkBuffers, Wants,
 };
 use crate::types::TypescriptPoint;
 use ryo_language::walk::interface::WalkUseCase;
@@ -115,7 +115,25 @@ fn wants_of(needs: RelationNeeds<'_>) -> Wants {
     } else {
         PatternWant::Omitted
     };
-    Wants { flow, patterns }
+    let semantics = if flow == FlowWant::Needed
+        || patterns == PatternWant::Needed
+        || [
+            Relation::BindingRead,
+            Relation::BindingUse,
+            Relation::Resolves,
+        ]
+        .iter()
+        .any(|relation| needs.0.contains(relation))
+    {
+        SemanticWant::Needed
+    } else {
+        SemanticWant::Omitted
+    };
+    Wants {
+        flow,
+        patterns,
+        semantics,
+    }
 }
 
 /// Maps `WalkRequest` and optional embedded stretches onto a `SyntaxPort::read` call.

@@ -39,6 +39,20 @@ pub(crate) enum PatternWant {
     Needed,
 }
 
+/// Whether the walk asked the syntax port for `oxc_semantic` scoping and early-error checks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SemanticWant {
+    /// Skip `oxc_semantic` construction on pure syntax walks.
+    #[default]
+    Omitted,
+    /// Run `oxc_semantic` for binding resolution, patterns, control flow, or semantic diagnostics.
+    Needed,
+}
+
+/// Opaque handle stored in `WalkBuffers::sibling_pieces` while writing a node's children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SiblingHandle(pub u32);
+
 /// Reusable scratch buffers carried from file to file across walks so repeated files do not reallocate per-file tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WalkBuffers {
@@ -50,6 +64,10 @@ pub(crate) struct WalkBuffers {
     pub patterns: Vec<CarrierFacts>,
     /// Decoded token spellings beside the numbered tree.
     pub decoded: TokenSpellings,
+    /// Flat sibling piece-handle stack reused during numbered tree writing and projection sorting.
+    pub sibling_pieces: Vec<SiblingHandle>,
+    /// Open-node traversal stack reused across AST visits.
+    pub open_nodes: Vec<SiblingHandle>,
     /// Flat sibling-kind stack reused during numbered tree writing.
     pub sibling_kinds: Vec<Kind>,
     /// Flat sibling-start stack reused during numbered tree writing.
@@ -65,4 +83,6 @@ pub(crate) struct Wants {
     pub flow: FlowWant,
     /// Whether to parse regular-expression patterns under their carriers.
     pub patterns: PatternWant,
+    /// Whether to run `oxc_semantic` for scoping and semantic early errors.
+    pub semantics: SemanticWant,
 }

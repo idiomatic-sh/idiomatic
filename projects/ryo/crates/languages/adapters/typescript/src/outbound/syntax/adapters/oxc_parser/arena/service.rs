@@ -1,0 +1,312 @@
+//! Low-level flat-arena operations: handle decoding, intrusive child/property lists, and pooled text slicing.
+
+use super::super::constants::{LEAF_TAG, NO_INDEX};
+use super::super::types::{
+    ChildRange, ChildSpan, DecodedIndex, FlatArena, FlatLeaf, FlatNode, FlatProp, LeafIndex,
+    NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, SemanticNodeIndex, TextPool,
+    TextRange,
+};
+use crate::domain::extras::types::Extra;
+use crate::domain::syntax::types::Kind;
+use crate::outbound::syntax::types::FlowWant;
+use oxc_span::Span;
+use ryo_language::{NameText, PropertyId};
+
+/// Converts an AST `NodeIndex` into a `PieceHandle`.
+pub(in super::super) const fn node_handle(index: NodeIndex) -> PieceHandle {
+    PieceHandle(index.0)
+}
+
+/// Converts a `LeafIndex` into a tagged `PieceHandle`.
+pub(in super::super) const fn leaf_handle(index: LeafIndex) -> PieceHandle {
+    PieceHandle(index.0 | LEAF_TAG)
+}
+
+/// Decodes a `PieceHandle` into a `PieceRef`, returning `None` for `NO_INDEX`.
+pub(in super::super) const fn piece_ref(handle: PieceHandle) -> Option<PieceRef> {
+    if handle.0 == NO_INDEX {
+        None
+    } else if (handle.0 & LEAF_TAG) != 0_u32 {
+        Some(PieceRef::Leaf(LeafIndex(handle.0 & !LEAF_TAG)))
+    } else {
+        Some(PieceRef::Node(NodeIndex(handle.0)))
+    }
+}
+
+/// Borrows the `FlatNode` at `index`.
+pub(in super::super) fn node_at(arena: &FlatArena, index: NodeIndex) -> Option<&FlatNode> {
+    arena
+        .nodes
+        .get(usize::try_from(index.0).unwrap_or(usize::MAX))
+}
+
+/// Mutably borrows the `FlatNode` at `index`.
+pub(in super::super) fn node_at_mut(
+    arena: &mut FlatArena,
+    index: NodeIndex,
+) -> Option<&mut FlatNode> {
+    arena
+        .nodes
+        .get_mut(usize::try_from(index.0).unwrap_or(usize::MAX))
+}
+
+/// Borrows the `FlatLeaf` at `index`.
+pub(in super::super) fn leaf_at(arena: &FlatArena, index: LeafIndex) -> Option<&FlatLeaf> {
+    arena
+        .leaves
+        .get(usize::try_from(index.0).unwrap_or(usize::MAX))
+}
+
+/// Mutably borrows the `FlatLeaf` at `index`.
+fn leaf_at_mut(arena: &mut FlatArena, index: LeafIndex) -> Option<&mut FlatLeaf> {
+    arena
+        .leaves
+        .get_mut(usize::try_from(index.0).unwrap_or(usize::MAX))
+}
+
+/// Returns the next sibling of `handle` in `arena`.
+pub(in super::super) fn next_sibling(arena: &FlatArena, handle: PieceHandle) -> PieceHandle {
+    match piece_ref(handle) {
+        Some(PieceRef::Leaf(index)) => {
+            leaf_at(arena, index).map_or(PieceHandle(NO_INDEX), |leaf| leaf.next_sibling)
+        }
+        Some(PieceRef::Node(index)) => {
+            node_at(arena, index).map_or(PieceHandle(NO_INDEX), |node| node.next_sibling)
+        }
+        None => PieceHandle(NO_INDEX),
+    }
+}
+
+/// Updates the next-sibling link of `handle` in `arena`.
+pub(in super::super) fn set_next_sibling(
+    arena: &mut FlatArena,
+    handle: PieceHandle,
+    next: PieceHandle,
+) {
+    match piece_ref(handle) {
+        Some(PieceRef::Leaf(index)) => {
+            if let Some(leaf) = leaf_at_mut(arena, index) {
+                leaf.next_sibling = next;
+            }
+        }
+        Some(PieceRef::Node(index)) => {
+            if let Some(node) = node_at_mut(arena, index) {
+                node.next_sibling = next;
+            }
+        }
+        None => {
+            // Absent handle has no sibling link to update.
+        }
+    }
+}
+
+/// Returns the source `Span` of `handle`.
+pub(in super::super) fn span_of(arena: &FlatArena, handle: PieceHandle) -> Span {
+    match piece_ref(handle) {
+        Some(PieceRef::Leaf(index)) => {
+            leaf_at(arena, index).map_or(Span::new(0_u32, 0_u32), |leaf| leaf.span)
+        }
+        Some(PieceRef::Node(index)) => {
+            node_at(arena, index).map_or(Span::new(0_u32, 0_u32), |node| node.span)
+        }
+        None => Span::new(0_u32, 0_u32),
+    }
+}
+
+/// Returns the `Kind` and `Span` of `handle`.
+pub(in super::super) fn kind_and_span_of(arena: &FlatArena, handle: PieceHandle) -> ChildSpan {
+    match piece_ref(handle) {
+        Some(PieceRef::Leaf(index)) => leaf_at(arena, index).map_or(
+            ChildSpan {
+                kind: Kind::Extra(Extra::Error),
+                span: Span::new(0_u32, 0_u32),
+            },
+            |leaf| ChildSpan {
+                kind: leaf.kind,
+                span: leaf.span,
+            },
+        ),
+        Some(PieceRef::Node(index)) => node_at(arena, index).map_or(
+            ChildSpan {
+                kind: Kind::Extra(Extra::Error),
+                span: Span::new(0_u32, 0_u32),
+            },
+            |node| ChildSpan {
+                kind: node.kind,
+                span: node.span,
+            },
+        ),
+        None => ChildSpan {
+            kind: Kind::Extra(Extra::Error),
+            span: Span::new(0_u32, 0_u32),
+        },
+    }
+}
+
+/// Slices `range` out of `pool` as borrowed `NameText`.
+pub(in super::super) fn pooled_text(pool: &TextPool, range: TextRange) -> NameText<'_> {
+    NameText::from(
+        pool.0
+            .get(
+                usize::try_from(range.0.start).unwrap_or(usize::MAX)
+                    ..usize::try_from(range.0.end).unwrap_or(usize::MAX),
+            )
+            .unwrap_or_default(),
+    )
+}
+
+/// Copies `text` into `arena.text_pool` and returns its `TextRange`.
+pub(in super::super) fn intern_text(arena: &mut FlatArena, text: NameText<'_>) -> TextRange {
+    let start = u32::try_from(arena.text_pool.0.len()).unwrap_or(u32::MAX);
+    arena.text_pool.0.push_str(<&str>::from(text));
+    let end = u32::try_from(arena.text_pool.0.len()).unwrap_or(u32::MAX);
+    TextRange(Span::new(start, end))
+}
+
+/// Copies `text` into `arena.text_pool`, records its `TextRange` in `arena.decoded_ranges`, and returns its `DecodedIndex`.
+pub(in super::super) fn push_decoded(arena: &mut FlatArena, text: NameText<'_>) -> DecodedIndex {
+    let range = intern_text(arena, text);
+    let idx = DecodedIndex(u32::try_from(arena.decoded_ranges.len()).unwrap_or(NO_INDEX));
+    arena.decoded_ranges.push(range);
+    idx
+}
+
+/// Prepends one `FlatProp` to a node's property list and returns the new `PropIndex` head.
+pub(in super::super) fn push_prop(
+    arena: &mut FlatArena,
+    head: PropIndex,
+    id: PropertyId,
+    value: PropValue,
+) -> PropIndex {
+    let idx = PropIndex(u32::try_from(arena.properties.len()).unwrap_or(NO_INDEX));
+    arena.properties.push(FlatProp {
+        id,
+        value,
+        next: head,
+    });
+    idx
+}
+
+/// Allocates a `FlatNode` in `arena`, recording its semantic `node_id` when `flow == FlowWant::Needed`.
+pub(in super::super) fn alloc_node(
+    arena: &mut FlatArena,
+    flow: FlowWant,
+    kind: Kind,
+    span: Span,
+    first_prop: PropIndex,
+    node_id: SemanticNodeIndex,
+) -> NodeIndex {
+    let index = NodeIndex(u32::try_from(arena.nodes.len()).unwrap_or(NO_INDEX));
+    arena.nodes.push(FlatNode {
+        kind,
+        span,
+        first_child: PieceHandle(NO_INDEX),
+        last_child: PieceHandle(NO_INDEX),
+        next_sibling: PieceHandle(NO_INDEX),
+        first_prop,
+    });
+    if flow == FlowWant::Needed {
+        arena.node_ids.push(node_id);
+    }
+    index
+}
+
+/// Appends a `RawLeaf` to `arena.leaves` and returns its `LeafIndex`.
+pub(in super::super) fn alloc_leaf(arena: &mut FlatArena, raw: RawLeaf) -> LeafIndex {
+    let index = LeafIndex(u32::try_from(arena.leaves.len()).unwrap_or(NO_INDEX));
+    arena.leaves.push(FlatLeaf {
+        kind: raw.kind,
+        span: raw.span,
+        decoded: raw.decoded,
+        next_sibling: PieceHandle(NO_INDEX),
+    });
+    index
+}
+
+/// Appends a single detached `child` handle to `parent`'s child list.
+pub(in super::super) fn append_child(arena: &mut FlatArena, parent: NodeIndex, child: PieceHandle) {
+    set_next_sibling(arena, child, PieceHandle(NO_INDEX));
+    let previous_last =
+        node_at(arena, parent).map_or(PieceHandle(NO_INDEX), |node| node.last_child);
+    if previous_last.0 == NO_INDEX {
+        if let Some(node) = node_at_mut(arena, parent) {
+            node.first_child = child;
+            node.last_child = child;
+        }
+    } else {
+        set_next_sibling(arena, previous_last, child);
+        if let Some(node) = node_at_mut(arena, parent) {
+            node.last_child = child;
+        }
+    }
+}
+
+/// Splices a non-empty or empty linked list `range` onto the end of `parent`'s child list in O(1).
+pub(in super::super) fn splice_children(
+    arena: &mut FlatArena,
+    parent: NodeIndex,
+    range: ChildRange,
+) {
+    if range.first.0 == NO_INDEX {
+        return;
+    }
+    set_next_sibling(arena, range.last, PieceHandle(NO_INDEX));
+    let previous_last =
+        node_at(arena, parent).map_or(PieceHandle(NO_INDEX), |node| node.last_child);
+    if previous_last.0 == NO_INDEX {
+        if let Some(node) = node_at_mut(arena, parent) {
+            node.first_child = range.first;
+            node.last_child = range.last;
+        }
+    } else {
+        set_next_sibling(arena, previous_last, range.first);
+        if let Some(node) = node_at_mut(arena, parent) {
+            node.last_child = range.last;
+        }
+    }
+}
+
+/// Unlinks `target` from `parent`'s child list given its predecessor `prev` and successor `next`.
+pub(in super::super) fn unlink_child(
+    arena: &mut FlatArena,
+    parent: NodeIndex,
+    prev: PieceHandle,
+    target: PieceHandle,
+    next: PieceHandle,
+) {
+    if prev.0 == NO_INDEX {
+        if let Some(node) = node_at_mut(arena, parent) {
+            node.first_child = next;
+        }
+    } else {
+        set_next_sibling(arena, prev, next);
+    }
+    if let Some(node) = node_at_mut(arena, parent)
+        && node.last_child == target
+    {
+        node.last_child = prev;
+    }
+    set_next_sibling(arena, target, PieceHandle(NO_INDEX));
+}
+
+/// Returns the semantic node index stored for `node`, or `None` when flow tracking is inactive or absent.
+pub(in super::super) fn semantic_id_of(
+    arena: &FlatArena,
+    node: NodeIndex,
+) -> Option<SemanticNodeIndex> {
+    arena
+        .node_ids
+        .get(usize::try_from(node.0).unwrap_or(usize::MAX))
+        .copied()
+        .filter(|id| id.0 != NO_INDEX)
+}
+
+/// Clears the semantic node index stored for `node` when flow tracking is active.
+pub(in super::super) fn clear_semantic_id(arena: &mut FlatArena, node: NodeIndex) {
+    if let Some(slot) = arena
+        .node_ids
+        .get_mut(usize::try_from(node.0).unwrap_or(usize::MAX))
+    {
+        *slot = SemanticNodeIndex(NO_INDEX);
+    }
+}
