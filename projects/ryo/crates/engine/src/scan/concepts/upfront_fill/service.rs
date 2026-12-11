@@ -7,7 +7,7 @@ use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_inputs::service::fill_catalog_relation;
 use crate::scan::concepts::file_inputs::types::{
-    CatalogFillRequest, FillTiming, LentProvider, RelationSlot,
+    CatalogFillRequest, FillTiming, LentProvider, RelationCoverage, RelationSlot,
 };
 use crate::scan::concepts::file_relations::service::{
     copy_table_across_groups, fill_engine_relation,
@@ -314,8 +314,10 @@ pub(crate) fn sync_group_fact_cache<S, H>(
                 .groups
                 .get(&peer_key)
                 .map_or(AbsentWord::Missing, |group| group.absent);
-            for partial in peer.fact_cache.partials_snapshot() {
-                if partial.catalog_relation() == Some(rel) {
+            if peer.fact_cache.coverage(rel) == RelationCoverage::Partial {
+                let mut rel_partials = Vec::new();
+                let _added = peer.fact_cache.extend_partials_for(rel, &mut rel_partials);
+                for partial in rel_partials {
                     target.fact_cache.record_partial(rel, partial);
                 }
             }
@@ -349,7 +351,12 @@ pub(crate) fn sync_group_fact_cache<S, H>(
                     .finish();
                     RelationSlot::Absent(empty)
                 }
-                RelationSlot::Refused(err) => RelationSlot::Refused(err.clone()),
+                RelationSlot::Refused(err) => {
+                    if peer.fact_cache.lazy_failed_snapshot().contains(&rel) {
+                        target.fact_cache.record_lazy_failure(rel);
+                    }
+                    RelationSlot::Refused(err.clone())
+                }
             };
             if let Some(cell) = target.fact_cache.slot(ord) {
                 let _set = cell.set(copied);

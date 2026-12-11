@@ -1336,3 +1336,108 @@ fn split_rule_recovered_file_after_absent_file_does_not_drop_crossings_from_stal
     });
     log.assert_all_balanced();
 }
+
+#[test]
+fn scan_partial_attribution_is_independent_of_other_enabled_rules() {
+    let log = PointLog::default();
+    let relations = [
+        catalog_plan_relation(Relation::SyntaxTree),
+        catalog_plan_relation(Relation::Function),
+    ];
+    let rule_syntax = local_planned_rule(
+        0_u32,
+        vec![
+            base(0_u32),
+            select_where(0_usize, col_glob_any("text", "missing_token")),
+            project_cols(1_usize, &["file", "span"]),
+        ],
+        2_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let rule_partial_func = local_planned_rule(
+        1_u32,
+        vec![base(1_u32), project_cols(0_usize, &["file", "span"])],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let programs = build_programs(&relations, &[rule_syntax, rule_partial_func], &KIND_NAMES);
+    let paths = [SourcePath::from("src/partial_fill.ext")];
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::SyntaxTree, Relation::Function],
+        offered_relations: &[Relation::SyntaxTree, Relation::Function],
+        rule_count: 2_usize,
+        unclaimed_count: 0_usize,
+        paths: &paths,
+    };
+    with_scan_worker(&log, &spec, |session| {
+        let r_syntax = enabled_rule(
+            session.places[0],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            0_u32,
+        );
+        let r_func = enabled_rule(
+            session.places[1],
+            SyntaxGate::AcceptedOnly,
+            RowKeeping::EveryRow,
+            1_u32,
+        );
+        let perm = ExecutablePermission::NotExecutable;
+
+        let (solo_res, solo_ans) = session.scan_claimed(
+            0_u32,
+            b"fn_one",
+            perm,
+            SelectionNumber::from(0_u32),
+            &[r_syntax],
+            ProjectNotes::Unwanted,
+        );
+        solo_res.status.expect("solo scan ok");
+        assert!(
+            matches!(
+                &solo_ans.rules[0].answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ),
+            "solo syntax rule must be Empty with no partials, got {:?}",
+            solo_ans.rules[0].answer
+        );
+
+        let (pair_res, pair_ans) = session.scan_claimed(
+            0_u32,
+            b"fn_one",
+            perm,
+            SelectionNumber::from(0_u32),
+            &[r_func, r_syntax],
+            ProjectNotes::Unwanted,
+        );
+        pair_res.status.expect("paired scan ok");
+        let RuleAnswer::Rows {
+            partial: func_partial,
+            ..
+        } = &pair_ans.rules[0].answer
+        else {
+            panic!(
+                "expected Function rule to return Rows with partial, got {:?}",
+                pair_ans.rules[0].answer
+            );
+        };
+        assert!(
+            !func_partial.is_empty(),
+            "Function rule must record its partial read"
+        );
+        assert!(
+            matches!(
+                &pair_ans.rules[1].answer,
+                RuleAnswer::Empty { partial } if partial.is_empty()
+            ),
+            "syntax rule outcome must remain Empty with no partials even when Function rule runs first, got {:?}",
+            pair_ans.rules[1].answer
+        );
+    });
+    log.assert_all_balanced();
+}

@@ -6,7 +6,7 @@ use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, HostSource, ScanFile};
+use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
@@ -166,6 +166,8 @@ where
     pub reader_store: &'a S,
     /// Host tables keyed by [`HostSource`].
     pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    /// Language classification of the visited file.
+    pub file_language: FileLanguage,
 }
 
 /// Reusable scratch slices updated per group during field and position word projection.

@@ -78,7 +78,7 @@ impl Fillers for CompleteLanguage {
         }
     }
 
-    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 

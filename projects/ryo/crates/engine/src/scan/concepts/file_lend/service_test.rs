@@ -459,7 +459,7 @@ impl ryo_language::FactSource for DummyFacts {
     ) -> ryo_language::FactAnswer {
         ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
     }
-    fn fills_are_complete(&mut self) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self) -> ryo_language::FillCompleteness {
         ryo_language::FillCompleteness::Complete
     }
     fn named(

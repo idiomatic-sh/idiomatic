@@ -333,6 +333,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         project_tables: &[],
         syntax_rejected: Presence::Absent,
         paths: &paths,
+        file_language: crate::scan::types::FileLanguage::Unclaimed,
     };
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let runner = RunService::new(kernels, StopsService::new(Off), Off);

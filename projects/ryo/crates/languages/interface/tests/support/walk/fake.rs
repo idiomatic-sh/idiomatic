@@ -236,7 +236,7 @@ impl Fillers for FixtureWalk {
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+        fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.mark_partial { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
         fn notes(file: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, out: &mut Bytes) {

@@ -12,6 +12,7 @@ use crate::scan::concepts::file_relations::types::{CatalogFillMeta, FillWordStat
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::constants::{EMPTY_BYTES, NO_NUMBERED_FILE_RENDER};
 use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::types::FileLanguage;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenWord,
@@ -27,7 +28,8 @@ use ryo_operators::{
 use ryo_plan::{BindingNumber, CrossingBound, RuleCut};
 use ryo_programs::InputSource;
 use ryo_relations::{
-    AbsenceCause, Expansions, FactForm, Missing, NodeExtent, Relation, RelationName, TreeReading,
+    AbsenceCause, Expansions, FactForm, Missing, NodeExtent, Relation, RelationName, RowScope,
+    TreeReading,
 };
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
@@ -59,10 +61,7 @@ impl WordSlice {
     }
 }
 
-impl<S> FileFactCache<S>
-where
-    S: Tables,
-{
+impl<S: Tables> FileFactCache<S> {
     /// Creates an empty cache sized to `relation_count` catalog slots.
     #[must_use = "Keep the FileFactCache for the duration of one file visit."]
     pub(crate) fn new(relation_count: Count) -> Self {
@@ -134,6 +133,37 @@ where
         }
     }
 
+    /// Records an unavailable-capability catalog partial read for `relation`.
+    pub(crate) fn record_unavailable(&self, relation: Relation) {
+        self.record_partial(
+            relation,
+            PartialRead::catalog(
+                relation,
+                PartialCause::from(<&str>::from(UNAVAILABLE_CAPABILITY).to_owned()),
+                Missing::Any,
+            ),
+        );
+    }
+
+    /// Appends every recorded partial read for `relation` into `out` (deduplicated).
+    pub(crate) fn extend_partials_for(
+        &self,
+        relation: Relation,
+        out: &mut Vec<PartialRead>,
+    ) -> ryo_tree::Presence {
+        if self.coverage(relation) != RelationCoverage::Partial {
+            return ryo_tree::Presence::Absent;
+        }
+        let mut added = ryo_tree::Presence::Absent;
+        for item in self.partials.borrow().iter() {
+            if item.catalog_relation() == Some(relation) && !out.contains(item) {
+                out.push(item.clone());
+                added = ryo_tree::Presence::Present;
+            }
+        }
+        added
+    }
+
     /// Releases every cached table handle back to `buffers` at file end.
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         for cell in &mut self.slots {
@@ -149,18 +179,14 @@ where
 }
 
 /// Validates a completed catalog filler, binds its words, and stores the table or refusal in `slot_cell`.
-fn validate_and_store_slot<S, F>(
+fn validate_and_store_slot<S: Tables, F: FactAccess>(
     req: &CatalogFillRequest<'_, '_, S, F>,
     rel_name: RelationName,
     filler: S::Filler,
     slot_cell: &OnceCell<RelationSlot<S::Table>>,
     buffers: &mut FileBuffers<S>,
     run_words: &mut Dictionary,
-) -> Result<(), FileRefusal>
-where
-    S: Tables,
-    F: FactAccess,
-{
+) -> Result<(), FileRefusal> {
     let validated = match ryo_operators::run::service::filled(buffers, filler) {
         Ok(slot) => slot,
         Err(table_err) => {
@@ -203,21 +229,28 @@ where
     }
 }
 
+/// Stores an empty `RelationSlot::Absent` table for `prepared` inside `slot_cell`.
+fn store_absent_slot<S: Tables>(
+    buffers: &mut FileBuffers<S>,
+    prepared: &S::Prepared,
+    slot_cell: &OnceCell<RelationSlot<S::Table>>,
+) {
+    let empty =
+        ryo_operators::run::service::write(buffers, prepared, RowCount::from(0_usize)).finish();
+    let _set = slot_cell.set(RelationSlot::Absent(empty));
+}
+
 /// Performs one whole synchronous fill of `req.relation` into `req.facts`, validating extents and
 /// binding symbol words on the first nonempty `Symbol` column.
 ///
 /// # Errors
 ///
 /// Returns [`FileRefusal`] when filling or extent validation fails.
-pub(crate) fn fill_catalog_relation<S, F>(
+pub(crate) fn fill_catalog_relation<S: Tables, F: FactAccess>(
     req: &CatalogFillRequest<'_, '_, S, F>,
     buffers: &mut FileBuffers<S>,
     run_words: &mut Dictionary,
-) -> Result<(), FileRefusal>
-where
-    S: Tables,
-    F: FactAccess,
-{
+) -> Result<(), FileRefusal> {
     let ordinal = req.catalog.number_of(req.relation);
     let Some(slot_cell) = req.facts.slot(ordinal) else {
         return Err(FileRefusal::Operator(OperatorFault::MissingInput));
@@ -242,28 +275,12 @@ where
         .name(req.relation)
         .unwrap_or_else(|| RelationName::from(String::new()));
     match answer {
-        FactAnswer::Refused(AbsenceCause::NotYetRead) => {
-            req.facts.record_partial(
-                req.relation,
-                PartialRead::catalog(
-                    req.relation,
-                    PartialCause::from(<&str>::from(UNAVAILABLE_CAPABILITY).to_owned()),
-                    Missing::Any,
-                ),
-            );
+        FactAnswer::Refused(cause) => {
+            if cause == AbsenceCause::NotYetRead {
+                req.facts.record_unavailable(req.relation);
+            }
             drop(filler);
-            let empty =
-                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize))
-                    .finish();
-            let _set = slot_cell.set(RelationSlot::Absent(empty));
-            Ok(())
-        }
-        FactAnswer::Refused(_) => {
-            drop(filler);
-            let empty =
-                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize))
-                    .finish();
-            let _set = slot_cell.set(RelationSlot::Absent(empty));
+            store_absent_slot(buffers, &prepared, slot_cell);
             Ok(())
         }
         FactAnswer::Partial(partial_rows) => {
@@ -297,11 +314,7 @@ fn record_refusal(
     OperatorFault::Fill(FillMessage::from(refusal.to_string()))
 }
 
-impl<S, F> ScreenFile for FileInputs<'_, '_, S, F>
-where
-    S: Tables,
-    F: FactAccess,
-{
+impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
     type Tree = FileTree;
     type Reader<'a>
         = S::Reader<'a>
@@ -340,17 +353,9 @@ where
     }
 
     fn rows_known(&self, relation: Relation) -> RowsKnown {
-        if self.cache.coverage(relation) == RelationCoverage::Partial {
-            return RowsKnown::Unknown;
-        }
-        let ordinal = self.catalog.number_of(relation);
-        let Some(slot) = self.cache.slot(ordinal) else {
-            return RowsKnown::Unknown;
-        };
-        match slot.get() {
+        match self.complete_slot(relation).and_then(OnceCell::get) {
             Some(RelationSlot::Table(table)) => {
-                let reader = self.reader_store.read(table);
-                if usize::from(reader.rows()) == 0_usize {
+                if usize::from(self.reader_store.read(table).rows()) == 0_usize {
                     RowsKnown::NoRows
                 } else {
                     RowsKnown::Rows
@@ -362,11 +367,7 @@ where
     }
 
     fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>> {
-        if self.cache.coverage(relation) == RelationCoverage::Partial {
-            return Facts::Unknown;
-        }
-        let ordinal = self.catalog.number_of(relation);
-        let Some(slot) = self.cache.slot(ordinal) else {
+        let Some(slot) = self.complete_slot(relation) else {
             return Facts::Unknown;
         };
         if slot.get().is_none()
@@ -377,8 +378,6 @@ where
                 &self.run_words_view,
             )
         {
-            let mut buffers = buffers_cell.borrow_mut();
-            let mut run_words = words_cell.borrow_mut();
             let req = CatalogFillRequest {
                 catalog: self.catalog,
                 relation,
@@ -387,7 +386,11 @@ where
                 facts: self.cache,
                 timing: FillTiming::Lazy,
             };
-            let _res = fill_catalog_relation(&req, &mut buffers, &mut run_words);
+            let _res = fill_catalog_relation(
+                &req,
+                &mut buffers_cell.borrow_mut(),
+                &mut words_cell.borrow_mut(),
+            );
         }
         if self.cache.coverage(relation) == RelationCoverage::Partial {
             return Facts::Unknown;
@@ -406,23 +409,15 @@ where
         column: ColumnNumber,
         mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
     ) -> WordScan {
-        if self.cache.coverage(relation) == RelationCoverage::Partial {
-            return WordScan::Unknown;
-        }
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         if self.catalog.kinds(relation).get(col_idx) != Some(&CellKind::Symbol) {
             return WordScan::Unknown;
         }
-        let ordinal = self.catalog.number_of(relation);
-        let Some(slot) = self.cache.slot(ordinal) else {
-            return WordScan::Unknown;
-        };
-        match slot.get() {
+        match self.complete_slot(relation).and_then(OnceCell::get) {
             Some(RelationSlot::Table(table)) => {
                 let reader = self.reader_store.read(table);
-                let row_count = usize::from(reader.rows());
                 let cursor = reader.column(column);
-                for row_idx in 0_usize..row_count {
+                for row_idx in 0_usize..usize::from(reader.rows()) {
                     let raw = u64::from(
                         cursor.at(RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX))),
                     );
@@ -480,29 +475,43 @@ where
     }
 }
 
-impl<S, F> FileInputs<'_, '_, S, F>
-where
-    S: Tables,
-    F: FactAccess,
-{
+impl<S: Tables, F: FactAccess> FileInputs<'_, '_, S, F> {
+    /// Borrows the slot for `relation` when it is not recorded as partial.
+    fn complete_slot(&self, relation: Relation) -> Option<&OnceCell<RelationSlot<S::Table>>> {
+        (self.cache.coverage(relation) != RelationCoverage::Partial)
+            .then(|| self.cache.slot(self.catalog.number_of(relation)))
+            .flatten()
+    }
+
     /// Resolves `number` through the active binding's declared [`HostSource`]s so distinct
     /// suppliers sharing a [`HostedNumber`] in the same load never collide.
     fn hosted_entry(&self, number: HostedNumber) -> Option<&Result<S::Table, FileRefusal>> {
         let source = self.binding_hosted.iter().find(|src| src.table == number)?;
         self.hosted.get(source)
     }
+
+    /// Records that this binding demanded catalog `relation` via `PlanInputs::facts` or `fill`.
+    fn record_demanded_catalog(&self, relation: Relation) {
+        let mut demanded = self.demanded_catalog.borrow_mut();
+        if !demanded.contains(&relation) {
+            demanded.push(relation);
+        }
+    }
+
+    /// Takes the catalog relations demanded during this evaluation pass.
+    #[must_use = "Attribute catalog partial reads only for relations actually demanded."]
+    pub(crate) fn take_demanded_catalog(&self) -> Vec<Relation> {
+        std::mem::take(&mut *self.demanded_catalog.borrow_mut())
+    }
 }
 
-impl<S, F> PlanInputs<S> for FileInputs<'_, '_, S, F>
-where
-    S: Tables,
-    F: FactAccess,
-{
+impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
     type Tree = FileTree;
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match ryo_programs::input(self.bound, relation) {
             InputSource::Filled(rel) => {
+                self.record_demanded_catalog(rel);
                 let ordinal = self.catalog.number_of(rel);
                 match self.cache.slot(ordinal).and_then(OnceCell::get) {
                     Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) => {
@@ -551,13 +560,14 @@ where
     fn fill(
         &mut self,
         relation: RelationInput,
-        demand: &Demand,
+        _demand: &Demand,
         buffers: &mut FileBuffers<S>,
         symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
         let InputSource::Filled(rel) = ryo_programs::input(self.bound, relation) else {
             return Ok(());
         };
+        self.record_demanded_catalog(rel);
         let ordinal = self.catalog.number_of(rel);
         let Some(slot_cell) = self.cache.slot(ordinal) else {
             return Err(OperatorFault::MissingInput);
@@ -565,20 +575,28 @@ where
         if slot_cell.get().is_some() {
             return Ok(());
         }
+        if self.catalog.engine_kind(rel).is_some()
+            || self.catalog.scope_of(rel) == RowScope::Project
+            || self.walk.project_supplied.contains(&rel)
+        {
+            return Err(OperatorFault::MissingInput);
+        }
         let Some(provider) = self.provider.as_ref() else {
+            if self.file_language != FileLanguage::Unclaimed
+                && !self.walk.absent_coverage.contains(&rel)
+            {
+                self.cache.record_unavailable(rel);
+            }
             let empty_shape = Shape::from(Vec::new());
             let shape = self.catalog.shape(rel).unwrap_or(&empty_shape);
             let prepared = ryo_operators::run::service::prepare(buffers, shape);
-            let empty =
-                ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize))
-                    .finish();
-            let _set = slot_cell.set(RelationSlot::Absent(empty));
+            store_absent_slot(buffers, &prepared, slot_cell);
             return Ok(());
         };
         let req = CatalogFillRequest {
             catalog: self.catalog,
             relation: rel,
-            demand,
+            demand: &Demand::Exists,
             provider,
             facts: self.cache,
             timing: FillTiming::Lazy,
@@ -686,10 +704,7 @@ where
     }
 }
 
-impl<F> RenderRows for StepRenderer<'_, '_, F>
-where
-    F: FactAccess,
-{
+impl<F: FactAccess> RenderRows for StepRenderer<'_, '_, F> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -729,10 +744,7 @@ where
     }
 }
 
-impl<'f, F> Resources for FileResources<'_, 'f, F>
-where
-    F: FactAccess,
-{
+impl<'f, F: FactAccess> Resources for FileResources<'_, 'f, F> {
     type Render<'a>
         = StepRenderer<'a, 'f, F>
     where

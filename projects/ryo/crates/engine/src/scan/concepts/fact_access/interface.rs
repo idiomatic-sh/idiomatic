@@ -30,7 +30,7 @@ pub trait FactAccess {
         W: TableFill;
 
     /// Reports whether every fill of this file was complete.
-    fn fills_are_complete(&mut self) -> FillCompleteness;
+    fn fills_are_complete(&self) -> FillCompleteness;
 
     /// Writes each requested named relation into its matching typed filler.
     fn named<W>(

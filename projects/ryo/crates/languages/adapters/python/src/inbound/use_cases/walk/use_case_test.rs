@@ -2,7 +2,7 @@
 //! file recognition, file numbering, linked walk parity, absent relation refusal, fixed names, linear growth,
 //! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
 
-use super::fixtures::{absent, fixed, growth, keys, render_named};
+use super::fixtures::{absent, fixed, flow_incomplete, growth, keys, render_named};
 use super::use_case::{PythonWalkScratch, is_identifier, source_kind};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
@@ -65,6 +65,8 @@ enum Given {
     SourceKindEdgeCases,
     /// `fills_are_complete` leaves deferred lexical and flow models unbuilt.
     NonEagerCompleteness,
+    /// `fills_are_complete` is flow-independent while flow-dependent fills report `Partial` under `FlowState::Incomplete`.
+    FlowIncompletePartial,
 }
 
 type Input = Given;
@@ -102,6 +104,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("fills_are_complete_leaves_deferred_semantic_parts_unbuilt"),
         word: Word::Succeeds,
         input: || Given::NonEagerCompleteness,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName(
+            "fills_are_complete_is_flow_independent_and_incomplete_flow_reports_partial",
+        ),
+        word: Word::Succeeds,
+        input: || Given::FlowIncompletePartial,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -665,6 +675,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             Ok(mismatches.join("\n"))
         }
         Given::NonEagerCompleteness => check_non_eager_completeness(),
+        Given::FlowIncompletePartial => Ok(flow_incomplete::check_flow_incomplete_partial()),
         Given::Path(path) => {
             let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
             let mut visits = VisitCounter(0_u32);

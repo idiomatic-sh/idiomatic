@@ -183,6 +183,8 @@ where
         lazy_buffers,
         refusal_out: None,
         walk: &inputs.group.walk,
+        file_language: inputs.file_language,
+        demanded_catalog: RefCell::new(Vec::new()),
     }
 }
 
@@ -548,6 +550,7 @@ where
                 .group_host_tables
                 .get(&key)
                 .unwrap_or(&core.empty_hosts),
+            file_language: key.language,
         };
         if let Some(worker_group) = core.groups.get_mut(&key) {
             self.run_group_contents::<S, P, O, F>(

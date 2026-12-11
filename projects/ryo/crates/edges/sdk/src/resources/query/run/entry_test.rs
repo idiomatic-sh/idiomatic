@@ -1017,7 +1017,7 @@ impl Fillers for MiniWalk {
         }
     }
 
-    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
@@ -1218,7 +1218,7 @@ macro_rules! impl_named_stub_walk {
             fn coverage(_relation: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+            fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
                 FillCompleteness::Complete
             }
             fn named(

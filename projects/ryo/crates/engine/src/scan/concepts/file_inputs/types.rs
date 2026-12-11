@@ -6,7 +6,7 @@ use crate::scan::concepts::file_relations::types::{
 };
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, HostSource};
+use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
 use ryo_language::SourcePath;
 use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
@@ -184,6 +184,10 @@ where
     pub refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
     /// Static per-language walk metadata (expansion inclusion and absent coverage).
     pub walk: &'a LanguageWalkSnapshot,
+    /// Language classification of the visited file (`Unclaimed` vs `Claimed`).
+    pub file_language: FileLanguage,
+    /// Catalog relations actually demanded through `PlanInputs::fill` or `PlanInputs::facts`.
+    pub demanded_catalog: RefCell<Vec<Relation>>,
 }
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and

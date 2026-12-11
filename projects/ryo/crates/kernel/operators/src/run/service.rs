@@ -80,6 +80,16 @@ where
         step_runs: 0.into(),
     };
 }
+/// Release file-local frame memo, filled relation set, and stop cache without resetting run counters.
+pub fn clear_file_memo<S>(buffers: &mut FileBuffers<S>)
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    state.fills.clear();
+    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
+}
 /// Release request-wide seeded and constant results.
 pub fn request_ended<S>(buffers: &mut FileBuffers<S>)
 where
@@ -142,7 +152,7 @@ where
     let original_dirty = std::mem::take(&mut state.frame_dirty);
     let known = std::mem::take(&mut state.known);
     let known_epoch = state.known_epoch;
-    state.known_epoch = super::types::StopEpoch(1);
+    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
     let restored = buffers.as_mut();
     clear_dirty(

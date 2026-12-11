@@ -239,7 +239,7 @@ impl FactSource for LazyCheckFacts {
         }
         FactAnswer::Answered(FillExtent::Whole)
     }
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(
@@ -378,6 +378,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         vocab: FieldVocabulary::Fixed,
         reader_store: &reader_store,
         hosted: &hosted,
+        file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
     };
     let lang = LanguageName::from("test".to_owned());
     let lazy_rows = with_checks_view_for_test(

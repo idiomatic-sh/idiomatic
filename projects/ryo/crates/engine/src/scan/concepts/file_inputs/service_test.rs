@@ -4,7 +4,7 @@
 use super::service::fill_catalog_relation;
 use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
-    LentProvider, RunWordsView,
+    LentProvider, RelationCoverage, RunWordsView,
 };
 use crate::scan::concepts::fact_access::types::NoFactSource;
 use crate::scan::concepts::file_relations::types::{
@@ -78,7 +78,7 @@ impl FactSource for CountingFacts {
         }
         FactAnswer::Answered(FillExtent::Whole)
     }
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(
@@ -140,7 +140,7 @@ impl FactSource for ModeFacts {
             }
         }
     }
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(
@@ -238,6 +238,10 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         lazy_buffers: Some(&buffers_cell),
         refusal_out: None,
         walk: &walk,
+        file_language: crate::scan::types::FileLanguage::Claimed(
+            ryo_language::LanguageNumber::from(0_u32),
+        ),
+        demanded_catalog: RefCell::new(Vec::new()),
     };
 
     assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);
@@ -425,6 +429,10 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             lazy_buffers: None,
             refusal_out: Some(&refusal_cell),
             walk: &walk,
+            file_language: crate::scan::types::FileLanguage::Claimed(
+                ryo_language::LanguageNumber::from(0_u32),
+            ),
+            demanded_catalog: RefCell::new(Vec::new()),
         };
         match mode {
             0 => {
@@ -572,6 +580,10 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         lazy_buffers: None,
         refusal_out: None,
         walk: &walk,
+        file_language: crate::scan::types::FileLanguage::Claimed(
+            ryo_language::LanguageNumber::from(0_u32),
+        ),
+        demanded_catalog: RefCell::new(Vec::new()),
     };
     assert!(matches!(
         file_inputs.native_extent(0_u32.into()),
@@ -739,6 +751,10 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         lazy_buffers: None,
         refusal_out: None,
         walk: &walk,
+        file_language: crate::scan::types::FileLanguage::Claimed(
+            ryo_language::LanguageNumber::from(0_u32),
+        ),
+        demanded_catalog: RefCell::new(Vec::new()),
     };
     assert!(matches!(
         file_inputs.native_extent(0_u32.into()),
@@ -777,4 +793,212 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     };
     let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
     assert_eq!(reader.rows(), RowCount::from(4_usize));
+}
+
+/// Fake `FactSource` that narrows to 1 row on `Demand::Key` and writes 3 rows on whole demand.
+struct KeySensitiveFacts;
+
+impl FactSource for KeySensitiveFacts {
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn fill(
+        &mut self,
+        relation: Relation,
+        demand: &Demand,
+        words: &mut Dictionary,
+        out: &mut dyn TableFill,
+    ) -> FactAnswer {
+        let count = match demand {
+            Demand::Key { .. } => 1_usize,
+            Demand::Columns(_) | Demand::Exists => 3_usize,
+        };
+        for kind in CatalogService.kinds(relation) {
+            let mut col = out.take();
+            let val = match kind {
+                CellKind::Symbol => {
+                    let id = words.intern(TextBytes::from(&b"fn_a"[..]));
+                    CellWord::from(u64::from(u32::from(id)))
+                }
+                CellKind::File
+                | CellKind::Node
+                | CellKind::Span
+                | CellKind::Number
+                | CellKind::Flag => CellWord::from(0_u64),
+            };
+            col.resize(count, val);
+            out.column(col);
+        }
+        FactAnswer::Answered(FillExtent::Whole)
+    }
+
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+
+    fn named(
+        &mut self,
+        _request: NamedRequest<'_, '_>,
+        _out: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+
+    fn notes(&mut self, _tree: &FileTree, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+
+    fn render(
+        &mut self,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+}
+
+#[test]
+fn lazy_fill_uses_whole_demand_and_missing_claimed_provider_records_partial() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let rel = Relation::Function;
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Filled(rel)],
+        Vec::new(),
+    );
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let mut run_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut file_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut facts = KeySensitiveFacts;
+    let facts_cell = RefCell::new(&mut facts);
+    let file_words_cell = RefCell::new(&mut file_words);
+    let word_cache_cell = RefCell::new(WordTranslationCache::default());
+    let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
+    let lang = LanguageName::from("test-lang".to_owned());
+    let tree = FileTree::default();
+    let hosted = BTreeMap::new();
+    let walk = LanguageWalkSnapshot::default();
+    let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
+    let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+
+    let mut inputs = FileInputs {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.src"),
+        source: FileBytes::from(&b"abc"[..]),
+        tree: &tree,
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: None,
+        kind_words: &[],
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &[],
+        bound: &bound,
+        catalog: &snapshot,
+        reader_store: &reader_store,
+        cache: &cache,
+        provider: Some(LentProvider {
+            facts: &facts_cell,
+            file_words: &file_words_cell,
+            language: &lang,
+            bounds: ExtentBounds {
+                home: FileId::from(0_u32),
+                elements: Count::from(4_usize),
+                bytes: Count::from(3_usize),
+            },
+            reserved: &reserved,
+            word_cache: &word_cache_cell,
+        }),
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        partial_snapshot: &[],
+        run_words_view: RunWordsView::Borrowed(&view_dict),
+        lazy_buffers: None,
+        refusal_out: None,
+        walk: &walk,
+        file_language: crate::scan::types::FileLanguage::Claimed(
+            ryo_language::LanguageNumber::from(0_u32),
+        ),
+        demanded_catalog: RefCell::new(Vec::new()),
+    };
+
+    let keyed = Demand::Key {
+        column: ColumnNumber::from(2_u32),
+        key: CellWord::from(1_u64),
+    };
+    PlanInputs::fill(
+        &mut inputs,
+        0_u32.into(),
+        &keyed,
+        &mut buffers,
+        &mut run_words,
+    )
+    .expect("lazy fill succeeds");
+    let FactRows::Lent(table) = PlanInputs::facts(&inputs, 0_u32.into()) else {
+        panic!("expected cached table");
+    };
+    assert_eq!(
+        ryo_operators::run::service::read(&mut buffers, &table).rows(),
+        RowCount::from(3_usize),
+        "lazy OnceCell fill must use whole-relation demand, never caching key-narrowed rows"
+    );
+
+    let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
+    let mut missing_inputs = FileInputs::<_, KeySensitiveFacts> {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("missing.src"),
+        source: FileBytes::from(&b""[..]),
+        tree: &tree,
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: None,
+        kind_words: &[],
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &[],
+        bound: &bound,
+        catalog: &snapshot,
+        reader_store: &reader_store,
+        cache: &missing_cache,
+        provider: None,
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        partial_snapshot: &[],
+        run_words_view: RunWordsView::Borrowed(&view_dict),
+        lazy_buffers: None,
+        refusal_out: None,
+        walk: &walk,
+        file_language: crate::scan::types::FileLanguage::Claimed(
+            ryo_language::LanguageNumber::from(0_u32),
+        ),
+        demanded_catalog: RefCell::new(Vec::new()),
+    };
+    PlanInputs::fill(
+        &mut missing_inputs,
+        0_u32.into(),
+        &Demand::Exists,
+        &mut buffers,
+        &mut run_words,
+    )
+    .expect("missing claimed provider returns Ok with PartialRead");
+    assert_eq!(missing_cache.coverage(rel), RelationCoverage::Partial);
+    assert_eq!(missing_cache.partials_snapshot().len(), 1_usize);
 }

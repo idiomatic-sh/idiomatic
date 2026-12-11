@@ -37,7 +37,7 @@ impl Fillers for StubWalk {
     fn coverage(_: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(_file: &mut ()) -> FillCompleteness {
+    fn fills_are_complete(_file: &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(

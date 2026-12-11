@@ -320,7 +320,7 @@ impl Fillers for ExtWalk {
         }
     }
 
-    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 

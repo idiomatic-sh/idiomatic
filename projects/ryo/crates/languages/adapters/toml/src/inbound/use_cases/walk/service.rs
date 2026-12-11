@@ -243,7 +243,7 @@ impl<P: Send + Sync + 'static> Fillers for TomlWalk<P> {
         }
     }
 
-    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
         if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {

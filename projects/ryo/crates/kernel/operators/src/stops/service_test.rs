@@ -337,3 +337,58 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         "join must evaluate selective syntax side before unfilled semantic relation 0"
     );
 }
+
+#[test]
+fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
+    let schema = shape(&[("name", CellKind::Symbol)]);
+    let empty_seed = TestTable::from_rows(&schema, &[]);
+    let populated_seed = TestTable::from_rows(&schema, &[&[48]]);
+    let base = OperatorCall::Base(0.into());
+    let project = OperatorCall::Project(crate::ProjectArguments {
+        from: 0.into(),
+        columns: vec!["name".to_owned().into()],
+    });
+    let mut work = worker::restore_graph(
+        &[
+            (&base, &[PlanInput::Relation(0.into())]),
+            (&project, &[PlanInput::Node(0.into())]),
+        ],
+        &[schema.clone()],
+        vec![empty_seed.clone()],
+        Off,
+    )
+    .unwrap();
+
+    // Install an empty table into producer node 0 (simulating an empty first worklist seed).
+    crate::run::service::install(
+        &mut work.worker,
+        0.into(),
+        NodeTable::Materialized(crate::run::types::TableHandle::Owned(empty_seed)),
+        crate::StepScope::PerFile,
+    );
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Empty,
+        "consumer must report Empty while producer node 0 is stored empty"
+    );
+
+    // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
+    crate::run::service::install(
+        &mut work.worker,
+        0.into(),
+        NodeTable::Materialized(crate::run::types::TableHandle::Owned(populated_seed)),
+        crate::StepScope::PerFile,
+    );
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Proceed,
+        "consumer must not keep stale cached Empty derived from mutable stored() state"
+    );
+
+    // Clearing file memo drops frame entries and resets stop epoch without zeroing run counters.
+    crate::run::service::clear_file_memo(&mut work.worker);
+    assert!(matches!(
+        crate::run::service::table(&work.worker, 0.into()),
+        NodeTable::Absent
+    ));
+}

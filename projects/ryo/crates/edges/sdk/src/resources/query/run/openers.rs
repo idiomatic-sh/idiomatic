@@ -117,7 +117,7 @@ impl FactSource for BorrowedFactSource<'_> {
         self.0.fill(relation, demand, words, out)
     }
 
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         self.0.fills_are_complete()
     }
 

@@ -28,7 +28,7 @@ use rustc_hash::FxHashSet;
 use ryo_language::{FactSource, NumberedFile, Symbols};
 use ryo_operators::{
     BoundSource, FieldWords, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName,
-    PlanInputs, PlanNodeId, PreparedProgram, Run,
+    PlanNodeId, PreparedProgram, Run,
 };
 use ryo_relations::{FileId, Relation, RelationName, RowScope, TreeReading};
 use ryo_symbols::Dictionary;
@@ -241,6 +241,8 @@ where
         lazy_buffers: None,
         refusal_out: Some(refusal_out),
         walk: ctx.walk,
+        file_language: ctx.file_language,
+        demanded_catalog: RefCell::new(Vec::new()),
     }
 }
 
@@ -252,8 +254,6 @@ struct RestrictedRun<'a> {
     node: PlanNodeId,
     /// Incomplete reads triggering restriction.
     incomplete: &'a [IncompleteRead],
-    /// Active partial reads passed to `after`.
-    partials: &'a [PartialRead],
 }
 
 /// Constructed sub-service owning the completeness service and measuring adapter for per-rule evaluation.
@@ -420,12 +420,10 @@ where
         let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
         let refusal_cell = RefCell::new(None);
         let view_dict = ryo_symbols::intern::service::seeded(&ctx.group.dictionary);
-        let partials_before = worker_group.fact_cache.partials_len();
         let spec = EvalNodeSpec {
             plan,
             node,
             incomplete: &incomplete,
-            partials_before,
             ctx,
             cache: &worker_group.fact_cache,
         };
@@ -496,6 +494,28 @@ where
         })
     }
 
+    /// Appends any catalog partial reads from `cache` for relations in `demanded` that are not yet
+    /// present in `partials`, returning `Presence::Present` if at least one was added.
+    fn collect_demanded_partials<S>(
+        cache: &FileFactCache<S>,
+        demanded: &[Relation],
+        partials: &mut Vec<PartialRead>,
+    ) -> Presence
+    where
+        S: Tables,
+    {
+        if usize::from(cache.partials_len()) == 0_usize {
+            return Presence::Absent;
+        }
+        let mut added = Presence::Absent;
+        for &rel in demanded {
+            if cache.extend_partials_for(rel, partials) == Presence::Present {
+                added = Presence::Present;
+            }
+        }
+        added
+    }
+
     /// Evaluates `spec.node` directly or inside `with_restricted_frame` + `restrict_uncertain`,
     /// invoking `after` while the resulting table is live in `buffers`.
     fn eval_and_consume<S, F, T>(
@@ -503,7 +523,7 @@ where
         spec: &EvalNodeSpec<'_, S>,
         partials: &mut Vec<PartialRead>,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
+        inputs: &mut FileInputs<'_, '_, S, F>,
         resources: &mut FileResources<'_, '_, F>,
         after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
     ) -> Result<T, OperatorFault>
@@ -512,19 +532,15 @@ where
         Runner: Run<S>,
         F: FactAccess,
     {
-        if spec.incomplete.is_empty() {
+        let mut active_incomplete: Vec<IncompleteRead> = if spec.incomplete.is_empty() {
             self.completeness
                 .runner()
                 .run(spec.plan, spec.node, buffers, inputs, resources)?;
-            let before_len = usize::from(spec.partials_before);
-            if usize::from(spec.cache.partials_len()) > before_len {
-                let snapshot = spec.cache.partials_snapshot();
-                for item in snapshot.into_iter().skip(before_len) {
-                    if !partials.contains(&item) {
-                        partials.push(item);
-                    }
-                }
-                let late_incomplete = self.build_incomplete_reads(
+            let demanded = inputs.take_demanded_catalog();
+            if Self::collect_demanded_partials(spec.cache, &demanded, partials) == Presence::Present
+            {
+                ryo_operators::run::service::clear_file_memo(buffers);
+                let late = self.build_incomplete_reads(
                     spec.plan,
                     spec.node,
                     spec.ctx.catalog,
@@ -532,45 +548,70 @@ where
                     spec.ctx.syntax_rejected,
                     partials,
                 );
-                if !late_incomplete.is_empty() {
-                    return self.run_restricted(
-                        &RestrictedRun {
-                            plan: spec.plan,
-                            node: spec.node,
-                            incomplete: &late_incomplete,
-                            partials,
-                        },
-                        buffers,
-                        inputs,
-                        resources,
-                        after,
-                    );
+                if late.is_empty() {
+                    return Ok(after(buffers, resources.symbols, partials));
                 }
+                late
+            } else {
+                return Ok(after(buffers, resources.symbols, partials));
             }
-            return Ok(after(buffers, resources.symbols, partials));
-        }
-        self.run_restricted(
-            &RestrictedRun {
-                plan: spec.plan,
-                node: spec.node,
-                incomplete: spec.incomplete,
+        } else {
+            spec.incomplete.to_vec()
+        };
+
+        let mut after_opt = Some(after);
+        loop {
+            let run_out = self.run_restricted(
+                &RestrictedRun {
+                    plan: spec.plan,
+                    node: spec.node,
+                    incomplete: &active_incomplete,
+                },
                 partials,
-            },
-            buffers,
-            inputs,
-            resources,
-            after,
-        )
+                buffers,
+                inputs,
+                resources,
+                |bufs, syms, current_partials, demanded_inputs| {
+                    let demanded = demanded_inputs.take_demanded_catalog();
+                    if Self::collect_demanded_partials(spec.cache, &demanded, current_partials)
+                        == Presence::Present
+                    {
+                        None
+                    } else {
+                        after_opt
+                            .take()
+                            .map(|finish| finish(bufs, syms, current_partials))
+                    }
+                },
+            )?;
+            if let Some(value) = run_out {
+                return Ok(value);
+            }
+            active_incomplete = self.build_incomplete_reads(
+                spec.plan,
+                spec.node,
+                spec.ctx.catalog,
+                spec.ctx.file,
+                spec.ctx.syntax_rejected,
+                partials,
+            );
+        }
     }
 
     /// Runs `restrict_uncertain`, `self.completeness.runner().run`, and `after` inside `with_restricted_frame`.
     fn run_restricted<S, F, T>(
         &self,
         run: &RestrictedRun<'_>,
+        partials: &mut Vec<PartialRead>,
         buffers: &mut FileBuffers<S>,
-        inputs: &mut impl PlanInputs<S>,
+        inputs: &mut FileInputs<'_, '_, S, F>,
         resources: &mut FileResources<'_, '_, F>,
-        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead]) -> T,
+        after: impl FnOnce(
+            &mut FileBuffers<S>,
+            &Dictionary,
+            &mut Vec<PartialRead>,
+            &FileInputs<'_, '_, S, F>,
+        ) -> T,
     ) -> Result<T, OperatorFault>
     where
         S: Tables,
@@ -587,7 +628,7 @@ where
                         .runner()
                         .run(run.plan, run.node, bufs, inputs, resources)
                 })
-                .map(|()| after(bufs, resources.symbols, run.partials));
+                .map(|()| after(bufs, resources.symbols, partials, inputs));
             ryo_operators::run::service::request_ended(bufs);
             res
         })

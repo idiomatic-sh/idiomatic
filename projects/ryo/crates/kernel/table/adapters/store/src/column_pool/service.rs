@@ -358,10 +358,15 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             } else {
                 give_into_pool(&mut guard.pool, list, &mut retained_cells)
             }
-        } else {
-            let slot = get_or_insert_slot(&self.registry, std::thread::current().id());
+        } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
             let mut guard = lock_slot(&slot);
-            give_into_pool(&mut guard.pool, list, &mut retained_cells)
+            if guard.active_shares.0 == 0 {
+                Some(list)
+            } else {
+                give_into_pool(&mut guard.pool, list, &mut retained_cells)
+            }
+        } else {
+            Some(list)
         };
         drop(dropped_list);
         self.kit.leave(
@@ -453,7 +458,7 @@ fn pop_pooled_column(pool: &mut ThreadPool, room: RowCount) -> Option<Vec<CellWo
         pool.cells = CellBudget(pool.cells.0.saturating_sub(column.capacity()));
         return Some(column);
     }
-    let end = ceil_class.saturating_add(4).min(CLASSES - 1);
+    let end = ceil_class.saturating_add(1).min(CLASSES - 1);
     for class in ceil_class..=end {
         if let Some(bucket) = pool.buckets.get_mut(class)
             && let Some(column) = bucket.pop()

@@ -91,7 +91,7 @@ pub trait Fillers: Send + Sync + 'static {
     /// Language adapters MUST keep this check O(1) and non-filling (derived from syntax/parse
     /// completeness and already-known file state). Per-relation partiality is reported lazily via
     /// `rows.partial(...)` / `FactAnswer::Partial` when that specific relation is actually filled.
-    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness;
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness;
 
     /// Fills each ordered named relation into its corresponding sink.
     fn named(
@@ -140,7 +140,7 @@ pub trait FactSource {
     /// Reports whether file-wide fills are complete without eagerly building deferred semantic models.
     ///
     /// Per-relation partiality is reported lazily via `FactAnswer::Partial` when that relation is filled.
-    fn fills_are_complete(&mut self) -> FillCompleteness;
+    fn fills_are_complete(&self) -> FillCompleteness;
 
     /// Writes each requested named relation into its matching sink.
     fn named(
