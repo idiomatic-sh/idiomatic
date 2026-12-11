@@ -70,6 +70,9 @@ impl ColumnRead for SliceCol<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         CellWord::from(self.0.get(idx).copied().unwrap_or(0_u64))
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 impl StoredRead for HugeKeyReader<'_> {
     fn width(&self) -> Count {

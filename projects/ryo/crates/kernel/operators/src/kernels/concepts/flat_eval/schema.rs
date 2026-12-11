@@ -12,36 +12,45 @@ pub(crate) enum FlatVerdict {
     Fails,
 }
 
+/// Pre-resolved column accessor hoisting direct contiguous slices outside hot row loops.
+#[derive(Clone, Copy)]
+pub(crate) enum FlatCol<'a, C> {
+    /// Contiguous cell slice requiring no per-cell cursor dispatch.
+    Slice(&'a [CellWord]),
+    /// General column cursor fallback (translated, packed, or empty).
+    Cursor(&'a C),
+}
+
 /// Pre-bound, zero-recursion check compiled from one flattened `Scalar` conjunct.
 pub(crate) enum FlatCheck<'a, C> {
     /// Two columns of identical `CellKind`: `lhs != MAX && lhs == rhs`.
     EqCC {
         /// Left input ordinal.
         left_src: SourceOrdinal,
-        /// Borrowed left column cursor.
-        left_col: &'a C,
+        /// Borrowed left column accessor.
+        left_col: FlatCol<'a, C>,
         /// Right input ordinal.
         right_src: SourceOrdinal,
-        /// Borrowed right column cursor.
-        right_col: &'a C,
+        /// Borrowed right column accessor.
+        right_col: FlatCol<'a, C>,
     },
     /// Two columns of identical `CellKind`: `lhs != rhs || lhs == MAX` (exact `compare_cells` semantics).
     NeCC {
         /// Left input ordinal.
         left_src: SourceOrdinal,
-        /// Borrowed left column cursor.
-        left_col: &'a C,
+        /// Borrowed left column accessor.
+        left_col: FlatCol<'a, C>,
         /// Right input ordinal.
         right_src: SourceOrdinal,
-        /// Borrowed right column cursor.
-        right_col: &'a C,
+        /// Borrowed right column accessor.
+        right_col: FlatCol<'a, C>,
     },
     /// Column compared for equality to a present constant word of matching domain.
     EqCK {
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Present (`!= u64::MAX`) constant word.
         val: CellWord,
     },
@@ -49,8 +58,8 @@ pub(crate) enum FlatCheck<'a, C> {
     NeCK {
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Present (`!= u64::MAX`) constant word.
         val: CellWord,
     },
@@ -58,8 +67,8 @@ pub(crate) enum FlatCheck<'a, C> {
     InSet {
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Sparse 64-bit word bitset.
         set: &'a SymbolSet,
     },
@@ -67,8 +76,8 @@ pub(crate) enum FlatCheck<'a, C> {
     NotInSet {
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Sparse 64-bit word bitset.
         set: &'a SymbolSet,
     },
@@ -76,8 +85,8 @@ pub(crate) enum FlatCheck<'a, C> {
     NotEqSet {
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Sparse 64-bit word bitset.
         set: &'a SymbolSet,
     },
@@ -87,12 +96,12 @@ pub(crate) enum FlatCheck<'a, C> {
         op: Comparator,
         /// Left input ordinal.
         left_src: SourceOrdinal,
-        /// Borrowed left column cursor.
-        left_col: &'a C,
+        /// Borrowed left column accessor.
+        left_col: FlatCol<'a, C>,
         /// Right input ordinal.
         right_src: SourceOrdinal,
-        /// Borrowed right column cursor.
-        right_col: &'a C,
+        /// Borrowed right column accessor.
+        right_col: FlatCol<'a, C>,
     },
     /// Signed integer ordering (`CellKind::Number`) between a column and a present constant.
     SignedCK {
@@ -100,8 +109,8 @@ pub(crate) enum FlatCheck<'a, C> {
         op: Comparator,
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Present signed constant.
         val: WholeNumber,
     },
@@ -111,12 +120,12 @@ pub(crate) enum FlatCheck<'a, C> {
         op: Comparator,
         /// Left input ordinal.
         left_src: SourceOrdinal,
-        /// Borrowed left column cursor.
-        left_col: &'a C,
+        /// Borrowed left column accessor.
+        left_col: FlatCol<'a, C>,
         /// Right input ordinal.
         right_src: SourceOrdinal,
-        /// Borrowed right column cursor.
-        right_col: &'a C,
+        /// Borrowed right column accessor.
+        right_col: FlatCol<'a, C>,
     },
     /// Unsigned ordering (`CellKind::Node | CellKind::Span`) between a column and a present constant.
     UnsignedCK {
@@ -124,8 +133,8 @@ pub(crate) enum FlatCheck<'a, C> {
         op: Comparator,
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
         /// Present unsigned constant.
         val: CellWord,
     },
@@ -137,12 +146,12 @@ pub(crate) enum FlatCheck<'a, C> {
 
 /// Pre-bound output column projection avoiding recursive `Scalar` dispatch for direct columns.
 pub(crate) enum FlatProj<'a, C> {
-    /// Direct column copy from `src` via pre-bound cursor `col`.
+    /// Direct column copy from `src` via pre-bound accessor `col`.
     Column {
         /// Input ordinal.
         src: SourceOrdinal,
-        /// Borrowed column cursor.
-        col: &'a C,
+        /// Borrowed column accessor.
+        col: FlatCol<'a, C>,
     },
     /// Constant cell word.
     Value(CellWord),

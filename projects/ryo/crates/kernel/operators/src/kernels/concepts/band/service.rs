@@ -10,9 +10,7 @@ use crate::compare::service::{scalar_function, verdict};
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
-use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::service::row_numbers;
 use crate::operator_catalog::concepts::select_execution::service::{
@@ -607,9 +605,7 @@ fn select_band_plan<'a, S>(
 where
     S: TableRead,
 {
-    if select.multiplicity != Multiplicity::All
-        || has_fallible(&select.condition) == Fallibility::Fallible
-    {
+    if has_fallible(&select.condition) == Fallibility::Fallible {
         return None;
     }
     match args_probe {
@@ -1375,6 +1371,57 @@ fn oriented_pairs(direction: PairDirection, pairs: &[CrossEquality]) -> Oriented
     OrientedKeyColumns { driver, partner }
 }
 
+/// Whether sampling a partner table's primary equijoin column reveals skewed high-fanout buckets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BucketSkew {
+    /// Sampled buckets are small; cached single-column `TableIndex` probing is selective.
+    Selective,
+    /// At least one sampled bucket exceeds the fanout threshold; composite hashing avoids blowup.
+    Skewed,
+}
+
+/// Sample up to 8 evenly spaced rows of `partner` on `partner_col` to detect skewed buckets.
+fn partner_bucket_skew<S>(
+    partner: &S,
+    partner_col: ColumnNumber,
+    partner_total: ryo_table::RowCount,
+) -> BucketSkew
+where
+    S: TableRead,
+{
+    const SAMPLE_COUNT: usize = 8;
+    const SKEW_BUCKET_THRESHOLD: usize = 64;
+    let total = usize::from(partner_total);
+    let cursor = partner.column(partner_col);
+    let step = (total / SAMPLE_COUNT).max(1);
+    for sample in 0..SAMPLE_COUNT {
+        let idx = sample.saturating_mul(step);
+        if idx >= total {
+            break;
+        }
+        let Ok(row_u32) = u32::try_from(idx) else {
+            break;
+        };
+        let key = cursor.at(RowNumber::from(row_u32));
+        if key == CellWord::from(u64::MAX) {
+            continue;
+        }
+        let mut visits = 0_usize;
+        let _hit = partner.find(partner_col, key, |_| {
+            visits += 1;
+            if visits > SKEW_BUCKET_THRESHOLD {
+                ryo_table::RowHit::Hit
+            } else {
+                ryo_table::RowHit::Miss
+            }
+        });
+        if visits > SKEW_BUCKET_THRESHOLD {
+            return BucketSkew::Skewed;
+        }
+    }
+    BucketSkew::Selective
+}
+
 /// Select the partner lookup strategy (`LocalIndex`, `TableIndex` with bitmap, or plain `TableIndex`).
 fn choose_partner_probe<'a, 'c, S, E>(
     input: PartnerChoiceInput<'a, '_, S>,
@@ -1386,10 +1433,6 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
     let partner_total = usize::from(input.partner.rows());
-    let has_high_card_key = input
-        .non_file_pairs
-        .iter()
-        .any(|eq| matches!(eq.kind, CellKind::Node | CellKind::Span));
     if let Some(p_rows) = input.partner_prefiltered {
         if p_rows.len().saturating_mul(2) <= partner_total {
             let key_cols = if input.non_file_pairs.len() >= 2 {
@@ -1431,8 +1474,17 @@ where
             key_match: KeyMatchKind::ExactSingle,
         }));
     }
+    let has_high_card_key = input
+        .non_file_pairs
+        .iter()
+        .any(|eq| matches!(eq.kind, CellKind::Node | CellKind::Span));
+    let composite_worthwhile = !has_high_card_key
+        || (partner_total >= 1_024
+            && usize::from(input.driver_est) >= 512
+            && partner_bucket_skew(input.partner, input.partner_col, input.partner.rows())
+                == BucketSkew::Skewed);
     if input.non_file_pairs.len() >= 2
-        && !has_high_card_key
+        && composite_worthwhile
         && partner_total > 0
         && usize::from(input.driver_est).saturating_mul(4) >= partner_total
     {

@@ -251,6 +251,15 @@ pub enum RowHit {
     Miss,
 }
 
+/// Contiguous cell slice view when a column cursor needs no per-cell translation.
+#[derive(Clone, Copy, Debug)]
+pub enum DirectSlice<'a> {
+    /// Backing contiguous slice readable directly by row ordinal.
+    Contiguous(&'a [CellWord]),
+    /// Cursor performs per-cell translation or unpacking; call [`crate::ColumnRead::at`].
+    Translated,
+}
+
 /// Which pieces a key can be in (build 139's `can_probe`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyReach {

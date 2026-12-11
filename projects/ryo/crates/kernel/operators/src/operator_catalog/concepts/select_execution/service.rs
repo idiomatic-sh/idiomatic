@@ -245,7 +245,53 @@ where
     }
 }
 
+/// Advance the driving row cursor of a `CandidateScan::Pair` to the next non-empty partner bucket.
+#[inline]
+fn next_pair_bucket<'a, S>(
+    driving_key: &S::Cursor<'a>,
+    partner: &'a S,
+    partner_column: ColumnNumber,
+    driver_row: &mut RowNumber,
+    driver_len: RowCount,
+) -> Option<&'a [RowNumber]>
+where
+    S: TableRead,
+{
+    let limit = usize::from(driver_len);
+    if let ryo_table::DirectSlice::Contiguous(slice) = driving_key.direct_slice() {
+        let mut idx = usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX);
+        while idx < limit {
+            let key = slice.get(idx).copied().unwrap_or_else(|| u64::MAX.into());
+            idx += 1;
+            if u64::from(key) == u64::MAX {
+                continue;
+            }
+            let rows = partner.rows_of(partner_column, key).0;
+            if !rows.is_empty() {
+                *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+                return Some(rows);
+            }
+        }
+        *driver_row = RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        return None;
+    }
+    while usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX) < limit {
+        let at = *driver_row;
+        *driver_row = RowNumber::from(u32::from(at) + 1);
+        let key = driving_key.at(at);
+        if u64::from(key) == u64::MAX {
+            continue;
+        }
+        let rows = partner.rows_of(partner_column, key).0;
+        if !rows.is_empty() {
+            return Some(rows);
+        }
+    }
+    None
+}
+
 /// Advance to the next candidate tuple, honoring probed early-break on `RowHit::Hit`.
+#[inline]
 pub(crate) fn next_candidate<'s, S>(
     scan: &'s mut CandidateScan<'_, S>,
     previous_hit: RowHit,
@@ -295,7 +341,6 @@ where
             if *probe_mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit {
                 *partner_index = Count::from(partner_rows.len());
             }
-            let limit = usize::from(*driver_len);
             loop {
                 let offset = usize::from(*partner_index);
                 if let Some(&other) = partner_rows.get(offset) {
@@ -307,25 +352,17 @@ where
                     };
                     return Ok(Some(current.as_slice()));
                 }
-                let mut found = false;
-                while usize::try_from(u32::from(*driver_row)).unwrap_or(usize::MAX) < limit {
-                    let at = *driver_row;
-                    *driver_row = RowNumber::from(u32::from(at) + 1);
-                    let key = driving_key.at(at);
-                    if u64::from(key) == u64::MAX {
-                        continue;
-                    }
-                    let rows = partner.rows_of(*partner_column, key).0;
-                    if !rows.is_empty() {
-                        *partner_rows = rows;
-                        *partner_index = Count::from(0);
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
+                let Some(rows) = next_pair_bucket(
+                    driving_key,
+                    *partner,
+                    *partner_column,
+                    driver_row,
+                    *driver_len,
+                ) else {
                     return Ok(None);
-                }
+                };
+                *partner_rows = rows;
+                *partner_index = Count::from(0);
             }
         }
         CandidateScan::All {

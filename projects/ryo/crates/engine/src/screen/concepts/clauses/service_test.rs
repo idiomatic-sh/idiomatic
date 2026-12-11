@@ -47,6 +47,9 @@ impl ColumnRead for DummyCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 impl StoredRead for DummyReader {
     fn width(&self) -> Count {

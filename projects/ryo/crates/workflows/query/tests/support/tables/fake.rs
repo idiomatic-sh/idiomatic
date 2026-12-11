@@ -87,6 +87,9 @@ impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.table.cell(row, self.column)
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 /// Borrowed table reader exposing real rows and columns of [`TestTable`].

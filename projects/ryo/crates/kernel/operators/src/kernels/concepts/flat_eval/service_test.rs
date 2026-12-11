@@ -15,6 +15,9 @@ impl ColumnRead for SliceCol<'_> {
         let idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
         self.0.get(idx).copied().unwrap_or(u64::MAX).into()
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 fn never_fallback(_: &Scalar, _: &[RowNumber]) -> Result<ScalarCell, OperatorFault> {

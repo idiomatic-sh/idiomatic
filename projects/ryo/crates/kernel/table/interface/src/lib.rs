@@ -33,6 +33,7 @@ pub use table::types::CellWord;
 pub use table::types::ColumnName;
 pub use table::types::ColumnNumber;
 pub use table::types::Count;
+pub use table::types::DirectSlice;
 pub use table::types::FileRenumbering;
 pub use table::types::Half;
 pub use table::types::KeyReach;

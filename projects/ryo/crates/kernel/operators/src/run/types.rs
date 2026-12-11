@@ -193,11 +193,23 @@ pub(crate) enum WriterSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StopEpoch(pub u32);
 
-/// Stamped row-free stop answer cached for one plan node in the current file epoch.
+/// Bitmask of `RelationInput` ordinals (`< 64`) that filled with zero rows in this file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EmptyRelationMask(pub u64);
+
+/// Per-file generation bumped when a `RelationInput` ordinal `>= 64` fills with zero rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OverflowEpoch(pub u16);
+
+/// Stamped row-free stop answer cached for one plan node in the current file epoch (16 bytes).
 #[derive(Clone, Copy)]
 pub(crate) struct KnownStop {
+    /// Snapshot of `WorkerStorage::empty_fills_mask` observed when caching `Proceed`.
+    pub seen_empty_mask: EmptyRelationMask,
     /// Epoch matching `WorkerStorage::known_epoch` when valid.
     pub epoch: StopEpoch,
+    /// Snapshot of `WorkerStorage::empty_fills_overflow` observed when caching `Proceed`.
+    pub seen_overflow: OverflowEpoch,
     /// Cached stop decision for this node.
     pub answer: crate::stops::types::StopAnswer,
 }
@@ -223,6 +235,10 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub known: Vec<KnownStop>,
     /// Active epoch stamp for `known` (advanced in O(1) on file/seed resets).
     pub known_epoch: StopEpoch,
+    /// Bitmask of `RelationInput` ordinals (`< 64`) that filled with zero rows in this file.
+    pub empty_fills_mask: EmptyRelationMask,
+    /// Generation bumped whenever a `RelationInput` ordinal `>= 64` fills with zero rows in this file.
+    pub empty_fills_overflow: OverflowEpoch,
     /// Relations populated for this file.
     pub fills: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::RelationInput>,
     /// Request-lifetime results kept across file transitions (sparse deterministic map).

@@ -4,8 +4,9 @@ use super::errors::TableError;
 use super::schema::Shape;
 use super::types::WordMap;
 use super::types::{
-    AnswerLocation, CellKind, CellWord, ColumnNumber, Count, FileRenumbering, KeyReach,
-    MatchedRows, PackedColumn, PopulationEquality, RowCount, RowHit, RowNumber, WordRenumbering,
+    AnswerLocation, CellKind, CellWord, ColumnNumber, Count, DirectSlice, FileRenumbering,
+    KeyReach, MatchedRows, PackedColumn, PopulationEquality, RowCount, RowHit, RowNumber,
+    WordRenumbering,
 };
 
 /// Reading a worker table and packing its columns for transport.
@@ -204,6 +205,9 @@ pub trait TableRead: TableColumns {
 pub trait ColumnRead: Copy {
     /// The cell at a row.
     fn at(&self, row: RowNumber) -> CellWord;
+
+    /// Borrows the contiguous underlying cell slice when reading needs no per-cell translation.
+    fn direct_slice(&self) -> DirectSlice<'_>;
 }
 
 /// Writing one table, per set: a writer is filled by whole rows (`row`) or by columns: `gather`/`append` fill its

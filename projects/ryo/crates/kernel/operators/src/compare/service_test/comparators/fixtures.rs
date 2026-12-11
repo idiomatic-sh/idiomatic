@@ -10,6 +10,9 @@ impl ColumnRead for Unread {
     fn at(&self, _row: RowNumber) -> CellWord {
         match *self {}
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 impl RenderRows for Unread {
     fn render<'a>(

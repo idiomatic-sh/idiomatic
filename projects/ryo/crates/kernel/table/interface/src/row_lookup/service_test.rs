@@ -246,6 +246,16 @@ fn retained_buffers_obey_each_source_capacity_bound() {
         0,
         "oversized sparse row scratch discarded"
     );
+    held.as_mut().fill.reserve(65_537);
+    row_lookup::give_back(
+        indexes.build(std::iter::once(0.into()), &mut held),
+        &mut held,
+    );
+    assert_eq!(
+        held.as_ref().fill.capacity(),
+        0,
+        "oversized dense cursor scratch discarded"
+    );
 }
 
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
@@ -306,5 +316,79 @@ fn table_enters_every_point() {
             Event::Enter(point),
             Event::Leave(point, vec![("rows_in", 0), ("rows_out", 0)]),
         ]
+    );
+}
+
+#[test]
+fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+    let base = 42_u64 << 32_u32;
+    // Dense node-ID-like keys with a high file-id prefix and embedded NULLs.
+    let mut keys = Vec::new();
+    for offset in 0_u64..1000 {
+        keys.push(IndexKey::from(base + (offset % 250)));
+        if offset % 100 == 0 {
+            keys.push(IndexKey::from(u64::MAX));
+        }
+    }
+    let built = indexes.build(keys.iter().copied(), &mut spare);
+    assert!(
+        !built.as_ref().offsets.is_empty() && built.as_ref().spans.is_empty(),
+        "offset-based dense CSR must be selected for clustered high-base keys with NULLs"
+    );
+    // Verify present keys, NULL key, below-base key, and max+1 (must never alias NULL bucket).
+    assert_eq!(row_lookup::get(&built, IndexKey::from(base)).0.len(), 4);
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(base + 249)).0.len(),
+        4
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(u64::MAX)).0.len(),
+        10
+    );
+    assert_eq!(row_lookup::get(&built, IndexKey::from(base - 1)).0, []);
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(base + 250)).0,
+        [],
+        "max_present + 1 must not alias the trailing NULL bucket"
+    );
+}
+
+#[test]
+fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+    let count = 270_000_u64;
+    let keys: Vec<_> = (0..count).map(IndexKey::from).collect();
+    let built = indexes.build(keys.into_iter(), &mut spare);
+    assert!(
+        !built.as_ref().offsets.is_empty() && built.as_ref().spans.is_empty(),
+        "dense sequential keys above ZERO_DENSE_MAX_SPAN must select dense CSR when span < key_count"
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(0)).0,
+        [RowNumber::from(0)]
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(135_000)).0,
+        [RowNumber::from(135_000)]
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(count - 1)).0,
+        [RowNumber::from(269_999)]
+    );
+    assert_eq!(row_lookup::get(&built, IndexKey::from(count)).0, []);
+
+    // Wide low-density keys must still select the sparse hash layout.
+    let sparse_keys = [0_u64, 1_000_000_u64].map(IndexKey::from);
+    let sparse_built = indexes.build(sparse_keys.into_iter(), &mut spare);
+    assert!(
+        sparse_built.as_ref().offsets.is_empty() && !sparse_built.as_ref().spans.is_empty(),
+        "wide low-density keys must remain on the sparse layout"
+    );
+    assert_eq!(
+        row_lookup::get(&sparse_built, IndexKey::from(1_000_000)).0,
+        [RowNumber::from(1)]
     );
 }

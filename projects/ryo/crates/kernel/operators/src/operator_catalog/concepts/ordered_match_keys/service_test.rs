@@ -12,6 +12,9 @@ impl ColumnRead for SliceColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).unwrap_or_default()]
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 #[test]

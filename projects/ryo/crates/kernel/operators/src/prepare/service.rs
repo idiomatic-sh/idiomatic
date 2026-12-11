@@ -214,6 +214,10 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
             logical,
             &admission_faults,
         )?;
+        let partition_subgraphs =
+            crate::prepare::concepts::subgraph::service::precompute_partition_subgraphs(&graph);
+        graph.as_mut().partition_subgraphs = partition_subgraphs;
+        crate::prepare::concepts::subgraph::service::propagate_probe_reachability(&mut graph);
         Ok(graph)
     }
 

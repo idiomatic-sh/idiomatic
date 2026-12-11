@@ -5,8 +5,8 @@ use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
-    BoundNode, BoundSource, FaultRisk, NodeProfile, PreparedProgram, Producer, ScanSelectivity,
-    TraversalCost,
+    BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
+    Producer, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
 use crate::run::types::FileBuffers;
 use ryo_table::Tables;
@@ -79,23 +79,35 @@ fn producer_profile(
             .map_or(
                 NodeProfile {
                     heavy_traversal: TraversalCost::Light,
+                    subgraph_weight: SubgraphWeight(1),
                     unfiltered_scan: ScanSelectivity::Selective,
                     subgraph_may_fault: FaultRisk::MayFault,
                     file_domain: FileDomain::General,
+                    multiplicity_blind: MultiplicityBlindness::Observing,
+                    relation_deps: crate::prepare::types::RelationDeps::default(),
+                    probe_reachable: crate::prepare::types::ProbeReachability::None,
                 },
                 |up| up.profile,
             ),
         Some(Producer::Relation(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
+            subgraph_weight: SubgraphWeight(1),
             unfiltered_scan: ScanSelectivity::Unfiltered,
             subgraph_may_fault: FaultRisk::Clean,
             file_domain: FileDomain::General,
+            multiplicity_blind: MultiplicityBlindness::Observing,
+            relation_deps: crate::prepare::types::RelationDeps::default(),
+            probe_reachable: crate::prepare::types::ProbeReachability::None,
         },
         Some(Producer::Hosted(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
+            subgraph_weight: SubgraphWeight(1),
             unfiltered_scan: ScanSelectivity::Selective,
             subgraph_may_fault: FaultRisk::MayFault,
             file_domain: FileDomain::General,
+            multiplicity_blind: MultiplicityBlindness::Observing,
+            relation_deps: crate::prepare::types::RelationDeps::default(),
+            probe_reachable: crate::prepare::types::ProbeReachability::None,
         },
         _ => NodeProfile::default(),
     }
@@ -192,7 +204,8 @@ where
 /// order only when one side strictly dominates the other for short-circuiting or keyed probing:
 /// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
 /// 2. Unfiltered not-yet-filled provider relation on default-first side vs a selective non-heavy partner;
-/// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner.
+/// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner;
+/// 4. Heavy pushable closed partition subgraph on default-first side vs a lighter selective partner.
 pub(crate) fn choose_pair_partner<S>(
     program: &PreparedProgram,
     node: &BoundNode,
@@ -220,7 +233,13 @@ where
         && (p_second.unfiltered_scan == ScanSelectivity::Selective
             || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
                 && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
-    if (p_first.heavy_traversal == TraversalCost::Heavy || first_raw_tree || first_unfilled_rel)
+    let first_much_heavier = p_first.probe_reachable
+        == crate::prepare::types::ProbeReachability::HeavyPartition
+        && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
+    if (p_first.heavy_traversal == TraversalCost::Heavy
+        || first_raw_tree
+        || first_unfilled_rel
+        || first_much_heavier)
         && second_is_selective
     {
         default_first

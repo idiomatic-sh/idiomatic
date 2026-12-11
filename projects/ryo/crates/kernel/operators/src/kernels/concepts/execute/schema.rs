@@ -1,5 +1,5 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
-use crate::kernels::concepts::keyed::schema::PendingAnti;
+use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::render_syntax::item::RenderSyntaxArguments;
 use crate::operator_catalog::collections::operators::select::types::SelectArguments;
@@ -79,6 +79,18 @@ where
     },
 }
 
+/// Heap-boxed resumable state for rare two-source `Call::Select` keyed partner pushdown, keeping
+/// the stack-resident `KernelState` compact across the 99.9% of steps that never probe.
+pub(crate) struct PairProbeState<'a, S>
+where
+    S: Tables,
+{
+    /// Active keyed partner pushdown phase for two-source `Call::Select`.
+    pub phase: Option<PairProbePhase<'a, S>>,
+    /// Pending derived `Select`/`Antijoin` frames during two-source `Select` keyed pushdown.
+    pub stack: Vec<PendingPairFrame<'a, S>>,
+}
+
 /// Resumable state held across `NeedNode` suspensions of one `Kernels::kernel` call.
 pub(crate) struct KernelState<'a, S, Span>
 where
@@ -96,4 +108,6 @@ where
     pub union_next: usize,
     /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
     pub anti_stack: Vec<PendingAnti<'a, S>>,
+    /// Lazily allocated keyed partner pushdown state for heavy two-source `Call::Select` steps.
+    pub pair_probe: Option<Box<PairProbeState<'a, S>>>,
 }

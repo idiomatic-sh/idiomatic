@@ -392,3 +392,84 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
         NodeTable::Absent
     ));
 }
+
+#[test]
+fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates() {
+    let schema = shape(&[("name", CellKind::Symbol)]);
+    let empty_rel = TestTable::from_rows(&schema, &[]);
+    let populated_rel = TestTable::from_rows(&schema, &[&[48]]);
+    let base_a = OperatorCall::Base(0.into());
+    let base_b = OperatorCall::Base(1.into());
+    let mut work = worker::restore_graph(
+        &[
+            (&base_a, &[PlanInput::Relation(0.into())]),
+            (&base_b, &[PlanInput::Relation(1.into())]),
+        ],
+        &[schema.clone(), schema],
+        vec![empty_rel, populated_rel],
+        Off,
+    )
+    .unwrap();
+    // Both relations start unfilled, so both nodes cache `Proceed`.
+    assert_eq!(
+        StopsService::new(Off).stopped(
+            &work.plan,
+            0.into(),
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        ),
+        StopAnswer::Proceed
+    );
+    assert_eq!(
+        StopsService::new(Off).stopped(
+            &work.plan,
+            1.into(),
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        ),
+        StopAnswer::Proceed
+    );
+    let epoch_before = work.worker.as_ref().known_epoch;
+    // Execute node 0, which fills relation 0 with 0 rows.
+    work.node = 0.into();
+    assert!(matches!(
+        worker::execute(&mut work).unwrap(),
+        NodeTable::Empty
+    ));
+    // Relation 0 filling empty must NOT wipe `known_epoch` for unrelated node 1.
+    assert_eq!(
+        work.worker.as_ref().known_epoch,
+        epoch_before,
+        "0-row relation fill must not wipe global known_epoch"
+    );
+    assert_ne!(
+        work.worker.as_ref().empty_fills_mask.0 & 1_u64,
+        0,
+        "0-row fill must mark relation 0 bit in empty_fills_mask"
+    );
+    // Node 1 still hits its cached `Proceed`; a dependent consumer of relation 0 transitions to Empty.
+    assert_eq!(
+        StopsService::new(Off).stopped(
+            &work.plan,
+            1.into(),
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        ),
+        StopAnswer::Proceed
+    );
+    // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
+    crate::run::service::clear_temporary_subgraph(&mut work.worker, &[0.into()]);
+    assert_eq!(
+        StopsService::new(Off).stopped(
+            &work.plan,
+            0.into(),
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context,
+        ),
+        StopAnswer::Empty
+    );
+}

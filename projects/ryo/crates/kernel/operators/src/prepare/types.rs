@@ -327,6 +327,30 @@ pub(crate) enum EmissionMode {
     Declared,
 }
 
+/// Key identifying one `(node, column)` target for precomputed partition-keyed subgraph lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PartitionTarget {
+    /// Output node ID rooted by the closed partition-keyed subgraph.
+    pub node: PlanNodeId,
+    /// Output column carrying the partition key.
+    pub column: ryo_table::ColumnNumber,
+}
+
+/// Precomputed static boundary metadata for a closed partition-keyed subgraph rooted at `(target, col)`.
+#[derive(Clone, Debug)]
+pub(crate) struct StaticPartitionEntry {
+    /// Plan node ID of the boundary `Select` entry inside the closed subgraph.
+    pub entry_id: PlanNodeId,
+    /// Input ordinal of `entry_id` reading the partitioned boundary source.
+    pub keyed_source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    /// Column on `keyed_source` restricted by the driving keys.
+    pub keyed_col: ryo_table::ColumnNumber,
+    /// External `Producer::Node` inputs read by the closed subgraph that must be ready first.
+    pub external_nodes: Box<[PlanNodeId]>,
+    /// All plan node IDs inside the closed subgraph (cleaned from `frame` and `known` on exit).
+    pub subgraph_nodes: Box<[PlanNodeId]>,
+}
+
 /// Resolved node records and demand indexes shared by workers.
 #[derive(Default, Debug)]
 pub(crate) struct BoundGraph {
@@ -340,6 +364,8 @@ pub(crate) struct BoundGraph {
     pub refused: Vec<RuleFault>,
     /// Emission declaration mode governing single-consumer intermediate table release.
     pub emission: EmissionMode,
+    /// Precomputed static closed partition-keyed subgraphs keyed by `PartitionTarget`.
+    pub partition_subgraphs: rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry>,
     /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
     /// cleared to `None` before preparation returns.
     pub compile_cache: Option<std::sync::Mutex<crate::compare::schema::PatternCache>>,
@@ -375,17 +401,75 @@ pub(crate) enum FaultRisk {
     MayFault,
 }
 
+/// Whether all consumers of a node ignore duplicate row multiplicities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MultiplicityBlindness {
+    /// At least one consumer or rule output may observe duplicate rows.
+    #[default]
+    Observing,
+    /// Every direct consumer deduplicates immediately (`Project`, `Union`, `GroupOrdinal`, distinct count).
+    BlindDirectDedup,
+    /// Every downstream consumer ignores duplicates, and at least one expands/indexes rows before dedup.
+    Blind,
+}
+
+/// Saturated upstream subgraph complexity weight used to order binary short-circuit joins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SubgraphWeight(pub u16);
+
+/// 64-bit bitmask of `RelationInput` ordinals (`< 64`) feeding a node's upstream DAG.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RelationMask(pub u64);
+
+/// Whether a node's upstream DAG depends on any `RelationInput` with ordinal `>= 64`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RelationOverflow {
+    /// All upstream `RelationInput` ordinals fit inside `RelationMask`.
+    #[default]
+    Bounded,
+    /// At least one upstream `RelationInput` has ordinal `>= 64`.
+    Overflow,
+}
+
+/// Static set of `RelationInput` dependencies for targeted `StopsService::known` invalidation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RelationDeps {
+    /// Bitmask of upstream `RelationInput` ordinals `< 128`.
+    pub mask: RelationMask,
+    /// Whether any upstream `RelationInput` has ordinal `>= 128`.
+    pub overflow: RelationOverflow,
+}
+
+/// Whether keyed partner restriction from a two-source `Select` can reach a heavy closed
+/// partition-keyed subgraph (precomputed once at `prepare` time).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ProbeReachability {
+    /// No heavy closed partition-keyed subgraph is reachable through keyed pushdown.
+    #[default]
+    None,
+    /// Node is a heavy closed partition subgraph or feeds one through pushable `Select`/`Antijoin`.
+    HeavyPartition,
+}
+
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
     /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
     pub heavy_traversal: TraversalCost,
+    /// Relative structural weight of this node's upstream subgraph.
+    pub subgraph_weight: SubgraphWeight,
     /// Node outputs an unfiltered base/tree scan (high row count, poor short-circuit driver).
     pub unfiltered_scan: ScanSelectivity,
     /// This node or any upstream producer may raise a row/withheld fault whose order matters.
     pub subgraph_may_fault: FaultRisk,
     /// Single-file cleanliness guarantee for `CellKind::File` key elision.
     pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    /// Whether every consumer of this node is provably blind to duplicate row multiplicity.
+    pub multiplicity_blind: MultiplicityBlindness,
+    /// Upstream `RelationInput` dependencies for per-relation stop-cache invalidation.
+    pub relation_deps: RelationDeps,
+    /// Whether keyed partner pushdown can reach a heavy closed partition-keyed subgraph.
+    pub probe_reachable: ProbeReachability,
 }
 
 /// Metadata for one numbered operator with resolved producer references.
@@ -405,6 +489,8 @@ pub(crate) struct BoundNode {
     pub summary: StepSummary,
     /// Whether exactly one reader can safely request a narrowed result.
     pub consumers: Consumers,
+    /// Exact count of downstream consumers (operator inputs plus rule emissions) reading this node.
+    pub consumer_count: ryo_table::Count,
     /// All sources in authored input order.
     pub producers: Vec<Producer>,
     /// Resolved schemas in producer order.

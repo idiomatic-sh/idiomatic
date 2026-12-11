@@ -153,6 +153,9 @@ impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         *required(self.0.get(address(u32::from(row))), "requested fixture row")
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 /// Reader passed straight to real operators.
 #[derive(Clone, Copy, Debug)]

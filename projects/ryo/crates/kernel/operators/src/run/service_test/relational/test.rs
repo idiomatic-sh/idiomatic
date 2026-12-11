@@ -7,22 +7,26 @@ use crate::{NodeTable, OperatorCall, PlanInput};
 use instrumentation::Off;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
+#[derive(Clone, Copy)]
+struct CountingGroupCursor<'a>(&'a std::cell::Cell<u32>);
+
+impl ryo_table::ColumnRead for CountingGroupCursor<'_> {
+    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+        self.0.set(self.0.get() + 1);
+        u64::from(u32::from(row) % 7).into()
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
+}
+
 /// Count actual column accesses during hashing and during equality against the group's first row.
 #[test]
 fn groups_read_each_key_cell_once_per_insert_and_compare() {
     use crate::run::concepts::row_groups::schema::Groups;
-    use ryo_table::{CellWord, ColumnRead, RowNumber};
     use std::cell::Cell;
-    #[derive(Clone, Copy)]
-    struct Cursor<'a>(&'a Cell<u32>);
-    impl ColumnRead for Cursor<'_> {
-        fn at(&self, row: RowNumber) -> CellWord {
-            self.0.set(self.0.get() + 1);
-            u64::from(u32::from(row) % 7).into()
-        }
-    }
     let hits = Cell::new(0);
-    let keys = [Cursor(&hits); 3];
+    let keys = [CountingGroupCursor(&hits); 3];
     let mut groups = Groups::<()>::default();
     for row in 0_u32..1000 {
         assert_eq!(

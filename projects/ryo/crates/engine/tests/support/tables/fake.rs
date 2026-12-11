@@ -839,6 +839,9 @@ where
         self.reader.count(true);
         self.reader.word(slot_index(u32::from(row)), self.col_idx)
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 impl<C> TableColumns for TestReader<'_, C>
