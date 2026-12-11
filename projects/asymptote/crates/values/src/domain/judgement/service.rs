@@ -236,13 +236,41 @@ pub fn verdict(runs: &[Run], outcome: &Judgement) -> Verdict {
     }
 }
 
-/// The last lines of what a tool wrote to stderr: enough to say why it failed, never the whole of a long log.
+/// The last lines of what a tool wrote: enough to say why it failed, never the whole of a long log.
 #[must_use]
-pub fn tail(stderr: &super::types::Tail) -> super::types::Tail {
-    let lines: Vec<&str> = stderr.0.trim_end().lines().collect();
-    let start = lines.len().saturating_sub(super::constants::TAIL_LINES);
-    let last = lines.get(start..).unwrap_or_default();
-    super::types::Tail(last.join(super::constants::NEWLINE).into())
+pub fn tail(output: &super::types::Tail) -> super::types::Tail {
+    let trimmed = output.0.trim_end();
+    let window_start = trimmed.ceil_char_boundary(
+        trimmed
+            .len()
+            .saturating_sub(super::constants::TAIL_BYTES + super::constants::TAIL_LINES + 4_usize),
+    );
+    let window = trimmed.get(window_start..).unwrap_or_default();
+    let mut last: Vec<&str> = window
+        .lines()
+        .rev()
+        .take(super::constants::TAIL_LINES)
+        .collect();
+    last.reverse();
+    let joined = last.join(super::constants::NEWLINE);
+    let start =
+        joined.ceil_char_boundary(joined.len().saturating_sub(super::constants::TAIL_BYTES));
+    let bounded = joined.get(start..).unwrap_or_default();
+    super::types::Tail(bounded.into())
+}
+
+/// The last lines of `stderr`, or of `stdout` when `stderr` is empty or whitespace-only.
+#[must_use]
+pub fn tail_or_stdout(
+    stderr: &super::types::Tail,
+    stdout: &super::types::Tail,
+) -> super::types::Tail {
+    let primary = tail(stderr);
+    if primary.0.is_empty() {
+        tail(stdout)
+    } else {
+        primary
+    }
 }
 
 /// The verdict of a check once its perf outcome is counted: a pass is changed by a perf outcome that breaks it, and

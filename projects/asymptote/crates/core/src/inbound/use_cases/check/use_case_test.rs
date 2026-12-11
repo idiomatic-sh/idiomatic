@@ -30,6 +30,18 @@ enum Scene {
     StdoutFailure,
     /// Long stderr must retain early diagnostics as well as the display tail.
     LongStderrFailure,
+    /// An exit-status tool with non-empty stderr keeps stderr over stdout.
+    ExitStatusKeepsStderr,
+    /// An exit-status tool with empty stderr falls back to the tail of stdout.
+    ExitStatusEmptyStderrUsesStdoutTail,
+    /// An exit-status tool with whitespace-only stderr falls back to stdout.
+    ExitStatusWhitespaceStderrUsesStdout,
+    /// An exit-status tool with both stderr and stdout empty leaves the tail empty.
+    ExitStatusBothEmpty,
+    /// A BMF tool exiting non-zero with empty stderr does not dump stdout into the tail.
+    BmfExitDoesNotDumpStdout,
+    /// A failing fix command with empty stderr falls back to stdout.
+    FixEmptyStderrUsesStdout,
     /// A check, then nothing moves.
     Warm,
     /// A check, then the file the tool reads is edited.
@@ -100,6 +112,44 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "retained full streams; failed twice",
         )),
+    },
+    Case {
+        name: CaseName("exit_status_tool_keeps_non_empty_stderr_over_stdout"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusKeepsStderr,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("stderr error")),
+    },
+    Case {
+        name: CaseName("exit_status_tool_falls_back_to_stdout_tail_when_stderr_is_empty"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusEmptyStderrUsesStdoutTail,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "tail 20 lines; starts line 11; ends FAILED ci/foo_test.py:42",
+        )),
+    },
+    Case {
+        name: CaseName("exit_status_tool_falls_back_to_stdout_when_stderr_is_whitespace_only"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusWhitespaceStderrUsesStdout,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("FAILED ci/ws_test.py:9")),
+    },
+    Case {
+        name: CaseName("exit_status_tool_leaves_tail_empty_when_both_streams_are_empty"),
+        word: Word::Succeeds,
+        input: || Scene::ExitStatusBothEmpty,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("empty")),
+    },
+    Case {
+        name: CaseName("bmf_exit_failure_does_not_dump_stdout_into_tail"),
+        word: Word::Succeeds,
+        input: || Scene::BmfExitDoesNotDumpStdout,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("empty")),
+    },
+    Case {
+        name: CaseName("failing_fix_command_falls_back_to_stdout_when_stderr_is_empty"),
+        word: Word::Succeeds,
+        input: || Scene::FixEmptyStderrUsesStdout,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("cannot fix on stdout")),
     },
     Case {
         name: CaseName("worktree_failure_precedes_a_simultaneously_invalid_lock"),
@@ -343,6 +393,50 @@ fn initial(scene: Input) -> Scenario {
                 tools: std::sync::Arc::new(tools),
                 ..scenario()
             }
+        }
+        Scene::ExitStatusKeepsStderr => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            "stdout detail\n",
+            "stderr error\n",
+        ),
+        Scene::ExitStatusEmptyStderrUsesStdoutTail => {
+            let mut lines: Vec<String> = (1_usize..=29_usize)
+                .map(|index| format!("line {index}"))
+                .collect();
+            lines.push("FAILED ci/foo_test.py:42".to_owned());
+            exit_tail_scenario(
+                asymptote_values::domain::manifest::types::Output::ExitStatus,
+                &lines.join("\n"),
+                "",
+            )
+        }
+        Scene::ExitStatusWhitespaceStderrUsesStdout => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            "FAILED ci/ws_test.py:9\n",
+            "  \n\t \r\n ",
+        ),
+        Scene::ExitStatusBothEmpty => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::ExitStatus,
+            "",
+            "",
+        ),
+        Scene::BmfExitDoesNotDumpStdout => exit_tail_scenario(
+            asymptote_values::domain::manifest::types::Output::Bmf,
+            r#"{"bench":{"measure":{"value":1.0}}}"#,
+            "",
+        ),
+        Scene::FixEmptyStderrUsesStdout => {
+            let mut built = super::fixtures::fixing(
+                crate::outbound::tools::types::Ending::Exited(
+                    crate::outbound::tools::types::ExitCode(2),
+                ),
+                "",
+            );
+            let tools = crate::outbound::tools::fixtures::fake::ToolsFake::default()
+                .answering("lint", 1, LOG)
+                .answering("lint-fix", 2, "cannot fix on stdout\n");
+            built.tools = std::sync::Arc::new(tools);
+            built
         }
         Scene::Unreadable => with_sarif(scenario(), SarifFake::default()),
         Scene::Detached => {
@@ -607,17 +701,22 @@ fn captured_failure(scenario: &Scenario, scene: Scene) -> Result<String, Failure
         expected_stderr,
         "stderr is not truncated"
     );
+    let Status::Failed(asymptote_values::domain::judgement::types::Failure::Exited {
+        stderr: displayed,
+        ..
+    }) = &run.run.status
+    else {
+        panic!("exit failure");
+    };
     if matches!(scene, Scene::LongStderrFailure) {
-        let Status::Failed(asymptote_values::domain::judgement::types::Failure::Exited {
-            stderr: displayed,
-            ..
-        }) = &run.run.status
-        else {
-            panic!("exit failure");
-        };
         assert!(
             displayed.0.len() < stderr.0.len(),
             "the terminal tail stays bounded independently of the full capture"
+        );
+    } else {
+        assert!(
+            displayed.0.is_empty(),
+            "a SARIF tool exiting non-zero with empty stderr does not dump stdout into the tail"
         );
     }
     assert!(
@@ -695,6 +794,69 @@ fn since_lock_only(scenario: Scenario) -> Result<String, Failure> {
     ))
 }
 
+/// Builds a scenario for testing failure tail selection across exit-status and BMF tools.
+fn exit_tail_scenario(
+    output: asymptote_values::domain::manifest::types::Output,
+    stdout: &str,
+    stderr: &str,
+) -> Scenario {
+    let mut manifest =
+        crate::outbound::manifest::fixtures::fake::ManifestFake::of(super::fixtures::ROOT, &["ci"]);
+    for tool in &mut manifest.manifest.tools {
+        tool.output = output;
+    }
+    let mut tools =
+        crate::outbound::tools::fixtures::fake::ToolsFake::default().answering("ci", 1, stdout);
+    for answer in tools.answers.values_mut() {
+        answer.stderr = crate::outbound::tools::types::Captured(stderr.into());
+    }
+    Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        tools: std::sync::Arc::new(tools),
+        ..scenario()
+    }
+}
+
+/// Checks the failure tail surfaced for exit-status and BMF non-zero exits, while verifying full streams stay intact.
+fn exit_tail_check(scenario: &Scenario, scene: Scene) -> Result<String, Failure> {
+    let report = use_case(scenario).check(request())?;
+    let Some(run) = report.runs.first() else {
+        panic!("one failed tool");
+    };
+    let Status::Failed(asymptote_values::domain::judgement::types::Failure::Exited {
+        stderr: displayed,
+        ..
+    }) = &run.run.status
+    else {
+        panic!("exit failure");
+    };
+    let asymptote_values::domain::reports::types::FailureOutput::Captured {
+        stdout, stderr, ..
+    } = &run.failure_output
+    else {
+        panic!("captured failure output");
+    };
+    let summary = if matches!(scene, Scene::ExitStatusEmptyStderrUsesStdoutTail) {
+        assert!(
+            stderr.0.is_empty(),
+            "captured stderr remains empty even when display tail falls back to stdout"
+        );
+        assert!(
+            stdout.0.contains("line 1\n"),
+            "captured stdout retains the complete untruncated stream"
+        );
+        let count = displayed.0.lines().count();
+        let first = displayed.0.lines().next().unwrap_or_default();
+        let last = displayed.0.lines().last().unwrap_or_default();
+        format!("tail {count} lines; starts {first}; ends {last}")
+    } else if displayed.0.is_empty() {
+        "empty".to_owned()
+    } else {
+        displayed.0.to_string()
+    };
+    Ok(summary)
+}
+
 fn told(scene: Input) -> Result<String, Failure> {
     let scenario = initial(scene);
     match scene {
@@ -712,6 +874,26 @@ fn told(scene: Input) -> Result<String, Failure> {
             said(&scenario, request())
         }
         Scene::StdoutFailure | Scene::LongStderrFailure => captured_failure(&scenario, scene),
+        Scene::ExitStatusKeepsStderr
+        | Scene::ExitStatusEmptyStderrUsesStdoutTail
+        | Scene::ExitStatusWhitespaceStderrUsesStdout
+        | Scene::ExitStatusBothEmpty
+        | Scene::BmfExitDoesNotDumpStdout => exit_tail_check(&scenario, scene),
+        Scene::FixEmptyStderrUsesStdout => {
+            let report = use_case(&scenario).check(CheckRequest {
+                fixing: Fixing::Fix,
+                ..request()
+            })?;
+            let Some(failed) = report.failed_fixes.first() else {
+                panic!("one failed fix");
+            };
+            let asymptote_values::domain::judgement::types::Failure::Exited { stderr, .. } =
+                &failed.failure
+            else {
+                panic!("fix exited failure");
+            };
+            Ok(stderr.0.to_string())
+        }
         Scene::First | Scene::Unreadable => said(&scenario, request()),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improved(
             if matches!(scene, Scene::ImprovedFixing) {
