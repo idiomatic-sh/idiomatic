@@ -63,6 +63,8 @@ enum Given {
     XidIdentifiers,
     /// `source_kind` edge cases (`pkg/.pyi`, `mod.pyi`, `mod.PYI`).
     SourceKindEdgeCases,
+    /// `fills_are_complete` leaves deferred lexical and flow models unbuilt.
+    NonEagerCompleteness,
 }
 
 type Input = Given;
@@ -94,6 +96,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_python_file_is_walked"),
         word: Word::Succeeds,
         input: || Given::Path("package/module.py"),
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("fills_are_complete_leaves_deferred_semantic_parts_unbuilt"),
+        word: Word::Succeeds,
+        input: || Given::NonEagerCompleteness,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -615,6 +623,45 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 }
             }
             Ok(mismatches.join("\n"))
+        }
+        Given::NonEagerCompleteness => {
+            use ryo_language::FillCompleteness;
+
+            struct CompletenessProbe(Option<FillCompleteness>);
+
+            impl FileVisit for CompletenessProbe {
+                fn visit<F>(&mut self, file: FileFacts<'_, F>)
+                where
+                    F: FactSource,
+                {
+                    self.0 = Some(file.facts.fills_are_complete());
+                }
+            }
+
+            let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+            let mut probe = CompletenessProbe(None);
+            walked_with(
+                &walk,
+                "sample.py",
+                b"def f(x):\n    y = x + 1\n    return y\n",
+                &[],
+                &mut table,
+                &mut scratch,
+                &mut probe,
+            )?;
+            let mut issues = Vec::new();
+            if probe.0 != Some(FillCompleteness::Complete) {
+                issues.push(format!("expected Complete, got {:?}", probe.0));
+            }
+            if !scratch.file.model.lexical.scope_of.is_empty() {
+                issues.push("fills_are_complete eagerly built lexical scopes".to_owned());
+            }
+            if !scratch.file.model.flow.events.is_empty()
+                || !scratch.file.model.flow.reads.is_empty()
+            {
+                issues.push("fills_are_complete eagerly built flow model".to_owned());
+            }
+            Ok(issues.join("\n"))
         }
         Given::Path(path) => {
             let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());

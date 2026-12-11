@@ -8,15 +8,13 @@ use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::indent_region::service::IndentRegionService;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
-use crate::domain::model_view::types::{PythonFile, PythonWalk, PythonWalkFile};
+use crate::domain::model_view::types::{PartState, PythonFile, PythonWalk, PythonWalkFile};
 use crate::domain::rendering::interface::Rendering as _;
 use crate::domain::rendering::service::RenderingService;
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::service::StandardLibraryService;
 
 use crate::domain::model_flow::types::FlowState;
-use crate::domain::model_view::interface::SemanticsAccess as _;
-use crate::domain::model_view::types::ModelPart;
 use crate::domain::rendering::constants::UNRENDERED;
 
 use crate::domain::rendering::types::{RenderRead, RenderRole};
@@ -279,14 +277,19 @@ pub(super) fn completeness_of(file: &PythonFile<'_>) -> FileCompleteness {
     }
 }
 
-/// Shared fill-completeness body for `PythonFile`.
+/// Shared fill-completeness body for `PythonFile` without eagerly building deferred semantic parts.
+///
+/// Per-relation flow partiality (`FlowState::Incomplete`) is reported lazily via `rows.partial(...)`
+/// when a flow-dependent relation is actually filled, or immediately if flow was already built.
 pub(super) fn fills_are_complete_of(file: &mut PythonFile<'_>) -> FillCompleteness {
+    let flow_complete =
+        file.built.flow != PartState::Ready || file.model.flow.state != FlowState::Incomplete;
     let complete = file.syntax.completeness.syntax == SyntaxCompleteness::Complete
         && StandardLibraryService.contains(
             file.target,
             ModulePath(crate::domain::language::constants::STDLIB_PROBE_MODULE),
         ) != StandardLibraryMembership::UnverifiedRelease
-        && file.semantics(ModelPart::Flow).model.flow.state != FlowState::Incomplete;
+        && flow_complete;
     if complete {
         FillCompleteness::Complete
     } else {

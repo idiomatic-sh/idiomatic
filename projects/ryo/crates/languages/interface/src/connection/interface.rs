@@ -86,7 +86,11 @@ pub trait Fillers: Send + Sync + 'static {
     /// Answers statically whether the language fills `relation`, never does, or defers elsewhere.
     fn coverage(relation: Relation) -> Coverage;
 
-    /// Reports whether every filled relation of this file is guaranteed complete.
+    /// Reports whether file-wide fills are complete without eagerly building deferred semantic models.
+    ///
+    /// Language adapters MUST keep this check O(1) and non-filling (derived from syntax/parse
+    /// completeness and already-known file state). Per-relation partiality is reported lazily via
+    /// `rows.partial(...)` / `FactAnswer::Partial` when that specific relation is actually filled.
     fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness;
 
     /// Fills each ordered named relation into its corresponding sink.
@@ -133,7 +137,9 @@ pub trait FactSource {
         out: &mut dyn TableFill,
     ) -> FactAnswer;
 
-    /// Reports whether every fill of this file was complete.
+    /// Reports whether file-wide fills are complete without eagerly building deferred semantic models.
+    ///
+    /// Per-relation partiality is reported lazily via `FactAnswer::Partial` when that relation is filled.
     fn fills_are_complete(&mut self) -> FillCompleteness;
 
     /// Writes each requested named relation into its matching sink.

@@ -273,8 +273,12 @@ where
         }
     }
 
-    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
-        FillCompleteness::Incomplete
+    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
     }
 
     fn named(

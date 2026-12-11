@@ -109,6 +109,8 @@ where
     request: WalkRequest<'s>,
     /// Project handle forwarded to named fills.
     project: &'s NoProject,
+    /// Instrumentation recorder verifying `fills_are_complete` triggers zero fills.
+    kit: &'s PointLog,
     /// Whether consumption ran.
     verified: bool,
 }
@@ -246,6 +248,17 @@ where
     where
         F: FactSource,
     {
+        assert_eq!(
+            file.facts.fills_are_complete(),
+            FillCompleteness::Complete,
+            "clean syntax-complete file must report FillCompleteness::Complete"
+        );
+        assert!(
+            self.kit
+                .outcomes(point_literal(b"language.fill"))
+                .is_empty(),
+            "fills_are_complete must never eagerly trigger relation fills"
+        );
         self.verify_primary_relations(&mut file, symbols);
         self.verify_token_link_modes(&mut file);
         self.verified = true;
@@ -323,7 +336,7 @@ where
 #[test]
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
-    let numbered = NumberedWalk::new(FixtureWalk::new(kit.clone()), kit).expect("fixture");
+    let numbered = NumberedWalk::new(FixtureWalk::new(kit.clone()), kit.clone()).expect("fixture");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
 
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
@@ -339,6 +352,7 @@ fn numbered_adapter_matches_local_expected_rows() {
         shapes: [&fn_shape, &link_shape, &diag_shape, &tag_shape],
         request: req,
         project: &project,
+        kit: &kit,
         verified: false,
     };
     let needs = &[
