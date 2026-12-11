@@ -56,6 +56,37 @@ struct Expected {
     /// The captured union.
     union: Oracle,
 }
+/// A captured rectangular table with explicit column names, cell kinds, and word columns.
+#[derive(serde::Deserialize)]
+pub(crate) struct CapturedTable {
+    /// Column names in physical order.
+    pub names: Vec<String>,
+    /// Explicit cell kinds in column order.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    /// Logical row count.
+    pub rows: usize,
+    /// Column-major raw cell words.
+    pub columns: Vec<Vec<u64>>,
+}
+
+impl CapturedTable {
+    /// Restore this captured table into a typed `Shape` and `TestTable`.
+    pub(crate) fn to_table(&self) -> Result<(Shape, TestTable), ReplayError> {
+        source(&self.columns, &self.names, &self.kinds, self.rows)
+    }
+}
+
+/// Validate a captured `Oracle` shape before using it for replay verification.
+pub(crate) fn validate_oracle(oracle: Oracle) -> Result<Oracle, ReplayError> {
+    if oracle.columns.len() != oracle.names.len()
+        || oracle.columns.iter().any(|col| col.len() != oracle.rows)
+    {
+        return Err(err("invalid independent reference answer"));
+    }
+    Ok(oracle)
+}
+
 /// Physical answer from the original executor.
 #[derive(serde::Deserialize)]
 pub(crate) struct Oracle {
@@ -83,7 +114,7 @@ fn cell_kind(kind: &str) -> Result<CellKind, ReplayError> {
     }
 }
 /// Rebuild one rectangular input with the recorded column and row order.
-fn source(
+pub(crate) fn source(
     columns: &[Vec<u64>],
     names: &[String],
     kinds: &[String],

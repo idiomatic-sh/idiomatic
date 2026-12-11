@@ -32,6 +32,28 @@ fn live_bytes() -> usize {
     dhat::HeapStats::get().curr_bytes
 }
 
+/// Keeps the active DHAT profiler alive and emits one deterministic BMF record when a test succeeds.
+struct DhatGuard(&'static str, dhat::Profiler);
+
+impl Drop for DhatGuard {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let stats = dhat::HeapStats::get();
+            let line = format!(
+                "\nRYO_DHAT_BMF\t{}\ttotal-blocks={}\tmax-bytes={}\n",
+                self.0, stats.total_blocks, stats.max_bytes,
+            );
+            let _written =
+                std::io::Write::write_all(&mut std::io::stdout().lock(), line.as_bytes());
+        }
+    }
+}
+
+/// Start an isolated DHAT testing profiler that reports deterministic `total-blocks` and `max-bytes`.
+fn profile(benchmark: &'static str) -> DhatGuard {
+    DhatGuard(benchmark, dhat::Profiler::builder().testing().build())
+}
+
 /// Spawns an isolated single-threaded subprocess for one allocation test, or runs inline when already isolated.
 fn isolated(qualified: &str) -> bool {
     let (_, name) = qualified.split_once("::").expect("libtest module name");

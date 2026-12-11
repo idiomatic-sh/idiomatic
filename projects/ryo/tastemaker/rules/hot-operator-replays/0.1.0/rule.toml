@@ -1,0 +1,252 @@
+description = "Each required hot operator has an `impl ReplayCase` declaring `const OPERATION`, is registered in `benches/performance.rs`, and is backed by a `case.toml` capture manifest."
+why = "Checking only one replay module per `src/<concept>/service.rs` lets an operator crate cover a single kernel (`project`) while leaving hot operators (`select`, `band`, `axis`, `antijoin`, `capture`) without real captured replays. Requiring a `ReplayCase` `const OPERATION`, registration in `benches/performance.rs`, and a matching `[operations]` entry in `tests/fixtures/*/*/case.toml` closes that gap."
+
+query = '''
+param required: list<table>;
+let wanted = rows(from=$required, columns=["operation"]);
+
+let files = project(from="filesystem.file", columns=["path"]);
+let manifests = select path from files where glob_any(path, "{Cargo.toml,**/Cargo.toml}");
+
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let idents = select * from tree-tokens where kind = "ident";
+
+let suite-nodes = select * from tree-nodes where glob_any(file, "{benches/suites/*.rs,**/benches/suites/*.rs}");
+let suite-tokens = select * from tree-tokens where glob_any(file, "{benches/suites/*.rs,**/benches/suites/*.rs}");
+let impls = select * from suite-nodes where kind = "impl";
+let for-keywords = select * from suite-tokens where kind = "for-kw";
+let path-types = select * from suite-nodes where kind = "path-type";
+let type-children = select r."child" as "node", l."id" as "type" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let paths = select * from suite-nodes where kind = "path";
+let type-paths = select l."node" as "node", l."type" as "type" from type-children as l join paths as r on l."node" = r."id";
+let type-path-children = select r."child" as "node", l."type" as "type" from type-paths as l join "syntax-child" as r on l."node" = r."parent";
+let segments = select * from suite-nodes where kind = "path-segment";
+let type-segments = select l."node" as "segment", l."type" as "type" from type-path-children as l join segments as r on l."node" = r."id";
+let segment-children = select r."child" as "node", l."segment" as "segment", l."type" as "type" from type-segments as l join "syntax-child" as r on l."segment" = r."parent";
+let name-refs = select * from suite-nodes where kind = "name-ref";
+let segment-refs = select l."node" as "node", l."segment" as "segment", l."type" as "type" from segment-children as l join name-refs as r on l."node" = r."id";
+let ref-tokens = select l."segment" as "segment", r."child" as "token", l."type" as "type" from segment-refs as l join "syntax-child" as r on l."node" = r."parent";
+let type-names = select r."text" as "name", l."segment" as "segment", l."type" as "type" from ref-tokens as l join suite-tokens as r on l."token" = r."id";
+let impl-path-types = select l."parent" as "impl", l."ordinal" as "ordinal", l."child" as "type" from "syntax-child" as l join path-types as r on l."child" = r."id";
+let for-ordinals = select l."parent" as "impl", l."ordinal" as "keyword" from "syntax-child" as l join for-keywords as r on l."child" = r."id";
+let trait-impl-types = select l."impl" as "impl", r."keyword" as "keyword", l."ordinal" as "ordinal", l."type" as "type" from impl-path-types as l join for-ordinals as r on l."impl" = r."impl";
+let trait-traits = select * from trait-impl-types where ordinal < keyword;
+let trait-names = select l."impl" as "impl", r."name" as "trait" from trait-traits as l join type-names as r on l."type" = r."type";
+let trait-self-types = select * from trait-impl-types where ordinal > keyword;
+let trait-self-names = select l."impl" as "impl", r."name" as "name" from trait-self-types as l join type-names as r on l."type" = r."type";
+let named-trait-impls = select l."impl" as "id", r."name" as "name", l."trait" as "trait" from trait-names as l join trait-self-names as r on l."impl" = r."impl";
+let replay-impls = select l."id" as "id", l."name" as "name" from named-trait-impls as l join impls as r on l."id" = r."id" where l."trait" = "ReplayCase";
+
+let const-nodes = select * from suite-nodes where kind = "const";
+let impl-consts = axis(from=replay-impls, relation="syntax-child", direction=descendant, domain=const-nodes);
+let const-children = select l."name" as "replay", l."related" as "const_id", r."child" as "child" from impl-consts as l join "syntax-child" as r on l."related" = r."parent";
+let name-nodes = select * from suite-nodes where kind = "name";
+let const-name-nodes = select l."replay" as "replay", l."const_id" as "const_id", r."id" as "nnode" from const-children as l join name-nodes as r on l."child" = r."id";
+let const-name-tokens = select l."replay" as "replay", l."const_id" as "const_id", r."child" as "token" from const-name-nodes as l join "syntax-child" as r on l."nnode" = r."parent";
+let operation-consts = select l."const_id" as "id", l."replay" as "replay" from const-name-tokens as l join suite-tokens as r on l."token" = r."id" where r."text" = "OPERATION";
+
+let literals = select l."occurrence" as "id", l."value" as "operation" from "string-literal" as l where glob_any(l."file", "{benches/suites/*.rs,**/benches/suites/*.rs}");
+let const-literals = axis(from=operation-consts, relation="syntax-child", direction=descendant, domain=literals);
+let implemented = select l."replay" as "replay", r."operation" as "operation" from const-literals as l join literals as r on l."related" = r."id";
+
+let perf-idents = select l."text" as "ident" from idents as l where glob_any(l."file", "{benches/performance.rs,**/benches/performance.rs}");
+let registered = select l."operation" as "operation" from implemented as l join perf-idents as r on l."replay" = r."ident";
+
+let case-entries = select l."file" as "file", l."owner" as "owner", l."occurrence" as "occurrence", l."key" as "key", l."kind" as "kind" from "entry" as l where glob_any(l."file", "{tests/fixtures/*/*/case.toml,**/tests/fixtures/*/*/case.toml}");
+let op-sections = select * from case-entries where key = "operations" and kind = "mapping";
+let op-mappings = select r."id" as "id" from op-sections as l join "mapping" as r on l."occurrence" = r."owner";
+let captured-ops = select l."key" as "operation" from case-entries as l join op-mappings as r on l."owner" = r."id" where l."kind" = "integer";
+
+let covered = select l."operation" as "operation" from registered as l join captured-ops as r on l."operation" = r."operation";
+let missing = antijoin(left=wanted, right=covered, left-on=["operation"], right-on=["operation"]);
+let missing-keyed = extend(from=missing, values={"anchor": "manifest"});
+let manifest-keyed = extend(from=manifests, values={"anchor": "manifest"});
+let findings = select m."path" as "path", g."operation" as "operation" from missing-keyed as g join manifest-keyed as m on g."anchor" = m."anchor";
+emit findings subject "path" key("operation");
+'''
+
+[params.required]
+type = "list<table>"
+description = "Required hot operator replay operation names (`[{ operation = \"select\" }, ...]`)."
+
+[diagnostic]
+primary = "path"
+message = "hot operator `{operation}` lacks a registered ReplayCase and captured case.toml"
+help = "Implement ReplayCase with `const OPERATION = OperationId::new(\"{operation}\")` in `benches/suites/*.rs`, register the Replay type in `benches/performance.rs`, and declare `{operation}` under `[operations]` in a verified `tests/fixtures/*/*/case.toml`."
+
+[given]
+include = ["**"]
+params.required = [{ operation = "select" }, { operation = "band" }]
+files.'Cargo.toml' = '''
+[package]
+name = "demo-operators"
+'''
+
+[[scenarios]]
+id = "covered-hot-operators"
+scenario = "Both required hot operators have ReplayCase impls, performance.rs registration, and captured manifests."
+given.files.'benches/suites/kernels.rs' = '''
+pub struct SelectReplay;
+impl<I> ReplayCase<I> for SelectReplay {
+    const OPERATION: OperationId = OperationId::new("select");
+}
+pub struct BandReplay;
+impl<I> ReplayCase<I> for BandReplay {
+    const OPERATION: OperationId = OperationId::new("band");
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn replay() {
+    suite.run::<kernels::SelectReplay>(&m);
+    suite.run::<kernels::BandReplay>(&m);
+}
+'''
+given.files.'tests/fixtures/kernels/select/case.toml' = '''
+[operations]
+select = 1
+'''
+given.files.'tests/fixtures/kernels/band/case.toml' = '''
+[operations]
+band = 1
+'''
+
+[[scenarios]]
+id = "missing-replay-impl"
+scenario = "A required hot operator without a ReplayCase impl is reported."
+given.files.'benches/suites/kernels.rs' = '''
+pub struct SelectReplay;
+impl<I> ReplayCase<I> for SelectReplay {
+    const OPERATION: OperationId = OperationId::new("select");
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn replay() {
+    suite.run::<kernels::SelectReplay>(&m);
+}
+'''
+given.files.'tests/fixtures/kernels/select/case.toml' = '''
+[operations]
+select = 1
+'''
+given.files.'tests/fixtures/kernels/band/case.toml' = '''
+[operations]
+band = 1
+'''
+then.findings = [{ path = "Cargo.toml" }]
+
+[[scenarios]]
+id = "unregistered-in-performance"
+scenario = "An implemented ReplayCase never registered in benches/performance.rs does not satisfy coverage."
+given.files.'benches/suites/kernels.rs' = '''
+pub struct SelectReplay;
+impl<I> ReplayCase<I> for SelectReplay {
+    const OPERATION: OperationId = OperationId::new("select");
+}
+pub struct BandReplay;
+impl<I> ReplayCase<I> for BandReplay {
+    const OPERATION: OperationId = OperationId::new("band");
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn replay() {
+    suite.run::<kernels::SelectReplay>(&m);
+}
+'''
+given.files.'tests/fixtures/kernels/select/case.toml' = '''
+[operations]
+select = 1
+'''
+given.files.'tests/fixtures/kernels/band/case.toml' = '''
+[operations]
+band = 1
+'''
+then.findings = [{ path = "Cargo.toml" }]
+
+[[scenarios]]
+id = "missing-capture-manifest"
+scenario = "A ReplayCase without a matching [operations] entry in case.toml does not satisfy coverage."
+given.files.'benches/suites/kernels.rs' = '''
+pub struct SelectReplay;
+impl<I> ReplayCase<I> for SelectReplay {
+    const OPERATION: OperationId = OperationId::new("select");
+}
+pub struct BandReplay;
+impl<I> ReplayCase<I> for BandReplay {
+    const OPERATION: OperationId = OperationId::new("band");
+}
+'''
+given.files.'benches/performance.rs' = '''
+fn replay() {
+    suite.run::<kernels::SelectReplay>(&m);
+    suite.run::<kernels::BandReplay>(&m);
+}
+'''
+given.files.'tests/fixtures/kernels/select/case.toml' = '''
+[operations]
+select = 1
+'''
+then.findings = [{ path = "Cargo.toml" }]
+
+[[scenarios]]
+id = "nested-crate-covered"
+scenario = "A nested workspace crate satisfies hot-operator coverage with relative paths under its crate directory."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/kernel/operators"]
+'''
+given.files.'crates/kernel/operators/Cargo.toml' = '''
+[package]
+name = "demo-operators"
+'''
+given.files.'crates/kernel/operators/benches/suites/kernels.rs' = '''
+pub struct SelectReplay;
+impl<I> ReplayCase<I> for SelectReplay {
+    const OPERATION: OperationId = OperationId::new("select");
+}
+pub struct BandReplay;
+impl<I> ReplayCase<I> for BandReplay {
+    const OPERATION: OperationId = OperationId::new("band");
+}
+'''
+given.files.'crates/kernel/operators/benches/performance.rs' = '''
+fn replay() {
+    suite.run::<kernels::SelectReplay>(&m);
+    suite.run::<kernels::BandReplay>(&m);
+}
+'''
+given.files.'crates/kernel/operators/tests/fixtures/kernels/select/case.toml' = '''
+[operations]
+select = 1
+'''
+given.files.'crates/kernel/operators/tests/fixtures/kernels/band/case.toml' = '''
+[operations]
+band = 1
+'''
+
+[[scenarios]]
+id = "decoy-comment-rejected"
+scenario = "A comment or unrelated string literal inside the suite file does not satisfy const OPERATION."
+given.files.'benches/suites/kernels.rs' = '''
+pub struct SelectReplay;
+impl<I> ReplayCase<I> for SelectReplay {
+    const OPERATION: OperationId = OperationId::new("select");
+    fn helper() { let _ = "band"; }
+}
+// impl ReplayCase for BandReplay { const OPERATION: OperationId = OperationId::new("band"); }
+'''
+given.files.'benches/performance.rs' = '''
+fn replay() {
+    suite.run::<kernels::SelectReplay>(&m);
+    let _ = "BandReplay";
+}
+'''
+given.files.'tests/fixtures/kernels/select/case.toml' = '''
+[operations]
+select = 1
+'''
+given.files.'tests/fixtures/kernels/band/case.toml' = '''
+[operations]
+band = 1
+'''
+then.findings = [{ path = "Cargo.toml" }]

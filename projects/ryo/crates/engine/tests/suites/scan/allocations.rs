@@ -118,7 +118,7 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = crate::profile("scan/row-scaling");
 
     let service = scan_service(Off);
     // Project + Select over Function reads all N/4N rows (4*N vs 4*4N cells) through fill,
@@ -267,7 +267,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = crate::profile("scan/filesystem-line");
 
     let service = scan_service(Off);
     let programs = build_line_one_programs();

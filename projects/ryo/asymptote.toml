@@ -265,8 +265,12 @@ timeout-seconds = 1800
 
 [[tools]]
 id = "memory-allocation"
-groups = ["memory"]
-run = ["cargo", "test", "--locked", "--package", "idiomatic-sh-ryo-engine", "--all-features", "--test", "allocations"]
+groups = ["memory", "pr", "pr-test"]
+# Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
+# across all six isolated `idiomatic-sh-ryo-engine` allocation suites, emitted as Asymptote BMF JSON.
+run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | python3 -c 'import json, sys; doc = {}; [doc.setdefault(parts[1], {}).__setitem__(k, {\"value\": int(v)}) for line in sys.stdin if line.startswith(\"RYO_DHAT_BMF\\t\") for parts in [line.strip().split(\"\\t\")] for item in parts[2:] for k, v in [item.split(\"=\", 1)]]; assert len(doc) == 6, f\"expected 6 dhat benchmarks, got {len(doc)}\"; print(json.dumps(doc, indent=2, sort_keys=True))'"]
+output = "bmf"
+tolerance-percent = { total-blocks = 5, max-bytes = 5 }
 timeout-seconds = 3600
 
 [[tools]]
