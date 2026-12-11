@@ -295,7 +295,7 @@ impl CrossFile for FakeCrossFile {
         _retained: &mut ClosedPopulations<FakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let mut rules = Vec::new();

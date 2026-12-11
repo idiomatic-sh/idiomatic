@@ -301,7 +301,7 @@ impl CrossFile for AllocCrossFile {
         _retained: &mut ClosedPopulations<AllocAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         Ok(CrossFileAnswers {
             rules: Vec::new(),

@@ -311,6 +311,13 @@ pub enum RequestFile<'r> {
         /// Immutable bytes used to locate cross-file answer spans.
         bytes: FileBytes<'r>,
     },
+    /// File bytes reside on disk and are loaded lazily only if an emitted finding needs span location.
+    OnDisk {
+        /// Run-wide file identifier.
+        file: FileId,
+        /// Repository-relative path named by the request.
+        path: SourcePath<'r>,
+    },
     /// File was listed but could not be read; its refusal reason is preserved verbatim.
     Unread {
         /// Run-wide file identifier.

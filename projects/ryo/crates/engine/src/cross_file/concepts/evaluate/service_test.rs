@@ -103,6 +103,15 @@ impl FileProject for StubObs {
     }
 }
 
+impl crate::cross_file::concepts::source_read::interface::CrossFileSource for StubObs {
+    fn read_bytes(
+        &self,
+        _path: ryo_language::SourcePath<'_>,
+    ) -> crate::cross_file::concepts::source_read::types::ProjectSource {
+        crate::cross_file::concepts::source_read::types::ProjectSource::Unavailable
+    }
+}
+
 struct ConstBudget(Result<BudgetCheck, ToolMessage>);
 impl RuleBudget for ConstBudget {
     fn check(&self, _: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
@@ -152,7 +161,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         subject: ColumnNumber::from(0_u32),
         key: Box::new([]),
     };
-    let file_bytes = FxHashMap::default();
+    let file_sources = FxHashMap::default();
     let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
@@ -169,15 +178,17 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         project_for_memo: &[],
         hosted_for_memo: &[],
         paths: &[],
-        file_bytes: &file_bytes,
+        file_sources: &file_sources,
     };
     let answer_words = AnswerWords::new();
     let mut locate_cache = LocateCache::new(LocateService::new(Off), Off);
     let mut memo = EvaluatedMemo::<TestStore>::default();
+    let obs = StubObs(ProjectSearchScope::default());
     let answer = svc
         .publish_emit_answer(
             &mut buffers,
             &req,
+            &obs,
             &words,
             &answer_words,
             &mut locate_cache,

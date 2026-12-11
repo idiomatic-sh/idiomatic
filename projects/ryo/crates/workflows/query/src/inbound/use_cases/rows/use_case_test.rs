@@ -276,7 +276,7 @@ impl CrossFile for RowsFakeCrossFile {
         _retained: &mut ClosedPopulations<RowsFakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         Ok(CrossFileAnswers {
             rules: Vec::new(),

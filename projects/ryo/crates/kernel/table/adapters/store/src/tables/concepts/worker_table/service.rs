@@ -4,6 +4,7 @@ use super::types::{
     FilledInner, OwnedInner, TableId, TableStorage, WorkerContext, WorkerTable, WorkerTableInner,
 };
 use crate::column_pool::interface::ColumnPool;
+use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::service::{IndexService, rows_for};
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
@@ -11,7 +12,7 @@ use crate::tables::concepts::worker_column::service::{self as column_service, Co
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::constants::NULL_WORD;
+use crate::tables::constants::{MAX_SPARE_COLUMN_CAP, NULL_WORD};
 use instrumentation::Instruments;
 use ryo_table::table::service::{columns as shape_columns, run_word};
 use ryo_table::{
@@ -42,6 +43,31 @@ impl<P, I> WorkerContext<P, I> {
             columns,
             population,
         }
+    }
+}
+
+impl<P: ColumnPool, I> WorkerContext<P, I> {
+    /// Acquires up to `width` reusable columns from this worker's bounded `ColumnPool` for a fill.
+    #[must_use = "discarding taken fill columns drops their retained capacity"]
+    pub(crate) fn take_fill_columns(&self, width: Count) -> Vec<Vec<CellWord>> {
+        let mut columns = self.pool.list(width);
+        if usize::from(width) > 0 {
+            self.pool.take(RowCount::from(0), width, &mut columns);
+        }
+        columns.into_vec()
+    }
+
+    /// Returns released fill columns through this worker's bounded `ColumnPool`, dropping
+    /// zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) directly.
+    pub(crate) fn return_fill_columns(&self, mut columns: Vec<Vec<CellWord>>) {
+        columns.retain(|column| {
+            let cap = column.capacity();
+            cap > 0 && cap <= MAX_SPARE_COLUMN_CAP
+        });
+        if columns.is_empty() {
+            return;
+        }
+        self.pool.give(PoolColumns::from_vec(columns));
     }
 }
 

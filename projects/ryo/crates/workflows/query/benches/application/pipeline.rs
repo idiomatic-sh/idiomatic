@@ -419,7 +419,7 @@ impl CrossFile for ReplayCrossFile {
         _retained: &mut ClosedPopulations<ReplayAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         let mut rules = Vec::new();
         for req in run.requests {

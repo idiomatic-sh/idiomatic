@@ -1,6 +1,6 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
-use crate::cross_file::concepts::framing::types::WorkEntry;
+use crate::cross_file::concepts::framing::types::{FileSource, WorkEntry};
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::cross_file::concepts::population::types::CollectedPopulation;
@@ -10,7 +10,7 @@ use crate::cross_file::concepts::repeats::types::{
 use crate::cross_file::types::CrossFileRequest;
 use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
 use crate::scan::concepts::completeness::types::IncompleteRead;
-use crate::scan::types::{FileBytes, ScanBinding};
+use crate::scan::types::ScanBinding;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
 use ryo_operators::PreparedProgram;
@@ -104,6 +104,6 @@ where
     pub hosted_for_memo: &'a [HostedMemoTable<S::Table>],
     /// Worker path slice indexed by joined file ordinal.
     pub paths: &'a [FilePath],
-    /// Read file bytes keyed by joined `FileId`.
-    pub file_bytes: &'a FxHashMap<FileId, FileBytes<'a>>,
+    /// Resident bytes or deferred disk paths keyed by joined `FileId`.
+    pub file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
 }

@@ -6,7 +6,6 @@ use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
-use crate::tables::concepts::prepared_shape::service::return_fill_columns;
 use crate::tables::concepts::worker_column::service::ColumnService;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::service::RoomService;
@@ -136,7 +135,7 @@ impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
                     if let Ok(mut filled) = Rc::try_unwrap(filled_rc) {
                         let columns = core::mem::take(&mut filled.columns);
                         if !columns.is_empty() {
-                            return_fill_columns(&context.pool, columns);
+                            context.return_fill_columns(columns);
                         }
                     }
                 }

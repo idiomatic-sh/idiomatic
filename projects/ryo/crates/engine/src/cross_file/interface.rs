@@ -2,6 +2,7 @@
 
 use super::concepts::carry::types::Handover;
 use super::concepts::population::types::{ClosedPopulations, ProjectPopulation};
+use super::concepts::source_read::interface::CrossFileSource;
 use super::errors::CrossFileError;
 use super::types::{CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
 use crate::scan::concepts::file_relations::interface::HostTables;
@@ -50,5 +51,5 @@ pub trait CrossFile: Send + Sync {
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject;
+        O: FileProject + CrossFileSource;
 }

@@ -450,7 +450,7 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         self.0.cross_file(run, handed, retained)
     }

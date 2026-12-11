@@ -15,7 +15,7 @@ use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::FilePath;
+use ryo_language::{FilePath, SourcePath};
 use ryo_operators::{
     FileBuffers, HostedNumber, InputNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
 };
@@ -176,6 +176,15 @@ where
     pub incomplete: &'a [IncompleteRead],
 }
 
+/// Where a cross-file file's bytes live when locating emitted answer spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileSource<'a> {
+    /// Immutable file bytes held in memory by the caller.
+    Resident(FileBytes<'a>),
+    /// Disk file path read lazily through [`ryo_language::FileProject::read_bytes`] on demand.
+    OnDisk(SourcePath<'a>),
+}
+
 /// Inputs framed for running the operator graph on a ready cross-file entry.
 pub(crate) struct FramedEval<'a, S>
 where
@@ -201,6 +210,6 @@ where
     pub carried_for_memo: Vec<CarriedMemoTable<S::Table>>,
     /// Bound host tables in `HostedNumber` order for repeat and node-reuse memo comparison.
     pub hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
-    /// Read file bytes keyed by joined `FileId`.
-    pub file_bytes: FxHashMap<FileId, FileBytes<'a>>,
+    /// Resident bytes or deferred disk paths keyed by joined `FileId`.
+    pub file_sources: FxHashMap<FileId, FileSource<'a>>,
 }

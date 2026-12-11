@@ -2,7 +2,6 @@
 
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::prepared_shape::service::return_fill_columns;
 use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Count, RowCount, Shape};
@@ -79,11 +78,11 @@ impl<P: ColumnPool, I> Drop for WorkerFiller<P, I> {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
             unused.reverse();
-            return_fill_columns(&self.context.pool, unused);
+            self.context.return_fill_columns(unused);
         }
         let unsubmitted = core::mem::take(&mut self.submitted);
         if !unsubmitted.is_empty() {
-            return_fill_columns(&self.context.pool, unsubmitted);
+            self.context.return_fill_columns(unsubmitted);
         }
     }
 }
@@ -111,7 +110,7 @@ impl<P: ColumnPool, I> Drop for ValidatedFill<P, I> {
         if let Some(filled) = Rc::get_mut(&mut self.inner) {
             let columns = core::mem::take(&mut filled.columns);
             if !columns.is_empty() {
-                return_fill_columns(&self.context.pool, columns);
+                self.context.return_fill_columns(columns);
             }
         }
     }

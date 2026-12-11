@@ -164,7 +164,7 @@ pub(crate) struct KnownStop {
 
 /// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ShapeSlot(pub usize);
+pub(crate) struct PreparedShapeId(pub usize);
 
 /// Table representation and scratch lent to the active worker operation.
 pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
@@ -208,11 +208,11 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub graph: crate::kernels::schema::GraphScratch,
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
     pub prepared_shapes: Vec<S::Prepared>,
-    /// Canonical `Shape` to deduplicated `ShapeSlot` index (~20-80 unique schemas per worker).
-    pub shape_index: rustc_hash::FxHashMap<ryo_table::Shape, ShapeSlot>,
-    /// Sparse mapping from prepared plan node to its deduplicated `ShapeSlot`.
+    /// Canonical `Shape` to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
+    pub shape_index: rustc_hash::FxHashMap<ryo_table::Shape, PreparedShapeId>,
+    /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
     pub prepared:
-        rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, ShapeSlot>,
+        rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
 }

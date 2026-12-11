@@ -191,6 +191,12 @@ impl FileProject for ReplayEmptyProject {
     }
 }
 
+impl ryo_engine::CrossFileSource for ReplayEmptyProject {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
+        ryo_engine::ProjectSource::Unavailable
+    }
+}
+
 /// `CrossFileEnv` wiring `SchedulerCrossFileSpread`.
 struct ReplaySpreadEnv<S, I>(PhantomData<(S, I)>);
 

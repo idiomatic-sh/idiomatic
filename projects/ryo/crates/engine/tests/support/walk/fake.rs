@@ -374,3 +374,9 @@ impl FileProject for DemoFileProject {
         &self.0
     }
 }
+
+impl ryo_engine::CrossFileSource for DemoFileProject {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
+        ryo_engine::ProjectSource::Unavailable
+    }
+}

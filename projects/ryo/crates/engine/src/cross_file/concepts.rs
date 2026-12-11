@@ -11,4 +11,5 @@ pub mod population;
 pub mod project_collect;
 pub mod readiness;
 pub mod repeats;
+pub mod source_read;
 pub mod spread;

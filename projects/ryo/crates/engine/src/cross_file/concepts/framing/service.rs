@@ -2,8 +2,8 @@
 //! input framing for cross-file evaluation.
 
 use super::types::{
-    BoundRequestFacts, FactBindInput, FrameEntryInput, FramedEval, LoadIndex, RequestIndex,
-    ShardScratch, WorkEntry, WorkGroupKey, WorkPlan,
+    BoundRequestFacts, FactBindInput, FileSource, FrameEntryInput, FramedEval, LoadIndex,
+    RequestIndex, ShardScratch, WorkEntry, WorkGroupKey, WorkPlan,
 };
 use crate::cross_file::concepts::joined::service::{
     JoinedService, build_inventory_table, build_joined_frontiers,
@@ -21,7 +21,7 @@ use crate::cross_file::concepts::repeats::types::{
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, CrossFileRun, RequestFile};
 use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, ScanBinding};
+use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::FilePath;
@@ -88,35 +88,38 @@ pub(crate) fn number_inventory(
     Ok(numbers)
 }
 
-/// Absent file IDs and read byte slices extracted from accepted request files.
+/// Absent file IDs and source descriptors extracted from accepted request files.
 struct AcceptedFileSlices<'a> {
     /// Joined file IDs that are absent on disk.
     missing_ids: BTreeSet<FileId>,
-    /// Joined file IDs mapped to their read source bytes.
-    file_bytes: FxHashMap<FileId, FileBytes<'a>>,
+    /// Joined file IDs mapped to resident bytes or deferred disk paths.
+    file_sources: FxHashMap<FileId, FileSource<'a>>,
 }
 
-/// Extracts absent file IDs and read byte slices from accepted request files.
+/// Extracts absent file IDs and source descriptors from accepted request files.
 fn partition_accepted_files<'a>(
     accepted: &[RequestFile<'a>],
     admitted_files: &[FileId],
 ) -> AcceptedFileSlices<'a> {
     let mut missing_ids = BTreeSet::new();
-    let mut file_bytes: FxHashMap<FileId, FileBytes<'a>> = FxHashMap::default();
+    let mut file_sources: FxHashMap<FileId, FileSource<'a>> = FxHashMap::default();
     for (req_file, &joined_id) in accepted.iter().zip(admitted_files.iter()) {
         match req_file {
             RequestFile::Absent { .. } => {
                 let _ins = missing_ids.insert(joined_id);
             }
             RequestFile::Read { bytes, .. } => {
-                let _prev = file_bytes.insert(joined_id, *bytes);
+                let _prev = file_sources.insert(joined_id, FileSource::Resident(*bytes));
+            }
+            RequestFile::OnDisk { path, .. } => {
+                let _prev = file_sources.insert(joined_id, FileSource::OnDisk(*path));
             }
             RequestFile::Unread { .. } => {}
         }
     }
     AcceptedFileSlices {
         missing_ids,
-        file_bytes,
+        file_sources,
     }
 }
 
@@ -626,7 +629,7 @@ where
             project_for_memo: bound_facts.project_for_memo,
             carried_for_memo,
             hosted_for_memo,
-            file_bytes: accepted_slices.file_bytes,
+            file_sources: accepted_slices.file_sources,
         })
     }
 }

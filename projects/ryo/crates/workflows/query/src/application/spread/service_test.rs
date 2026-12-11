@@ -109,6 +109,12 @@ impl FileProject for EmptyProject {
     }
 }
 
+impl ryo_engine::CrossFileSource for EmptyProject {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
+        ryo_engine::ProjectSource::Unavailable
+    }
+}
+
 /// Budget guard that fails once the call threshold is reached to test per-shard error propagation.
 #[derive(Debug)]
 struct FailOnNthRuleBudget {

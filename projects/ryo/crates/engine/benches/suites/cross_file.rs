@@ -118,6 +118,12 @@ impl FileProject for BenchMissing {
     }
 }
 
+impl ryo_engine::CrossFileSource for BenchMissing {
+    fn read_bytes(&self, _path: SourcePath<'_>) -> ryo_engine::ProjectSource {
+        ryo_engine::ProjectSource::Unavailable
+    }
+}
+
 /// Production [`CrossFileEnv`] wired over measuring adapter `I`.
 struct BenchCrossFileEnv<I>(PhantomData<I>);
 impl<I> CrossFileEnv for BenchCrossFileEnv<I>

@@ -238,6 +238,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         hosted: &hosts,
         catalog: CatalogSnapshot::capture(&CatalogService),
         groups: BTreeMap::new(),
+        target_languages: FxHashSet::default(),
         cut_bindings,
         open_counters: OpenCounters::default(),
     };

@@ -410,7 +410,7 @@ impl CrossFile for PointsCrossFile {
         _retained: &mut ClosedPopulations<PointsAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         let mut rules = Vec::new();
         for req in run.requests {
@@ -792,6 +792,12 @@ impl FileProject for EmptyProject {
     }
     fn search_scope(&self) -> &ProjectSearchScope {
         &self.0
+    }
+}
+
+impl ryo_engine::CrossFileSource for EmptyProject {
+    fn read_bytes(&self, _path: ryo_language::SourcePath<'_>) -> ryo_engine::ProjectSource {
+        ryo_engine::ProjectSource::Unavailable
     }
 }
 

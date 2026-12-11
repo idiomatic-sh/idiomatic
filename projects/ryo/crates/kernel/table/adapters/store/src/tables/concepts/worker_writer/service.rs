@@ -3,7 +3,6 @@
 use super::types::{FillerParts, ValidatedFill, WorkerFiller, WorkerWriter, WriteState};
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::prepared_shape::service::{return_fill_columns, take_fill_columns};
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::service::new_cache;
 use crate::tables::concepts::worker_table::service::TableService;
@@ -141,7 +140,7 @@ impl<P: ColumnPool, I> WorkerFiller<P, I> {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
             unused.reverse();
-            return_fill_columns(&self.context.pool, unused);
+            self.context.return_fill_columns(unused);
         }
         FillerParts {
             shape: self.shape.clone(),
@@ -249,7 +248,7 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
     #[must_use = "discarding the filler drops its reusable columns"]
     pub(crate) fn open_filler(&self, prepared: &PreparedShape) -> WorkerFiller<P, I> {
         let width = Count::from(columns(prepared.shape()).len());
-        let mut available = take_fill_columns(&self.context.pool, width);
+        let mut available = self.context.take_fill_columns(width);
         available.reverse();
         WorkerFiller::from_parts(
             prepared.shape().clone(),

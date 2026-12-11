@@ -617,6 +617,7 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         hosted: &hosts,
         catalog: CatalogSnapshot::capture(&CatalogService),
         groups,
+        target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
     };
@@ -821,6 +822,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
         hosted: &[],
         catalog: CatalogSnapshot::capture(&CatalogService),
         groups,
+        target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
     };
@@ -1092,6 +1094,7 @@ fn make_two_load_frozen<'p>(
         hosted: hosts,
         catalog: CatalogSnapshot::capture(&CatalogService),
         groups,
+        target_languages: FxHashSet::default(),
         cut_bindings: FxHashSet::default(),
         open_counters: OpenCounters::default(),
     };

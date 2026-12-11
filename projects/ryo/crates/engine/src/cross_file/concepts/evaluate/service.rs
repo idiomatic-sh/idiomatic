@@ -24,6 +24,7 @@ use crate::cross_file::concepts::repeats::service::{
 use crate::cross_file::concepts::repeats::types::{
     EvaluatedMemo, MemoCandidate, NodeReuseCandidate, NodeReuseMemo, ReuseToggle,
 };
+use crate::cross_file::concepts::source_read::interface::CrossFileSource;
 use crate::cross_file::concepts::spread::types::JobAnswers;
 use crate::cross_file::constants::{MSG_MISSING_POPULATION_PREFIX, PROJECT_RELATION_LABEL};
 use crate::cross_file::errors::CrossFileError;
@@ -203,6 +204,7 @@ where
     ) -> Result<JobAnswers<F::Store>, CrossFileError>
     where
         H: HostTables,
+        O: CrossFileSource,
     {
         let shard_idx = usize::try_from(u32::from(ordinal)).unwrap_or(0_usize);
         let step = usize::try_from(u32::from(width))
@@ -250,6 +252,7 @@ where
     ) -> Result<CrossFileAnswer<F::Store>, CrossFileError>
     where
         H: HostTables,
+        O: CrossFileSource,
     {
         match self.budget.check(entry.rule) {
             Ok(BudgetCheck::Fits) => {}
@@ -356,6 +359,7 @@ where
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
     where
         H: HostTables,
+        O: CrossFileSource,
     {
         let prog_start = self
             .instruments
@@ -399,11 +403,12 @@ where
             project_for_memo: &framed.project_for_memo,
             hosted_for_memo: &framed.hosted_for_memo,
             paths: &scratch.paths.paths,
-            file_bytes: &framed.file_bytes,
+            file_sources: &framed.file_sources,
         };
         let answer = self.publish_emit_answer(
             &mut scratch.buffers,
             &publish_req,
+            input.req.inputs.observe,
             &scratch.words,
             &scratch.answer_words,
             &mut scratch.locate_cache,
@@ -572,15 +577,19 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal`] if span validation or answer typing/publication fails.
-    pub(crate) fn publish_emit_answer(
+    pub(crate) fn publish_emit_answer<O>(
         &self,
         buffers: &mut FileBuffers<F::Store>,
         req: &PublishRequest<'_, F::Store>,
+        observe: &O,
         words: &Dictionary,
         answer_words: &AnswerWords,
         locate_cache: &mut LocateCache<L, I>,
         evaluated_memo: &mut EvaluatedMemo<F::Store>,
-    ) -> Result<RuleAnswer<F::Store>, FileRefusal> {
+    ) -> Result<RuleAnswer<F::Store>, FileRefusal>
+    where
+        O: CrossFileSource,
+    {
         let publish_start = self
             .instruments
             .enter(CrossFilePoint::EvaluatePublish.into());
@@ -595,7 +604,8 @@ where
                     &tbl,
                     shape,
                     req.emit,
-                    req.file_bytes,
+                    req.file_sources,
+                    observe,
                 );
                 let rows_len = located.as_ref().map_or(0_usize, Vec::len);
                 self.instruments.leave(

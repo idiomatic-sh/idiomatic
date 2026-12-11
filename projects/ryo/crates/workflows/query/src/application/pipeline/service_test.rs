@@ -474,7 +474,7 @@ impl CrossFile for MatrixCrossFile {
         _ret: &mut ClosedPopulations<FakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
-        O: FileProject,
+        O: FileProject + ryo_engine::CrossFileSource,
     {
         Ok(CrossFileAnswers {
             rules: Vec::new(),
@@ -637,14 +637,17 @@ impl LoadPort for MatrixLoad {
     }
 }
 
-struct MatrixEnv<C, G, S, R = SessionReportFake>(core::marker::PhantomData<(C, G, S, R)>);
+struct MatrixEnv<C, G, S, R = SessionReportFake, Ca = CacheFake>(
+    core::marker::PhantomData<(C, G, S, R, Ca)>,
+);
 
-impl<C, G, S, R> PipelineEnv for MatrixEnv<C, G, S, R>
+impl<C, G, S, R, Ca> PipelineEnv for MatrixEnv<C, G, S, R, Ca>
 where
     C: CorpusPort + 'static,
     G: PathGlobsPort + 'static,
     S: SchedulerPort + 'static,
     R: SessionReportPort + 'static,
+    Ca: crate::outbound::cache::interface::CachePort + 'static,
 {
     type CrossFile = MatrixCrossFile;
     type Scan = MatrixScan;
@@ -652,7 +655,7 @@ where
     type Load = MatrixLoad;
     type Corpus = C;
     type PathGlobs = G;
-    type Cache = CacheFake;
+    type Cache = Ca;
     type SessionReport = R;
     type Refusal = RefusalFake;
     type Scheduler = S;
@@ -1784,5 +1787,163 @@ fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
             ("only_a".to_owned(), "src/a/one.ext".to_owned()),
             ("only_b".to_owned(), "src/b/two.ext".to_owned()),
         ]
+    );
+}
+
+struct SecondReadUnstableCorpus {
+    reads: Arc<AtomicUsize>,
+    fail_on_call: usize,
+}
+
+impl CorpusPort for SecondReadUnstableCorpus {
+    fn inventory(&self, _listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
+        Ok(CorpusInventory::Walked(vec![CorpusInput::Available(
+            OwnedCorpusEntry::Stamped(StampedEntry {
+                path: FilePath::from("src.txt".to_owned()),
+                stamp: Stamp {
+                    origin: FileOrigin::Given,
+                    size: FileSize::from(4_u64),
+                    executable: FileExecutable::PosixNotExecutable,
+                },
+            }),
+        )]))
+    }
+
+    fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
+        let call = self.reads.fetch_add(1_usize, Ordering::SeqCst);
+        let path = match entry {
+            CorpusEntry::Listed(path) => path.clone(),
+            CorpusEntry::Stamped(stamped) => stamped.path.clone(),
+        };
+        if call == self.fail_on_call {
+            return Err(CorpusError::Unstable { path });
+        }
+        Ok(FileVersion {
+            bytes: OwnedFileBytes::from(&b"body"[..]),
+            stamp: Stamp {
+                origin: FileOrigin::Given,
+                size: FileSize::from(4_u64),
+                executable: FileExecutable::PosixNotExecutable,
+            },
+        })
+    }
+
+    fn root(&self) -> RootState {
+        RootState::Usable
+    }
+
+    fn missing_contribution(&self, _root: &OriginatingRoot, _path: &FilePath) -> ReadFailure {
+        ReadFailure::from("missing".to_owned())
+    }
+
+    fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
+        Ok(FileStat::Found(StampedEntry {
+            path: path.clone(),
+            stamp: Stamp {
+                origin: FileOrigin::Given,
+                size: FileSize::from(4_u64),
+                executable: FileExecutable::PosixNotExecutable,
+            },
+        }))
+    }
+
+    fn executable(&self, _path: &FilePath) -> Result<FileExecutable, ReadFailure> {
+        Ok(FileExecutable::PosixNotExecutable)
+    }
+
+    fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
+        ObservedEntryState::Missing
+    }
+
+    fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
+}
+
+struct DiscardTestCache;
+
+impl crate::outbound::cache::interface::CachePort for DiscardTestCache {
+    fn persistence(&self) -> crate::outbound::cache::types::CachePersistence {
+        crate::outbound::cache::types::CachePersistence::Discard
+    }
+
+    fn read(&self) -> Result<crate::outbound::cache::types::Kept, CacheError> {
+        Ok(crate::outbound::cache::types::Kept::default())
+    }
+
+    fn keep(&self, _updates: &crate::outbound::cache::types::Kept) -> Result<(), CacheError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
+    let mut disk_req = matrix_request(Vec::new());
+    disk_req.corpus = Corpus::Disk(CorpusListing::Walked);
+
+    // CachePersistence::Discard: zero upfront reads, worker reads once (call 0) and surfaces Unstable as unread.
+    let discard_reads = Arc::new(AtomicUsize::new(0_usize));
+    let discard_rec = Recorder::default();
+    let discard_svc = PipelineService::<
+        MatrixEnv<SecondReadUnstableCorpus, _, SchedulerFake, SessionReportFake, DiscardTestCache>,
+    >::new(PipelineParts {
+        scan: MatrixScan {
+            scans: Arc::new(AtomicUsize::new(0_usize)),
+            observe_path: None,
+        },
+        cross_file: MatrixCrossFile,
+        language: MatrixLanguage,
+        load: MatrixLoad::default(),
+        corpus: SecondReadUnstableCorpus {
+            reads: Arc::clone(&discard_reads),
+            fail_on_call: 0_usize,
+        },
+        path_globs: globset_globs(discard_rec.clone()),
+        cache: DiscardTestCache,
+        session_report: SessionReportFake::default(),
+        refusal: RefusalFake::unspanned(),
+        scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        instruments: discard_rec,
+    });
+    let discard_rep = discard_svc
+        .execute(vec![disk_req.clone()])
+        .remove(0_usize)
+        .expect("ok");
+    assert_eq!(discard_reads.load(Ordering::SeqCst), 1_usize);
+    assert_eq!(discard_rep.unread.len(), 1_usize);
+
+    // CachePersistence::Active: admission reads once to digest (call 0 succeeds), worker scan reads
+    // on cache miss (call 1 fails Unstable) -> surfaced as unread and NOT published to cache.
+    let active_reads = Arc::new(AtomicUsize::new(0_usize));
+    let active_cache = CacheFake::new();
+    let active_rec = Recorder::default();
+    let active_svc = PipelineService::<MatrixEnv<SecondReadUnstableCorpus, _, SchedulerFake>>::new(
+        PipelineParts {
+            scan: MatrixScan {
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                observe_path: None,
+            },
+            cross_file: MatrixCrossFile,
+            language: MatrixLanguage,
+            load: MatrixLoad::default(),
+            corpus: SecondReadUnstableCorpus {
+                reads: Arc::clone(&active_reads),
+                fail_on_call: 1_usize,
+            },
+            path_globs: globset_globs(active_rec.clone()),
+            cache: active_cache.clone(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            instruments: active_rec,
+        },
+    );
+    let active_rep = active_svc
+        .execute(vec![disk_req])
+        .remove(0_usize)
+        .expect("ok");
+    assert_eq!(active_reads.load(Ordering::SeqCst), 2_usize);
+    assert_eq!(active_rep.unread.len(), 1_usize);
+    assert!(
+        active_cache.read().expect("read").scopes.is_empty(),
+        "worker-time Unstable read must skip cache publish"
     );
 }
