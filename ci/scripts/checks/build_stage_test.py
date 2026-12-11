@@ -41,7 +41,7 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in pr_quality["groups"]
     assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # Single asymptote check in check-linux: PR runs `pr --diff "origin/${BASE_REF:-main}"` (working-tree ratchet via Asymptote 0.2.1),
+    # Single asymptote check in check-linux: PR runs `pr --diff "origin/${BASE_REF:-main}"` (working-tree ratchet via Asymptote 0.2.2),
     # while main / workflow_dispatch runs `lint,clippy,pr-main`.
     assert "BASE_REF: ${{ github.base_ref }}" in workflow
     assert "'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main'" in workflow
@@ -53,9 +53,26 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
 
 def test_ci_tests_runs_the_workspace_templates_pytest_line():
     data = tomllib.loads((ROOT / "asymptote.toml").read_text())
-    command = next(item for item in data["tools"] if item["id"] == "ci-tests")["run"]
-    assert command == ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.",
-                       "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+    ci_tests = next(item for item in data["tools"] if item["id"] == "ci-tests")
+    assert ci_tests["output"] == "junit"
+    assert ci_tests["run"] == [
+        "python3",
+        "ci/scripts/checks/junit_run.py",
+        "pytest",
+        "--quiet",
+        "-p",
+        "no:cacheprovider",
+        "--import-mode=importlib",
+        "-o",
+        "pythonpath=.",
+        "-o",
+        "python_files=*_test.py",
+        "-o",
+        "python_classes=",
+        "-o",
+        "norecursedirs=.* __pycache__",
+        "ci",
+    ]
 
 
 @pytest.mark.parametrize("status", [0, 101])

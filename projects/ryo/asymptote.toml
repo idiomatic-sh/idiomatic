@@ -75,14 +75,16 @@ timeout-seconds = 3600
 id = "test-main"
 groups = ["pr-main"]
 # Full workspace test suite on push to main and manual workflow_dispatch runs.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
+run = ["python3", "../../ci/scripts/checks/junit_run.py", "nextest", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
+output = "junit"
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-affected"
 groups = ["pr", "pr-test"]
 # Exact cargo-metadata reverse-dependency closure of changed files, invoking `cargo nextest run` once.
-run = ["python3", "../../ci/scripts/checks/affected_nextest.py"]
+run = ["python3", "../../ci/scripts/checks/affected_nextest.py", "--junit"]
+output = "junit"
 timeout-seconds = 3600
 
 [[tools]]

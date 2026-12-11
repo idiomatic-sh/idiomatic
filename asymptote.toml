@@ -1,5 +1,5 @@
 # The asymptote this repository needs: every run of another stops, and `tools/install.py` installs this one.
-asymptote = "0.2.1"
+asymptote = "0.2.2"
 
 # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
 # and its own tools are the checks no product owns: the files, their text and the workflows. A product runs from its own directory.
@@ -125,7 +125,8 @@ id = "ci-tests"
 groups = ["repository-check"]
 # The CI code's own tests. They read the workflows, every product's manifests, the secret scanner's and commit checker's
 # settings, and cargo's metadata of every workspace.
-run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+run = ["python3", "ci/scripts/checks/junit_run.py", "pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
+output = "junit"
 timeout-seconds = 1800
 
 [[tools]]
