@@ -6,13 +6,14 @@ use std::sync::atomic::Ordering;
 
 use super::errors::AcceptedStateError;
 use super::service::AcceptedState;
+use super::types::LockChanges;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::outbound::lock::fixtures::fake::LockFake;
 use crate::outbound::lock::interface::LockPort as _;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
 use crate::outbound::repository::types::TrackedFile;
 use asymptote_values::domain::operations::types::{
-    Count, Day, LockChanges, Operation, OperationId, OperationText, Provenance, Reason, Record,
+    Count, Day, Operation, OperationId, OperationText, Provenance, Reason, Record,
 };
 use asymptote_values::domain::renames::types::Head;
 use asymptote_values::domain::violations::types::{
@@ -133,7 +134,7 @@ fn subject(scene: Input) -> Result<Value, Failure> {
     if let Scene::LockUnchanged | Scene::LockAdded | Scene::LockUnreadableBase = scene {
         let mut lock = LockFake::default();
         let entry = operation(Vec::new(), vec![record(&lock)]);
-        let digest = "0".repeat(64);
+        let digest = format!("{:064}", 1_u32);
         let id = OperationId(digest.clone().into());
         if matches!(scene, Scene::LockUnchanged) {
             let _prior = lock.elsewhere.insert(id, entry.clone());

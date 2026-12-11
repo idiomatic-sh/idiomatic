@@ -14,7 +14,7 @@ use crate::outbound::sarif::interface::SarifPort;
 use crate::outbound::sources::interface::SourcesPort;
 use crate::outbound::tools::interface::ToolsPort;
 use asymptote_values::domain::judgement::types::{Judgement, Run, Verdict};
-use asymptote_values::domain::manifest::types::{Groups, ProductRoot};
+use asymptote_values::domain::manifest::types::{Groups, ProductRoot, Tool};
 use asymptote_values::domain::operations::types::Revision;
 use asymptote_values::domain::perf::types::PerfOutcome;
 use asymptote_values::domain::violations::types::ToolId;
@@ -30,8 +30,8 @@ pub enum Against {
     WorkingTree,
     /// The working-tree lock, selecting targeted tools against the staged Git index.
     Staged,
-    /// The working-tree lock, selecting targeted tools whose target or lock records changed from the merge base
-    /// with `<rev>` to `HEAD`, plus untargeted tools.
+    /// The working-tree lock, selecting tools whose target changed from the merge base with `<rev>` to `HEAD` or
+    /// whose lock records changed from the merge base to the working tree, plus untargeted tools.
     Since(Revision),
 }
 
@@ -75,6 +75,15 @@ pub struct ToolRun {
     pub run: Run,
     /// Whether it ran now.
     pub reuse: Reuse,
+}
+
+/// The configured tools split into those this check runs and those whose records it excludes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectedTools {
+    /// Tools selected to run.
+    pub tools: Vec<Tool>,
+    /// Tool ids skipped by group or target.
+    pub excluded: Vec<ToolId>,
 }
 
 /// A file a check read: its lines' fingerprints.

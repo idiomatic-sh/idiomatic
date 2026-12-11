@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
-use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile};
+use super::types::{
+    Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile, SelectedTools,
+};
+use crate::application::accepted_state::types::LockChanges;
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::repository::errors::RepositoryError;
@@ -18,12 +21,9 @@ use asymptote_values::domain::judgement::types::{
     Code, Failure, Inventory, Problem, Run, Status, Tail,
 };
 use asymptote_values::domain::manifest::constants::MANIFEST;
-use asymptote_values::domain::manifest::service::selects;
-use asymptote_values::domain::manifest::types::{
-    Fix, Output, Pathspec, ProductRoot, Running, Target, Tool,
-};
+use asymptote_values::domain::manifest::types::{Fix, Output, Pathspec, ProductRoot, Tool};
 use asymptote_values::domain::operations::constants::LOCK_SEGMENT;
-use asymptote_values::domain::operations::types::{LockChanges, Operation};
+use asymptote_values::domain::operations::types::Operation;
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
 use asymptote_values::domain::renames::types::Head;
@@ -181,21 +181,37 @@ impl CheckUseCaseImpl {
         completed(&tool.id, violations, inventory, measurements)
     }
 
-    /// Which tools' lock records changed across `diff`, when the lock directory itself moved.
-    fn lock_changes(&self, diff: &ChangedPaths, head: &Head) -> Result<LockChanges, CheckError> {
-        match diff {
-            ChangedPaths::Commits { merge_base, .. } => Ok(self
+    /// Which tools' lock records changed across `diff`, when the lock directory moved in `diff` or the working tree.
+    fn lock_changes(
+        &self,
+        diff: &ChangedPaths,
+        matched: &Targets,
+        lock_glob: &Pathspec,
+        head: &Head,
+    ) -> Result<LockChanges, CheckError> {
+        let mut touched = matched.0.contains(lock_glob);
+        if !touched && matches!(diff, ChangedPaths::Commits { .. }) {
+            let lock_only = Targets([lock_glob.clone()].into_iter().collect());
+            let worktree = self
                 .ports
-                .accepted
-                .changed_tools_since(&Head::Commit(merge_base.clone()))?),
-            ChangedPaths::WorkingTree | ChangedPaths::Staged => {
-                Ok(self.ports.accepted.changed_tools_since(head)?)
-            }
-            ChangedPaths::Files(_) => match self.ports.accepted.changed_tools_since(head)? {
-                LockChanges::None => Ok(LockChanges::All),
-                other @ (LockChanges::Tools(_) | LockChanges::All) => Ok(other),
-            },
+                .repository
+                .matching_targets(&ChangedPaths::WorkingTree, &lock_only)?;
+            touched = worktree.0.contains(lock_glob);
         }
+        if !touched {
+            return Ok(LockChanges::None);
+        }
+        let base = match diff {
+            ChangedPaths::Commits { merge_base, .. } => Head::Commit(merge_base.clone()),
+            ChangedPaths::WorkingTree | ChangedPaths::Staged | ChangedPaths::Files(_) => {
+                head.clone()
+            }
+        };
+        let changes = self.ports.accepted.changed_tools_since(&base)?;
+        if matches!(diff, ChangedPaths::Files(_)) && changes == LockChanges::None {
+            return Ok(LockChanges::All);
+        }
+        Ok(changes)
     }
 
     /// Runs each of `tools`' fix commands first, when asked to, and answers the fixes that did not succeed: the check
@@ -295,42 +311,27 @@ impl CheckUseCase for CheckUseCaseImpl {
                 Some(ChangedPaths::Commits {
                     merge_base,
                     head: tip.clone(),
-                    against,
                 })
             }
             (Against::Since(_), Head::Detached) => return Err(CheckError::NoHead),
         };
-        let mut tools = Vec::new();
-        let mut excluded = Vec::new();
-        let eligible = |tool: &Tool| selects(&request.groups, &tool.groups) == Running::Runs;
         let (matched, lock_changed) = if let Some(diff) = &changes {
             let lock_glob = self.ports.accepted.glob();
             let mut targets = super::service::targets(&manifest.tools, &request.groups);
             let _inserted = targets.0.insert(lock_glob.clone());
             let matched = self.ports.repository.matching_targets(diff, &targets)?;
-            let lock_changed = if matched.0.contains(&lock_glob) {
-                self.lock_changes(diff, &head)?
-            } else {
-                LockChanges::None
-            };
+            let lock_changed = self.lock_changes(diff, &matched, &lock_glob, &head)?;
             (matched, lock_changed)
         } else {
             (Targets::default(), LockChanges::None)
         };
-        for tool in &manifest.tools {
-            let lock_selected = super::service::lock_runs(&lock_changed, &tool.id) == Running::Runs;
-            let selected = eligible(tool)
-                && match (&changes, &tool.target) {
-                    (None, _) | (Some(ChangedPaths::Commits { .. }), Target::Always) => true,
-                    (Some(_), Target::Glob(target)) => matched.0.contains(target) || lock_selected,
-                    (Some(_), Target::Always) => lock_selected,
-                };
-            if selected {
-                tools.push(tool.clone());
-            } else {
-                excluded.push(tool.id.clone());
-            }
-        }
+        let SelectedTools { tools, excluded } = super::service::select(
+            &manifest.tools,
+            &request.groups,
+            changes.as_ref(),
+            &matched,
+            &lock_changed,
+        );
         let failed_fixes = self.fix(&root, &tools, request.fixing);
         let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
         let tree = if matches!(request.against, Against::Staged) {

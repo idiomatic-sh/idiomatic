@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::errors::AcceptedStateError;
+use super::types::LockChanges;
 use crate::outbound::lock::interface::LockPort;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
@@ -11,7 +12,7 @@ use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::manifest::types::Pathspec;
 use asymptote_values::domain::operations::service::{changed_tools, fold};
 use asymptote_values::domain::operations::types::{
-    Folded, LockChanges, Operation, OperationId, Record, Revision,
+    Folded, Operation, OperationId, Record, Revision,
 };
 use asymptote_values::domain::renames::service::{
     history_start, introduced_by, operation_of, project,
@@ -143,7 +144,12 @@ impl AcceptedState {
             },
             Head::Detached => Folded::default(),
         };
-        Ok(changed_tools(&prior, &current))
+        let tools = changed_tools(&prior, &current);
+        Ok(if tools.is_empty() {
+            LockChanges::None
+        } else {
+            LockChanges::Tools(tools)
+        })
     }
 
     /// The lock as `revision` held it, read from git's object store rather than the working tree.

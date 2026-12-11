@@ -11,10 +11,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// A SARIF log that reports one `F401` in `a.py`.
-const FOUND: &str = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[{"ruleId":"F401","level":"error","message":{"text":"unused"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"a.py"},"region":{"startLine":1}}}]}]}]}"#;
+pub(super) const FOUND: &str = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[{"ruleId":"F401","level":"error","message":{"text":"unused"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"a.py"},"region":{"startLine":1}}}]}]}]}"#;
 
 /// A SARIF log that reports nothing.
-const CLEAN: &str =
+pub(super) const CLEAN: &str =
     r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[]}]}"#;
 
 /// Two tools, each in its own group, each printing the log in its own file.
@@ -52,13 +52,20 @@ pub(super) fn said(output: &Output) -> String {
     )
 }
 
-/// A repository whose two tools both report the finding, accepted.
-fn accepted() -> tempfile::TempDir {
-    let product = tempfile::tempdir().expect("a temporary directory");
-    let path = product.path();
-    git(path, &["init", "-q"]);
+/// A temporary git repository initialized on `main` with author config.
+pub(super) fn init_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path();
+    git(path, &["init", "-q", "-b", "main"]);
     git(path, &["config", "user.email", "t@example.com"]);
     git(path, &["config", "user.name", "t"]);
+    dir
+}
+
+/// A repository whose two tools both report the finding, accepted.
+fn accepted() -> tempfile::TempDir {
+    let product = init_repo();
+    let path = product.path();
     std::fs::write(path.join("asymptote.toml"), MANIFEST).expect("the manifest");
     std::fs::write(path.join("a.py"), "import os\n").expect("the source");
     for log in ["one.sarif", "two.sarif"] {
@@ -186,11 +193,8 @@ fn an_editor_check_cannot_drain_an_excluded_tools_earlier_result() {
 
 #[test]
 fn an_editor_fix_runs_only_the_targeted_command_and_preserves_the_other_performance_record() {
-    let scene = tempfile::tempdir().expect("scene");
+    let scene = init_repo();
     let repo = scene.path();
-    git(repo, &["init", "-q"]);
-    git(repo, &["config", "user.name", "test"]);
-    git(repo, &["config", "user.email", "test@example.com"]);
     let mut config = String::from("[hooks]\npre-commit = ['local']\n");
     for id in ["table", "symbols"] {
         use std::fmt::Write as _;
@@ -245,11 +249,8 @@ fn an_editor_fix_runs_only_the_targeted_command_and_preserves_the_other_performa
 
 #[test]
 fn narrowed_performance_comparisons_report_improvements_without_rewriting_the_lock() {
-    let scene = tempfile::tempdir().expect("scene");
+    let scene = init_repo();
     let repo = scene.path();
-    git(repo, &["init", "-q"]);
-    git(repo, &["config", "user.name", "test"]);
-    git(repo, &["config", "user.email", "test@example.com"]);
     let manifest = "[[tools]]\nid='bench'\ngroups=['perf']\ntarget='result.bmf'\noutput='bmf'\nrun=['cat','result.bmf']";
     std::fs::write(repo.join("asymptote.toml"), manifest).expect("manifest");
     let data = repo.join("result.bmf");
@@ -284,11 +285,8 @@ fn narrowed_performance_comparisons_report_improvements_without_rewriting_the_lo
 
 #[test]
 fn a_moved_products_comparison_uses_its_historical_lock() {
-    let repository = tempfile::tempdir().expect("the repository");
+    let repository = init_repo();
     let repo = repository.path();
-    git(repo, &["init", "-q"]);
-    git(repo, &["config", "user.email", "t@example.com"]);
-    git(repo, &["config", "user.name", "t"]);
     let product = repo.join("before/nested");
     std::fs::create_dir_all(&product).expect("nested project");
     std::fs::write(product.join("asymptote.toml"), MANIFEST).expect("manifest");
@@ -316,83 +314,4 @@ fn a_moved_products_comparison_uses_its_historical_lock() {
     let new = check();
     assert!(!new.status.success());
     assert!(said(&new).contains("1 introduced"), "{}", said(&new));
-}
-
-#[test]
-fn diff_ref_respects_working_tree_ratchets_and_triggers_on_lock_only_changes() {
-    let scene = tempfile::tempdir().expect("scene");
-    let repo = scene.path();
-    let config = "[[tools]]\nid=\"one\"\ngroups=[\"a\"]\ntarget=\"one/**\"\nrun=[\"cat\",\"one/log.sarif\"]\noutput=\"sarif\"\n[[tools]]\nid=\"two\"\ngroups=[\"a\"]\ntarget=\"two/**\"\nrun=[\"cat\",\"two/log.sarif\"]\noutput=\"sarif\"\n";
-    for dir in ["one", "two"] {
-        std::fs::create_dir_all(repo.join(dir)).expect("dir");
-        std::fs::write(repo.join(dir).join("log.sarif"), CLEAN).expect("log");
-    }
-    std::fs::write(repo.join("asymptote.toml"), config).expect("manifest");
-    std::fs::write(repo.join("a.py"), "import os\n").expect("source");
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &["config", "user.email", "t@example.com"],
-        &["config", "user.name", "t"],
-        &["add", "."],
-        &["commit", "-qm", "base"],
-        &["switch", "-qc", "pr"],
-    ] {
-        git(repo, args);
-    }
-    let commit = |path: &str, msg: &str| {
-        git(repo, &["add", path]);
-        git(repo, &["commit", "-qm", msg]);
-    };
-    std::fs::write(repo.join("one/log.sarif"), FOUND).expect("one finding");
-    commit("one/log.sarif", "introduce");
-    let unratcheted = asymptote(repo, &["check", "--diff", "main"]);
-    assert!(!unratcheted.status.success() && said(&unratcheted).contains("1 introduced"));
-    assert!(
-        asymptote(repo, &["up", "--reason", "accepted"])
-            .status
-            .success()
-    );
-    commit(".asymptote/operations", "ratchet up");
-    let up_ok = asymptote(repo, &["check", "--diff", "main", "--json"]);
-    let up_text = said(&up_ok);
-    assert!(
-        up_ok.status.success()
-            && up_text.contains("\"id\":\"one\"")
-            && !up_text.contains("\"id\":\"two\"")
-    );
-    std::fs::write(repo.join("one/log.sarif"), CLEAN).expect("fix");
-    commit("one/log.sarif", "fix");
-    let stale = asymptote(repo, &["check", "--diff", "main"]);
-    assert!(!stale.status.success() && said(&stale).contains("1 resolved"));
-    assert!(asymptote(repo, &["down"]).status.success());
-    commit(".asymptote/operations", "ratchet down");
-    assert!(
-        asymptote(repo, &["check", "--diff", "main"])
-            .status
-            .success()
-    );
-    let lock_op = std::fs::read_dir(repo.join(".asymptote/operations"))
-        .expect("ops")
-        .filter_map(Result::ok)
-        .map(|entry| (entry.file_name(), std::fs::read(entry.path()).expect("op")))
-        .find(|(_, bytes)| String::from_utf8_lossy(bytes).contains("accepted"))
-        .expect("up operation");
-    git(repo, &["switch", "-q", "main"]);
-    git(repo, &["switch", "-qc", "lock-only"]);
-    std::fs::create_dir_all(repo.join(".asymptote/operations")).expect("ops dir");
-    std::fs::write(
-        repo.join(".asymptote/operations").join(lock_op.0),
-        lock_op.1,
-    )
-    .expect("op");
-    commit(".asymptote/operations", "lock only");
-    let lock_only = asymptote(repo, &["check", "--diff", "main", "--json"]);
-    let out = said(&lock_only);
-    assert!(
-        !lock_only.status.success()
-            && out.contains("\"id\":\"one\"")
-            && !out.contains("\"id\":\"two\"")
-            && out.contains("\"resolved\":1"),
-        "{out}"
-    );
 }

@@ -131,11 +131,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("uncompacted: compacted:")),
     },
     Case {
-        name: CaseName("changed_tools_identifies_only_tools_whose_lock_records_differ"),
+        name: CaseName("changed_tools_identifies_only_tools_whose_lock_records_or_origins_differ"),
         word: Word::Succeeds,
         input: || Graph::ChangedTools,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "same=none; record=t; perf=bench",
+            "same=none; record=t; origin=t; perf=bench",
         )),
     },
     Case {

@@ -20,8 +20,6 @@ pub enum ChangedPaths {
         merge_base: Revision,
         /// The checked branch's HEAD.
         head: Revision,
-        /// The resolved comparison revision.
-        against: Revision,
     },
 }
 

@@ -250,9 +250,7 @@ impl RepositoryPort for RepositoryGitAdapter {
                 arguments.push(CACHED);
                 None
             }
-            ChangedPaths::Commits {
-                merge_base, head, ..
-            } => {
+            ChangedPaths::Commits { merge_base, head } => {
                 arguments.extend([&*merge_base.0, &*head.0]);
                 None
             }

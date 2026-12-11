@@ -1,7 +1,11 @@
-//! The `check` use case's own helper: the runs the next report keeps.
+//! The `check` use case's own helper: the runs the next report keeps and tool selection.
 
+use super::types::{Reuse, SelectedTools, ToolRun};
+use crate::application::accepted_state::types::LockChanges;
 use crate::outbound::check_store::types::KeptReport;
-use asymptote_values::domain::manifest::types::Tool;
+use crate::outbound::repository::types::{ChangedPaths, Targets};
+use asymptote_values::domain::manifest::service::selects;
+use asymptote_values::domain::manifest::types::{Groups, Running, Target, Tool};
 use asymptote_values::domain::reports::service::retained;
 use asymptote_values::domain::reports::types::Scanned;
 use asymptote_values::domain::violations::types::ToolId;
@@ -28,27 +32,20 @@ pub(super) fn keeping(
 }
 
 /// The current scans as command answers, preserving captured failures independently of stored history.
-pub(super) fn answered(scanned: &[Scanned]) -> Vec<super::types::ToolRun> {
+pub(super) fn answered(scanned: &[Scanned]) -> Vec<ToolRun> {
     scanned
         .iter()
-        .map(|scan| super::types::ToolRun {
+        .map(|scan| ToolRun {
             failure_output: scan.failure_output.clone(),
             run: scan.run.clone(),
-            reuse: super::types::Reuse::Ran,
+            reuse: Reuse::Ran,
         })
         .collect()
 }
 
 /// Distinct manifest globs that can select a command from the chosen groups.
-pub(super) fn targets(
-    tools: &[Tool],
-    groups: &asymptote_values::domain::manifest::types::Groups,
-) -> crate::outbound::repository::types::Targets {
-    use asymptote_values::domain::manifest::{
-        service::selects,
-        types::{Running, Target},
-    };
-    crate::outbound::repository::types::Targets(
+pub(super) fn targets(tools: &[Tool], groups: &Groups) -> Targets {
+    Targets(
         tools
             .iter()
             .filter(|tool| selects(groups, &tool.groups) == Running::Runs)
@@ -61,16 +58,39 @@ pub(super) fn targets(
 }
 
 /// Whether `changes` to the lock require `tool` to run.
-pub(super) fn lock_runs(
-    changes: &asymptote_values::domain::operations::types::LockChanges,
-    tool: &ToolId,
-) -> asymptote_values::domain::manifest::types::Running {
-    use asymptote_values::domain::manifest::types::Running;
-    use asymptote_values::domain::operations::types::LockChanges;
+pub(super) fn lock_runs(changes: &LockChanges, tool: &ToolId) -> Running {
     match changes {
         LockChanges::None => Running::Skips,
         LockChanges::Tools(tools) if tools.contains(tool) => Running::Runs,
         LockChanges::Tools(_) => Running::Skips,
         LockChanges::All => Running::Runs,
     }
+}
+
+/// Splits `configured` into the tools this check runs and the tool ids whose records it excludes.
+pub(super) fn select(
+    configured: &[Tool],
+    groups: &Groups,
+    changes: Option<&ChangedPaths>,
+    matched: &Targets,
+    lock_changed: &LockChanges,
+) -> SelectedTools {
+    let mut tools = Vec::new();
+    let mut excluded = Vec::new();
+    for tool in configured {
+        let eligible = selects(groups, &tool.groups) == Running::Runs;
+        let lock_selected = lock_runs(lock_changed, &tool.id) == Running::Runs;
+        let selected = eligible
+            && match (changes, &tool.target) {
+                (None, _) | (Some(ChangedPaths::Commits { .. }), Target::Always) => true,
+                (Some(_), Target::Glob(target)) => matched.0.contains(target) || lock_selected,
+                (Some(_), Target::Always) => lock_selected,
+            };
+        if selected {
+            tools.push(tool.clone());
+        } else {
+            excluded.push(tool.id.clone());
+        }
+    }
+    SelectedTools { tools, excluded }
 }

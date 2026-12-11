@@ -199,17 +199,18 @@ the same repository. An ordinary check runs every tool in the requested groups, 
 Supply literal filenames or quoted Git globs relative to the invoking directory. Each matching target runs once.
 `--diff working-tree` compares on-disk contents to HEAD, including nonignored untracked files. `--diff staged`
 and the mapped pre-commit hook use the index to select checks and run their commands in a private staged checkout.
-These modes omit tools without targets. A staged check reports its results without rewriting the working-tree report
+These modes omit tools without targets unless their lock records changed. A staged check reports its results without rewriting the working-tree report
 or lock. Apply fixes in the working tree.
 
-A revision selects targets changed from the merge base to HEAD, including both names of a rename, plus any tool whose
-lock records changed since the merge base, and includes untargeted tools in the selected groups. A full check runs every
-declared tool even on a clean tree. See the [five workflows](working-tree-checks.md) for examples. Tools skipped by
+A revision selects targets changed from the merge base to HEAD, including both names of a rename, plus any tool in the
+selected groups whose lock records changed between the merge base and the working tree, and includes untargeted tools in
+the selected groups. A full check runs every declared tool even on a clean tree. See the [five workflows](working-tree-checks.md) for examples. Tools skipped by
 group or target retain their accepted records.
 
-`check --diff <rev>` judges the selected runs against the working-tree lock (carried through git renames), so pull
-requests that ratchet accepted findings with `up` or drain resolved findings with `down` pass cleanly while unratcheted
-additions, un-drained resolutions, and lockfile-only edits that disagree with reality all fail:
+`check --diff <rev>` judges the selected runs against the working-tree lock (carried through git renames), so for tools
+in the selected groups, pull requests that ratchet accepted findings with `up` or drain resolved findings with `down`
+pass cleanly while unratcheted additions, un-drained resolutions, and lockfile-only edits that disagree with reality all
+fail:
 
 ```text
 $ asymptote check --diff origin/main
@@ -242,7 +243,7 @@ with them.
 |---|---|
 | one file per operation, never edited, merged by git | "Concurrent branches add different files, so stock Git, jj, and Mercurial merge them without a custom driver or local installation." |
 | the fold: a descendant wins, concurrent accepts keep both reasons and the stricter count, a concurrent removal wins | "one concurrent branch removes an id: removal wins, so the gate fails closed" |
-| `--diff <rev>` | selects tools whose targets or lock records changed from the merge base to `HEAD` (plus untargeted tools) and judges against the working-tree lock, so PRs that ratchet with `up` or `down` work cleanly while lockfile-only edits are still verified |
+| `--diff <rev>` | selects tools in the selected groups whose targets changed from the merge base to `HEAD` or whose lock records changed from the merge base to the working tree (plus untargeted tools) and judges against the working-tree lock, so PRs that ratchet with `up` or `down` work cleanly while lockfile-only edits are still verified |
 | `check --fix` runs each tool's fix command first, and never writes the lock | the path to a clean run is `check --fix` then `check`; accepting a finding is `up`, with `--reason` |
 | `up` needs `--reason`, which applies to every record it writes | "`--reason` is mandatory and lands on every record it writes, so accepting a finding is a visible, attributable act in review" |
 | renames carried through git: a record moves to the new path only when the run reports its identity there; `down` drops it otherwise | "A git rename carries a record to the new path only when the run reports its identity there; otherwise the record is dropped." |
