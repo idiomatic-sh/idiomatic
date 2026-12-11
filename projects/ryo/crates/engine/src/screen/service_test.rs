@@ -111,6 +111,9 @@ impl ColumnRead for BlankCursor {
     fn at(&self, _row: RowNumber) -> CellWord {
         CellWord::from(0_u64)
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 impl StoredRead for BlankReader {
     fn width(&self) -> Count {
@@ -903,6 +906,9 @@ struct NoCursor;
 impl ColumnRead for NoCursor {
     fn at(&self, _: RowNumber) -> CellWord {
         CellWord::from(0_u64)
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
     }
 }
 impl StoredRead for NoReader {

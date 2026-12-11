@@ -80,6 +80,9 @@ impl ColumnRead for TestCursor<'_> {
             .copied()
             .unwrap_or_else(|| fail_fake("TestCursor::at row out of bounds"))
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 /// Borrowed table reader (`Copy`, zero allocations).

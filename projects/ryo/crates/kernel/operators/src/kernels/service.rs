@@ -154,7 +154,10 @@ fn plan_select_scan<'a, C>(
     input_count: ryo_table::Count,
     bucketed_first: Option<ryo_table::ColumnNumber>,
     columns: &'a [Vec<C>],
-) -> SelectScanPlan<'a, C> {
+) -> SelectScanPlan<'a, C>
+where
+    C: ColumnRead,
+{
     use crate::kernels::concepts::flat_eval::service::compile_checks;
     use crate::operator_catalog::collections::operators::select::types::Candidates;
     use crate::operator_catalog::concepts::select_execution::service::{

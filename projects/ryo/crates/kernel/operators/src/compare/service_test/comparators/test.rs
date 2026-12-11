@@ -212,6 +212,9 @@ impl ryo_table::ColumnRead for Words<'_> {
     fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
         self.0[usize::try_from(u32::from(row)).expect("fixture ordinal fits")]
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 #[test]

@@ -31,6 +31,9 @@ where
     fn at(&self, _: RowNumber) -> CellWord {
         (self.read)(self.column)
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 
 impl<K, V> TableColumns for Row<K, V>

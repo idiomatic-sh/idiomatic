@@ -176,6 +176,9 @@ impl ColumnRead for CountingColumn<'_> {
         self.reader.count(true);
         self.reader.word(slot(u32::from(row)), self.column)
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 impl TableColumns for CountingReader<'_> {
     type Cursor<'c>

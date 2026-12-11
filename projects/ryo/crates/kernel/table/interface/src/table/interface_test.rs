@@ -13,6 +13,9 @@ impl ColumnRead for Cursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         self.0[usize::try_from(u32::from(row)).expect("fixture ordinal")]
     }
+    fn direct_slice(&self) -> crate::DirectSlice<'_> {
+        crate::DirectSlice::Contiguous(self.0)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -24,6 +27,9 @@ struct NullReader;
 impl ColumnRead for NullReader {
     fn at(&self, _: RowNumber) -> CellWord {
         0.into()
+    }
+    fn direct_slice(&self) -> crate::DirectSlice<'_> {
+        crate::DirectSlice::Translated
     }
 }
 
@@ -236,6 +242,14 @@ fn table_ports_compose_on_one_worker() {
     assert_eq!(reader.rows_of(0.into(), 0.into()).0, []);
     let mut rows = Vec::new();
     reader.matching(0.into(), 0.into(), &mut rows);
+    assert!(matches!(
+        Cursor(&[1.into()]).direct_slice(),
+        crate::DirectSlice::Contiguous([w]) if *w == 1.into()
+    ));
+    assert!(matches!(
+        reader.column(0.into()).direct_slice(),
+        crate::DirectSlice::Translated
+    ));
     assert_eq!(
         reader.find(0.into(), 0.into(), |_| RowHit::Hit),
         RowHit::Miss

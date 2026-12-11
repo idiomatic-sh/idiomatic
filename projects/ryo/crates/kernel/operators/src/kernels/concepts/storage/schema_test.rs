@@ -22,6 +22,9 @@ impl ColumnRead for Counted<'_> {
             .to_owned()
             .into()
     }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
 }
 fn endpoints() -> Shape {
     ["from", "to"]

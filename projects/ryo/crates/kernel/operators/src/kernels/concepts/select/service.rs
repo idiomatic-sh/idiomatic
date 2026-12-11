@@ -331,15 +331,17 @@ enum KeyUniqueness {
     NonUnique,
 }
 
-/// Find the logical column ordinal of physical column `0` (`id`) in a `TreeForm::Elements` source.
-fn elements_id_column(
+/// Find the logical column ordinal of a physical column in a native `TreeForm` source.
+fn tree_physical_column(
     columns: &[ryo_table::ColumnNumber],
     shape: &Shape,
+    physical: ryo_table::ColumnNumber,
 ) -> Option<ryo_table::ColumnNumber> {
     if columns.is_empty() {
-        (!ryo_table::table::service::columns(shape).is_empty()).then_some(0_u32.into())
+        let idx = usize::try_from(u32::from(physical)).unwrap_or(usize::MAX);
+        (idx < ryo_table::table::service::columns(shape).len()).then_some(physical)
     } else {
-        let pos = columns.iter().position(|&col| u32::from(col) == 0)?;
+        let pos = columns.iter().position(|&col| col == physical)?;
         let Ok(col) = u32::try_from(pos) else {
             return None;
         };
@@ -369,8 +371,25 @@ fn mapped_unique_output(
     None
 }
 
+/// Resolve the output column ordinal for a single-key group operator.
+fn single_group_key(
+    shape: &Shape,
+    keys: &[ryo_table::ColumnName],
+) -> Option<ryo_table::ColumnNumber> {
+    let [key_name] = keys else {
+        return None;
+    };
+    let pos = ryo_table::table::service::columns(shape)
+        .iter()
+        .position(|col| &col.name == key_name)?;
+    let Ok(col) = u32::try_from(pos) else {
+        return None;
+    };
+    Some(ryo_table::ColumnNumber::from(col))
+}
+
 /// Resolve a guaranteed per-file unique key column on input `input_ord` of `node`, tracing
-/// through row-preserving per-file operators back to `TreeForm::Elements` (`id` = physical col 0).
+/// through row-preserving per-file operators back to unique tree keys or single-key groups.
 fn source_unique_key(
     program: &PreparedProgram,
     node: &BoundNode,
@@ -385,12 +404,20 @@ fn source_unique_key(
     match (node.sources.get(idx), node.producers.get(idx)) {
         (
             Some(BoundSource::Tree {
-                form: TreeForm::Elements,
+                form: TreeForm::Elements | TreeForm::Places,
                 columns,
                 ..
             }),
             Some(Producer::Relation(_)),
-        ) => elements_id_column(columns, node.source_shapes.get(idx)?),
+        ) => tree_physical_column(columns, node.source_shapes.get(idx)?, 0_u32.into()),
+        (
+            Some(BoundSource::Tree {
+                form: TreeForm::Edges,
+                columns,
+                ..
+            }),
+            Some(Producer::Relation(_)),
+        ) => tree_physical_column(columns, node.source_shapes.get(idx)?, 1_u32.into()),
         (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
             let up = program
                 .as_ref()
@@ -406,10 +433,21 @@ fn source_unique_key(
                     let in_key = source_unique_key(program, up, 0.into(), next_depth)?;
                     mapped_unique_output(up, 0.into(), in_key)
                 }
-                Call::Project(_) | Call::Antijoin(_) | Call::Order(_) | Call::Extend(_) => {
+                Call::Project(_)
+                | Call::Antijoin(_)
+                | Call::Order(_)
+                | Call::Extend(_)
+                | Call::SpanBounds(_)
+                | Call::SpanBetween(_)
+                | Call::RenderSyntax(_)
+                | Call::FitsRendered(_)
+                | Call::Replace(_)
+                | Call::Capture(_) => {
                     let in_key = source_unique_key(program, up, 0.into(), next_depth)?;
                     mapped_unique_output(up, 0.into(), in_key)
                 }
+                Call::GroupCount(args) => single_group_key(&up.shape, &args.keys),
+                Call::GroupDigest(args) => single_group_key(&up.shape, &args.keys),
                 Call::Difference(args) | Call::Intersection(args) => {
                     let left_pos = args
                         .written_inputs
@@ -426,13 +464,9 @@ fn source_unique_key(
                 Call::Select(_)
                 | Call::AsOf(_)
                 | Call::Axis(_)
-                | Call::Capture(_)
                 | Call::Closure(_)
                 | Call::Cycles(_)
-                | Call::FitsRendered(_)
                 | Call::Follow(_)
-                | Call::GroupCount(_)
-                | Call::GroupDigest(_)
                 | Call::GroupMax(_)
                 | Call::GroupMin(_)
                 | Call::GroupOrdinal(_)
@@ -440,12 +474,8 @@ fn source_unique_key(
                 | Call::OrderedMatch(_)
                 | Call::Prefixes(_)
                 | Call::Rank(_)
-                | Call::RenderSyntax(_)
-                | Call::Replace(_)
                 | Call::Rows(_)
                 | Call::SourceMatches(_)
-                | Call::SpanBetween(_)
-                | Call::SpanBounds(_)
                 | Call::SubtreeClass(_)
                 | Call::Union(_)
                 | Call::Words(_)
@@ -453,6 +483,70 @@ fn source_unique_key(
             }
         }
         _ => None,
+    }
+}
+
+/// Report whether a two-source equijoin is a guaranteed-unique many-to-1 join preserving the driving key.
+fn preserves_pair_unique_key(
+    program: &PreparedProgram,
+    node_id: PlanNodeId,
+    condition: &crate::compare::types::Scalar,
+    values: &[crate::compare::types::Scalar],
+) -> KeyUniqueness {
+    use crate::compare::types::{Comparator, Scalar};
+    let Some(node) = program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(node_id).0)
+    else {
+        return KeyUniqueness::NonUnique;
+    };
+    let (Some(k0), Some(k1)) = (
+        source_unique_key(program, node, 0.into(), ryo_table::Count::from(0)),
+        source_unique_key(program, node, 1.into(), ryo_table::Count::from(0)),
+    ) else {
+        return KeyUniqueness::NonUnique;
+    };
+    let mut conjuncts = Vec::new();
+    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
+        condition,
+        &mut conjuncts,
+    );
+    let mut eq_on_k1 = false;
+    let mut eq_on_k0 = false;
+    for conjunct in conjuncts {
+        let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
+            continue;
+        };
+        let (Scalar::Column(ls, lc, lk), Scalar::Column(rs, rc, rk)) =
+            (left.as_ref(), right.as_ref())
+        else {
+            continue;
+        };
+        if lk != rk || *lk == ryo_table::CellKind::File {
+            continue;
+        }
+        if (usize::from(*ls) == 0 && usize::from(*rs) == 1 && *rc == k1)
+            || (usize::from(*rs) == 0 && usize::from(*ls) == 1 && *lc == k1)
+        {
+            eq_on_k1 = true;
+        }
+        if (usize::from(*ls) == 1 && usize::from(*rs) == 0 && *rc == k0)
+            || (usize::from(*rs) == 1 && usize::from(*ls) == 0 && *lc == k0)
+        {
+            eq_on_k0 = true;
+        }
+    }
+    let keeps_0 = values.iter().any(
+        |expr| matches!(expr, Scalar::Column(src, col, _) if usize::from(*src) == 0 && *col == k0),
+    );
+    let keeps_1 = values.iter().any(
+        |expr| matches!(expr, Scalar::Column(src, col, _) if usize::from(*src) == 1 && *col == k1),
+    );
+    if (eq_on_k1 && keeps_0) || (eq_on_k0 && keeps_1) {
+        KeyUniqueness::Unique
+    } else {
+        KeyUniqueness::NonUnique
     }
 }
 
@@ -517,7 +611,10 @@ pub(crate) fn build_selection(
             < shapes
                 .iter()
                 .map(|shape| ryo_table::table::service::columns(shape).len())
-                .sum::<usize>();
+                .sum::<usize>()
+        && !(shapes.len() == 2
+            && preserves_pair_unique_key(program, node, &condition, &values)
+                == KeyUniqueness::Unique);
     let distinct = single_distinct || multi_distinct;
     Selection {
         admission,

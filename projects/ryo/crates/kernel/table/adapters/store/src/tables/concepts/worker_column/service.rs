@@ -244,4 +244,17 @@ impl ColumnRead for WorkerColumn<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         cursor_at(self.cursor(), row)
     }
+
+    #[inline]
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        match self.cursor() {
+            ColumnCursor::Owned(slice) | ColumnCursor::Numbers(slice) => {
+                ryo_table::DirectSlice::Contiguous(slice)
+            }
+            ColumnCursor::Nodes(_)
+            | ColumnCursor::Words(_, _)
+            | ColumnCursor::Packed(_)
+            | ColumnCursor::Empty => ryo_table::DirectSlice::Translated,
+        }
+    }
 }
