@@ -18,6 +18,7 @@ Keep logic with the code that needs it, and give shared concepts a small interfa
 - Make all parameters, fields, dependencies, and return values required in contracts we own. Model meaningful absence as a named domain outcome (e.g. `Pending | Settled(date)`), not sentinels or mode flags.
 - Inject dependencies at construction from the composition root — never hide them in globals or service locators.
 - Commit to **one unified execution path** — no optional dual backends or opt-in fast/slow modes that split built-in from user inputs.
+- No compatibility shims, deprecated tombstones, or forwarding re-exports — update callers and delete the old API.
 
 ## Evolve interfaces systematically
 
