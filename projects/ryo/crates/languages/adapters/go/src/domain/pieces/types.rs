@@ -28,8 +28,8 @@ pub(crate) struct Decoded(pub String);
 /// Where the text of one literal is in the decoded text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DecodedAt {
-    /// Where it starts.
-    pub from: ByteIndex,
+    /// One-based start offset (`byte_offset + 1`) so `Option<DecodedAt>` fits in 8 bytes.
+    pub from_plus_one: std::num::NonZeroU32,
     /// Where it ends.
     pub to: ByteIndex,
 }

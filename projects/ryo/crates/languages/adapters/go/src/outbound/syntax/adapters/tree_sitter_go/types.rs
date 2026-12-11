@@ -76,18 +76,18 @@ pub(super) struct WriteCursor<'b> {
     pub bytes: SyntaxSource<'b>,
 }
 
-/// Per-worker reusable parser and intermediate buffers for `SyntaxTreeSitterGoAdapter`.
+/// Per-worker reusable parser and bounded-capacity scratch buffers for `SyntaxTreeSitterGoAdapter`.
 #[derive(Default)]
 pub(crate) struct TreeSitterScratch {
     /// Lazily initialized tree-sitter Go parser reused across files.
     pub(crate) parser: Option<Parser>,
-    /// Reusable concrete syntax node table.
+    /// Reusable concrete syntax node table (retained up to a bounded high-water mark).
     pub(crate) nodes: Vec<Raw>,
     /// Reusable cursor parent stack during concrete tree construction.
     pub(crate) open_concrete: Vec<Index>,
     /// Reusable parser diagnostics buffer.
     pub(crate) reports: Vec<Report>,
-    /// Reusable arranged AST pieces buffer.
+    /// Reusable arranged AST pieces buffer (retained up to a bounded high-water mark).
     pub(crate) pieces: AstPieces,
     /// Reusable DFS stack for `domain::shapes::service::find_into`.
     pub(crate) pending: Vec<ShapeVisit>,

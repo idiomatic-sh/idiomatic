@@ -21,11 +21,11 @@ use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts, FileRelation,
-    FileTreeWriter, FileVisit, Instruments, LanguageNaming, MeasurementCount, OptionalCapability,
-    ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, RelationNeeds,
-    SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
-    classify_written_fields, count_from_le_bytes, finished,
+    Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
+    FileRelation, FileTreeWriter, FileVisit, Instruments, LanguageNaming, MeasurementCount,
+    OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
+    WalkError, WalkRequest, classify_written_fields, count_from_le_bytes, finished,
 };
 use strum::EnumCount as _;
 
@@ -141,17 +141,19 @@ where
                 .instruments
                 .enter(PointName::from(GoPoint::WalkTree));
             let classified = std::cell::Cell::new(0_u64);
-            classify_written_fields(tree, |table, at| {
-                classified.set(classified.get().saturating_add(1_u64));
-                RolesService.role_of(
-                    &WalkedTree {
-                        table,
-                        source,
-                        file: file_id,
-                    },
-                    at,
-                )
-            });
+            if request.fields == FieldRequest::Wanted {
+                classify_written_fields(tree, |table, at| {
+                    classified.set(classified.get().saturating_add(1_u64));
+                    RolesService.role_of(
+                        &WalkedTree {
+                            table,
+                            source,
+                            file: file_id,
+                        },
+                        at,
+                    )
+                });
+            }
             self.ports.instruments.leave(
                 start,
                 &[MeasurementCount {

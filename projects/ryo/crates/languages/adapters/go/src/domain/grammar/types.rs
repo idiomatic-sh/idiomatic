@@ -6,11 +6,15 @@ use crate::domain::tokens::types::Token;
 
 /// A place among the bytes of the text the library read, from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ByteIndex(pub usize);
+pub(crate) struct ByteIndex(pub u32);
 
 /// A place among the nodes of the library's tree, in the order the library visits them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Index(pub usize);
+pub(crate) struct Index(pub u32);
+
+/// One-based node index so `Option<NodeLink>` fits in 4 bytes via niche optimization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NodeLink(pub std::num::NonZeroU32);
 
 /// The text of the file the library read, as it is written: what the spans of its nodes are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,15 +164,15 @@ pub(crate) struct Raw {
     /// Where it ends.
     pub end: ByteIndex,
     /// The node it is under.
-    pub parent: Option<Index>,
+    pub parent: Option<NodeLink>,
     /// The first node under it.
-    pub first: Option<Index>,
+    pub first: Option<NodeLink>,
     /// The last node under it.
-    pub last: Option<Index>,
+    pub last: Option<NodeLink>,
     /// The node after it, under the same parent.
-    pub next: Option<Index>,
+    pub next: Option<NodeLink>,
     /// The node before it, under the same parent.
-    pub previous: Option<Index>,
+    pub previous: Option<NodeLink>,
 }
 
 /// The library's tree of a file: its nodes in the order the library visits them, the first the root, and the text they span.

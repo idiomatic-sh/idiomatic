@@ -608,8 +608,9 @@ fn assert_leak_free_and_linear(
 }
 
 /// Maximum permitted syntax-only peak heap multiplier over a ~257 KB Go source module
-/// (measured ~104.5x; pinned with ~25% headroom).
-const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 132;
+/// (measured ~39.06x after Wave C2b-1b compact `Raw`/`Placed`/`Lexeme` layouts, drop-before-shape,
+/// and high-water-mark scratch bounding; pinned at 49x with ~25% headroom, down from 132x).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 49;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Go module.
 fn check_parse_memory_budget() -> Result<(), String> {

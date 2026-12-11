@@ -7,9 +7,6 @@ use ryo_language::{Dictionary, NameText, Symbol};
 
 /// The `model_names` concept interface.
 pub(crate) trait ModelNames {
-    /// Makes `into` a copy of `from`, keeping `into`'s buffers.
-    fn copy(&self, into: &mut NameTable, from: &NameTable);
-
     /// The code `text` has in the table, when it is a name of the file.
     #[must_use = "returns a value that should be used by the caller"]
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode>;

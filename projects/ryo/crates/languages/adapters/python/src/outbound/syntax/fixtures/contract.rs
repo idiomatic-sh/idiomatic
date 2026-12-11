@@ -1,7 +1,9 @@
 //! Contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use super::super::types::{
+    PythonSourceKind, ReportedSyntax, SyntaxRetention, SyntaxSource, WalkOptions,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::node::types::{WalkBuffers, Walked};
@@ -9,7 +11,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, FileTree, Position, TreeRead as _, finished, writer};
+use ryo_language::{Count, FieldRequest, FileTree, Position, TreeRead as _, finished, writer};
 use strum::EnumCount as _;
 
 /// Python source text fed into the syntax port contract.
@@ -62,8 +64,12 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
     };
     let _returned = adapter.read(
         SyntaxSource(source.as_bytes()),
-        PythonSourceKind::Python,
-        ReportedSyntax::Every,
+        WalkOptions {
+            source_kind: PythonSourceKind::Python,
+            reported: ReportedSyntax::Every,
+            emit_fields: FieldRequest::Wanted,
+            retention: SyntaxRetention::KeepAst,
+        },
         &mut file_writer,
         buffers,
         &mut consume,

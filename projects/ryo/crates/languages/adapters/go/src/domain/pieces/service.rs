@@ -44,22 +44,30 @@ impl Pieces for PiecesService {
     }
 
     fn string(&self, pieces: &mut AstPieces, from: ByteIndex, to: ByteIndex, value: NameText<'_>) {
-        let before = ByteIndex(pieces.decoded.0.len());
+        let before = u32::try_from(pieces.decoded.0.len()).unwrap_or(u32::MAX);
         pieces.decoded.0.push_str(<&str>::from(value));
+        let after = u32::try_from(pieces.decoded.0.len()).unwrap_or(u32::MAX);
+        let decoded =
+            std::num::NonZeroU32::new(before.saturating_add(1_u32)).map(|from_plus_one| {
+                DecodedAt {
+                    from_plus_one,
+                    to: ByteIndex(after),
+                }
+            });
         pieces.lexemes.push(Lexeme {
             kind: Token::String,
             start: from,
             end: to,
-            decoded: Some(DecodedAt {
-                from: before,
-                to: ByteIndex(pieces.decoded.0.len()),
-            }),
+            decoded,
         });
     }
 
     fn value_of<'a>(&self, pieces: &'a AstPieces, lexeme: &Lexeme) -> Option<NameText<'a>> {
         let at = lexeme.decoded?;
-        pieces.decoded.0.get(at.from.0..at.to.0).map(NameText::from)
+        let from =
+            usize::try_from(at.from_plus_one.get().saturating_sub(1_u32)).unwrap_or(usize::MAX);
+        let to = usize::try_from(at.to.0).unwrap_or(usize::MAX);
+        pieces.decoded.0.get(from..to).map(NameText::from)
     }
 
     fn arrange(&self, pieces: &mut AstPieces) {

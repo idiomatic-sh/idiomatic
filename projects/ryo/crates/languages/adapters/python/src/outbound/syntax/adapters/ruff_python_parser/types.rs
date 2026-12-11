@@ -175,11 +175,8 @@ pub(super) struct Walker<'b, 'w, 't> {
     pub imports: Vec<ryo_language::Position>,
     /// The fields the open nodes hand their children, one run for each open node.
     pub fields: Vec<crate::domain::node::types::ChildField<'t>>,
-    /// The names interned so far: of each node, and of each name token of the file's own tree.
-    pub names: crate::domain::model_lexical::types::WalkNames,
-    /// The file's text, when its bytes are text and this is the file's own tree: a name token's code is of its text here.
-    /// Empty for an embedded segment and for a file that is no text: their name tokens get no code.
-    pub text: ryo_language::NameText<'t>,
+    /// Whether the caller requested grammar field codes on emitted tree elements.
+    pub emit_fields: ryo_language::FieldRequest,
 }
 
 /// Decoded UTF-8 source text carried across syntax walking.
@@ -218,5 +215,23 @@ pub(super) struct TextAround<'p> {
     /// The text.
     pub text: ryo_language::NameText<'p>,
     /// How its bytes map to the file's.
+    pub mapping: ryo_language::EmbeddedMapping,
+}
+
+/// Decoded text owned by a deferred escaped or concatenated string annotation.
+#[derive(Clone, Debug)]
+pub(super) struct DeferredText(pub String);
+
+/// One simple string-annotation embed queued for single-item parsing after the module AST is
+/// dropped during syntax-only walks.
+#[derive(Clone, Debug)]
+pub(super) struct DeferredEmbed {
+    /// Host string-literal table id in `FileTree`.
+    pub host_table_id: ryo_language::Position,
+    /// Byte span in the decoded module text when embedded in place.
+    pub source_span: Option<ryo_language::ByteSpan>,
+    /// Decoded string text when the string has escapes or concatenated parts.
+    pub owned_text: Option<DeferredText>,
+    /// How embedded byte offsets map back to file offsets.
     pub mapping: ryo_language::EmbeddedMapping,
 }

@@ -40,8 +40,6 @@ pub(crate) struct WalkedTree<'t> {
     pub(crate) text: NameText<'t>,
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
-    /// The names the walk interned: of each node, and of each name token of the file's own tree.
-    pub(crate) names: crate::domain::model_lexical::types::WalkNames,
 }
 
 /// One walked file as a filler reads it: the engine's node table, the typed node of each syntax node and the text.
@@ -112,8 +110,6 @@ pub(crate) struct StringSite {
 /// Reusable per-worker buffers handed to the syntax adapter and returned after each file.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkBuffers {
-    /// Interned names of each node and name token.
-    pub(crate) names: crate::domain::model_lexical::types::WalkNames,
     /// Parent position per syntax node.
     pub(crate) parents: Vec<Position>,
     /// Subtree end position per syntax node.

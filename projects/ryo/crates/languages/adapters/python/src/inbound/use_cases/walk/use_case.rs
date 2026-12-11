@@ -4,8 +4,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::language::service::reads;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::QualifiedPath;
@@ -28,17 +26,19 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use crate::outbound::syntax::types::{
+    PythonSourceKind, ReportedSyntax, SyntaxRetention, SyntaxSource, WalkOptions,
+};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts, FileRelation,
-    FileTree, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments, LanguageNaming,
-    MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity, PointName,
-    Position, ProjectUse, Recognition, Relation, RelationNeeds, SkippedDirectory, SourcePath,
-    SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes,
-    finished,
+    Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
+    FileRelation, FileTree, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
+    LanguageNaming, MeasurementCount, NameText, NoteRequest, OptionalCapability,
+    ParseConfigurationIdentity, PointName, Position, ProjectUse, Recognition, Relation,
+    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
+    WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -298,8 +298,20 @@ where
             ReportedSyntax::Refusals
         };
         scratch.file.model.target = TargetVersion::from(self.ports.settings.target_version());
-        let mut buffers = std::mem::take(&mut scratch.walk);
-        ModelLexicalService.cleared(&mut buffers.names);
+        let buffers = std::mem::take(&mut scratch.walk);
+        let emit_fields = if request.fields == FieldRequest::Wanted || !needs.0.is_empty() {
+            FieldRequest::Wanted
+        } else {
+            FieldRequest::Unwanted
+        };
+        let retention = if needs.0.is_empty()
+            && request.notes == NoteRequest::Unwanted
+            && request.fields == FieldRequest::Unwanted
+        {
+            SyntaxRetention::DropAstBeforeFinish
+        } else {
+            SyntaxRetention::KeepAst
+        };
         let mut built = Built::default();
         let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
             Walked::Strings(walked_tree) => {
@@ -340,10 +352,18 @@ where
         };
         let source = SyntaxSource(<&[u8]>::from(request.source));
         let kind = source_kind(request.path);
-        scratch.walk = self
-            .ports
-            .syntax
-            .read(source, kind, reported, tree, buffers, &mut consume);
+        scratch.walk = self.ports.syntax.read(
+            source,
+            WalkOptions {
+                source_kind: kind,
+                reported,
+                emit_fields,
+                retention,
+            },
+            tree,
+            buffers,
+            &mut consume,
+        );
         self.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {
@@ -436,7 +456,6 @@ where
             nodes: &tree.nodes,
             annotations: tree.annotations,
             declarations: tree.declarations,
-            named: &tree.names,
         };
         StringAnnotationsService.form_imports(typed, &tree.imports, &mut scratch.forms);
         StringAnnotationsService.type_strings(
@@ -483,7 +502,6 @@ pub(crate) fn file_view<'a>(
                 nodes: &tree.nodes,
                 annotations: tree.annotations,
                 declarations: tree.declarations,
-                named: &tree.names,
             },
             text: tree.text,
             file,

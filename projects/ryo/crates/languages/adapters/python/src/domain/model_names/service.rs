@@ -102,12 +102,6 @@ fn grow(table: &mut NameTable) {
 pub(crate) struct ModelNamesService;
 
 impl ModelNames for ModelNamesService {
-    fn copy(&self, into: &mut NameTable, from: &NameTable) {
-        into.texts.0.clone_from(&from.texts.0);
-        into.entries.clone_from(&from.entries);
-        into.slots.clone_from(&from.slots);
-    }
-
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
         found(table, text, hashed(text))
     }

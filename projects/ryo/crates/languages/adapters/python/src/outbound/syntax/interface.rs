@@ -1,6 +1,6 @@
 //! What the `syntax` port asks of the outside: Python text in, the file tree of its syntax tree out.
 
-use super::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use super::types::{SyntaxSource, WalkOptions};
 use crate::domain::node::types::{WalkBuffers, Walked};
 use ryo_language::{FileTreeWriter, Position};
 
@@ -12,8 +12,7 @@ pub(crate) trait SyntaxPort: Send + Sync {
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        source_kind: PythonSourceKind,
-        reported: ReportedSyntax,
+        options: WalkOptions,
         builder: &mut FileTreeWriter<'_>,
         buffers: WalkBuffers,
         on_walked: &mut impl FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),

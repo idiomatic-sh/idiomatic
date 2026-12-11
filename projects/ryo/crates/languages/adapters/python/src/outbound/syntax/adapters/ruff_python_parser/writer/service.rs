@@ -3,14 +3,10 @@
 use super::super::constants::{ELSE_WITHOUT_EXCEPT, ELSE_WITHOUT_EXCEPT_CODE};
 use super::super::future::service::{else_without_except, unknown_futures};
 use super::super::lexical::service::opens;
-use super::super::schemas::{concrete_node_kind, keyword_code, token_kind};
+use super::super::schemas::{concrete_node_kind, token_kind};
 use super::super::types::{FieldSlotIndex, OpenWalked, ParserRefusal, Said, Strings, Walker};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node_fields::interface::NodeFields as _;
@@ -25,7 +21,6 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use ruff_python_ast::visitor::source_order::walk_interpolated_string_element;
 use ruff_python_ast::visitor::source_order::{
     SourceOrderVisitor, TraversalSignal, walk_annotation,
@@ -33,8 +28,8 @@ use ruff_python_ast::visitor::source_order::{
 use ruff_python_ast::{AnyNodeRef, Expr, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
 use ruff_text_size::{Ranged as _, TextSize};
 use ryo_language::{
-    DiagnosticMetadata, DiagnosticPhase, FieldCode, NameText, Offset, Position, TreeImpact,
-    TreeWrite as _,
+    DiagnosticMetadata, DiagnosticPhase, FieldCode, FieldRequest, NameText, Offset, Position,
+    TreeImpact, TreeWrite as _,
 };
 
 /// Where an offset the library gives is in the text being walked, which starts at `origin` among the library's offsets.
@@ -76,48 +71,19 @@ impl Walker<'_, '_, '_> {
         let start = placed(self.origin, token.start()).max(self.written);
         let end = placed(self.origin, token.end()).max(start);
         let kind = token_kind(token.kind());
-        let field = match (self.open.last(), kind) {
-            (Some(open), Kind::Token(named)) => {
-                NodeService.token_field(open.node, token.kind(), named)
+        let field = if self.emit_fields == FieldRequest::Wanted {
+            match (self.open.last(), kind) {
+                (Some(open), Kind::Token(named)) => {
+                    NodeService.token_field(open.node, token.kind(), named)
+                }
+                (Some(_) | None, Kind::Node(_) | Kind::Token(_) | Kind::Extra(_)) => Field::None,
             }
-            (Some(_) | None, Kind::Node(_) | Kind::Token(_) | Kind::Extra(_)) => Field::None,
+        } else {
+            Field::None
         };
-        if matches!(kind, Kind::Token(Token::Name)) && !<&str>::from(self.text).is_empty() {
-            if let Some(code) = keyword_code(token.kind()) {
-                // A keyword is a fixed text of the language: its code is its kind's, the same in every file.
-                self.names.of_token.push(code);
-            } else {
-                self.name_token(start, end);
-            }
-        }
         self.builder
             .token(kind_bits(kind), NodeService.field_code(field), start, end);
         self.written = end;
-    }
-
-    /// Interns the text of a name token of the file's own tree, from `start` to `end`: the name of the innermost open node when
-    /// it is that text (a name's token under its node), else the text itself.
-    fn name_token(&mut self, start: Offset, end: Offset) {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let text = <&str>::from(self.text).get(from..to).unwrap_or_default();
-        let held = self
-            .open
-            .last()
-            .and_then(|open| {
-                self.names
-                    .lexical
-                    .name
-                    .get(usize::from(NodeService.index_of(open.at)))
-                    .copied()
-            })
-            .filter(|code| {
-                ModelNamesService.text_of(&self.names.names, *code) == Some(NameText::from(text))
-            });
-        let code = held.unwrap_or_else(|| {
-            ModelNamesService.intern(&mut self.names.names, NameText::from(text))
-        });
-        self.names.of_token.push(code);
     }
 
     /// Writes every token that ends at or before `at`: what comes before a node that starts there. A token of no length where the
@@ -215,7 +181,11 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         };
         self.write_before(start);
         self.fill(start);
-        let field = self.field_of(node);
+        let field = if self.emit_fields == FieldRequest::Wanted {
+            self.field_of(node)
+        } else {
+            Field::None
+        };
         let parent = self.open.last().map(|open| open.node);
         let strings = self.strings.last().copied().unwrap_or(Strings::Formatted);
         // The id the table gives the node as it opens: the walk keeps it in the library's own node index.
@@ -252,23 +222,17 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
             // No other node is kept apart for the reader of the tree.
         }
         self.subtree_ends.push(Position::from(id.saturating_add(1)));
-        ModelLexicalService.opened(
-            &mut self.names.lexical,
-            &mut self.names.names,
-            &self.nodes,
-            &self.parents,
-            &self.subtree_ends,
-            at,
-        );
         let from = FieldSlotIndex(self.fields.len());
-        NodeFieldsService.child_fields(
-            Placed {
-                node,
-                field,
-                parent,
-            },
-            &mut self.fields,
-        );
+        if self.emit_fields == FieldRequest::Wanted {
+            NodeFieldsService.child_fields(
+                Placed {
+                    node,
+                    field,
+                    parent,
+                },
+                &mut self.fields,
+            );
+        }
         self.open.push(OpenWalked {
             node,
             at,

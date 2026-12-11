@@ -8,7 +8,7 @@ use crate::domain::grammar::types::ByteIndex;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, FieldCode, NameText, Offset, TreeWrite as _};
+use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeWrite as _};
 
 impl Output for GoTreeWriter<'_, '_> {
     fn enter(&mut self, kind: Kind, start: Offset) {
@@ -41,7 +41,12 @@ const fn extra(kind: Extra) -> Kind {
 
 /// A byte's place in the file, as an offset of the table.
 fn offset(at: ByteIndex) -> Offset {
-    Offset::from(u32::try_from(at.0).unwrap_or(u32::MAX))
+    Offset::from(at.0)
+}
+
+/// Converts a `Count` byte position to a `ByteIndex`.
+fn byte_index(at: Count) -> ByteIndex {
+    ByteIndex(u32::try_from(usize::from(at)).unwrap_or(u32::MAX))
 }
 
 /// The pieces of one line of the file, its end included, which starts at `base`.
@@ -97,8 +102,12 @@ fn collect_pieces(text: ByteSlice<'_>, base: Offset, found: &mut Vec<Piece>) {
         let end = end.min(stop);
         found.push(Piece {
             kind,
-            start: Offset::from(base_u32.saturating_add(u32::from(offset(ByteIndex(at))))),
-            end: Offset::from(base_u32.saturating_add(u32::from(offset(ByteIndex(end))))),
+            start: Offset::from(
+                base_u32.saturating_add(u32::from(offset(byte_index(Count::from(at))))),
+            ),
+            end: Offset::from(
+                base_u32.saturating_add(u32::from(offset(byte_index(Count::from(end))))),
+            ),
         });
         at = end.max(at + 1);
     }
@@ -169,7 +178,7 @@ fn tokens(out: &mut impl Output, pieces: &[Piece]) {
 impl Modfile for ModfileService {
     fn read(&self, text: ByteSlice<'_>, out: &mut impl Output) {
         let bytes = <&[u8]>::from(text);
-        let end = offset(ByteIndex(bytes.len()));
+        let end = offset(byte_index(Count::from(bytes.len())));
         out.enter(extra(Extra::ModFile), Offset::from(0_u32));
         let mut opened = Opened::Closed;
         let mut start = 0;
@@ -181,7 +190,7 @@ impl Modfile for ModfileService {
                 .map_or(bytes.len(), |at| start + at + 1);
             collect_pieces(
                 ByteSlice::from(bytes.get(start..stop).unwrap_or_default()),
-                offset(ByteIndex(start)),
+                offset(byte_index(Count::from(start))),
                 &mut line_pieces,
             );
             opened = line(out, &line_pieces, opened);

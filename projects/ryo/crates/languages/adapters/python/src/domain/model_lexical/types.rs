@@ -1,7 +1,8 @@
 //! The types of the model's `lexical` part: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::model_names::types::{KeyHasher, NameCode, NameTable};
+use crate::domain::model_names::types::KeyHasher;
+use crate::domain::model_names::types::NameCode;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{Count, EmbeddedMapping, Position};
 use std::collections::{BTreeMap, HashMap};
@@ -24,21 +25,6 @@ pub(crate) struct TypedTree<'t, 'a> {
     pub(crate) annotations: BindingAnnotationTiming,
     /// Whether a bare annotated target declares a name in this source.
     pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
-    /// The names the walk interned: the name of each place, and the table.
-    pub(crate) named: &'t WalkNames,
-}
-
-/// What the walk writes of the model as it writes the file: the names it interned, the lexical part (each node read as it
-/// opens, `lexical::opened`) and the code of each name token of the file's own tree, in id order (none when the file's bytes
-/// were not text). The model copies the table and the lexical part; the engine reads the token codes.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct WalkNames {
-    /// The table the walk interned into.
-    pub names: NameTable,
-    /// The lexical part, by place: the name each node carries among it.
-    pub lexical: LexicalModel,
-    /// The code of each name token of the file's own tree, in id order.
-    pub of_token: Vec<NameCode>,
 }
 
 /// An embedded segment the walk wrote: the expression of a string the language reads as a type expression. The nodes of a

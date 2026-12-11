@@ -1,7 +1,7 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use super::super::types::{SyntaxSource, WalkOptions};
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree, Wholeness};
 use crate::domain::nodes::types::Node;
@@ -20,8 +20,7 @@ impl SyntaxPort for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        _source_kind: PythonSourceKind,
-        _reported: ReportedSyntax,
+        _options: WalkOptions,
         builder: &mut FileTreeWriter<'_>,
         mut buffers: WalkBuffers,
         on_walked: &mut impl FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
@@ -50,7 +49,6 @@ impl SyntaxPort for SyntaxFake {
             strings: buffers.strings,
             annotations: BindingAnnotationTiming::Immediate,
             declarations: AnnotatedDeclarations::Unbound,
-            names: buffers.names,
             text: NameText::from(source_text),
             completeness: Wholeness {
                 syntax: SyntaxCompleteness::Complete,
@@ -59,7 +57,6 @@ impl SyntaxPort for SyntaxFake {
         };
         on_walked(Walked::Whole(builder, &mut walked), &mut buffers.hosts);
         WalkBuffers {
-            names: walked.names,
             parents: walked.parents,
             ends: walked.ends,
             strings: walked.strings,

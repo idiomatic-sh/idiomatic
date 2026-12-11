@@ -863,8 +863,9 @@ fn assert_leak_free_and_linear(
 }
 
 /// Maximum permitted syntax-only peak heap multiplier over a ~290 KB Python module
-/// (measured ~86.4x; pinned with ~25% headroom).
-const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 108;
+/// (measured ~59.42x after Wave C2b-1b lazy `LexicalModel`, dead `of_token` removal, and
+/// syntax-only drop-AST-before-embed; pinned at 74x with ~24% headroom, down from 108x).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 74;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Python module.
 fn check_parse_memory_budget(language: &LanguageConnection) {
