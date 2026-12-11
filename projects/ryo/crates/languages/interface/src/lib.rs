@@ -104,6 +104,12 @@ pub use project::service::{absent, reads_manifests};
 
 pub use walk::concepts::numbered::interface::LanguageRegistration;
 pub use walk::concepts::numbered::types::NumberedWalk;
+pub use walk::concepts::parse_memory::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
+pub use walk::concepts::parse_memory::errors::ParseMemoryError;
+pub use walk::concepts::parse_memory::service::check_parse_memory_multiplier;
+pub use walk::concepts::parse_memory::types::{
+    HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ParseMemorySample,
+};
 pub use walk::constants::UNAVAILABLE_CAPABILITY;
 
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};

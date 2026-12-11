@@ -1,0 +1,77 @@
+//! Value types for the uniform parse-memory multiplier contract.
+
+use crate::author::types::{ByteSlice, SourcePath};
+use core::fmt;
+use ryo_table::Count;
+
+/// Peak or budgeted heap size measured in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HeapBytes(usize);
+
+impl From<usize> for HeapBytes {
+    #[inline]
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<HeapBytes> for usize {
+    #[inline]
+    fn from(value: HeapBytes) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for HeapBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.0)
+    }
+}
+
+/// Maximum permitted `peak_heap_bytes / source_bytes` multiplier during a syntax-only parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ParseMemoryMultiplier(u32);
+
+impl From<u32> for ParseMemoryMultiplier {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<ParseMemoryMultiplier> for u32 {
+    #[inline]
+    fn from(value: ParseMemoryMultiplier) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for ParseMemoryMultiplier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x", self.0)
+    }
+}
+
+/// Synthetic input sample and peak-heap multiplier ceiling for one language adapter.
+#[derive(Clone, Copy, Debug)]
+pub struct ParseMemorySample<'a> {
+    /// Logical path recognized by the language adapter (for example `"parse_memory.rs"`).
+    pub path: SourcePath<'a>,
+    /// Realistic ~200-300 KB source bytes parsed with zero semantic fills requested.
+    pub source: ByteSlice<'a>,
+    /// Maximum allowed peak heap multiple of `source.len()`.
+    pub max_multiplier: ParseMemoryMultiplier,
+}
+
+/// Measured peak-heap observation returned when a language adapter satisfies its multiplier ceiling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseMemoryReport {
+    /// Input source length in bytes.
+    pub source_bytes: Count,
+    /// Peak live heap bytes observed during syntax-only parse and `FileTree` projection.
+    pub peak_heap_bytes: HeapBytes,
+    /// Number of syntax tree elements projected into `FileTree`.
+    pub element_count: Count,
+    /// Configured ceiling multiplier checked against `peak_heap_bytes / source_bytes`.
+    pub max_multiplier: ParseMemoryMultiplier,
+}

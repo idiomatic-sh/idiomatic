@@ -13,8 +13,9 @@ use super::tables_fake::ColumnSink;
 use pulldown_cmark::{Options, Parser};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileTree, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,
+    ParseMemoryMultiplier, ParseMemorySample, Relation, RelationNeeds, SourcePath, Symbols,
+    TableFill, VisitRequest, WalkRequest, check_parse_memory_multiplier,
 };
 use std::path::{Path, PathBuf};
 
@@ -578,10 +579,39 @@ fn assert_leak_free_and_linear(
     );
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~237 KB Markdown document
+/// (measured ~27.8x; pinned with ~25% headroom).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 35;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Markdown document.
+fn check_parse_memory_budget() -> Result<(), String> {
+    let source = generated_document(950);
+    let linked = ryo_markdown::linked(QuietKit)
+        .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
+    let report = {
+        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        check_parse_memory_multiplier(
+            &linked,
+            ParseMemorySample {
+                path: SourcePath::from("parse_memory.md"),
+                source: ByteSlice::from(source.as_bytes()),
+                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+        )
+    }
+    .map_err(|err| format!("markdown parse-memory multiplier contract failed: {err}"))?;
+    assert!(
+        usize::from(report.element_count) > 0,
+        "markdown parse-memory sample must project non-empty syntax tree"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
     {
@@ -670,5 +700,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .map_err(|err| format!("ryo_markdown::linked failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
     }
+    drop(profiler);
+    check_parse_memory_budget()?;
     Ok(())
 }

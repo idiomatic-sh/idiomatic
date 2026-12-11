@@ -12,9 +12,9 @@ use super::tables_fake::ColumnSink;
 use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileRows, FileTree, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,
-    NumberedReader, Relation, RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest,
-    WalkRequest,
+    FileRows, FileTree, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,
+    NumberedReader, ParseMemoryMultiplier, ParseMemorySample, Relation, RelationNeeds, SourcePath,
+    Symbols, TableFill, VisitRequest, WalkRequest, check_parse_memory_multiplier,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -712,10 +712,39 @@ fn assert_leak_free_and_linear(
     );
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~256 KB Rust source file
+/// (measured ~152.8x; pinned with ~25% headroom).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 192;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~256 KB Rust module.
+fn check_parse_memory_budget() -> Result<(), String> {
+    let source = generated_module(480);
+    let linked =
+        ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let report = {
+        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        check_parse_memory_multiplier(
+            &linked,
+            ParseMemorySample {
+                path: SourcePath::from("parse_memory.rs"),
+                source: ByteSlice::from(source.as_bytes()),
+                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+        )
+    }
+    .map_err(|err| format!("rust parse-memory multiplier contract failed: {err}"))?;
+    assert!(
+        usize::from(report.element_count) > 0,
+        "rust parse-memory sample must project non-empty syntax tree"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
     // Run all single-threaded DHAT checks before `paired_allocation_comparison`: calling
@@ -803,8 +832,14 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .curr_blocks
             .saturating_sub(before_lifecycle.curr_blocks)
     );
+    drop(profiler);
+
+    // Run parse-memory multiplier contract before `paired_allocation_comparison` spawns
+    // `ra_ap_syntax`'s background `ParseNodeDropper` thread.
+    check_parse_memory_budget()?;
 
     {
+        let _paired_profiler = dhat::Profiler::builder().testing().build();
         let linked =
             ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;

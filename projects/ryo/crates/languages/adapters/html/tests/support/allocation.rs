@@ -12,8 +12,9 @@ use super::growth::generated_document;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileTree, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,
+    ParseMemoryMultiplier, ParseMemorySample, Relation, RelationNeeds, SourcePath, Symbols,
+    TableFill, VisitRequest, WalkRequest, check_parse_memory_multiplier,
 };
 use std::path::{Path, PathBuf};
 use swc_atoms::Atom;
@@ -691,10 +692,39 @@ fn prewarm_atom_table(source: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~212 KB HTML document
+/// (measured ~51.7x; pinned with ~25% headroom).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 65;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB HTML document.
+fn check_parse_memory_budget() -> Result<(), String> {
+    let source = generated_document(1_250);
+    let linked =
+        ryo_html::linked(QuietKit).map_err(|err| format!("ryo_html::linked failed: {err}"))?;
+    let report = {
+        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        check_parse_memory_multiplier(
+            &linked,
+            ParseMemorySample {
+                path: SourcePath::from("parse_memory.html"),
+                source: ByteSlice::from(source.as_bytes()),
+                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+        )
+    }
+    .map_err(|err| format!("html parse-memory multiplier contract failed: {err}"))?;
+    assert!(
+        usize::from(report.element_count) > 0,
+        "html parse-memory sample must project non-empty syntax tree"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
 
@@ -783,5 +813,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         "provider lifecycle leaked heap bytes: before={}, after={}",
         before_lifecycle.curr_bytes, after_lifecycle.curr_bytes
     );
+    drop(profiler);
+    check_parse_memory_budget()?;
     Ok(())
 }
