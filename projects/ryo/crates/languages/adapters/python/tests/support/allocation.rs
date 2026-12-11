@@ -7,10 +7,11 @@ use ruff_python_ast::{Expr, Mod, PythonVersion, Stmt};
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree,
+    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree, HeapBytes,
     LanguageConnection, LanguageNaming, NamedRequest, NoteRequest, NumberedReader, ObservedEntries,
-    ObservedEntryState, ProjectSearchScope, Relation, RelationNeeds, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkRequest,
+    ObservedEntryState, ParseMemoryMultiplier, ParseMemorySample, ProjectSearchScope, Relation,
+    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    check_parse_memory_multiplier,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -861,10 +862,35 @@ fn assert_leak_free_and_linear(
     );
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~290 KB Python module
+/// (measured ~86.4x; pinned with ~25% headroom).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 108;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Python module.
+fn check_parse_memory_budget(language: &LanguageConnection) {
+    let source = rich_python(650);
+    let report = {
+        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        check_parse_memory_multiplier(
+            language,
+            ParseMemorySample {
+                path: SourcePath::from("parse_memory.py"),
+                source: ByteSlice::from(source.as_bytes()),
+                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+        )
+    };
+    assert!(
+        matches!(report, Ok(ok) if usize::from(ok.element_count) > 0),
+        "python parse-memory multiplier contract failed: {report:?}",
+    );
+}
+
 /// Runs the DHAT paired parser comparison, zero-allocation reuse, column-crossing, leak-freedom,
 /// and linear allocation scaling proofs on `language`.
 pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir: &str) {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = match allocation_samples(&fixtures_dir) {
         Ok(samples) => samples,
@@ -956,4 +982,6 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
             .curr_blocks
             .saturating_sub(before_lifecycle.curr_blocks)
     );
+    drop(profiler);
+    check_parse_memory_budget(language);
 }

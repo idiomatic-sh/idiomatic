@@ -13,9 +13,10 @@ use super::growth::{generated_go_mod, generated_module};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileTree, FileTreeWriter, KindBits, LanguageConnection, LanguageNaming, NO_FIELD, NoteRequest,
-    NumberedReader, Offset, Relation, RelationNeeds, SourcePath, Symbols, TableFill,
-    TreeWrite as _, VisitRequest, WalkRequest, finished, writer,
+    FileTree, FileTreeWriter, HeapBytes, KindBits, LanguageConnection, LanguageNaming, NO_FIELD,
+    NoteRequest, NumberedReader, Offset, ParseMemoryMultiplier, ParseMemorySample, Relation,
+    RelationNeeds, SourcePath, Symbols, TableFill, TreeWrite as _, VisitRequest, WalkRequest,
+    check_parse_memory_multiplier, finished, writer,
 };
 use std::path::{Path, PathBuf};
 use tree_sitter::Parser;
@@ -606,10 +607,38 @@ fn assert_leak_free_and_linear(
     );
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~257 KB Go source module
+/// (measured ~104.5x; pinned with ~25% headroom).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 132;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB Go module.
+fn check_parse_memory_budget() -> Result<(), String> {
+    let source = generated_module(550);
+    let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
+    let report = {
+        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        check_parse_memory_multiplier(
+            &linked,
+            ParseMemorySample {
+                path: SourcePath::from("parse_memory.go"),
+                source: ByteSlice::from(source.as_bytes()),
+                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+        )
+    }
+    .map_err(|err| format!("go parse-memory multiplier contract failed: {err}"))?;
+    assert!(
+        usize::from(report.element_count) > 0,
+        "go parse-memory sample must project non-empty syntax tree"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
     {
@@ -700,5 +729,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
     }
+    drop(profiler);
+    check_parse_memory_budget()?;
     Ok(())
 }

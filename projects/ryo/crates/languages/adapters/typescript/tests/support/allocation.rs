@@ -12,8 +12,9 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
-    FileTree, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,
+    ParseMemoryMultiplier, ParseMemorySample, Relation, RelationNeeds, SourcePath, Symbols,
+    TableFill, VisitRequest, WalkRequest, check_parse_memory_multiplier,
 };
 use std::path::{Path, PathBuf};
 
@@ -636,10 +637,42 @@ fn assert_leak_free_and_linear(
     );
 }
 
+/// Maximum permitted syntax-only peak heap multiplier over a ~270 KB TypeScript module
+/// (measured ~287.4x; pinned with ~20% headroom).
+///
+/// NOTE: Wave C2b-1 will ratchet this ceiling down once `oxc_semantic` construction is moved
+/// lazily out of `parse()` when no semantic fills are requested.
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 350;
+
+/// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB TypeScript file.
+fn check_parse_memory_budget() -> Result<(), String> {
+    let source = generated_module(580);
+    let linked = ryo_typescript::linked(QuietKit)
+        .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
+    let report = {
+        let _peak_profiler = dhat::Profiler::builder().testing().build();
+        check_parse_memory_multiplier(
+            &linked,
+            ParseMemorySample {
+                path: SourcePath::from("parse_memory.ts"),
+                source: ByteSlice::from(source.as_bytes()),
+                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+        )
+    }
+    .map_err(|err| format!("typescript parse-memory multiplier contract failed: {err}"))?;
+    assert!(
+        usize::from(report.element_count) > 0,
+        "typescript parse-memory sample must project non-empty syntax tree"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let profiler = dhat::Profiler::builder().testing().build();
     let fixtures_dir = Path::new(manifest_dir).join("tests/fixtures/allocation");
     let samples = allocation_samples(&fixtures_dir)?;
 
@@ -729,5 +762,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
             .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
         paired_allocation_comparison(&linked, &samples)?;
     }
+    drop(profiler);
+    check_parse_memory_budget()?;
     Ok(())
 }

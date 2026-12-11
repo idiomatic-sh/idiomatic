@@ -7,6 +7,9 @@ Default (`--fast`) mode runs `fastapi` (Python, 413 Ruff rules), `ripgrep`
 warm cache). Pass `--full` to run the symmetric giant multi-language matrix
 (`django`, `dagster`, `ruff`, `polars`, `vscode`, `typescript`,
 `tastemaker-on-ryo`) with both 1-worker and 10-worker determinism checks.
+Pass `--torture` to run self-contained synthetic pathological packs across
+Python, Rust, TypeScript, and multi-language Tastemaker barrel fan-in (zero
+external git clones required).
 Pass `--bmf` to emit Asymptote Bencher Metric Format JSON to stdout.
 """
 from __future__ import annotations
@@ -517,6 +520,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Run full symmetric giant matrix (django, dagster, ruff, polars, vscode, typescript, tastemaker-on-ryo) with 1w + 10w passes.",
     )
     parser.add_argument(
+        "--torture",
+        action="store_true",
+        help="Run self-contained synthetic pathological torture packs (Python, Rust, TypeScript, Tastemaker multi-lang; no external clones required).",
+    )
+    parser.add_argument(
         "--bmf",
         action="store_true",
         help="Emit Asymptote Bencher Metric Format (BMF) JSON to stdout instead of the summary table.",
@@ -565,8 +573,6 @@ def main(argv: list[str] | None = None) -> int:
         config = tomllib.load(f)
 
     binary = build_runner() if args.build else discover_binary(args.binary)
-    evidence_root = discover_evidence_root(args.evidence_root)
-    targets_cache = discover_targets_cache(args.targets_cache)
 
     py_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "python" / "benchmarks" / "linters" / "ruff"
     rs_pack = REPO_ROOT / "projects" / "ryo" / "crates" / "languages" / "adapters" / "rust" / "benchmarks" / "linters" / "clippy"
@@ -574,6 +580,44 @@ def main(argv: list[str] | None = None) -> int:
     if not py_pack.is_dir() or not rs_pack.is_dir() or not ts_pack.is_dir():
         print(f"ERROR: linter packs missing ({py_pack}, {rs_pack}, {ts_pack})", file=sys.stderr)
         return 2
+
+    if args.torture:
+        if str(GATE_DIR) not in sys.path:
+            sys.path.insert(0, str(GATE_DIR))
+        import torture
+
+        t_start = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="ryo-e2e-torture-") as tmp:
+            all_rows, all_failures, gen_ms = torture.run_torture_gate(
+                binary=binary,
+                py_pack=py_pack,
+                rs_pack=rs_pack,
+                ts_pack=ts_pack,
+                work_dir=Path(tmp),
+                run_child_wait4=run_child_wait4,
+                parse_summary=parse_summary,
+            )
+        total_wall_s = time.monotonic() - t_start
+        if not args.bmf:
+            print_table(all_rows, total_wall_s)
+            refused_summary = ", ".join(
+                f"{r['target']}: refused_files={r.get('refused_files', 0)} refused={r.get('refused', 0)}"
+                for r in all_rows
+            )
+            print(f"Torture fixture generation: {gen_ms:.1f} ms | Refusals: {refused_summary}")
+        if all_failures:
+            print("\nTORTURE GATE FAILED:", file=sys.stderr)
+            for msg in all_failures:
+                print(f"  - {msg}", file=sys.stderr)
+            return 1
+        if args.bmf:
+            print(json.dumps(format_bmf(all_rows), indent=2, sort_keys=True))
+        else:
+            print("TORTURE GATE PASSED: 0 panics/OOMs/errors/unread/unknowns, 100% SHA-256 deterministic, all wall/RSS ceilings met.")
+        return 0
+
+    evidence_root = discover_evidence_root(args.evidence_root)
+    targets_cache = discover_targets_cache(args.targets_cache)
 
     workers = args.workers or int(config["defaults"]["workers"])
     if args.targets:
