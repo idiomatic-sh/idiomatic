@@ -149,6 +149,9 @@ pub fn request() -> CheckRequest {
         against: Against::Lock,
         fixing: Fixing::Report,
         groups: Groups::All,
+        tools: Vec::new(),
+        writing: crate::domain::ratchet::types::Writing::Write,
+        mode: super::types::CheckMode::Run,
     }
 }
 
@@ -218,6 +221,7 @@ pub fn up_request(
 pub fn down_request() -> crate::inbound::use_cases::down::types::DownRequest {
     crate::inbound::use_cases::down::types::DownRequest {
         start: ProductRoot(ROOT.into()),
+        tools: Vec::new(),
         writing: crate::domain::ratchet::types::Writing::Write,
     }
 }
@@ -644,6 +648,7 @@ pub fn expected_report(root: ProductRoot, has_finding: bool) -> CheckReport {
         against: Against::Lock,
         perf: asymptote_values::domain::perf::types::PerfOutcome::default(),
         failed_fixes: Vec::new(),
+        planned: Vec::new(),
     }
 }
 
@@ -760,6 +765,7 @@ fn disk_down(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     });
     let _report = service.down(DownRequest {
         start: ProductRoot(root.display().to_string().into()),
+        tools: Vec::new(),
         writing: crate::domain::ratchet::types::Writing::Write,
     })?;
     Ok(())

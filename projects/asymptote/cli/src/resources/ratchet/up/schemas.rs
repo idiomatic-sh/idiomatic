@@ -49,7 +49,7 @@ impl crate::outcome::remedy::Remedy for UpSchemaError {
 /// The arguments as the command line gives them, offered to the conversion.
 struct UpArgumentsSchema<'a> {
     /// Why these findings are accepted: it lands on every record written.
-    reason: String,
+    reason: Option<String>,
     /// Record only findings of this rule; repeat it for more.
     rule: Vec<String>,
     /// Record only findings in files this glob matches, relative to the product; repeat it for more.
@@ -58,6 +58,8 @@ struct UpArgumentsSchema<'a> {
     tool: Vec<String>,
     /// Record only the new finding at PATH:LINE, as `check` prints it; repeat it for more.
     at: Vec<String>,
+    /// Preview the planned lock additions without writing any lockfiles.
+    plan: bool,
     /// Where the command runs, and how: whether it writes among it.
     edge: &'a crate::edge::Edge,
 }
@@ -86,12 +88,15 @@ impl TryFrom<UpArgumentsSchema<'_>> for UpRequest {
 
     fn try_from(schema: UpArgumentsSchema<'_>) -> Result<Self, Self::Error> {
         let edge = schema.edge;
-        if schema.reason.trim().is_empty() {
-            return Err(UpSchemaError::BlankReason);
-        }
+        let reason = match schema.reason {
+            Some(text) if text.trim().is_empty() => return Err(UpSchemaError::BlankReason),
+            Some(text) => text,
+            None if schema.plan => String::new(),
+            None => return Err(UpSchemaError::BlankReason),
+        };
         Ok(Self {
             start: edge.start.clone(),
-            reason: Reason(schema.reason.into()),
+            reason: Reason(reason.into()),
             selectors: Selectors {
                 tools: schema
                     .tool
@@ -114,7 +119,11 @@ impl TryFrom<UpArgumentsSchema<'_>> for UpRequest {
                     .map(|text| at(text))
                     .collect::<Result<_, _>>()?,
             },
-            writing: edge.writing,
+            writing: if schema.plan {
+                Writing::DryRun
+            } else {
+                edge.writing
+            },
         })
     }
 }
@@ -125,11 +134,12 @@ impl TryFrom<UpArgumentsSchema<'_>> for UpRequest {
 ///
 /// `BlankReason` for a reason that says nothing, `At` for an `--at` that is not `path:line`.
 pub(super) fn request(
-    reason: String,
+    reason: Option<String>,
     rule: Vec<String>,
     path: Vec<String>,
     tool: Vec<String>,
     at: Vec<String>,
+    plan: bool,
     edge: &crate::edge::Edge,
 ) -> Result<UpRequest, UpSchemaError> {
     UpArgumentsSchema {
@@ -138,6 +148,7 @@ pub(super) fn request(
         path,
         tool,
         at,
+        plan,
         edge,
     }
     .try_into()

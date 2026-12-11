@@ -50,6 +50,17 @@ pub trait RepositoryPort: std::fmt::Debug + Send + Sync {
         targets: &super::types::Targets,
     ) -> Result<super::types::Targets, RepositoryError>;
 
+    /// Manifest-relative Git globs that match a changed filename, mapped to the first matched file path.
+    ///
+    /// # Errors
+    ///
+    /// Returns the repository error if Git cannot determine the difference.
+    fn matching_target_paths(
+        &self,
+        changes: &super::types::ChangedPaths,
+        targets: &super::types::Targets,
+    ) -> Result<super::types::MatchedTargets, RepositoryError>;
+
     /// The renames between `from` and the index and working tree.
     ///
     /// # Errors

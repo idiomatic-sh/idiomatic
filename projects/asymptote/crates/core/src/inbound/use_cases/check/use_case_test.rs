@@ -110,6 +110,12 @@ enum Scene {
     HigherIsBetterRegressedUp,
     /// A `higher-is-better` measure improves above its best and rewrites the lock upward.
     HigherIsBetterImproved,
+    /// `--tool` selects only named tools (combinable with `--groups`), never running or judging unselected tools.
+    ToolScoped,
+    /// `CheckMode::Plan` resolves every tool's `RUN`/`SKIP` decision with zero tool executions and zero lock writes.
+    PlanSelection,
+    /// An improved perf measure under `Writing::DryRun` withholds lock rewrites.
+    ImprovedDryRun,
 }
 
 /// `new/accepted/resolved verdict runs`, the tools' runs counted.
@@ -132,6 +138,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scene::HigherIsBetterImproved,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "Pass improved 1 HigherIsBetter; best 85; operations 2",
+        )),
+    },
+    Case {
+        name: CaseName("tool_filter_runs_and_judges_only_named_tools"),
+        word: Word::Succeeds,
+        input: || Scene::ToolScoped,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "single: lint (1 resolved, 0 stale); pair: lint+style (2 resolved); empty-intersection: 0 runs",
+        )),
+    },
+    Case {
+        name: CaseName("check_plan_resolves_selection_without_running_tools_or_writing_locks"),
+        word: Word::Succeeds,
+        input: || Scene::PlanSelection,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "diff: clippy=untargeted, affected=matched:crates/a/src/lib.rs, e2e=no-match, memory=out-groups; intersected: clippy=out-tools, affected=matched:crates/a/src/lib.rs, e2e=out-tools, memory=out-both; ran 0; locks 0; saves 0",
+        )),
+    },
+    Case {
+        name: CaseName("check_dry_run_withholds_perf_lock_rewrite"),
+        word: Word::Succeeds,
+        input: || Scene::ImprovedDryRun,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Pass improved 1 Withheld; operations 1",
         )),
     },
     Case {
@@ -527,7 +557,7 @@ fn initial(scene: Input) -> Scenario {
         Scene::OneInputEdited | Scene::FailureBesideSuccess | Scene::SinceLockOnly => two_tools(),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
         Scene::HigherIsBetterRegressedUp => higher_is_better_scenario(72.0),
-        Scene::HigherIsBetterImproved => higher_is_better_scenario(85.0),
+        Scene::HigherIsBetterImproved | Scene::ImprovedDryRun => higher_is_better_scenario(85.0),
         Scene::First
         | Scene::Warm
         | Scene::Edited
@@ -540,7 +570,9 @@ fn initial(scene: Input) -> Scenario {
         | Scene::SaveRefused
         | Scene::FailedAfterWarm
         | Scene::ManyRuns
-        | Scene::Nowhere => scenario(),
+        | Scene::Nowhere
+        | Scene::ToolScoped
+        | Scene::PlanSelection => scenario(),
     }
 }
 
@@ -1127,6 +1159,9 @@ fn told(scene: Input) -> Result<String, Failure> {
         ),
         Scene::HigherIsBetterRegressedUp => higher_is_better_regressed_up(&scenario),
         Scene::HigherIsBetterImproved => higher_is_better_improved(&scenario),
+        Scene::ToolScoped => tool_scoped_check(),
+        Scene::PlanSelection => plan_selection_check(),
+        Scene::ImprovedDryRun => improved_dry_run(&scenario),
         Scene::Warm => warm_as_cold(&scenario),
         Scene::RangeKept => {
             warm(&scenario)?;
@@ -1314,6 +1349,182 @@ fn higher_is_better_improved(scenario: &Scenario) -> Result<String, Failure> {
         direction,
         folded.perf[0].best.0,
         scenario.lock.held().len()
+    ))
+}
+
+/// Verifies `Writing::DryRun` withholds perf lock rewrites on improvement.
+fn improved_dry_run(scenario: &Scenario) -> Result<String, Failure> {
+    let report = use_case(scenario).check(CheckRequest {
+        writing: crate::domain::ratchet::types::Writing::DryRun,
+        ..request()
+    })?;
+    Ok(format!(
+        "{:?} improved {} {:?}; operations {}",
+        report.verdict,
+        report.perf.improved.len(),
+        report.perf.rewriting,
+        scenario.lock.held().len()
+    ))
+}
+
+/// Verifies `--tool` runs and judges only named tools (single, multiple, and combined with `--groups`).
+fn tool_scoped_check() -> Result<String, Failure> {
+    use asymptote_values::domain::manifest::types::{Group, Groups};
+    use asymptote_values::domain::violations::types::ToolId;
+    let mut fake = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["lint", "style", "bench"],
+    );
+    if let Some(bench) = fake.manifest.tools.get_mut(2) {
+        bench.groups = vec![Group("perf".into())];
+    }
+    let base = Scenario {
+        manifest: std::sync::Arc::new(fake),
+        tools: std::sync::Arc::new(
+            crate::outbound::tools::fixtures::fake::ToolsFake::default()
+                .answering("lint", 0, LOG)
+                .answering("style", 0, LOG)
+                .answering("bench", 0, LOG),
+        ),
+        sarif: std::sync::Arc::new(reading(
+            LOG,
+            vec![crate::outbound::sarif::fixtures::fake::result(
+                "src/a.rs", 1,
+            )],
+        )),
+        ..scenario()
+    };
+    let _first = use_case(&base).check(request())?;
+    let _accepted = up(&base)
+        .up(up_request(Selectors::default()))
+        .expect("accept all findings");
+    // Now all three tools report clean (resolved); judging unselected tools would report extra resolved records.
+    let clean = Scenario {
+        sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
+        ..base
+    };
+    let single = use_case(&clean).check(CheckRequest {
+        tools: vec![ToolId("lint".into())],
+        ..request()
+    })?;
+    let single_ran: Vec<&str> = single.runs.iter().map(|run| &*run.run.tool.0).collect();
+    let pair = use_case(&clean).check(CheckRequest {
+        tools: vec![ToolId("lint".into()), ToolId("style".into())],
+        ..request()
+    })?;
+    let pair_ran: Vec<&str> = pair.runs.iter().map(|run| &*run.run.tool.0).collect();
+    let empty = use_case(&clean).check(CheckRequest {
+        groups: Groups::Only(vec![Group("lint".into())]),
+        tools: vec![ToolId("bench".into())],
+        ..request()
+    })?;
+    Ok(format!(
+        "single: {} ({} resolved, {} stale); pair: {} ({} resolved); empty-intersection: {} runs",
+        single_ran.join("+"),
+        single.outcome.resolved.len(),
+        single.outcome.stale.len(),
+        pair_ran.join("+"),
+        pair.outcome.resolved.len(),
+        empty.runs.len()
+    ))
+}
+
+/// Verifies `CheckMode::Plan` resolves `RUN`/`SKIP` reasons without executing any tools or writing any locks.
+fn plan_selection_check() -> Result<String, Failure> {
+    use super::types::{CheckMode, PlanDecision, RunReason, SkipReason};
+    use asymptote_values::domain::manifest::types::{
+        Argument, Argv, Fix, Group, Groups, Manifest, Output, Pin, Seconds, Tool,
+    };
+    use asymptote_values::domain::violations::types::{RepoPath, ToolId};
+    let make = |id: &str, group: &str, target: Target| Tool {
+        id: ToolId(id.into()),
+        run: Argv(vec![Argument(id.into())]),
+        fix: Fix::Absent,
+        groups: vec![Group(group.into())],
+        output: Output::Sarif,
+        timeout: Seconds(60),
+        target,
+        tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
+    };
+    let manifest = crate::outbound::manifest::fixtures::fake::ManifestFake {
+        root: ProductRoot(super::fixtures::ROOT.into()),
+        manifest: Manifest {
+            asymptote: Pin::Unpinned,
+            tools: vec![
+                make("clippy", "lint", Target::Always),
+                make(
+                    "affected",
+                    "lint",
+                    Target::Glob(Pathspec("crates/a/**".into())),
+                ),
+                make("e2e", "lint", Target::Glob(Pathspec("e2e/**".into()))),
+                make("memory", "perf", Target::Glob(Pathspec("mem/**".into()))),
+            ],
+            members: Vec::new(),
+            hooks: Vec::new(),
+        },
+        written: std::sync::Mutex::default(),
+    };
+    let mut changed_target_paths = std::collections::BTreeMap::new();
+    let _inserted = changed_target_paths.insert(
+        Pathspec("crates/a/**".into()),
+        RepoPath("crates/a/src/lib.rs".into()),
+    );
+    let repository = crate::outbound::repository::fixtures::fake::RepositoryFake {
+        changed_target_paths,
+        ..crate::outbound::repository::fixtures::fake::RepositoryFake::default()
+    };
+    let product = Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        repository: std::sync::Arc::new(repository),
+        ..scenario()
+    };
+    let format_entries = |entries: &[super::types::PlannedTool]| {
+        entries
+            .iter()
+            .map(|entry| {
+                let tag = match &entry.decision {
+                    PlanDecision::Run(RunReason::Untargeted) => "untargeted".to_owned(),
+                    PlanDecision::Run(RunReason::FullCheck) => "full".to_owned(),
+                    PlanDecision::Run(RunReason::MatchedPath(path)) => {
+                        format!("matched:{}", path.0)
+                    }
+                    PlanDecision::Run(RunReason::LockChanged) => "lock".to_owned(),
+                    PlanDecision::Skip(SkipReason::OutsideGroups) => "out-groups".to_owned(),
+                    PlanDecision::Skip(SkipReason::OutsideTools) => "out-tools".to_owned(),
+                    PlanDecision::Skip(SkipReason::OutsideGroupsAndTools) => "out-both".to_owned(),
+                    PlanDecision::Skip(SkipReason::NoMatchedFiles) => "no-match".to_owned(),
+                    PlanDecision::Skip(SkipReason::Untargeted) => "skip-untargeted".to_owned(),
+                };
+                format!("{}={tag}", entry.tool.0)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let diff_plan = use_case(&product).check(CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        groups: Groups::Only(vec![Group("lint".into())]),
+        mode: CheckMode::Plan,
+        ..request()
+    })?;
+    let intersected = use_case(&product).check(CheckRequest {
+        against: Against::Since(Revision("origin/main".into())),
+        groups: Groups::Only(vec![Group("lint".into())]),
+        tools: vec![ToolId("affected".into())],
+        mode: CheckMode::Plan,
+        ..request()
+    })?;
+    Ok(format!(
+        "diff: {}; intersected: {}; ran {}; locks {}; saves {}",
+        format_entries(&diff_plan.planned),
+        format_entries(&intersected.planned),
+        product.tools.ran().len(),
+        product.lock.held().len(),
+        product
+            .store
+            .saves
+            .load(std::sync::atomic::Ordering::Relaxed)
     ))
 }
 

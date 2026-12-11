@@ -6,20 +6,30 @@ asymptote is the ratchet: its own product, not a part of Tastemaker, reading any
 
 ```text
 asymptote init [-n]                         # write a minimal asymptote.toml and the git hook scripts [hooks] lists
-asymptote check [<PATH_OR_GLOB>... | --diff <working-tree|staged|rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>]
+asymptote check [<PATH_OR_GLOB>... | --diff <working-tree|staged|rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>] [--tool <id>]... [--plan] [-n]
                                             # run the tools, judge them against the lock; 0 clean, 1 new, resolved or perf failing, 2 a tool failed
-asymptote up --reason <why> [--rule <id>]... [--path <glob>]... [--tool <id>]... [--at <path>:<line>]... [-n]
-asymptote down [-n]                         # drain every record the last check found fixed or no longer reported
+asymptote up [--reason <why>] [--rule <id>]... [--path <glob>]... [--tool <id>]... [--at <path>:<line>]... [--plan] [-n]
+asymptote down [--tool <id>]... [--plan] [-n]
+                                            # drain every record the last check found fixed or no longer reported (or only the named --tool ids)
 ```
 
-### Groups
+### Groups and `--tool`
 
 Every `[[tools]]` entry of `asymptote.toml` requires a `groups` array containing one or more nonempty labels of your choosing. Asymptote gives
 no group a meaning, and a tool's `output` (`sarif`, `bmf`, `junit`, or its exit status when absent) is read the same in any group. A
-plain `check` runs every tool; `check --groups lint,check` runs each tool labelled `lint` or `check` once, even when it belongs to both. A tool outside the
-groups is not run and not reported, and the lock's records of it are neither new nor resolved nor unjudged: they are not
-looked at. `--groups` is the one flag `check` takes for it; a group no tool of the products checked declares is an
-error naming it.
+plain `check` runs every tool; `check --groups lint,check` runs each tool labelled `lint` or `check` once, even when it belongs to both.
+Repeatable `--tool <id>` works uniformly across `check`, `up`, and `down`:
+
+- **`check --tool <id>`** selects only the named tool(s) (combinable with `--groups` or `--hook` as an intersection, or standalone). An unknown `--tool` ID not declared in any checked manifest fails clearly with an error. Tools outside the active `--groups` / `--tool` selection are not run and not reported, and the lock's records of them are neither new nor resolved nor unjudged: they are not looked at.
+- **`up --tool <id>`** accepts only new findings (and perf medians) of the named tool(s).
+- **`down --tool <id>`** drains only resolved findings (and resolved perf records) of the named tool(s), leaving all other tools' records untouched.
+
+### `--plan` vs `-n` / `--dry-run`
+
+- **`--plan`** previews the action on stdout in the chosen `--format` (`terminal`, `markdown`, `json`; `github`/`sarif` fall back to plain text on `check --plan`) **without executing any tools and without writing any locks**:
+  - `check --plan` resolves tool selection (`--groups`, `--hook`, `--tool`, `--diff`, `<PATH_OR_GLOB>...`) and prints each tool in manifest order with `RUN` or `SKIP` and a crisp reason (`untargeted`, `full check`, `matched <path>`, `lock changed`, `no files matched targets`, `outside --groups`, `outside --tool`, `outside --groups / --tool`), exiting `0` on a valid plan.
+  - `up --plan` and `down --plan` preview the planned lock additions or lock clears without writing any lockfiles (`--reason` is optional on `up --plan`).
+- **`-n` / `--dry-run`** runs `check` normally while withholding lockfile writes, and previews `up` / `down` / `init` without writing locks (printing text on stderr and JSON on stdout).
 
 ```toml
 [[tools]]
@@ -138,8 +148,8 @@ judged by its spread: `lower_value` and `upper_value`, or its `value` alone wher
 `asymptote up --reason <why> --tool <id>` seeds and accepts regressions: the last check's medians of the tool that have no record, or
 that regressed beyond their tolerance (`low > ceiling` for lower-is-better, or `high < floor` for higher-is-better), are written as records with `best` the median, in one operation however many there
 are, together with any findings the other selectors choose. A record updated keeps its reasons and appends `--reason`.
-`--rule`, `--path` and `--at` name findings and leave perf alone. `asymptote down` drops the records whose tool ran and
-no longer reports them.
+`--rule`, `--path` and `--at` name findings and leave perf alone. `asymptote down [--tool <id>]...` drops the records whose tool ran and
+no longer reports them (scoped to the named tool(s) when `--tool` is given).
 
 ### Workspaces
 
@@ -151,7 +161,7 @@ members = ["crates/*"]
 ```
 
 `asymptote check` at the root runs the root's own tools, then each member's, each member against its own lock and
-report, with `--groups` and `--fix` applied to all of them. Every line is prefixed with the product's path (`.` for the
+report, with `--groups`, `--tool`, `--plan`, and `--fix` applied to all of them. Every line is prefixed with the product's path (`.` for the
 root), and the run ends as the worst of them: 2 when a tool failed, then 1 for something new or resolved, then 0.
 Run inside a member (the nearest
 `asymptote.toml` is the member's), `check` runs that member alone, and so do `up` and `down`, which never reach the
@@ -300,7 +310,8 @@ the new findings its selectors choose, each record counting what the lock alread
 is new, in one operation whose parents are the lock's heads. `down` drops every record no finding of which occurs
 and lowers one some of whose findings still occur; a rename projection the run cannot carry is dropped from its old
 path. Either then appends a snapshot of the lock below every head once it holds 64 operations since its last snapshot,
-so snapshots stay one in 64 operations. `-n` (`--dry-run`) says on stderr what either would write and writes nothing.
+so snapshots stay one in 64 operations. `--plan` previews planned additions or clears on stdout without writing
+anything; `-n` (`--dry-run`) says on stderr what either would write and writes nothing.
 
 `down` also records each new finding an in-source ignore suppresses, as a suppressed record whose reason is
 `ignored in the source`: a finding fixed or ignored in the source with its reason is resolved.

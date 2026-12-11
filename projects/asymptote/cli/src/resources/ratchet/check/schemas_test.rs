@@ -606,6 +606,7 @@ fn report(verdict: Verdict) -> CheckReport {
         against: Against::Lock,
         perf: PerfOutcome::default(),
         failed_fixes: Vec::new(),
+        planned: Vec::new(),
     }
 }
 
@@ -723,8 +724,10 @@ fn requested(
         parsed.arguments.hook.as_deref(),
         parsed.arguments.fix,
         parsed.arguments.groups,
+        parsed.arguments.tool,
         &edge,
     )
+    .map(|request| super::planned(request, parsed.arguments.plan))
     .map_err(|error| error.to_string())
 }
 
@@ -797,9 +800,14 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 .into_iter()
                 .map(|(path, verdict)| (path.to_owned(), Ok(report(verdict))))
                 .collect();
-            let (printed, outcome) =
-                answered(layout, crate::output::Format::Terminal, products, None)
-                    .map_err(|outcome| format!("{outcome:?}"))?;
+            let (printed, outcome) = answered(
+                layout,
+                crate::output::Format::Terminal,
+                asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+                products,
+                None,
+            )
+            .map_err(|outcome| format!("{outcome:?}"))?;
             format!("{printed}|{outcome:?}")
         }
         Question::Refused(mapped) => super::CheckSchemaError::Hook {
@@ -816,7 +824,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 Group("lint".into()),
                 Group("perf".into()),
             ];
-            super::known(&request, None, &declared).map_err(|error| error.to_string())?;
+            super::known(&request, None, &declared, &[]).map_err(|error| error.to_string())?;
             "known".to_owned()
         }
         Question::FailureJson => failure_json()?,
@@ -834,6 +842,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
             return answered(
                 Layout::Product,
                 crate::output::Format::Terminal,
+                asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
                 products,
                 None,
             )
@@ -1009,6 +1018,7 @@ fn perf_markdown_higher() -> Result<String, Failure> {
     let (printed, _) = answered(
         Layout::Product,
         crate::output::Format::Markdown,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![(".".to_owned(), Ok(checked))],
         None,
     )
@@ -1211,6 +1221,7 @@ fn github_channels() -> Result<String, Failure> {
     let (printed, _) = answered(
         Layout::Workspace,
         crate::output::Format::Github,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![("crates/a".to_owned(), Ok(checked))],
         None,
     )
@@ -1267,6 +1278,7 @@ fn github_escaping() -> Result<String, Failure> {
     let (printed, _) = answered(
         Layout::Workspace,
         crate::output::Format::Github,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![("crates/a".to_owned(), Ok(checked))],
         None,
     )
@@ -1279,6 +1291,7 @@ fn github_clean() -> Result<String, Failure> {
     let (printed, _) = answered(
         Layout::Product,
         crate::output::Format::Github,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![(".".to_owned(), Ok(report(Verdict::Pass)))],
         None,
     )

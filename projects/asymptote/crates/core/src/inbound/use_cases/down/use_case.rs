@@ -28,7 +28,7 @@ use asymptote_values::domain::renames::types::{Carried, Head, Projection};
 use asymptote_values::domain::reports::service::{measured, observed};
 use asymptote_values::domain::reports::types::Observed;
 use asymptote_values::domain::violations::service::{keys, within};
-use asymptote_values::domain::violations::types::{Key, Suppression, Violation, Within};
+use asymptote_values::domain::violations::types::{Key, Suppression, ToolId, Violation, Within};
 
 /// The ports `down` reaches the outside through.
 #[derive(Debug)]
@@ -101,7 +101,24 @@ impl DownUseCase for DownUseCaseImpl {
             records,
             migrations,
         } = self.ports.accepted.projected(&head, &folded)?;
+        let selected = |tool: &ToolId| request.tools.is_empty() || request.tools.contains(tool);
+        let unselected_migrations = migrations
+            .iter()
+            .any(|migration| !selected(&migration.original.key.tool));
+        let records: Vec<_> = records
+            .into_iter()
+            .filter(|record| selected(&record.key.tool))
+            .collect();
+        let migrations: Vec<_> = migrations
+            .into_iter()
+            .filter(|migration| selected(&migration.original.key.tool))
+            .collect();
         let Observed { violations, runs } = observed(&report);
+        let violations: Vec<Violation> = violations
+            .into_iter()
+            .filter(|violation| selected(&violation.tool))
+            .collect();
+        let runs: Vec<_> = runs.into_iter().filter(|run| selected(&run.tool)).collect();
         let outcome = compare(&violations, &records, &runs);
         let seen: BTreeSet<Key> = keys(&violations);
         let carried = relocate(
@@ -158,8 +175,11 @@ impl DownUseCase for DownUseCaseImpl {
                 perf: Vec::new(),
                 perf_removed: perf.iter().map(|record| record.key.clone()).collect(),
             })?;
-            // The projections the run cannot carry were just dropped, so a snapshot loses none.
-            compaction = self.compact(&Carried::default(), &higher)?;
+            // The projections the run cannot carry were just dropped, so a snapshot loses none unless unselected tools
+            // still carry pending rename projections.
+            if !unselected_migrations {
+                compaction = self.compact(&Carried::default(), &higher)?;
+            }
         }
         Ok(DownReport {
             root,

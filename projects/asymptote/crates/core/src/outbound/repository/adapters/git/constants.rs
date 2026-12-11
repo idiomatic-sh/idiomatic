@@ -21,6 +21,15 @@ pub(super) const DIFF_TARGET: [&str; 5] = [
     "--no-ext-diff",
     "--no-renames",
 ];
+/// Which changed files match a manifest-relative pathspec, treating each side of a rename separately.
+pub(super) const DIFF_TARGET_NAMES: [&str; 6] = [
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-relative",
+    "--no-ext-diff",
+    "--no-renames",
+];
 /// Ask Git for staged changes.
 pub(super) const CACHED: &str = "--cached";
 /// The status git diff --quiet returns for a difference.

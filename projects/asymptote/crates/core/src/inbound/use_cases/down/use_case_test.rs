@@ -53,6 +53,8 @@ enum Scene {
     CodeMovedPartly,
     /// 100 rounds of an `up` and a `down`, a line edited between them: the most operations the lock held.
     Rounds,
+    /// Two tools (`alpha` and `beta`) both have resolved findings; `down --tool alpha` drains only `alpha`.
+    ToolScoped,
 }
 
 /// `dropped lowered operations verdict`, the verdict a check after it gives; for code that moved, the paths the lock
@@ -194,6 +196,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scene::CodeMovedPartly,
         expect: Expect::Value(std::borrow::Cow::Borrowed("0 0 2 Pass src/a.rs src/b.rs")),
     },
+    Case {
+        name: CaseName("down_with_tool_drains_only_named_tool_and_leaves_others_untouched"),
+        word: Word::Succeeds,
+        input: || Scene::ToolScoped,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "dropped alpha; remaining beta; ops 2",
+        )),
+    },
 ];
 
 /// The scenario once its code moved: `src/a.rs` and `src/b.rs` holding `in_a` and `in_b`, the tool reporting `reported`.
@@ -257,7 +267,8 @@ fn changed(scene: Scene, first: Scenario) -> Scenario {
         | Scene::HeadMoved
         | Scene::Moved
         | Scene::Reconfigured
-        | Scene::Rounds => first,
+        | Scene::Rounds
+        | Scene::ToolScoped => first,
     }
 }
 
@@ -325,7 +336,8 @@ fn told(scene: Input) -> Result<String, Failure> {
         | Scene::CodeMoved
         | Scene::OneMoved
         | Scene::CodeMovedPartly
-        | Scene::Rounds => after,
+        | Scene::Rounds
+        | Scene::ToolScoped => after,
     };
     let writing = if matches!(scene, Scene::DryRun) {
         Writing::DryRun
@@ -400,6 +412,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
     if matches!(input, Scene::Rounds) {
         return rounds().map(std::borrow::Cow::Owned);
     }
+    if matches!(input, Scene::ToolScoped) {
+        return tool_scoped().map(std::borrow::Cow::Owned);
+    }
     if matches!(input, Scene::ManifestMissing) {
         let product = scenario();
         let before = product.lock.held();
@@ -414,6 +429,59 @@ fn subject(input: Input) -> Result<Value, Failure> {
     }
 
     told(input).map(std::borrow::Cow::Owned)
+}
+
+/// Two tools both have resolved findings; `down --tool alpha` drains only `alpha`, leaving `beta` intact.
+fn tool_scoped() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::ToolId;
+    let manifest = ManifestFake::of(ROOT, &["alpha", "beta"]);
+    let tools = crate::outbound::tools::fixtures::fake::ToolsFake::default()
+        .answering("alpha", 0, LOG)
+        .answering("beta", 0, LOG);
+    let first = Scenario {
+        manifest: Arc::new(manifest),
+        tools: Arc::new(tools),
+        sarif: Arc::new(reading(LOG, vec![result("src/a.rs", 1)])),
+        ..scenario()
+    };
+    let _initial_check = use_case(&first).check(request()).expect("initial check");
+    let _accepted = up(&first)
+        .up(up_request(Selectors::default()))
+        .expect("accept both findings");
+    let fixed = Scenario {
+        sarif: Arc::new(reading(LOG, Vec::new())),
+        ..first
+    };
+    let _after_fix_check = use_case(&fixed).check(request()).expect("check after fix");
+    let planned = down(&fixed).down(DownRequest {
+        tools: vec![ToolId("alpha".into())],
+        writing: Writing::DryRun,
+        ..down_request()
+    })?;
+    assert_eq!(planned.dropped.len(), 1, "dry-run plans dropping alpha");
+    assert_eq!(fixed.lock.held().len(), 1, "dry-run writes zero operations");
+    let drained = down(&fixed).down(DownRequest {
+        tools: vec![ToolId("alpha".into())],
+        ..down_request()
+    })?;
+    let dropped_tools: Vec<&str> = drained
+        .dropped
+        .iter()
+        .map(|item| &*item.record.key.tool.0)
+        .collect();
+    let after = use_case(&fixed).check(request()).expect("check after down");
+    let remaining_resolved: Vec<&str> = after
+        .outcome
+        .resolved
+        .iter()
+        .map(|item| &*item.record.key.tool.0)
+        .collect();
+    Ok(format!(
+        "dropped {}; remaining {}; ops {}",
+        dropped_tools.join("+"),
+        remaining_resolved.join("+"),
+        fixed.lock.held().len()
+    ))
 }
 
 #[test]
