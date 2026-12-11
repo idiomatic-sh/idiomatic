@@ -523,7 +523,11 @@ where
     else {
         return Err(OperatorFault::MissingInput);
     };
-    if producer.consumers != crate::prepare::types::Consumers::Single
+    let consumer_ok = producer.consumers == crate::prepare::types::Consumers::Single
+        || (producer.consumers == crate::prepare::types::Consumers::Shared
+            && producer.profile.subgraph_weight.0
+                >= crate::kernels::concepts::subgraph::service::SHARED_PROBE_MIN_WEIGHT);
+    if !consumer_ok
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
         || producer.profile.subgraph_may_fault != crate::prepare::types::FaultRisk::Clean

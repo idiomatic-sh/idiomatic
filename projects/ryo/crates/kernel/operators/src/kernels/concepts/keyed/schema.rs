@@ -174,6 +174,13 @@ where
         /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
         policy: NullKeyPolicy,
     },
+    /// Resuming after executing a closed partition-keyed subgraph whose boundary entry was installed.
+    RunSubgraph {
+        /// Output node ID of the closed partition-keyed subgraph.
+        target_id: PlanNodeId,
+        /// All nodes inside the closed subgraph to clear from `frame` and `known` on completion.
+        subgraph_nodes: Vec<PlanNodeId>,
+    },
     /// Unwinding `pair_stack` with an optional restricted child table.
     Unwind {
         /// Restricted result produced by the child, or `None` to fall back to unrestricted pull.

@@ -385,25 +385,17 @@ pub(crate) enum MultiplicityBlindness {
     Blind,
 }
 
-/// Relative structural cost of a node's upstream subgraph for binary join ordering.
+/// Saturated upstream subgraph complexity weight used to order binary short-circuit joins.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum SubgraphCost {
-    /// Direct base scan or single-source projection/filter.
-    #[default]
-    Direct,
-    /// Multi-step derived subgraph (join, antijoin, union, aggregate, etc.).
-    Compound,
-    /// Contains an expensive graph or tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
-    Heavy,
-}
+pub(crate) struct SubgraphWeight(pub u16);
 
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
     /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
     pub heavy_traversal: TraversalCost,
-    /// Relative structural cost tier of this node's upstream subgraph.
-    pub subgraph_cost: SubgraphCost,
+    /// Relative structural weight of this node's upstream subgraph.
+    pub subgraph_weight: SubgraphWeight,
     /// Node outputs an unfiltered base/tree scan (high row count, poor short-circuit driver).
     pub unfiltered_scan: ScanSelectivity,
     /// This node or any upstream producer may raise a row/withheld fault whose order matters.
@@ -431,6 +423,8 @@ pub(crate) struct BoundNode {
     pub summary: StepSummary,
     /// Whether exactly one reader can safely request a narrowed result.
     pub consumers: Consumers,
+    /// Exact count of downstream consumers (operator inputs plus rule emissions) reading this node.
+    pub consumer_count: ryo_table::Count,
     /// All sources in authored input order.
     pub producers: Vec<Producer>,
     /// Resolved schemas in producer order.

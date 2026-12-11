@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
-    Producer, ScanSelectivity, SubgraphCost, TraversalCost,
+    Producer, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
 use crate::run::types::FileBuffers;
 use ryo_table::Tables;
@@ -79,7 +79,7 @@ fn producer_profile(
             .map_or(
                 NodeProfile {
                     heavy_traversal: TraversalCost::Light,
-                    subgraph_cost: SubgraphCost::Direct,
+                    subgraph_weight: SubgraphWeight(1),
                     unfiltered_scan: ScanSelectivity::Selective,
                     subgraph_may_fault: FaultRisk::MayFault,
                     file_domain: FileDomain::General,
@@ -89,7 +89,7 @@ fn producer_profile(
             ),
         Some(Producer::Relation(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
-            subgraph_cost: SubgraphCost::Direct,
+            subgraph_weight: SubgraphWeight(1),
             unfiltered_scan: ScanSelectivity::Unfiltered,
             subgraph_may_fault: FaultRisk::Clean,
             file_domain: FileDomain::General,
@@ -97,7 +97,7 @@ fn producer_profile(
         },
         Some(Producer::Hosted(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
-            subgraph_cost: SubgraphCost::Direct,
+            subgraph_weight: SubgraphWeight(1),
             unfiltered_scan: ScanSelectivity::Selective,
             subgraph_may_fault: FaultRisk::MayFault,
             file_domain: FileDomain::General,
@@ -226,12 +226,12 @@ where
         && (p_second.unfiltered_scan == ScanSelectivity::Selective
             || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
                 && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
-    let first_is_compound_vs_direct = p_first.subgraph_cost != SubgraphCost::Direct
-        && p_second.subgraph_cost == SubgraphCost::Direct;
+    let first_much_heavier =
+        p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(2).max(2);
     if (p_first.heavy_traversal == TraversalCost::Heavy
         || first_raw_tree
         || first_unfilled_rel
-        || first_is_compound_vs_direct)
+        || first_much_heavier)
         && second_is_selective
     {
         default_first

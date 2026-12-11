@@ -98,6 +98,21 @@ where
     policy: NullKeyPolicy,
 }
 
+/// Descent inputs for `descend_partition_subgraph`.
+struct SubgraphDescent<S>
+where
+    S: Tables,
+{
+    /// Output node ID of the closed partition-keyed subgraph.
+    target_id: PlanNodeId,
+    /// Output column on `target_id` restricted to `keys`.
+    target_col: ryo_table::ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    keys: S::DistinctKeys,
+    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+    policy: NullKeyPolicy,
+}
+
 /// Metadata identifying one unwinding restricted two-source select frame.
 #[derive(Clone, Copy)]
 struct RestrictedSelectFrame<'r> {
@@ -1242,6 +1257,179 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
     }
 
+    /// Execute the restricted boundary `Select` of a closed partition-keyed subgraph.
+    fn run_partition_entry_select<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        entry: &crate::kernels::concepts::subgraph::schema::PartitionEntry<'_>,
+        filtered_source: &Store::Table,
+    ) -> Result<Store::Table, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        use crate::run::concepts::writers::service::temporary_writer;
+        use crate::run::types::WriterSlot;
+        let step = if let Some(found) = cached_recipe(run.buffers, entry.entry_id, entry.entry_node)
+        {
+            found
+        } else {
+            let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();
+            let built = self.prepare(
+                run.program,
+                entry.entry_id,
+                &shapes,
+                run.inputs.kind_words(),
+                run.resources.symbols(),
+            )?;
+            store_recipe(run.buffers, entry.entry_id, entry.entry_node, built)?
+        };
+        let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+            return Err(OperatorFault::WrongOperation);
+        };
+        let spec = SelectSpec {
+            select: selection,
+            args: entry.entry_args,
+            bucketed: [None, None],
+            phase: crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
+        };
+        if entry.entry_node.producers.len() == 2 {
+            let other_source = select_order::kept_ordinal(entry.keyed_source);
+            let other_slot = OnceCell::new();
+            let other_read = self.pull_ready(run, entry.entry_id, other_source, &other_slot)?;
+            let frame = RestrictedSelectFrame {
+                id: entry.entry_id,
+                node: entry.entry_node,
+                args: entry.entry_args,
+                other_source,
+            };
+            self.run_restricted_pair_table(run, frame, spec, filtered_source, other_read)
+        } else {
+            let mut out = temporary_writer(
+                run.buffers,
+                WriterSlot::Output(entry.entry_id),
+                &entry.entry_node.shape,
+                0.into(),
+            )?;
+            let outcome = {
+                let st = run.buffers.as_mut();
+                let filtered_read = st.store.read(filtered_source);
+                let mut scratch = crate::kernels::schema::SelectScratch {
+                    seen: &mut st.projected,
+                    answers: &mut st.answers,
+                };
+                self.run_select(
+                    spec,
+                    &[filtered_read],
+                    run.resources,
+                    &mut out,
+                    &mut scratch,
+                )
+            };
+            finish(&mut run.buffers.as_mut().store, out, outcome)
+        }
+    }
+
+    /// Restrict and install the boundary `Select` entry of a closed partition-keyed subgraph.
+    fn descend_partition_subgraph<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        state: &mut KernelState<'r, Store, I::Start>,
+        descent: SubgraphDescent<Store>,
+        entry: crate::kernels::concepts::subgraph::schema::PartitionEntry<'r>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        use crate::kernels::concepts::subgraph::schema::SlotAvailability;
+        use crate::kernels::concepts::subgraph::service::subgraph_slots_availability;
+        use crate::prepare::types::StepScope;
+        use crate::run::concepts::writers::service::gather_keys_ordered;
+        use crate::run::types::{NodeRows, TableHandle};
+        let SubgraphDescent {
+            target_id,
+            target_col,
+            keys,
+            policy,
+        } = descent;
+        for ext_id in &entry.external_nodes {
+            if matches!(
+                crate::run::service::rows(run.buffers, *ext_id),
+                NodeRows::Absent
+            ) {
+                state.pair_phase = Some(PairProbePhase::Descend {
+                    target_id,
+                    target_col,
+                    keys,
+                    policy,
+                });
+                return Ok(Some(*ext_id));
+            }
+        }
+        if subgraph_slots_availability(run.buffers, &entry.subgraph_nodes)
+            != SlotAvailability::Vacant
+        {
+            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+            return Ok(None);
+        }
+        let keyed_slot = OnceCell::new();
+        let keyed_reader = self.pull_ready(run, entry.entry_id, entry.keyed_source, &keyed_slot)?;
+        let source_rows = usize::from(keyed_reader.rows());
+        if source_rows != 0 && keys.len() >= source_rows {
+            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+            return Ok(None);
+        }
+        let Some(keyed_shape) = entry
+            .entry_node
+            .source_shapes
+            .get(usize::from(entry.keyed_source))
+        else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let filtered_source = gather_keys_ordered(
+            run.buffers,
+            keyed_shape,
+            &keyed_reader,
+            entry.keyed_col,
+            keys,
+            policy,
+        )?;
+        if usize::from(run.buffers.as_ref().store.read(&filtered_source).rows()) == 0 {
+            run.buffers.as_mut().store.release(filtered_source);
+            crate::run::service::install(
+                run.buffers,
+                entry.entry_id,
+                NodeTable::Empty,
+                StepScope::PerFile,
+            );
+            crate::run::service::counted(run.buffers, entry.entry_id);
+            state.pair_phase = Some(PairProbePhase::RunSubgraph {
+                target_id,
+                subgraph_nodes: entry.subgraph_nodes,
+            });
+            return Ok(Some(target_id));
+        }
+        let built_table = self.run_partition_entry_select(run, &entry, &filtered_source);
+        run.buffers.as_mut().store.release(filtered_source);
+        let table = built_table?;
+        let installed = if usize::from(run.buffers.as_ref().store.read(&table).rows()) == 0 {
+            run.buffers.as_mut().store.release(table);
+            NodeTable::Empty
+        } else {
+            NodeTable::Materialized(TableHandle::Owned(table))
+        };
+        crate::run::service::install(run.buffers, entry.entry_id, installed, StepScope::PerFile);
+        crate::run::service::counted(run.buffers, entry.entry_id);
+        state.pair_phase = Some(PairProbePhase::RunSubgraph {
+            target_id,
+            subgraph_nodes: entry.subgraph_nodes,
+        });
+        Ok(Some(target_id))
+    }
+
     /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
     fn advance_pair_probe<'r, D, Store, P, R>(
         &self,
@@ -1273,6 +1461,28 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                         target_col,
                     )?
                     else {
+                        if let Some(entry) =
+                            crate::kernels::concepts::subgraph::service::partition_subgraph_entry(
+                                run.program,
+                                run.buffers,
+                                &run.inputs.phase(),
+                                target_id,
+                                target_col,
+                            )?
+                        {
+                            let sub = SubgraphDescent {
+                                target_id,
+                                target_col,
+                                keys,
+                                policy,
+                            };
+                            if let Some(missing) =
+                                self.descend_partition_subgraph(run, state, sub, entry)?
+                            {
+                                return Ok(PairProbeOutcome::NeedNode(missing));
+                            }
+                            continue;
+                        }
                         state.pair_phase = Some(PairProbePhase::Unwind { current: None });
                         continue;
                     };
@@ -1298,6 +1508,25 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     if let Some(missing) = suspended {
                         return Ok(PairProbeOutcome::NeedNode(missing));
                     }
+                }
+                Some(PairProbePhase::RunSubgraph {
+                    target_id,
+                    subgraph_nodes,
+                }) => {
+                    let owned = match crate::run::service::table(run.buffers, target_id) {
+                        NodeTable::Materialized(tbl) => Some(tbl),
+                        NodeTable::Empty => {
+                            let target_node = bound_node(run.program, target_id)?;
+                            Some(keyed::empty_table_of(
+                                run.buffers,
+                                target_id,
+                                &target_node.shape,
+                            )?)
+                        }
+                        NodeTable::Absent => None,
+                    };
+                    crate::run::service::clear_temporary_subgraph(run.buffers, &subgraph_nodes);
+                    state.pair_phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
                     if let Some(outcome) = self.unwind_one_pair_frame(run, state, current)? {
@@ -1336,15 +1565,23 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        if keyed::pair_probe_target(
+        let probeable = keyed::pair_probe_target(
             run.program,
             run.buffers,
             &run.inputs.phase(),
             *partner_id,
             eq_cols.partner,
         )?
-        .is_none()
-        {
+        .is_some()
+            || crate::kernels::concepts::subgraph::service::partition_subgraph_entry(
+                run.program,
+                run.buffers,
+                &run.inputs.phase(),
+                *partner_id,
+                eq_cols.partner,
+            )?
+            .is_some();
+        if !probeable {
             return Ok(PairProbeOutcome::Fallback);
         }
         let Some(kept_table) =
@@ -1910,11 +2147,17 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(owned);
         }
         keyed::release_pending(run.buffers, std::mem::take(&mut state.anti_stack));
-        if let Some(PairProbePhase::Unwind {
-            current: Some(owned),
-        }) = state.pair_phase.take()
-        {
-            run.buffers.as_mut().store.release(owned);
+        match state.pair_phase.take() {
+            Some(PairProbePhase::Unwind {
+                current: Some(owned),
+            }) => {
+                run.buffers.as_mut().store.release(owned);
+            }
+            Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
+                crate::run::service::clear_temporary_subgraph(run.buffers, &subgraph_nodes);
+            }
+            Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
+            | None => {}
         }
         keyed::release_pending_pairs(run.buffers, std::mem::take(&mut state.pair_stack));
         self.leave_probe(&mut state);

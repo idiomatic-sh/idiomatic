@@ -139,15 +139,15 @@ fn is_unfiltered_scan(
     }
 }
 
-/// Combined traversal and structural cost tiers derived for one bound node.
+/// Combined traversal and structural weight derived for one bound node.
 struct SubgraphProfile {
     /// Whether this node or an upstream producer runs a heavy graph/tree traversal.
     heavy_traversal: crate::prepare::types::TraversalCost,
-    /// Relative structural cost tier of this node's upstream subgraph.
-    subgraph_cost: crate::prepare::types::SubgraphCost,
+    /// Saturated structural weight of this node's upstream subgraph.
+    subgraph_weight: crate::prepare::types::SubgraphWeight,
 }
 
-/// Classify the static structural cost tier of `call` given already-bound upstream profiles.
+/// Classify the static structural weight of `call` given already-bound upstream profiles.
 fn compute_subgraph_cost(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
@@ -172,49 +172,51 @@ fn compute_subgraph_cost(
                 up.profile.heavy_traversal == crate::prepare::types::TraversalCost::Heavy
             }))
     });
-    if is_heavy_op || upstream_heavy {
-        return SubgraphProfile {
-            heavy_traversal: crate::prepare::types::TraversalCost::Heavy,
-            subgraph_cost: crate::prepare::types::SubgraphCost::Heavy,
-        };
-    }
-    let is_compound_op = inputs.len() > 1
-        || matches!(
-            call,
-            OperatorCall::Antijoin(_)
-                | OperatorCall::AsOf(_)
-                | OperatorCall::Difference(_)
-                | OperatorCall::GroupCount(_)
-                | OperatorCall::GroupDigest(_)
-                | OperatorCall::GroupMax(_)
-                | OperatorCall::GroupMin(_)
-                | OperatorCall::GroupOrdinal(_)
-                | OperatorCall::Intersection(_)
-                | OperatorCall::Order(_)
-                | OperatorCall::OrderedMatch(_)
-                | OperatorCall::Rank(_)
-                | OperatorCall::SpanBetween(_)
-                | OperatorCall::SpanBounds(_)
-                | OperatorCall::Union(_)
-        );
-    let upstream_compound = inputs.iter().any(|input| {
-        matches!(input, PlanInput::Node(id)
-        if graph
-            .as_ref()
-            .nodes
-            .get(plan_index(*id).0)
-            .is_some_and(|up| {
-                up.profile.subgraph_cost != crate::prepare::types::SubgraphCost::Direct
-            }))
-    });
-    let subgraph_cost = if is_compound_op || upstream_compound {
-        crate::prepare::types::SubgraphCost::Compound
+    let self_weight: u16 = if is_heavy_op {
+        256
+    } else if matches!(
+        call,
+        OperatorCall::Antijoin(_)
+            | OperatorCall::GroupCount(_)
+            | OperatorCall::GroupDigest(_)
+            | OperatorCall::GroupMax(_)
+            | OperatorCall::GroupMin(_)
+            | OperatorCall::GroupOrdinal(_)
+            | OperatorCall::SpanBetween(_)
+            | OperatorCall::SpanBounds(_)
+    ) {
+        4
+    } else if inputs.len() > 1 {
+        2
     } else {
-        crate::prepare::types::SubgraphCost::Direct
+        1
     };
+    let upstream_weight = inputs.iter().fold(0_u16, |acc, input| {
+        let added = match input {
+            PlanInput::Node(id) => graph
+                .as_ref()
+                .nodes
+                .get(plan_index(*id).0)
+                .map_or(0_u16, |up| up.profile.subgraph_weight.0),
+            PlanInput::Tree(_)
+            | PlanInput::Catalog { .. }
+            | PlanInput::Relation(_)
+            | PlanInput::Frontier(_)
+            | PlanInput::Hosted(_)
+            | PlanInput::Supplied(_)
+            | PlanInput::Observation(_) => 0_u16,
+        };
+        acc.saturating_add(added)
+    });
     SubgraphProfile {
-        heavy_traversal: crate::prepare::types::TraversalCost::Light,
-        subgraph_cost,
+        heavy_traversal: if is_heavy_op || upstream_heavy {
+            crate::prepare::types::TraversalCost::Heavy
+        } else {
+            crate::prepare::types::TraversalCost::Light
+        },
+        subgraph_weight: crate::prepare::types::SubgraphWeight(
+            self_weight.saturating_add(upstream_weight),
+        ),
     }
 }
 
@@ -231,27 +233,9 @@ fn compute_node_profile(
     use ryo_relations::Catalog as _;
     let SubgraphProfile {
         heavy_traversal,
-        subgraph_cost,
+        subgraph_weight,
     } = compute_subgraph_cost(call, inputs, graph);
     let unfiltered_scan = is_unfiltered_scan(call, inputs, graph);
-    let subgraph_may_fault = fault.is_some()
-        || !matches!(fails, RowFailure::Never)
-        || inputs.iter().any(|input| match input {
-            PlanInput::Node(id) => graph
-                .as_ref()
-                .nodes
-                .get(plan_index(*id).0)
-                .is_none_or(|up| {
-                    up.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::MayFault
-                }),
-            PlanInput::Hosted(_) => true,
-            PlanInput::Tree(_)
-            | PlanInput::Catalog { .. }
-            | PlanInput::Relation(_)
-            | PlanInput::Frontier(_)
-            | PlanInput::Supplied(_)
-            | PlanInput::Observation(_) => false,
-        });
     let is_clean = scope == crate::prepare::types::StepScope::PerFile
         && !inputs.is_empty()
         && inputs.iter().all(|input| match input {
@@ -270,9 +254,32 @@ fn compute_node_profile(
             | PlanInput::Supplied(_)
             | PlanInput::Observation(_) => false,
         });
+    let clean_span_op = is_clean
+        && matches!(
+            call,
+            OperatorCall::SpanBounds(_) | OperatorCall::SpanBetween(_)
+        );
+    let subgraph_may_fault = fault.is_some()
+        || (!clean_span_op && !matches!(fails, RowFailure::Never))
+        || inputs.iter().any(|input| match input {
+            PlanInput::Node(id) => graph
+                .as_ref()
+                .nodes
+                .get(plan_index(*id).0)
+                .is_none_or(|up| {
+                    up.profile.subgraph_may_fault == crate::prepare::types::FaultRisk::MayFault
+                }),
+            PlanInput::Hosted(_) => true,
+            PlanInput::Tree(_)
+            | PlanInput::Catalog { .. }
+            | PlanInput::Relation(_)
+            | PlanInput::Frontier(_)
+            | PlanInput::Supplied(_)
+            | PlanInput::Observation(_) => false,
+        });
     NodeProfile {
         heavy_traversal,
-        subgraph_cost,
+        subgraph_weight,
         unfiltered_scan,
         subgraph_may_fault: if subgraph_may_fault {
             crate::prepare::types::FaultRisk::MayFault
@@ -362,6 +369,7 @@ pub(in crate::prepare) fn build_graph(
                 .collect(),
             scope: *scope,
             consumers: Consumers::Unused,
+            consumer_count: ryo_table::Count::from(0),
             producers: node.inputs.0.iter().copied().map(producer).collect(),
             lifetime: node.scope,
             source_shapes: source_shapes.into_iter().cloned().collect(),
@@ -543,6 +551,7 @@ fn count_consumers(
             .nodes
             .get_mut(plan_index(*id).0)
             .ok_or(OperatorFault::MissingInput)?;
+        node.consumer_count = ryo_table::Count::from(usize::from(node.consumer_count) + 1);
         node.consumers = match node.consumers {
             Consumers::Unused => Consumers::Single,
             Consumers::Single | Consumers::Shared => Consumers::Shared,

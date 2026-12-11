@@ -11,5 +11,6 @@ pub(crate) mod recipe;
 pub(crate) mod select;
 pub(crate) mod select_order;
 pub(crate) mod storage;
+pub(crate) mod subgraph;
 pub(crate) mod traversal;
 pub(crate) mod unary;

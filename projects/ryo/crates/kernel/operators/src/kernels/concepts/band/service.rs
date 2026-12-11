@@ -1382,10 +1382,6 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
     let partner_total = usize::from(input.partner.rows());
-    let has_high_card_key = input
-        .non_file_pairs
-        .iter()
-        .any(|eq| matches!(eq.kind, CellKind::Node | CellKind::Span));
     if let Some(p_rows) = input.partner_prefiltered {
         if p_rows.len().saturating_mul(2) <= partner_total {
             let key_cols = if input.non_file_pairs.len() >= 2 {
@@ -1428,7 +1424,6 @@ where
         }));
     }
     if input.non_file_pairs.len() >= 2
-        && !has_high_card_key
         && partner_total > 0
         && usize::from(input.driver_est).saturating_mul(4) >= partner_total
     {

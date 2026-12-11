@@ -205,6 +205,34 @@ where
         }
     }
 }
+/// Clear temporary frame slots and cached stop entries for a restricted subgraph without marking
+/// those nodes as statically released, leaving all memo slots unpoisoned for later consumers.
+pub(crate) fn clear_temporary_subgraph<S>(buffers: &mut FileBuffers<S>, nodes: &[PlanNodeId])
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    for &node in nodes {
+        let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
+            .unwrap_or(usize::MAX);
+        if let Some(entry) = state.frame.get_mut(slot_idx)
+            && entry.owner == node
+        {
+            entry.owner = PlanNodeId::from(u32::MAX);
+            if let NodeTable::Materialized(TableHandle::Owned(table)) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
+            {
+                state.store.release(table);
+            }
+        }
+        if let Some(known) = state
+            .known
+            .get_mut(crate::prepare::concepts::demands::service::plan_index(node).0)
+        {
+            known.epoch = crate::run::types::StopEpoch(0);
+        }
+    }
+}
 /// Temporarily isolate restricted results; release temporary tables before restoring the normal frame.
 pub fn with_restricted_frame<S, R>(
     buffers: &mut FileBuffers<S>,
