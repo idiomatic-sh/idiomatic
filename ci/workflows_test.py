@@ -138,11 +138,12 @@ def problems(workflow: dict) -> list[str]:
     for name, job in jobs.items():
         positions = checks(job)
         # Asymptote 0.2.0 `--diff <rev>` reads `.asymptote/operations/*.lock` from `<rev>` alone (ignoring PR `up`/`down`),
-        # so a PR job may pair working-tree `lint,clippy` with changed-target `pr-test --diff origin/<base_ref>` on the same runner.
+        # so a PR job may pair working-tree `lint,pr-clippy` (or `lint,clippy` on main) with `pr-test --diff origin/<base_ref>`.
         is_ratchet_plus_diff_tests = (
             len(positions) == 2
             and positions[1] == positions[0] + 1
-            and "--groups lint,clippy" in job["steps"][positions[0]]["run"]
+            and "lint,pr-clippy" in job["steps"][positions[0]]["run"]
+            and "lint,clippy" in job["steps"][positions[0]]["run"]
             and "pr-test --diff origin/" in job["steps"][positions[1]]["run"]
         )
         if len(positions) > 1 and not is_ratchet_plus_diff_tests:
@@ -415,7 +416,7 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # runs --profile pr-rust --no-build, judges lint,clippy against the working-tree lock, and runs pr-test with --diff origin/<base_ref> on PRs.
+    # runs --profile pr-rust --no-build, judges lint,pr-clippy (or lint,clippy on main) against the working-tree lock, and runs pr-test with --diff origin/<base_ref> on PRs.
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -423,7 +424,10 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
-    assert "asymptote check --root projects/${{ matrix.product }} --groups lint,clippy" in linux_runs
+    assert (
+        "asymptote check --root projects/${{ matrix.product }} --groups "
+        "${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}"
+    ) in linux_runs
     assert (
         "asymptote check --root projects/${{ matrix.product }} --groups "
         "${{ github.event_name == 'pull_request' && format('pr-test --diff origin/{0}', github.base_ref || 'main') || 'pr-main' }}"
@@ -647,29 +651,41 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert by_id["bench"]["groups"] == ["bench"]
     assert by_id["check-e2e-gate"]["target"] == "../../tools/perf/e2e-gate/**"
     assert {"pr", "pr-test"} <= set(by_id["check-e2e-gate"]["groups"])
-    # All 9 language adapters are expanded as literal tools with valid Git :(glob) targets,
-    # and upstream tools (`test-manifest`, `test-kernel`, `test-language-interface`, `test-engine`, `test-workflows`, `test-sdk`)
-    # run all affected downstream crates so upstream edits never skip downstream tests.
+    # All 9 language adapters remain in `check` for nightly/release runs, while PR `pr-test` runs the single
+    # cargo-metadata reverse-dependency runner `test-affected` across all three products (no overlapping manual test-* lists).
     lang_dirs = sorted(p.name for p in (ROOT / "projects/ryo/crates/languages/adapters").iterdir() if p.is_dir())
     for lang in lang_dirs:
         tool = by_id[f"test-language/{lang}"]
         assert tool["target"] == f"crates/languages/adapters/{lang}/**"
-        assert "pr" in tool["groups"] and "check" in tool["groups"]
-    assert by_id["test-manifest"]["target"] == "Cargo.*" and "--workspace" in by_id["test-manifest"]["run"]
-    assert by_id["test-kernel"]["target"] == "crates/kernel/**" and "--workspace" in by_id["test-kernel"]["run"]
-    assert by_id["test-language-interface"]["target"] == "crates/languages/interface/**"
-    assert {"idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo", "idiomatic-sh-ryo-python"} <= set(by_id["test-language-interface"]["run"])
-    assert by_id["test-engine"]["target"] == "crates/engine/**"
-    assert {"idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"} <= set(by_id["test-engine"]["run"])
-    assert by_id["test-workflows"]["target"] == "crates/workflows/**"
-    assert {"idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"} <= set(by_id["test-workflows"]["run"])
-    assert by_id["test-sdk"]["target"] == "crates/edges/sdk/**"
-    assert {"idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo"} <= set(by_id["test-sdk"]["run"])
-    # Small product workspaces keep test-core and test-cli untargeted in `pr` so upstream/manifest/example edits never skip tests.
+        assert tool["groups"] == ["check"]
+    assert by_id["test-manifest"]["groups"] == ["pr-main"] and "--workspace" in by_id["test-manifest"]["run"]
+    for retired in ("test-kernel", "test-language-interface", "test-engine", "test-workflows", "test-sdk"):
+        assert retired not in by_id, retired
+    # Every product wires `test-affected` as its single nextest runner in `pr-test`, and `pr-clippy` for PR clippy
+    # (skipping heavy benches on products that have them, paired with targeted `clippy-benches`).
+    for product in PRODUCTS:
+        product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
+        affected_tool = product_tools["test-affected"]
+        assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py"], product
+        assert {"pr", "pr-test"} <= set(affected_tool["groups"]), product
+        assert "target" not in affected_tool, product
+        pr_test_nextest = [
+            tid for tid, t in product_tools.items() if "pr-test" in t["groups"] and ("nextest" in " ".join(t["run"]) or tid == "test-affected")
+        ]
+        assert pr_test_nextest == ["test-affected"], (product, pr_test_nextest)
+        pr_clippy_tools = [t for t in product_tools.values() if "pr-clippy" in t["groups"]]
+        assert len(pr_clippy_tools) == 1, product
+        if product in ("ryo", "tastemaker"):
+            assert "--benches" not in " ".join(pr_clippy_tools[0]["run"]), product
+            assert "--lib --bins --tests --examples" in " ".join(pr_clippy_tools[0]["run"]), product
+            benches_clippy = product_tools["clippy-benches"]
+            assert benches_clippy["target"] == "**/benches/**", product
+            assert {"pr", "pr-test"} <= set(benches_clippy["groups"]), product
+            assert "--benches" in " ".join(benches_clippy["run"]), product
     for small in ("tastemaker", "asymptote"):
         small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
-        assert "target" not in small_tools["test-core"], small
-        assert "target" not in small_tools["test-cli"], small
+        assert small_tools["test-core"]["groups"] == ["check", "pr-main"], small
+        assert small_tools["test-cli"]["groups"] == ["check", "pr-main"], small
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:

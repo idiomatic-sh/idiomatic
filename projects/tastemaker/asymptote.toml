@@ -23,10 +23,28 @@ timeout-seconds = 1800
 
 [[tools]]
 id = "cargo-clippy"
-groups = ["clippy", "pr"]
+groups = ["clippy"]
 # Every clippy and compiler warning is a SARIF result the lock ratchets (clippy-sarif,
 # pinned in tools/install.py); a compile error or a denied lint fails the run, never clean.
 run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --all-targets --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
+output = "sarif"
+timeout-seconds = 3600
+
+[[tools]]
+id = "cargo-clippy-pr"
+groups = ["pr", "pr-clippy"]
+# PR clippy checks libs, bins, tests, and examples without compiling heavy bench binaries;
+# benches are still clippy-checked by `clippy-benches` when any bench changes and by `cargo-clippy` on main/nightly/release.
+run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --lib --bins --tests --examples --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
+output = "sarif"
+timeout-seconds = 3600
+
+[[tools]]
+id = "clippy-benches"
+groups = ["pr", "pr-test"]
+target = "**/benches/**"
+# Clippy bench targets whenever a PR edits any benchmark file.
+run = ["bash", "-c", "set -o pipefail; clippy-sarif --version </dev/null >&2 && CARGO_BUILD_JOBS=6 cargo clippy --workspace --benches --all-features --locked --message-format=json -- --cap-lints warn | python3 ../../ci/scripts/checks/cargo_diagnostics.py | clippy-sarif"]
 output = "sarif"
 timeout-seconds = 3600
 
@@ -39,18 +57,25 @@ timeout-seconds = 3600
 
 [[tools]]
 id = "test-core"
-groups = ["check", "pr", "pr-test", "pr-main"]
-# The core crates' tests, every feature on. Untargeted in `pr` because the workspace is small and fast,
-# so editing crates/**, cli/**, Cargo.*, or examples/** never skips downstream tests.
+groups = ["check", "pr-main"]
+# The core crates' tests, every feature on. Full-suite runs (`check` and `pr-main`) run core and CLI;
+# PR runs use `test-affected` to invoke `cargo nextest run` once on the exact affected closure.
 # The BDD runners and the doctests, which nextest cannot list, run in `test-bdd` and `test-doc`.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-tastemaker-core) | package(=idiomatic-sh-tastemaker-values)"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-cli"
-groups = ["check", "pr", "pr-test", "pr-main"]
-# The command line's tests: it links every crate of the product. Untargeted in `pr` so core/manifest/example edits always test the CLI.
+groups = ["check", "pr-main"]
+# The command line's tests: it links every crate of the product.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-tastemaker)"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "test-affected"
+groups = ["pr", "pr-test"]
+# Exact cargo-metadata reverse-dependency closure of changed files, invoking `cargo nextest run` once.
+run = ["python3", "../../ci/scripts/checks/affected_nextest.py"]
 timeout-seconds = 3600
 
 [[tools]]

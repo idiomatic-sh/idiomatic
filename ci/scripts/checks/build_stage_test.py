@@ -31,15 +31,18 @@ def test_compilation_preserves_diagnostics_and_failure_before_following_stages(t
 
 @pytest.mark.parametrize("product", PRODUCTS)
 def test_style_failure_has_its_own_mandatory_quality_group(product):
+    data = tomllib.loads((ROOT / "projects" / product / "asymptote.toml").read_text())
     build = tool(product, "build")
     quality = tool(product, "cargo-clippy")
+    pr_quality = next(item for item in data["tools"] if "pr-clippy" in item["groups"])
     assert "cargo clippy" not in build["run"][2]
     assert "clippy" in quality["groups"]
-    assert "pr" in quality["groups"]
     assert "cargo clippy" in " ".join(quality["run"])
+    assert "pr" in pr_quality["groups"]
+    assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # lint,clippy (working-tree ratchet) and pr-test (changed-target PR tests) run on every pull request in check-linux.
-    assert "--groups lint,clippy" in workflow
+    # lint,pr-clippy (PR working-tree ratchet, skipping benches unless changed) / lint,clippy (main) and pr-test run in check-linux.
+    assert "'lint,pr-clippy' || 'lint,clippy'" in workflow
     assert "format('pr-test --diff origin/{0}', github.base_ref || 'main')" in workflow
 
 
