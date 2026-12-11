@@ -38,6 +38,7 @@ impl ManifestFake {
                         groups: vec![Group("lint".into())],
                         timeout: Seconds(60),
                         tolerance: std::collections::BTreeMap::new(),
+                        direction: std::collections::BTreeMap::new(),
                     })
                     .collect(),
                 members: Vec::new(),

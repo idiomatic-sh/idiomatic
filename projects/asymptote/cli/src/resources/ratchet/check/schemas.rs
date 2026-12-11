@@ -18,9 +18,13 @@ use asymptote_values::domain::judgement::types::{
     Verdict,
 };
 use asymptote_values::domain::manifest::service::{groups, hooked, mapped};
-use asymptote_values::domain::manifest::types::{Group, Groups, HookWord, Layout};
-use asymptote_values::domain::operations::types::Revision;
-use asymptote_values::domain::operations::types::{BenchmarkName, MeasureName, PerfKey};
+use asymptote_values::domain::manifest::types::{
+    Direction, Group, Groups, HookWord, Layout, Percent,
+};
+use asymptote_values::domain::operations::types::{
+    BenchmarkName, MeasureName, Number, PerfKey, Revision,
+};
+use asymptote_values::domain::perf::service::threshold;
 use asymptote_values::domain::perf::types::{PerfOutcome, Rewriting};
 use asymptote_values::domain::violations::types::{Justification, Standing, Suppression, ToolId};
 
@@ -778,14 +782,33 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum PerfStatusSchema {
-    /// Over the best.
+    /// Outside the best (beyond tolerance).
     Regressed,
     /// No record.
     Unseeded,
-    /// Under the best.
+    /// Strictly better than the best.
     Improved,
     /// Its record is no longer reported.
     Resolved,
+}
+
+/// Whether lower or higher values are better for a measure, as JSON reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum PerfDirectionSchema {
+    /// Lower values are better.
+    LowerIsBetter,
+    /// Higher values are better.
+    HigherIsBetter,
+}
+
+impl From<Direction> for PerfDirectionSchema {
+    fn from(direction: Direction) -> Self {
+        match direction {
+            Direction::LowerIsBetter => Self::LowerIsBetter,
+            Direction::HigherIsBetter => Self::HigherIsBetter,
+        }
+    }
 }
 
 /// One median that is not within its record, or a record that cannot be judged.
@@ -809,6 +832,9 @@ pub(super) struct PerfFindingSchema {
     /// The measure's allowed tolerance in whole percent, for a regression.
     #[serde(skip_serializing_if = "Option::is_none")]
     tolerance_percent: Option<u32>,
+    /// Whether lower or higher values are better for this measure, for judged regressions and improvements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<PerfDirectionSchema>,
 }
 
 /// The counts.
@@ -847,19 +873,6 @@ fn delta_percent(best: f64, value: f64) -> Option<f64> {
     delta.is_finite().then_some(delta)
 }
 
-/// The regression ceiling, `best * (1 + tolerance / 100)`, keeping exact integer scaling when possible.
-fn perf_ceiling(best: f64, tolerance: u32) -> f64 {
-    if tolerance == 0_u32 {
-        return best;
-    }
-    let scaled = (best * (100.0_f64 + f64::from(tolerance))) / 100.0_f64;
-    if scaled.is_finite() {
-        scaled
-    } else {
-        best * (1.0_f64 + f64::from(tolerance) / 100.0_f64)
-    }
-}
-
 /// Formats a signed percentage delta (`+5.9%`, `-30.0%`), normalizing `-0.0%` to `+0.0%`.
 fn format_delta(delta: f64) -> String {
     let formatted = format!("{delta:+.1}%");
@@ -870,22 +883,26 @@ fn format_delta(delta: f64) -> String {
     }
 }
 
-/// Formats `<best> -> <value> (+X.X%, tolerance T%, ceiling C)` for a regression, omitting `%` when `best` is zero.
+/// Formats `<best> -> <value> (<delta>, tolerance T%, ceiling C|floor F)` for a regression, omitting `%` when `best` is zero.
 fn regression_detail(each: &PerfFindingSchema) -> String {
     let best = each.best.unwrap_or_default();
     let value = each.value.unwrap_or_default();
     let tolerance = each.tolerance_percent.unwrap_or_default();
-    let ceiling = perf_ceiling(best, tolerance);
+    let (direction, label) = match each.direction {
+        Some(PerfDirectionSchema::HigherIsBetter) => (Direction::HigherIsBetter, "floor"),
+        Some(PerfDirectionSchema::LowerIsBetter) | None => (Direction::LowerIsBetter, "ceiling"),
+    };
+    let limit = threshold(Number(best), Percent(tolerance), direction).0;
     match each.delta_percent {
         Some(delta) => format!(
-            "{best} -> {value} ({}, tolerance {tolerance}%, ceiling {ceiling})",
+            "{best} -> {value} ({}, tolerance {tolerance}%, {label} {limit})",
             format_delta(delta)
         ),
-        None => format!("{best} -> {value} (tolerance {tolerance}%, ceiling {ceiling})"),
+        None => format!("{best} -> {value} (tolerance {tolerance}%, {label} {limit})"),
     }
 }
 
-/// Formats `<best> -> <value> (-X.X%), <action>` for an improvement, omitting `%` when `best` is zero.
+/// Formats `<best> -> <value> (<delta>), <action>` for an improvement, omitting `%` when `best` is zero.
 fn improvement_detail(each: &PerfFindingSchema, rewriting: Rewriting) -> String {
     let best = each.best.unwrap_or_default();
     let value = each.value.unwrap_or_default();
@@ -917,6 +934,7 @@ fn finding(
         best: None,
         delta_percent: None,
         tolerance_percent: None,
+        direction: None,
     }
 }
 
@@ -935,6 +953,7 @@ impl From<&PerfOutcome> for PerfSchema {
                 best: Some(each.record.best.0),
                 delta_percent: delta_percent(each.record.best.0, each.value.0),
                 tolerance_percent: Some(each.tolerance.0),
+                direction: Some(PerfDirectionSchema::from(each.direction)),
                 ..finding(
                     PerfStatusSchema::Regressed,
                     &key.tool,
@@ -958,6 +977,7 @@ impl From<&PerfOutcome> for PerfSchema {
                 value: Some(each.value.0),
                 best: Some(each.record.best.0),
                 delta_percent: delta_percent(each.record.best.0, each.value.0),
+                direction: Some(PerfDirectionSchema::from(each.direction)),
                 ..finding(
                     PerfStatusSchema::Improved,
                     &key.tool,

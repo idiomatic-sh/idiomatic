@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::constants::COMPACT_AT;
 use super::errors::OperationsError;
 use super::types::{
-    Count, Decision, Descent, Folded, Lineage, Maximal, Operation, OperationId, PerfDecision,
-    PerfKey, PerfMaximal, PerfRecord, Record, Removal, Shape,
+    Count, Decision, Descent, Folded, Lineage, Maximal, MeasureKey, Operation, OperationId,
+    PerfDecision, PerfKey, PerfMaximal, PerfRecord, Record, Removal, Shape,
 };
 use crate::domain::violations::types::{Id, Standing, ToolId};
 
@@ -55,12 +55,25 @@ fn links<'graph>(
     Ok((remaining, children))
 }
 
-/// Folds a complete operation graph.
+/// Folds a complete operation graph assuming every perf measure is lower-is-better.
 ///
 /// # Errors
 ///
 /// `Invalid`, `Twice`, `MissingParent` or `Cycle` when a record, a parent link or the graph is invalid.
 pub fn fold(operations: &BTreeMap<OperationId, Operation>) -> Result<Folded, OperationsError> {
+    fold_with(operations, &BTreeSet::new())
+}
+
+/// Folds a complete operation graph, keeping the strictest `best` on concurrent perf settings: the highest for
+/// measures named in `higher_is_better`, and the lowest for every other measure, so uncertainty fails closed.
+///
+/// # Errors
+///
+/// `Invalid`, `Twice`, `MissingParent` or `Cycle` when a record, a parent link or the graph is invalid.
+pub fn fold_with(
+    operations: &BTreeMap<OperationId, Operation>,
+    higher_is_better: &BTreeSet<MeasureKey>,
+) -> Result<Folded, OperationsError> {
     // A parent a snapshot covers was replaced by it: the operation descends from what the snapshot holds, and is
     // concurrent with the snapshot, so the link is no edge of the graph.
     let covered: BTreeSet<&OperationId> = operations
@@ -149,7 +162,7 @@ pub fn fold(operations: &BTreeMap<OperationId, Operation>) -> Result<Folded, Ope
         })
         .map(|(key, _)| key.clone())
         .collect();
-    folded.perf = reconcile_perf(perf);
+    folded.perf = reconcile_perf(perf, higher_is_better);
     folded.heads = operations
         .keys()
         .filter(|id| !parents.contains(*id))
@@ -159,29 +172,43 @@ pub fn fold(operations: &BTreeMap<OperationId, Operation>) -> Result<Folded, Ope
 }
 
 /// The perf records each key's maximal decisions come to: a concurrent removal drops the key; concurrent settings keep
-/// the strictest, the lowest best, so uncertainty fails closed.
-fn reconcile_perf(decisions: BTreeMap<PerfKey, Vec<PerfMaximal>>) -> Vec<PerfRecord> {
+/// the strictest best (highest for measures in `higher_is_better`, lowest otherwise), so uncertainty fails closed.
+fn reconcile_perf(
+    decisions: BTreeMap<PerfKey, Vec<PerfMaximal>>,
+    higher_is_better: &BTreeSet<MeasureKey>,
+) -> Vec<PerfRecord> {
     decisions
-        .into_values()
-        .filter(|maximal| {
+        .into_iter()
+        .filter(|(_, maximal)| {
             maximal
                 .iter()
                 .all(|kept| matches!(kept.decision, PerfDecision::Set(_)))
         })
-        .filter_map(|maximal| {
-            maximal
-                .into_iter()
-                .filter_map(|kept| match kept.decision {
-                    PerfDecision::Set(record) => Some((kept.operation, record)),
-                    PerfDecision::Unset => None,
+        .filter_map(|(key, maximal)| {
+            let higher = higher_is_better.contains(&MeasureKey {
+                tool: key.tool,
+                measure: key.measure,
+            });
+            let entries = maximal.into_iter().filter_map(|kept| match kept.decision {
+                PerfDecision::Set(record) => Some((kept.operation, record)),
+                PerfDecision::Unset => None,
+            });
+            let chosen = if higher {
+                entries.max_by(|(left_id, left), (right_id, right)| {
+                    left.best
+                        .0
+                        .total_cmp(&right.best.0)
+                        .then_with(|| right_id.cmp(left_id))
                 })
-                .min_by(|(left_id, left), (right_id, right)| {
+            } else {
+                entries.min_by(|(left_id, left), (right_id, right)| {
                     left.best
                         .0
                         .total_cmp(&right.best.0)
                         .then_with(|| left_id.cmp(right_id))
                 })
-                .map(|(_, record)| record)
+            };
+            chosen.map(|(_, record)| record)
         })
         .collect()
 }
