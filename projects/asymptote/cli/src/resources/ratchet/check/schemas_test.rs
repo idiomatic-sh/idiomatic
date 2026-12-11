@@ -65,6 +65,14 @@ enum Question {
     GithubEscaping,
     /// `--format github` on a clean passing check emits no annotations.
     GithubClean,
+    /// Non-default `--root` propagates into unseeded, improved-withheld, and resolved perf hints.
+    PerfRootedHints,
+    /// `--format github` propagates non-default `--root` into resolved SARIF and perf remediation hints.
+    GithubRootedHints,
+    /// `check --plan` prints a crisp summary footer and additive JSON `summary` counts.
+    PlanSummary,
+    /// Perf-only check run omits empty SARIF counters while mixed SARIF+perf keeps them.
+    PerfOnlyVsMixed,
 }
 
 /// The perf outcomes a run comes to.
@@ -493,6 +501,43 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::FixJson(false),
         expect: Expect::Value(std::borrow::Cow::Borrowed("absent")),
     },
+    Case {
+        name: CaseName("non_default_root_appears_in_all_perf_remediation_hints"),
+        word: Word::Succeeds,
+        input: || Question::PerfRootedHints,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "unseeded: check/wall-ms 120; seed with `asymptote up --root projects/asymptote --reason <why> --tool bench`\n",
+            "improved: check/wall-ms 100 -> 70 (-30.0%), the lock is left as it is: a plain `asymptote check --root projects/asymptote` rewrites the best (bench)\n",
+            "resolved: check/wall-ms is no longer reported by bench; `asymptote down --root projects/asymptote` drops its record\n",
+        ))),
+    },
+    Case {
+        name: CaseName("github_format_includes_non_default_root_in_remediation_hints"),
+        word: Word::Succeeds,
+        input: || Question::GithubRootedHints,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "::error file=src/a.rs,title=lint/r::old finding (resolved; run `asymptote down --root 'my proj'`)\n",
+            "::error title=bench unseeded%3A check/wall-ms::42; seed with `asymptote up --root 'my proj' --reason <why> --tool bench`\n",
+            "::notice title=bench improvement%3A check/wall-ms::100 -> 70 (-30.0%25), the lock is left as it is: a plain `asymptote check --root 'my proj'` rewrites the best\n",
+            "::error title=bench resolved%3A check/wall-ms::no longer reported by bench; `asymptote down --root 'my proj'` drops its record\n",
+        ))),
+    },
+    Case {
+        name: CaseName("check_plan_prints_summary_footer_and_additive_json_counts"),
+        word: Word::Succeeds,
+        input: || Question::PlanSummary,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "RUN  bench (untargeted)\nSKIP clippy (outside --tool)\nSKIP fmt (outside --tool)\n1 to run, 2 skipped\n|1:2",
+        )),
+    },
+    Case {
+        name: CaseName("perf_only_check_omits_empty_sarif_counters_while_mixed_keeps_them"),
+        word: Word::Succeeds,
+        input: || Question::PerfOnlyVsMixed,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "perf: 0 regressed, 0 unseeded, 0 improved, 0 resolved, 8 held\n|0 new, 0 resolved; perf: 0 regressed, 0 unseeded, 0 improved, 0 resolved, 8 held\n",
+        )),
+    },
 ];
 
 /// Reads a command line into this command's arguments.
@@ -703,6 +748,22 @@ fn said(layout: Layout) -> String {
     super::said(layout, &checked).join("\n")
 }
 
+/// Test edge with the given output format and optional relative `--root` subpath under `/repo`.
+fn test_edge(format: crate::output::Format, root: Option<&str>) -> crate::edge::Edge {
+    let start = match root {
+        Some(sub) => format!("/repo/{sub}"),
+        None => "/repo".to_owned(),
+    };
+    crate::edge::Edge {
+        start: ProductRoot(start.into()),
+        here: ProductRoot("/repo".into()),
+        store: std::path::PathBuf::from(asymptote_values::domain::operations::constants::CACHE),
+        build: asymptote_core::outbound::check_store::types::Build("test".into()),
+        format,
+        writing: asymptote_core::domain::ratchet::types::Writing::Write,
+    }
+}
+
 /// The request the arguments after `check` become at an edge that writes as `writing` says, or why the schemas refused them.
 fn requested(
     line: Vec<&'static str>,
@@ -800,12 +861,15 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 .into_iter()
                 .map(|(path, verdict)| (path.to_owned(), Ok(report(verdict))))
                 .collect();
+            let bmf_tools = std::collections::BTreeMap::new();
+            let edge = test_edge(crate::output::Format::Terminal, None);
             let (printed, outcome) = answered(
                 layout,
-                crate::output::Format::Terminal,
+                &edge,
                 asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
                 products,
                 None,
+                &bmf_tools,
             )
             .map_err(|outcome| format!("{outcome:?}"))?;
             format!("{printed}|{outcome:?}")
@@ -835,16 +899,23 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::GithubChannels => github_channels()?,
         Question::GithubEscaping => github_escaping()?,
         Question::GithubClean => github_clean()?,
+        Question::PerfRootedHints => perf_rooted_hints(),
+        Question::GithubRootedHints => github_rooted_hints()?,
+        Question::PlanSummary => plan_summary()?,
+        Question::PerfOnlyVsMixed => perf_only_vs_mixed()?,
         Question::Said(layout) => said(layout),
         Question::SaidTail(tail) => said_tail(tail),
         Question::Unanswered => {
             let products = vec![(".".to_owned(), Err(CheckError::NoHead))];
+            let bmf_tools = std::collections::BTreeMap::new();
+            let edge = test_edge(crate::output::Format::Terminal, None);
             return answered(
                 Layout::Product,
-                crate::output::Format::Terminal,
+                &edge,
                 asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
                 products,
                 None,
+                &bmf_tools,
             )
             .map(|_| Value::default())
             .map_err(|outcome| format!("{outcome:?}"));
@@ -1015,12 +1086,15 @@ fn perf_markdown_higher() -> Result<String, Failure> {
         value: Number(88.0),
         direction: Direction::HigherIsBetter,
     });
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Markdown, None);
     let (printed, _) = answered(
         Layout::Product,
-        crate::output::Format::Markdown,
+        &edge,
         asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![(".".to_owned(), Ok(checked))],
         None,
+        &bmf_tools,
     )
     .map_err(|outcome| format!("{outcome:?}"))?;
     Ok(printed.to_string())
@@ -1218,12 +1292,15 @@ fn github_channels() -> Result<String, Failure> {
     let mut checked = junit_report();
     push_sample_violations(&mut checked);
     push_sample_perf_and_failures(&mut checked);
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Github, None);
     let (printed, _) = answered(
         Layout::Workspace,
-        crate::output::Format::Github,
+        &edge,
         asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![("crates/a".to_owned(), Ok(checked))],
         None,
+        &bmf_tools,
     )
     .map_err(|outcome| format!("{outcome:?}"))?;
     Ok(printed.to_string())
@@ -1275,12 +1352,15 @@ fn github_escaping() -> Result<String, Failure> {
         },
         reuse: Reuse::Ran,
     });
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Github, None);
     let (printed, _) = answered(
         Layout::Workspace,
-        crate::output::Format::Github,
+        &edge,
         asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![("crates/a".to_owned(), Ok(checked))],
         None,
+        &bmf_tools,
     )
     .map_err(|outcome| format!("{outcome:?}"))?;
     Ok(printed.to_string())
@@ -1288,15 +1368,164 @@ fn github_escaping() -> Result<String, Failure> {
 
 /// Verifies `--format github` emits nothing for a clean check.
 fn github_clean() -> Result<String, Failure> {
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Github, None);
     let (printed, _) = answered(
         Layout::Product,
-        crate::output::Format::Github,
+        &edge,
         asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
         vec![(".".to_owned(), Ok(report(Verdict::Pass)))],
         None,
+        &bmf_tools,
     )
     .map_err(|outcome| format!("{outcome:?}"))?;
     Ok(printed.to_string())
+}
+
+/// Verifies unseeded, improved-withheld, and resolved perf lines include a non-default `--root`.
+fn perf_rooted_hints() -> String {
+    let mut outcome = PerfOutcome {
+        rewriting: Rewriting::Withheld,
+        ..PerfOutcome::default()
+    };
+    outcome.unseeded.push(Unseeded {
+        key: record().key,
+        value: Number(120.0),
+    });
+    outcome
+        .improved
+        .push(improvement(100.0, 70.0, Direction::LowerIsBetter));
+    outcome.resolved.push(record());
+    let mut schema = PerfSchema::from(&outcome);
+    schema.root_flag = " --root projects/asymptote".to_owned();
+    Printed(&schema, false).to_string()
+}
+
+/// Verifies `--format github` includes a shell-quoted `--root` in resolved SARIF and perf remediation hints.
+fn github_rooted_hints() -> Result<String, Failure> {
+    use asymptote_values::domain::judgement::types::{Resolution, Resolved};
+    use asymptote_values::domain::operations::types::{Day, Provenance, Record};
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Id, Key, Level, MessageText, RepoPath, RuleId, Standing,
+    };
+    let mut checked = report(Verdict::Changed);
+    checked.outcome.resolved.push(Resolved {
+        record: Record {
+            id: Id("x".into()),
+            key: Key {
+                tool: ToolId("lint".into()),
+                rule: RuleId("r".into()),
+                path: RepoPath("src/a.rs".into()),
+                level: Level::Warning,
+                standing: Standing::Reported,
+                fingerprint: Fingerprint(1),
+            },
+            count: Count(1),
+            message: MessageText("old finding".into()),
+            since_rev: Provenance::Unknown,
+            since: Day("2026-10-28".into()),
+            reasons: vec![Reason("why".into())],
+        },
+        count: Count(1),
+        remaining: Count(0),
+        resolution: Resolution::NotReported,
+    });
+    checked.perf.rewriting = Rewriting::Withheld;
+    checked.perf.unseeded.push(Unseeded {
+        key: record().key,
+        value: Number(42.0),
+    });
+    checked
+        .perf
+        .improved
+        .push(improvement(100.0, 70.0, Direction::LowerIsBetter));
+    checked.perf.resolved.push(record());
+    let bmf_tools = std::collections::BTreeMap::new();
+    let edge = test_edge(crate::output::Format::Github, Some("my proj"));
+    let (printed, _) = answered(
+        Layout::Product,
+        &edge,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+        vec![(".".to_owned(), Ok(checked))],
+        None,
+        &bmf_tools,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
+}
+
+/// Verifies `CheckPlanSchema` prints `to run, skipped` footer and exposes `summary` in JSON.
+fn plan_summary() -> Result<String, Failure> {
+    use asymptote_core::inbound::use_cases::check::types::{
+        PlanDecision, PlannedTool, RunReason, SkipReason,
+    };
+    let entries = vec![
+        PlannedTool {
+            tool: ToolId("bench".into()),
+            decision: PlanDecision::Run(RunReason::Untargeted),
+        },
+        PlannedTool {
+            tool: ToolId("clippy".into()),
+            decision: PlanDecision::Skip(SkipReason::OutsideTools),
+        },
+        PlannedTool {
+            tool: ToolId("fmt".into()),
+            decision: PlanDecision::Skip(SkipReason::OutsideTools),
+        },
+    ];
+    let schema = super::CheckPlanSchema::from(entries.as_slice());
+    let json = serde_json::to_value(&schema).map_err(|error| error.to_string())?;
+    let to_run = json["summary"]["to_run"].as_u64().unwrap_or_default();
+    let skipped = json["summary"]["skipped"].as_u64().unwrap_or_default();
+    Ok(format!("{schema}|{to_run}:{skipped}"))
+}
+
+/// Verifies perf-only check omits `0 new, 0 resolved; ` while a mixed SARIF+perf check keeps it.
+fn perf_only_vs_mixed() -> Result<String, Failure> {
+    let run_of = |id: &str| ToolRun {
+        failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+        run: Run {
+            tool: ToolId(id.into()),
+            status: Status::Completed,
+            inventory: Inventory::Undeclared,
+            reported: std::collections::BTreeSet::new(),
+        },
+        reuse: Reuse::Ran,
+    };
+    let mut perf_only = report(Verdict::Pass);
+    perf_only.runs.push(run_of("bench"));
+    perf_only.perf.held = Count(8);
+
+    let mut mixed = report(Verdict::Pass);
+    mixed.runs.push(run_of("lint"));
+    mixed.runs.push(run_of("bench"));
+    mixed.perf.held = Count(8);
+
+    let mut bmf_tools = std::collections::BTreeMap::new();
+    let mut product_bmf = std::collections::BTreeSet::new();
+    let _: bool = product_bmf.insert(ToolId("bench".into()));
+    drop(bmf_tools.insert(".".to_owned(), product_bmf));
+
+    let edge = test_edge(crate::output::Format::Terminal, None);
+    let (only_out, _) = answered(
+        Layout::Product,
+        &edge,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+        vec![(".".to_owned(), Ok(perf_only))],
+        None,
+        &bmf_tools,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    let (mixed_out, _) = answered(
+        Layout::Product,
+        &edge,
+        asymptote_core::inbound::use_cases::check::types::CheckMode::Run,
+        vec![(".".to_owned(), Ok(mixed))],
+        None,
+        &bmf_tools,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(format!("{only_out}|{mixed_out}"))
 }
 
 #[test]

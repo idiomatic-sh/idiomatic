@@ -46,6 +46,7 @@ pub(super) fn answer(
     edge: &crate::edge::Edge,
     on_signal: fn(Box<dyn Fn() + Send>),
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
+    let root_flag = crate::output::schemas::root_flag(edge);
     let hook = arguments.hook.clone();
     let mut request = super::schemas::planned(
         super::schemas::request(
@@ -57,18 +58,20 @@ pub(super) fn answer(
             arguments.tool,
             edge,
         )
-        .map_err(|error| crate::output::fail(&error, Outcome::Failure))?,
+        .map_err(|error| crate::output::schemas::fail_at(&error, &root_flag, Outcome::Failure))?,
         arguments.plan,
     );
     let refused = |error: asymptote_core::outbound::manifest::errors::ManifestError| {
-        crate::output::fail(
+        crate::output::schemas::fail_at(
             &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
+            &root_flag,
             Outcome::Error,
         )
     };
     let snapshot = super::connections::staged(&request, on_signal).map_err(|error| {
-        crate::output::fail(
+        crate::output::schemas::fail_at(
             &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
+            &root_flag,
             Outcome::Error,
         )
     })?;
@@ -79,19 +82,19 @@ pub(super) fn answer(
     // commit's hook meets it.
     let table = super::composition::build_hooks(&request.start).map_err(refused)?;
     let request = super::schemas::hooked_request(request, hook.as_deref(), Some(&table))
-        .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
+        .map_err(|error| crate::output::schemas::fail_at(&error, &root_flag, Outcome::Failure))?;
     let workspace = super::composition::build(
         &request.start,
         &super::connections::connect(&edge.build, &edge.store, snapshot.as_ref()),
         on_signal,
     )
     .map_err(refused)?;
-    let (declared_groups, declared_tools) =
+    let (declared_groups, declared_tools, bmf_tools) =
         super::composition::build_declared(&workspace).map_err(refused)?;
     super::schemas::known(&request, hook.as_deref(), &declared_groups, &declared_tools)
-        .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
+        .map_err(|error| crate::output::schemas::fail_at(&error, &root_flag, Outcome::Failure))?;
     super::schemas::layout(workspace.layout, edge.format, request.mode)
-        .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
+        .map_err(|error| crate::output::schemas::fail_at(&error, &root_flag, Outcome::Failure))?;
     let checked: Vec<(String, _)> = workspace
         .products
         .iter()
@@ -122,7 +125,14 @@ pub(super) fn answer(
         let log = super::composition::build_sarif().write(&report.root, &runs, &report.outcome);
         log.0.to_string()
     });
-    super::schemas::answered(workspace.layout, edge.format, request.mode, checked, sarif)
+    super::schemas::answered(
+        workspace.layout,
+        edge,
+        request.mode,
+        checked,
+        sarif,
+        &bmf_tools,
+    )
 }
 
 /// Runs `check`: runs the tools, judges them against the lock, prints each finding and the summary in the format

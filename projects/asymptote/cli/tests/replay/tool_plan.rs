@@ -138,7 +138,7 @@ fn check_plan_previews_without_executing_tools() -> Result<(), Box<dyn std::erro
     let stdout = String::from_utf8_lossy(&diff_plan.stdout);
     assert_eq!(
         stdout,
-        "RUN  cargo-clippy (untargeted)\nRUN  test-affected (matched crates/a/src/lib.rs)\nSKIP check-e2e-gate (no files matched targets)\nSKIP memory (outside --groups)\n",
+        "RUN  cargo-clippy (untargeted)\nRUN  test-affected (matched crates/a/src/lib.rs)\nSKIP check-e2e-gate (no files matched targets)\nSKIP memory (outside --groups)\n2 to run, 2 skipped\n",
         "terminal plan lines"
     );
 
@@ -183,6 +183,11 @@ fn check_plan_previews_without_executing_tools() -> Result<(), Box<dyn std::erro
         tools.get(3).and_then(|item| item.get("reason")),
         Some(&serde_json::json!("outside --groups / --tool")),
         "fourth tool combined skip reason"
+    );
+    assert_eq!(
+        parsed.get("summary"),
+        Some(&serde_json::json!({ "to_run": 1, "skipped": 3 })),
+        "json plan summary counts"
     );
 
     let path_plan = asymptote(repo, &["check", "--plan", "crates/a/src/lib.rs"]);
@@ -331,7 +336,7 @@ fn check_plan_staged_reads_staged_manifest_and_index_without_executing_tools()
     );
     assert_eq!(
         String::from_utf8_lossy(&staged_plan.stdout),
-        "RUN  affected (matched crates/a/src/lib.rs)\n",
+        "RUN  affected (matched crates/a/src/lib.rs)\n1 to run, 0 skipped\n",
         "staged plan matches staged index"
     );
     assert!(

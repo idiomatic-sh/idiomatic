@@ -107,6 +107,151 @@ pub(crate) fn prefixed(path: &str, line: &str) -> String {
     format!("{path}: {line}")
 }
 
+/// Formats a path for shell copy-paste: unquoted when every character is shell-safe, single-quoted otherwise.
+fn shell_quote(value: &str) -> String {
+    let safe = !value.is_empty()
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric()
+                || matches!(character, '.' | '/' | '_' | '-' | '+' | '@' | ':')
+        });
+    if safe {
+        value.to_owned()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+/// The `--root <path>` suffix for copy-pasteable hints when the command targeted a non-default root, or empty when
+/// running at the default root (current directory).
+pub(crate) fn root_flag(edge: &crate::edge::Edge) -> String {
+    if edge.start == edge.here {
+        return String::new();
+    }
+    let start = std::path::Path::new(edge.start.0.as_ref());
+    let here = std::path::Path::new(edge.here.0.as_ref());
+    let display = if let Ok(relative) = start.strip_prefix(here) {
+        let cleaned: std::path::PathBuf = relative
+            .components()
+            .skip_while(|part| matches!(part, std::path::Component::CurDir))
+            .collect();
+        if cleaned.as_os_str().is_empty() {
+            return String::new();
+        }
+        let raw = cleaned.display().to_string();
+        if raw.starts_with('-') {
+            format!("./{raw}")
+        } else {
+            raw
+        }
+    } else {
+        let raw = edge.start.0.as_ref();
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        if trimmed.is_empty() {
+            raw.to_owned()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    format!(" --root {}", shell_quote(&display))
+}
+
+/// Appends `root_flag` right after the subcommand of an `asymptote <verb>...` invocation.
+pub(crate) fn rooted_command(command: &str, root_flag: &str) -> String {
+    if root_flag.is_empty() || command.contains(" --root ") {
+        return command.to_owned();
+    }
+    let Some(rest) = command.strip_prefix("asymptote ") else {
+        return command.to_owned();
+    };
+    if let Some((verb, tail)) = rest.split_once(' ') {
+        format!("asymptote {verb}{root_flag} {tail}")
+    } else {
+        format!("asymptote {rest}{root_flag}")
+    }
+}
+
+/// Rewrites every backticked `asymptote <verb>...` command in `text` to include `root_flag`, unless `root_flag` is
+/// empty.
+pub(crate) fn rooted_backticks(text: &str, root_flag: &str) -> String {
+    if root_flag.is_empty() || !text.contains("`asymptote ") {
+        return text.to_owned();
+    }
+    let mut output = String::with_capacity(text.len() + root_flag.len());
+    let mut remaining = text;
+    while let Some(open) = remaining.find('`') {
+        let Some((before, after_open)) = remaining.split_at_checked(open + 1) else {
+            break;
+        };
+        output.push_str(before);
+        let Some(close) = after_open.find('`') else {
+            output.push_str(after_open);
+            return output;
+        };
+        let Some((snippet, after_close)) = after_open.split_at_checked(close) else {
+            output.push_str(after_open);
+            return output;
+        };
+        output.push_str(&rooted_command(snippet, root_flag));
+        let Some(rest) = after_close.strip_prefix('`') else {
+            output.push_str(after_close);
+            return output;
+        };
+        output.push('`');
+        remaining = rest;
+    }
+    output.push_str(remaining);
+    output
+}
+
+/// Wraps an error so any `asymptote ...` remediation command carries the caller's non-default `--root`.
+#[derive(Debug, thiserror::Error)]
+enum RootedSchemaError {
+    /// A pre-rendered error chain paired with its rewritten remedy.
+    #[error("{message}")]
+    Rooted {
+        /// The full error chain, formatted identically to `crate::output::fail`.
+        message: String,
+        /// The remedy with `--root` inserted into suggested `asymptote` commands.
+        next: crate::outcome::remedy::Next,
+    },
+}
+
+impl crate::outcome::remedy::Remedy for RootedSchemaError {
+    fn next(&self) -> crate::outcome::remedy::Next {
+        match self {
+            Self::Rooted { next, .. } => next.clone(),
+        }
+    }
+}
+
+/// Prints `error` and its remedy on stderr, adding `root_flag` to any suggested `asymptote` command.
+pub(crate) fn fail_at(
+    error: &(impl std::error::Error + crate::outcome::remedy::Remedy),
+    root_flag: &str,
+    outcome: crate::outcome::Outcome,
+) -> crate::outcome::Outcome {
+    if root_flag.is_empty() {
+        return crate::output::fail(error, outcome);
+    }
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(source) = cause {
+        message.push_str(": ");
+        message.push_str(&source.to_string());
+        cause = source.source();
+    }
+    let next = match error.next() {
+        crate::outcome::remedy::Next::Run(command) => {
+            crate::outcome::remedy::Next::Run(rooted_command(&command, root_flag))
+        }
+        crate::outcome::remedy::Next::Fix(text) => {
+            crate::outcome::remedy::Next::Fix(rooted_backticks(&text, root_flag))
+        }
+        crate::outcome::remedy::Next::Report => crate::outcome::remedy::Next::Report,
+    };
+    crate::output::fail(&RootedSchemaError::Rooted { message, next }, outcome)
+}
+
 /// One product's answer at a workspace root: its path, and beside it (flattened) what the command printed of it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub(crate) struct MemberSchema<R> {

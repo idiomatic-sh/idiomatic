@@ -38,6 +38,7 @@ pub(super) fn answer(
     arguments: UpArguments,
     edge: &crate::edge::Edge,
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
+    let root_flag = crate::output::schemas::root_flag(edge);
     let request = super::schemas::request(
         arguments.reason,
         arguments.rule,
@@ -47,14 +48,15 @@ pub(super) fn answer(
         arguments.plan,
         edge,
     )
-    .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
+    .map_err(|error| crate::output::schemas::fail_at(&error, &root_flag, Outcome::Failure))?;
     let workspace = super::composition::build(
         &request.start,
         &super::connections::connect(&edge.build, &edge.store),
     )
     .map_err(|error| {
-        crate::output::fail(
+        crate::output::schemas::fail_at(
             &asymptote_core::inbound::use_cases::up::errors::UpError::from(error),
+            &root_flag,
             Outcome::Error,
         )
     })?;
@@ -74,7 +76,7 @@ pub(super) fn answer(
             )
         })
         .collect();
-    super::schemas::answered(workspace.layout, answered)
+    super::schemas::answered(workspace.layout, answered, &root_flag)
 }
 
 /// Runs `up`: records the last check's new findings the selectors choose, in one lock operation.
