@@ -324,13 +324,8 @@ fn compute_node_profile(
             | PlanInput::Supplied(_)
             | PlanInput::Observation(_) => false,
         });
-    let clean_span_op = is_clean
-        && matches!(
-            call,
-            OperatorCall::SpanBounds(_) | OperatorCall::SpanBetween(_)
-        );
     let subgraph_may_fault = fault.is_some()
-        || (!clean_span_op && !matches!(fails, RowFailure::Never))
+        || !matches!(fails, RowFailure::Never)
         || inputs.iter().any(|input| match input {
             PlanInput::Node(id) => graph
                 .as_ref()

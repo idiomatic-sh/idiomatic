@@ -354,3 +354,41 @@ fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
         "max_present + 1 must not alias the trailing NULL bucket"
     );
 }
+
+#[test]
+fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+    let count = 270_000_u64;
+    let keys: Vec<_> = (0..count).map(IndexKey::from).collect();
+    let built = indexes.build(keys.into_iter(), &mut spare);
+    assert!(
+        !built.as_ref().offsets.is_empty() && built.as_ref().spans.is_empty(),
+        "dense sequential keys above ZERO_DENSE_MAX_SPAN must select dense CSR when span < key_count"
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(0)).0,
+        [RowNumber::from(0)]
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(135_000)).0,
+        [RowNumber::from(135_000)]
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(count - 1)).0,
+        [RowNumber::from(269_999)]
+    );
+    assert_eq!(row_lookup::get(&built, IndexKey::from(count)).0, []);
+
+    // Wide low-density keys must still select the sparse hash layout.
+    let sparse_keys = [0_u64, 1_000_000_u64].map(IndexKey::from);
+    let sparse_built = indexes.build(sparse_keys.into_iter(), &mut spare);
+    assert!(
+        sparse_built.as_ref().offsets.is_empty() && !sparse_built.as_ref().spans.is_empty(),
+        "wide low-density keys must remain on the sparse layout"
+    );
+    assert_eq!(
+        row_lookup::get(&sparse_built, IndexKey::from(1_000_000)).0,
+        [RowNumber::from(1)]
+    );
+}

@@ -228,13 +228,13 @@ fn partition_inputs(node: &BoundNode, column: ColumnNumber) -> Option<PartitionS
     match &node.call {
         OperatorCall::Select(args) => partition_select_inputs(node, args, column),
         OperatorCall::Antijoin(args) => partition_antijoin_inputs(node, args, column),
-        OperatorCall::SpanBounds(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::Order(_) => {
+        OperatorCall::SpanBounds(_) | OperatorCall::SpanBetween(_) | OperatorCall::Extend(_) => {
             let in_cols = ryo_table::table::service::columns(node.source_shapes.first()?).len();
             (usize::try_from(u32::from(column)).unwrap_or(usize::MAX) < in_cols)
                 .then(|| single_partition_step(column))
+        }
+        OperatorCall::Order(args) => {
+            group_key_input_column(node, column, &args.keys).map(single_partition_step)
         }
         OperatorCall::GroupCount(args) => {
             group_key_input_column(node, column, &args.keys).map(single_partition_step)

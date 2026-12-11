@@ -34,13 +34,16 @@ fn probed_col(alias: &str, name: &str) -> crate::PlanExpression {
     })
 }
 
-fn build_probed_pair_calls() -> (crate::OperatorCall, crate::OperatorCall) {
+fn build_probed_antijoin_calls(
+    probe: crate::operator_catalog::concepts::arguments::types::ProbeMark,
+) -> (crate::OperatorCall, crate::OperatorCall) {
     use crate::operator_catalog::concepts::arguments::types::{
-        CountMark, ItemStorage, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+        CountMark, ItemStorage, RowCondition, SelectItem, SelectSource, SelectedColumns,
         SharedItems,
     };
     use crate::{
-        Comparator, OperatorCall, PlanExpression, RowComparison, SelectArguments, SourceAlias,
+        AntijoinArguments, Comparator, OperatorCall, PlanExpression, RowComparison,
+        SelectArguments, SourceAlias,
     };
     let inner_items: std::sync::Arc<[SelectItem]> = std::sync::Arc::from(vec![
         SelectItem {
@@ -72,43 +75,82 @@ fn build_probed_pair_calls() -> (crate::OperatorCall, crate::OperatorCall) {
             })
             .into(),
         ),
-        probe: ProbeMark::Probed(0.into()),
+        probe,
         count: CountMark::Unmarked,
     });
-    let outer_items: std::sync::Arc<[SelectItem]> = std::sync::Arc::from(vec![
-        SelectItem {
-            name: "x".to_owned().into(),
-            value: probed_col("inner", "x"),
-        },
-        SelectItem {
-            name: "k".to_owned().into(),
-            value: probed_col("inner", "k"),
-        },
-    ]);
-    let outer = OperatorCall::Select(SelectArguments {
-        sources: vec![
-            SelectSource {
-                alias: SourceAlias::Written("d".to_owned().into()),
-                step: 0.into(),
-            },
-            SelectSource {
-                alias: SourceAlias::Written("inner".to_owned().into()),
-                step: 1.into(),
-            },
-        ],
-        columns: SelectedColumns::Items(SharedItems::from(ItemStorage(outer_items))),
-        condition: RowCondition::Tested(
-            PlanExpression::Compare(RowComparison {
-                comparator: Comparator::Equal,
-                left: Box::new(probed_col("d", "k")),
-                right: Box::new(probed_col("inner", "k")),
-            })
-            .into(),
-        ),
-        probe: ProbeMark::Unmarked,
-        count: CountMark::Unmarked,
+    let outer = OperatorCall::Antijoin(AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["k".to_owned().into()],
+        right_on: vec!["k".to_owned().into()],
     });
     (inner, outer)
+}
+
+fn prepare_probed_antijoin_plan(
+    probe: crate::operator_catalog::concepts::arguments::types::ProbeMark,
+    shape_a: &ryo_table::Shape,
+    shape_b: &ryo_table::Shape,
+    shape_driver: &ryo_table::Shape,
+) -> Result<
+    (
+        crate::PreparedProgram,
+        crate::PlanNodeId,
+        crate::PlanNodeId,
+        ryo_symbols::Dictionary,
+    ),
+    crate::OperatorFault,
+> {
+    use crate::prepare::interface::Prepare as _;
+    use crate::prepare::service::{self as preparing, PrepareService};
+    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+    let (inner_select, outer_anti) = build_probed_antijoin_calls(probe);
+    let input_a = PlanInput::Catalog {
+        input: 0.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+    };
+    let input_b = PlanInput::Catalog {
+        input: 1.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: 1.into(),
+    };
+    let input_d = PlanInput::Catalog {
+        input: 2.into(),
+        relation: ryo_relations::Relation::SyntaxTree,
+        slot: 2.into(),
+    };
+    let mut logical = preparing::logical_program();
+    preparing::input(&mut logical, input_a, shape_a.clone());
+    preparing::input(&mut logical, input_b, shape_b.clone());
+    preparing::input(&mut logical, input_d, shape_driver.clone());
+    let inner_inputs = [input_a, input_b];
+    let inner_id = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &inner_select,
+            inputs: PlanInputList(&inner_inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    let outer_inputs = [input_d, PlanInput::Node(inner_id)];
+    let outer_id = preparing::node(
+        &mut logical,
+        LogicalNode {
+            call: &outer_anti,
+            inputs: PlanInputList(&outer_inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
+    let mut dictionary =
+        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
+        &logical,
+        &[],
+        &mut dictionary,
+    )?;
+    Ok((plan, inner_id, outer_id, dictionary))
 }
 
 fn open_probed_work(
@@ -151,9 +193,7 @@ fn open_probed_work(
 
 #[test]
 fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crate::OperatorFault> {
-    use crate::prepare::interface::Prepare as _;
-    use crate::prepare::service::{self as preparing, PrepareService};
-    use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+    use crate::operator_catalog::concepts::arguments::types::ProbeMark;
     use ryo_table::{CellKind, Shape, ShapeColumn};
 
     let shape_a = Shape::from(vec![
@@ -174,42 +214,23 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crat
         name: "k".to_owned().into(),
         kind: CellKind::Number,
     }]);
-    let (inner_select, outer_select) = build_probed_pair_calls();
-    let (input_a, input_b, input_d) = (
-        PlanInput::Relation(0.into()),
-        PlanInput::Relation(1.into()),
-        PlanInput::Relation(2.into()),
+    let (unmarked_plan, unmarked_inner, _, _) =
+        prepare_probed_antijoin_plan(ProbeMark::Unmarked, &shape_a, &shape_b, &shape_driver)?;
+    assert!(
+        crate::prepare::concepts::subgraph::service::compute_static_partition_entry(
+            &unmarked_plan,
+            unmarked_inner,
+            1.into(),
+        )
+        .is_some(),
+        "control: unmarked SingleFileClean select must admit static partition entry"
     );
-    let mut logical = preparing::logical_program();
-    preparing::input(&mut logical, input_a, shape_a.clone());
-    preparing::input(&mut logical, input_b, shape_b.clone());
-    preparing::input(&mut logical, input_d, shape_driver.clone());
-    let inner_inputs = [input_a, input_b];
-    let inner_id = preparing::node(
-        &mut logical,
-        LogicalNode {
-            call: &inner_select,
-            inputs: PlanInputList(&inner_inputs),
-            scope: StepScope::PerFile,
-        },
-    );
-    let outer_inputs = [input_d, PlanInput::Node(inner_id)];
-    let outer_id = preparing::node(
-        &mut logical,
-        LogicalNode {
-            call: &outer_select,
-            inputs: PlanInputList(&outer_inputs),
-            scope: StepScope::PerFile,
-        },
-    );
-    preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
 
-    let mut dictionary =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        &mut dictionary,
+    let (plan, inner_id, outer_id, dictionary) = prepare_probed_antijoin_plan(
+        ProbeMark::Probed(0.into()),
+        &shape_a,
+        &shape_b,
+        &shape_driver,
     )?;
     assert!(
         crate::prepare::concepts::subgraph::service::compute_static_partition_entry(
@@ -220,14 +241,17 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), crat
         .is_none(),
         "Probed(0) select must not allow partition pushdown on non-equijoined column of source 0"
     );
-    let table_a =
-        crate::test_tables::TestTable::from_rows(&shape_a, &[&[10_u64, 1_u64], &[10_u64, 2_u64]]);
-    let table_b = crate::test_tables::TestTable::from_rows(&shape_b, &[&[10_u64]]);
+    let table_a = crate::test_tables::TestTable::from_rows(
+        &shape_a,
+        &[&[10_u64, 1_u64], &[10_u64, 2_u64], &[20_u64, 3_u64]],
+    );
+    let table_b = crate::test_tables::TestTable::from_rows(&shape_b, &[&[10_u64], &[20_u64]]);
     let table_d = crate::test_tables::TestTable::from_rows(&shape_driver, &[&[2_u64]]);
     let mut work = open_probed_work(plan, outer_id, vec![table_a, table_b, table_d], dictionary);
-    assert!(
-        crate::test_streams::output(&mut work, u32::from(outer_id))?.is_empty(),
-        "keyed restriction to k=2 must NOT invent a phantom (b0, a1) row under ProbeMark::Probed(0)"
+    assert_eq!(
+        crate::test_streams::output(&mut work, u32::from(outer_id))?,
+        vec![vec![2_u64]],
+        "antijoin must preserve k=2 because ProbeMark::Probed(0) inner select emits only (10,1) and (20,3)"
     );
     Ok(())
 }

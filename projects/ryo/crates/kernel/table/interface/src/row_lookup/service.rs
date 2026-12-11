@@ -153,13 +153,16 @@ fn postings(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         (OFFSET_DENSE_FACTOR * key_count).clamp(OFFSET_DENSE_MIN, OFFSET_DENSE_MAX_SPAN);
     let span = max_present - min_present;
     let qualifies = if has_null {
-        span < offset_limit
+        span < offset_limit || span < key_count
     } else {
         let zero_limit = (ZERO_DENSE_FACTOR * key_count).clamp(ZERO_DENSE_MIN, ZERO_DENSE_MAX_SPAN);
-        max_present < zero_limit || span < offset_limit
+        max_present < zero_limit || span < offset_limit || span < key_count
     };
     let extra = if has_null { 3_u64 } else { 2_u64 };
-    if qualifies && let Ok(slots) = usize::try_from(span + extra) {
+    if qualifies
+        && let Some(slot_span) = span.checked_add(extra)
+        && let Ok(slots) = usize::try_from(slot_span)
+    {
         dense(
             keys,
             DenseLayout {
