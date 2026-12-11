@@ -101,11 +101,26 @@ where
     state.frame.resize_with(target_len, absent_slot_entry);
     state.coloring = coloring;
 }
-/// Release only file-local rows. Worker allocations and request-wide constants survive.
+/// Shrink `vec` back to `cap` (clearing first) only when its capacity exceeds `cap`.
+#[inline]
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: ryo_table::Count) {
+    let limit = usize::from(cap);
+    if vec.capacity() > limit {
+        vec.clear();
+        vec.shrink_to(limit);
+    }
+}
+
+/// Release only file-local rows. Worker allocations below soft caps and request-wide constants survive.
 pub fn ended<S>(buffers: &mut FileBuffers<S>)
 where
     S: Tables,
 {
+    use crate::run::constants::{
+        SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS,
+        SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
+    };
+
     let state = buffers.as_mut();
     clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
     #[cfg(debug_assertions)]
@@ -114,6 +129,33 @@ where
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     state.lines.clear();
+    shrink_vec(&mut state.lines, ryo_table::Count::from(SOFT_CAP_LINES));
+    state.spelling.0.clear();
+    shrink_vec(
+        &mut state.spelling.0,
+        ryo_table::Count::from(SOFT_CAP_SPELLING_BYTES),
+    );
+    state.numbers.clear();
+    shrink_vec(&mut state.numbers, ryo_table::Count::from(SOFT_CAP_NUMBERS));
+    shrink_vec(
+        &mut state.frame_dirty,
+        ryo_table::Count::from(SOFT_CAP_FRAME_DIRTY),
+    );
+    shrink_vec(
+        &mut state.temporaries,
+        ryo_table::Count::from(SOFT_CAP_TEMPORARIES),
+    );
+    crate::run::concepts::resources::service::clear(&mut state.projected);
+    crate::run::concepts::resources::service::shrink_graph_scratch(&mut state.graph);
+    let graph_cap = ryo_table::Count::from(SOFT_CAP_GRAPH);
+    crate::operator_catalog::collections::operators::worklist::item::shrink_to_cap(
+        &mut state.worklist,
+        graph_cap,
+    );
+    crate::operator_catalog::collections::operators::ordered_dfs::item::shrink_to_cap(
+        &mut state.ordered_walk,
+        graph_cap,
+    );
     clear_known(&mut state.known, &mut state.known_epoch);
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {

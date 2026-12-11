@@ -455,6 +455,22 @@ impl ScreenScratch {
             }
         }
     }
+
+    /// Releases per-file witness indexes, domain bitsets, and certified node masks immediately
+    /// after file evaluation, shrinking oversized buffers back to soft caps.
+    pub(crate) fn end_file_and_shrink(&mut self) {
+        use super::concepts::evaluate::constants::SOFT_CAP_VERDICT_MAPS;
+        self.clauses.end_file_and_shrink();
+        self.eval.end_file_and_shrink();
+        self.absent.clear();
+        if self.absent.capacity() > SOFT_CAP_VERDICT_MAPS {
+            self.absent.shrink_to(SOFT_CAP_VERDICT_MAPS);
+        }
+        self.exact.clear();
+        if self.exact.capacity() > SOFT_CAP_VERDICT_MAPS {
+            self.exact.shrink_to(SOFT_CAP_VERDICT_MAPS);
+        }
+    }
 }
 
 impl ScreenRequirements {

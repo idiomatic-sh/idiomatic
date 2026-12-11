@@ -284,11 +284,7 @@ where
         let eval_result = consumer.result;
 
         let clear_start = self.instruments.enter(ScanPoint::ScanClear.into());
-        self.symbols.clear_symbols(&mut symbols);
-        if let Some(core_back) = scratch.core_mut() {
-            core_back.visit_tree = tree;
-            core_back.visit_symbols = symbols;
-        }
+        self.return_visit_buffers(scratch, tree, symbols, Count::from(source_bytes.len()));
         self.instruments.leave(clear_start, &[]);
         self.instruments.leave(read_start, &[]);
 
@@ -319,6 +315,32 @@ where
                 counters: ScanCounters::default(),
                 status: Err(ScanError::NotDelivered),
             },
+        }
+    }
+
+    /// Clears and returns per-visit tree and symbol buffers to `scratch`, shrinking oversized
+    /// allocations immediately after large files.
+    fn return_visit_buffers<S, H>(
+        &self,
+        scratch: &mut ScanScratch<'_, S, L, H>,
+        mut tree: ryo_tree::FileTree,
+        mut symbols: Symbols,
+        source_len: Count,
+    ) where
+        S: Tables,
+    {
+        ryo_tree::tree_write::service::clear(&mut tree);
+        self.symbols.clear_symbols(&mut symbols);
+        let retained_symbols =
+            if usize::from(source_len) > crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES {
+                drop(symbols);
+                Symbols::default()
+            } else {
+                symbols
+            };
+        if let Some(core_back) = scratch.core_mut() {
+            core_back.visit_tree = tree;
+            core_back.visit_symbols = retained_symbols;
         }
     }
 }

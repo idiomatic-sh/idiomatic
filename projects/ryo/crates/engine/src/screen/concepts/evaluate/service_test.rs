@@ -811,3 +811,47 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
     );
     assert_eq!(file.fact_calls.load(Ordering::Relaxed), 0_usize);
 }
+
+#[test]
+fn end_file_and_shrink_releases_oversized_witness_buffers() {
+    use super::constants::{
+        SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE,
+        SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
+    };
+    use super::types::WitnessBitMask;
+
+    let mut eval = WitnessEvalState::default();
+    let words: Vec<TextId> = (0_u32..20_000_u32).map(TextId::from).collect();
+    let _mask = eval
+        .literal_positions
+        .positions_of(TextId::from(42_u32), &words);
+    while eval.distinct_words.next_distinct(&words).is_some() {}
+    eval.active_bindings
+        .resize(SOFT_CAP_ACTIVE_BINDINGS * 4_usize, Count::from(0_usize));
+    let mut big_mask = WitnessBitMask::default();
+    big_mask.insert_position(Position::from(100_000_u32));
+    eval.domain_answers.push(DomainMemoAnswer::exact(big_mask));
+
+    eval.end_file_and_shrink();
+
+    assert!(eval.literal_positions.heads.capacity() <= SOFT_CAP_LITERAL_HEADS * 2_usize);
+    assert!(eval.literal_positions.previous.capacity() <= SOFT_CAP_LITERAL_PREVIOUS);
+    assert!(eval.distinct_words.unique.capacity() <= SOFT_CAP_DISTINCT_UNIQUE);
+    assert!(eval.distinct_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
+    assert!(eval.active_bindings.capacity() <= SOFT_CAP_ACTIVE_BINDINGS);
+    assert!(eval.domain_answers.is_empty());
+
+    eval.reset_file(
+        Count::from(2_usize),
+        Count::from(4_usize),
+        Count::from(1_usize),
+    );
+    let small_words = [TextId::from(7_u32), TextId::from(9_u32)];
+    let hit = eval
+        .literal_positions
+        .positions_of(TextId::from(9_u32), &small_words);
+    assert_eq!(
+        hit.contains_position(Position::from(1_u32)),
+        BitHit::Present
+    );
+}

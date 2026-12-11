@@ -41,8 +41,9 @@ coverage-all = ["coverage", "--workspace", "--all-features"]
 performance = ["bench", "--benches", "--all-features"]
 performance-all = ["performance", "--workspace"]
 
-# Spike (ryo-8y7q): jemalloc's options built in, for every binary (`_RJEM_MALLOC_CONF` still overrides each): four arenas,
-# one per worker, and freed pages handed back after 300 ms, not 10 s, so the pages a finished file freed leave the peak.
+# Spike (ryo-8y7q) & Wave C2b-3b(a): jemalloc's options built in for every binary (`_RJEM_MALLOC_CONF` still overrides
+# each): four arenas, freed dirty pages purged asynchronously by jemalloc's background thread after 250 ms (not 10 s),
+# and muzzy decay disabled so pages freed by finished files leave Peak RSS promptly without synchronous madvise stalls.
 # Django: see /workspaces/ryo-poc-evidence/next/mem3/result.json.
 [env]
-JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:300,muzzy_decay_ms:0"
+JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas:4,dirty_decay_ms:250,muzzy_decay_ms:0,background_thread:true"

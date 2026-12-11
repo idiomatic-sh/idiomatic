@@ -79,6 +79,57 @@ pub(crate) struct WalkPorts<S, E, N, I> {
     pub(crate) instruments: I,
 }
 
+/// Soft capacity retained in control-flow, decoded-entry, and sibling stacks between files.
+const SOFT_CAP_WALK_ITEMS: usize = 4_096;
+
+/// Soft capacity retained in parsed regex pattern carrier lists between files.
+const SOFT_CAP_PATTERNS: usize = 256;
+
+/// Soft byte capacity retained in decoded token text arena between files (`32 KiB`).
+const SOFT_CAP_DECODED_BYTES: usize = 32 * 1024;
+
+/// Shrink an already-cleared `Vec` back to `cap` only when its capacity exceeds `cap`.
+#[inline]
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+/// Clears per-file syntax walk buffers and shrinks any buffer that grew past its soft cap.
+pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
+    let items_cap = Count::from(SOFT_CAP_WALK_ITEMS);
+    let patterns_cap = Count::from(SOFT_CAP_PATTERNS);
+    buffers.flow.blocks.clear();
+    shrink_vec(&mut buffers.flow.blocks, items_cap);
+    buffers.flow.edges.clear();
+    shrink_vec(&mut buffers.flow.edges, items_cap);
+    buffers.flow.steps.clear();
+    shrink_vec(&mut buffers.flow.steps, items_cap);
+    buffers.flow.members.clear();
+    shrink_vec(&mut buffers.flow.members, items_cap);
+    buffers.has_flow = FlowPresence::Absent;
+    buffers.patterns.clear();
+    shrink_vec(&mut buffers.patterns, patterns_cap);
+    buffers.decoded.texts.0.clear();
+    if buffers.decoded.texts.0.capacity() > SOFT_CAP_DECODED_BYTES {
+        buffers.decoded.texts.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+    }
+    buffers.decoded.places.clear();
+    shrink_vec(&mut buffers.decoded.places, items_cap);
+    buffers.sibling_pieces.clear();
+    shrink_vec(&mut buffers.sibling_pieces, items_cap);
+    buffers.open_nodes.clear();
+    shrink_vec(&mut buffers.open_nodes, items_cap);
+    buffers.sibling_kinds.clear();
+    shrink_vec(&mut buffers.sibling_kinds, items_cap);
+    buffers.sibling_starts.clear();
+    shrink_vec(&mut buffers.sibling_starts, items_cap);
+    buffers.sibling_ends.clear();
+    shrink_vec(&mut buffers.sibling_ends, items_cap);
+}
+
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
 #[derive(Debug, Default)]
 pub(crate) struct TypeScriptScratch {
@@ -345,6 +396,7 @@ where
             &mut scratch.walk,
         );
         if let Err(err) = walk_result {
+            clear_and_shrink_walk_buffers(&mut scratch.walk);
             self.ports.instruments.leave(
                 syntax_mark,
                 &[MeasurementCount {
@@ -396,7 +448,8 @@ where
                 facts: &mut source,
             });
         }
-        scratch.walk.patterns.clear();
+        ModelService.clear(&mut scratch.model);
+        clear_and_shrink_walk_buffers(&mut scratch.walk);
         Ok(())
     }
 }

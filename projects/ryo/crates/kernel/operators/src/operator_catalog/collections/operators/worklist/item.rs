@@ -427,6 +427,47 @@ pub(crate) struct WorkQueue {
     traversal: Traversal,
 }
 
+/// Shrink oversized worklist scratch buffers back to `cap` at file boundaries; small files do no work.
+pub(crate) fn shrink_to_cap(queue: &mut WorkQueue, cap: ryo_table::Count) {
+    let limit = usize::from(cap);
+    if queue.roots.capacity() > limit {
+        queue.roots.clear();
+        queue.roots.shrink_to(limit);
+    }
+    if queue.edges.capacity() > limit {
+        queue.edges.clear();
+        queue.edges.shrink_to(limit);
+    }
+    if queue.lattice.states.capacity() > limit {
+        queue.lattice.states.clear();
+        queue.lattice.states.shrink_to(limit);
+    }
+    if queue.lattice.above.capacity() > limit {
+        queue.lattice.above.clear();
+        queue.lattice.above.shrink_to(limit);
+    }
+    if queue.lattice.joins.capacity() > limit {
+        queue.lattice.joins.clear();
+        queue.lattice.joins.shrink_to(limit);
+    }
+    if queue.lattice.counts.capacity() > limit {
+        queue.lattice.counts.clear();
+        queue.lattice.counts.shrink_to(limit);
+    }
+    if queue.traversal.held.capacity() > limit {
+        queue.traversal.held.clear();
+        queue.traversal.held.shrink_to(limit);
+    }
+    if queue.traversal.queue.capacity() > limit {
+        queue.traversal.queue.clear();
+        queue.traversal.queue.shrink_to(limit);
+    }
+    if queue.traversal.emitted.capacity() > limit {
+        queue.traversal.emitted.clear();
+        queue.traversal.emitted.shrink_to(limit);
+    }
+}
+
 /// Validate every transition, then order the reusable relation index for lookup.
 fn order_edges(
     ordered: &mut Vec<RowNumber>,

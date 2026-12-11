@@ -237,3 +237,54 @@ fn only_decoded_tokens_receive_text_records_after_numbering() {
     assert_eq!(read.decoded_of(2.into()), TokenText::AsWritten);
     assert_eq!(read.decoded_of(3.into()), TokenText::Decoded("two".into()));
 }
+
+#[test]
+fn clear_shrinks_oversized_tree_and_preserves_subsequent_file_correctness() {
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    {
+        let mut sink = writer(&mut tree, 8.into());
+        sink.enter_node(1.into(), 0.into(), 0.into());
+        let big_text = "x".repeat(128 * 1024);
+        sink.decoded_token(
+            2.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            big_text.as_str().into(),
+        );
+        for idx in 1_u32..20_000_u32 {
+            sink.token(3.into(), 0.into(), idx.into(), (idx + 1_u32).into());
+        }
+        sink.leave_node(20_001_u32.into());
+        let _done = finished(&mut sink);
+    }
+    assert!(
+        tree.columns.kind.capacity() > super::constants::SOFT_CAP_ELEMENTS,
+        "large file must exceed element soft cap before clear"
+    );
+    assert!(
+        tree.columns.texts.capacity() > super::constants::SOFT_CAP_TEXT_BYTES,
+        "large decoded text must exceed text soft cap before clear"
+    );
+    super::service::clear(&mut tree);
+    assert!(
+        tree.columns.kind.capacity() <= super::constants::SOFT_CAP_ELEMENTS,
+        "element columns must shrink to soft cap"
+    );
+    assert!(
+        tree.columns.topology.by_kind.positions.capacity() <= super::constants::SOFT_CAP_ELEMENTS,
+        "CSR positions must shrink to soft cap"
+    );
+    assert!(
+        tree.columns.texts.capacity() <= super::constants::SOFT_CAP_TEXT_BYTES,
+        "text arena must shrink to soft cap"
+    );
+
+    let mut sink = writer(&mut tree, 8.into());
+    sink.enter_node(1.into(), 0.into(), 0.into());
+    sink.decoded_token(2.into(), 0.into(), 0.into(), 2.into(), "ok".into());
+    sink.leave_node(2.into());
+    let read = finished(&mut sink);
+    assert_eq!(usize::from(read.element_count()), 2_usize);
+    assert_eq!(read.decoded_of(1.into()), TokenText::Decoded("ok".into()));
+}

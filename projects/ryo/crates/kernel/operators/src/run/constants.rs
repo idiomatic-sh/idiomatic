@@ -18,6 +18,31 @@ pub(crate) const ROWS_IN: OperatorsCount = OperatorsCount::RowsIn;
 /// Rows returned by a kernel or a provider.
 pub(crate) const ROWS_OUT: OperatorsCount = OperatorsCount::RowsOut;
 
+/// Soft capacity retained in `WorkerStorage::lines` between files (`4096 × 8 B = 32 KiB`).
+pub(crate) const SOFT_CAP_LINES: usize = 4_096;
+
+/// Soft byte capacity retained in `WorkerStorage::spelling` between files (`64 KiB`).
+pub(crate) const SOFT_CAP_SPELLING_BYTES: usize = 64 * 1024;
+
+/// Soft capacity retained in `WorkerStorage::numbers` between files (`8192 × 4 B = 32 KiB`).
+pub(crate) const SOFT_CAP_NUMBERS: usize = 8_192;
+
+/// Soft capacity retained in `WorkerStorage::frame_dirty` between files.
+pub(crate) const SOFT_CAP_FRAME_DIRTY: usize = 4_096;
+
+/// Soft capacity retained in graph, worklist, and ordered-DFS scratch structures between files.
+pub(crate) const SOFT_CAP_GRAPH: usize = 4_096;
+
+/// Soft vertex capacity retained in `GraphScratch::edges` adjacency structures between files
+/// (above the 100k-vertex seeded-closure reuse threshold while bounding runaway outlier graphs).
+pub(crate) const SOFT_CAP_GRAPH_EDGES: usize = 131_072;
+
+/// Soft capacity retained per adjacency list bucket inside `GraphScratch` between files.
+pub(crate) const SOFT_CAP_GRAPH_ADJ: usize = 256;
+
+/// Soft capacity retained in `WorkerStorage::temporaries` between files.
+pub(crate) const SOFT_CAP_TEMPORARIES: usize = 64;
+
 impl From<OperatorsCount> for CountName {
     fn from(count: OperatorsCount) -> Self {
         match count {
