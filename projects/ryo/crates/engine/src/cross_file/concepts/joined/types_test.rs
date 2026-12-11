@@ -39,10 +39,11 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
     let paths = [FilePath::from("a.txt".to_owned())];
     let res = PhaseResources {
         symbols: &mut dict,
-        paths: &paths,
+        base_paths: &paths,
+        extra_paths: &[],
         absent: TextId::from(0_u32),
     };
-    assert_eq!(res.paths.len(), 1_usize);
+    assert_eq!(res.base_paths.len(), 1_usize);
     let render = PhaseRender;
     let _dbg = format!("{render:?}");
 }

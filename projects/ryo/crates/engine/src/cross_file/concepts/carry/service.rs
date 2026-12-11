@@ -3,8 +3,8 @@
 
 use super::interface::CarryNumbers;
 use super::types::{
-    CanonicalMaps, CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FinalizeState,
-    FrontierRecord, Handover, IntakeState, SourceNumbers, TransferVocabulary, WordSlot,
+    CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FinalizeState, FrontierRecord,
+    Handover, IntakeState, PackedSuffix, SourceNumbers, SuffixEnd, TransferVocabulary, WordSlot,
     WorkerTransfer,
 };
 use crate::cross_file::concepts::joined::service::checked_file_id;
@@ -22,7 +22,9 @@ use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
 use ryo_operators::FileBuffers;
 use ryo_relations::FileId;
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
+use ryo_symbols::{
+    Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup,
+};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, FileRenumbering, Half, PackTables,
     PackedColumn, RowNumber, StoredRead as _, TableColumns as _, TableError, Tables,
@@ -61,7 +63,8 @@ where
             paths: Vec::new(),
             path_ids: FxHashMap::default(),
             records: Vec::new(),
-            finalized_suffix: Vec::new(),
+            reserved_prefix: PackedSuffix::default(),
+            finalized_suffix: PackedSuffix::default(),
             finalized: FinalizeState::Open,
         }
     }
@@ -127,8 +130,8 @@ where
         };
         self.handover.records.push(FileHandoverRecord {
             file,
-            blocks: std::mem::take(&mut self.blocks),
-            frontiers: std::mem::take(&mut self.frontiers),
+            blocks: std::mem::take(&mut self.blocks).into_boxed_slice(),
+            frontiers: std::mem::take(&mut self.frontiers).into_boxed_slice(),
             notes: self.notes.take(),
             manifest: self.manifest.take(),
         });
@@ -419,6 +422,52 @@ where
     }
 }
 
+impl PackedSuffix {
+    /// Captures all word spellings in `start..end` from `words` into one contiguous buffer.
+    fn capture_range(words: &Dictionary, start: WordSlot, end: WordSlot) -> Self {
+        if end.0 <= start.0 {
+            return Self::default();
+        }
+        let count = usize::try_from(end.0 - start.0).unwrap_or(0_usize);
+        let mut total_bytes = 0_usize;
+        for slot in start.0..end.0 {
+            if let Ok(raw) = u32::try_from(slot) {
+                let bytes: &[u8] = words.text(TextId::from(raw)).into();
+                total_bytes = total_bytes.saturating_add(bytes.len());
+            }
+        }
+        let mut raw_bytes = Vec::with_capacity(total_bytes);
+        let mut ends = Vec::with_capacity(count);
+        for slot in start.0..end.0 {
+            if let Ok(raw) = u32::try_from(slot) {
+                let bytes: &[u8] = words.text(TextId::from(raw)).into();
+                raw_bytes.extend_from_slice(bytes);
+                ends.push(SuffixEnd(raw_bytes.len()));
+            }
+        }
+        Self {
+            bytes: Bytes::from(raw_bytes),
+            ends,
+        }
+    }
+
+    /// Returns the number of packed word spellings.
+    fn len(&self) -> Count {
+        Count::from(self.ends.len())
+    }
+
+    /// Iterates over every packed word spelling as a borrowed `TextBytes` slice in slot order.
+    fn iter(&self) -> impl Iterator<Item = TextBytes<'_>> {
+        let bytes: &[u8] = self.bytes.as_slice().into();
+        let mut prev = 0_usize;
+        self.ends.iter().map(move |&SuffixEnd(end)| {
+            let start = prev;
+            prev = end;
+            TextBytes::from(bytes.get(start..end).unwrap_or(&[]))
+        })
+    }
+}
+
 /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
 fn seed_joined_words<S>(
     handed: &[Handover<S>],
@@ -430,12 +479,8 @@ where
     match handed.first() {
         Some(first) => {
             let mut words = ryo_symbols::intern::service::seeded(&first.prefix);
-            let frozen_count = u64::from(first.prefix.count());
-            for slot in frozen_count..first.prefix_count.0 {
-                if let Ok(raw) = u32::try_from(slot) {
-                    let bytes = first.words.text(TextId::from(raw));
-                    let _id = words.reserve(bytes);
-                }
+            for reserved_bytes in first.reserved_prefix.iter() {
+                let _id = words.reserve(reserved_bytes);
             }
             words
         }
@@ -446,21 +491,24 @@ where
     }
 }
 
-/// Canonicalizes all suffix words and paths across every worker handover in deterministic sorted
-/// order, producing worker-order-independent joined numbering and per-worker renumbering maps.
-fn canonicalize_handovers<S>(
+/// Interns all distinct suffix words and paths across every worker handover in deterministic
+/// sorted order so subsequent per-worker consumption needs only read-only canonical lookups.
+fn intern_canonical_vocabulary<S>(
     handed: &[Handover<S>],
     joined: &mut JoinedHandovers<S>,
-) -> Result<CanonicalMaps, TableError>
+) -> Result<(), TableError>
 where
     S: Tables,
 {
-    let mut distinct_words: Vec<&[u8]> = Vec::new();
-    let mut distinct_paths: Vec<&str> = Vec::new();
+    let total_words: usize = handed
+        .iter()
+        .map(|handover| usize::from(handover.finalized_suffix.len()))
+        .sum();
+    let total_paths: usize = handed.iter().map(|handover| handover.paths.len()).sum();
+    let mut distinct_words: Vec<&[u8]> = Vec::with_capacity(total_words);
+    let mut distinct_paths: Vec<&str> = Vec::with_capacity(total_paths);
     for handover in handed {
-        for word_bytes in &handover.finalized_suffix {
-            distinct_words.push(<&[u8]>::from(word_bytes.as_slice()));
-        }
+        distinct_words.extend(handover.finalized_suffix.iter().map(<&[u8]>::from));
         for path in &handover.paths {
             distinct_paths.push(path.as_ref());
         }
@@ -476,56 +524,32 @@ where
     for path in distinct_paths {
         let _id = joined.intern_path(SourcePath::from(path))?;
     }
-
-    let mut file_maps = Vec::with_capacity(handed.len());
-    let mut word_maps = Vec::with_capacity(handed.len());
-    for handover in handed {
-        let prefix = handover.prefix_count.0;
-        let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
-        let mut wmap = Vec::with_capacity(prefix_usize + handover.finalized_suffix.len());
-        for slot in 0_u64..prefix {
-            let raw = u32::try_from(slot).map_err(|_err| TableError::TooManyRows)?;
-            wmap.push(Half::from(raw));
-        }
-        for word_bytes in &handover.finalized_suffix {
-            let dst = joined
-                .words
-                .intern(TextBytes::from(<&[u8]>::from(word_bytes.as_slice())));
-            wmap.push(Half::from(u32::from(dst)));
-        }
-        word_maps.push(wmap);
-
-        let mut fmap = Vec::with_capacity(handover.paths.len());
-        for path in &handover.paths {
-            let dst = joined.intern_path(SourcePath::from(path.as_ref()))?;
-            fmap.push(Half::from(u32::from(dst)));
-        }
-        file_maps.push(fmap);
-    }
-    Ok(CanonicalMaps {
-        file_maps,
-        word_maps,
-    })
+    Ok(())
 }
 
-/// Extracts suffix word spellings past `handover.prefix_count` and marks the handover finalized.
+/// Extracts reserved prefix and suffix word spellings past `handover.prefix_count`, drops
+/// transfer-time dictionaries and lookup maps immediately, and marks the handover finalized.
+/// Idempotent when `handover` is already finalized.
 fn freeze_suffix<S>(handover: &mut Handover<S>)
 where
     S: Tables,
 {
-    let total_words = u64::from(handover.words.count());
-    let mut suffix = Vec::new();
-    if total_words > handover.prefix_count.0 {
-        let count = usize::try_from(total_words - handover.prefix_count.0).unwrap_or(0_usize);
-        suffix.reserve(count);
-        for slot in handover.prefix_count.0..total_words {
-            if let Ok(raw) = u32::try_from(slot) {
-                let bytes: &[u8] = handover.words.text(TextId::from(raw)).into();
-                suffix.push(Bytes::from(bytes.to_vec()));
-            }
-        }
+    if handover.finalized == FinalizeState::Finalized {
+        return;
     }
-    handover.finalized_suffix = suffix;
+    let frozen_count = WordSlot(u64::from(handover.prefix.count()));
+    let total_words = WordSlot(u64::from(handover.words.count()));
+    handover.reserved_prefix =
+        PackedSuffix::capture_range(&handover.words, frozen_count, handover.prefix_count);
+    handover.finalized_suffix =
+        PackedSuffix::capture_range(&handover.words, handover.prefix_count, total_words);
+    // Drop per-worker transfer dictionary, reverse path map, and reserved reason map immediately
+    // once finalized so idle worker handovers do not retain hash tables until coordinator join.
+    handover.words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    handover.path_ids = FxHashMap::default();
+    handover.reserved_reasons = FxHashMap::default();
+    handover.paths.shrink_to_fit();
+    handover.records.shrink_to_fit();
     handover.finalized = FinalizeState::Finalized;
 }
 
@@ -539,14 +563,54 @@ where
     }
 }
 
-/// Renumbers packed blocks and merges frontiers, notes, and manifests from all worker handovers.
-fn merge_renumbered_records<S>(
+/// Builds one worker's canonical word and file renumbering tables into reusable scratch vectors.
+fn fill_worker_maps<S>(
+    handover: &Handover<S>,
+    joined: &JoinedHandovers<S>,
+    wmap: &mut Vec<Half>,
+    fmap: &mut Vec<Half>,
+) -> Result<(), TableError>
+where
+    S: Tables,
+{
+    let prefix = handover.prefix_count.0;
+    let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
+    wmap.clear();
+    wmap.reserve(prefix_usize.saturating_add(usize::from(handover.finalized_suffix.len())));
+    for slot in 0_u64..prefix {
+        let raw = u32::try_from(slot).map_err(|_err| TableError::TooManyRows)?;
+        wmap.push(Half::from(raw));
+    }
+    for (offset, word_bytes) in handover.finalized_suffix.iter().enumerate() {
+        let TextLookup::Found(dst) = joined.words.find(word_bytes) else {
+            let slot = prefix.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+            return Err(TableError::UnboundWord {
+                word: CellWord::from(slot),
+            });
+        };
+        wmap.push(Half::from(u32::from(dst)));
+    }
+
+    fmap.clear();
+    fmap.reserve(handover.paths.len());
+    for (file_idx, path) in handover.paths.iter().enumerate() {
+        let Some(&dst) = joined.path_ids.get(path) else {
+            return Err(TableError::UnboundFile {
+                file: CellWord::from(u64::try_from(file_idx).unwrap_or(u64::MAX)),
+            });
+        };
+        fmap.push(Half::from(u32::from(dst)));
+    }
+    Ok(())
+}
+
+/// Consumes worker handovers one at a time, dropping each worker's suffix, paths, and packed
+/// blocks immediately as its records are renumbered and folded into `joined`.
+fn consume_renumbered_handovers<S>(
     handed: Handovers<S>,
     store: &mut S,
-    file_maps: &[Vec<Half>],
-    word_maps: &[Vec<Half>],
     joined: &mut JoinedHandovers<S>,
-) -> BlockCount
+) -> Result<BlockCount, TableError>
 where
     S: Tables,
 {
@@ -554,13 +618,49 @@ where
         partial: Box::new([]),
     });
     let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
+    let total_blocks: usize = handed
+        .0
+        .iter()
+        .flat_map(|handover| handover.records.iter())
+        .map(|rec| rec.blocks.len())
+        .sum();
+    let total_frontiers: usize = handed
+        .0
+        .iter()
+        .flat_map(|handover| handover.records.iter())
+        .map(|rec| rec.frontiers.len())
+        .sum();
+    joined
+        .blocks
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .reserve(total_blocks);
+    joined
+        .frontiers
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .reserve(total_frontiers);
+
+    let mut wmap: Vec<Half> = Vec::new();
+    let mut fmap: Vec<Half> = Vec::new();
     let mut joined_blocks = 0_u64;
-    for (worker_idx, handover) in handed.0.into_iter().enumerate() {
-        let f_slice = file_maps.get(worker_idx).map_or(&[][..], Vec::as_slice);
-        let w_slice = word_maps.get(worker_idx).map_or(&[][..], Vec::as_slice);
-        let f_renum = FileRenumbering(f_slice);
-        let w_renum = WordRenumbering(w_slice);
-        for rec in handover.records {
+
+    for handover in handed.0 {
+        fill_worker_maps(&handover, joined, &mut wmap, &mut fmap)?;
+        let Handover {
+            records,
+            finalized_suffix,
+            reserved_prefix,
+            paths,
+            ..
+        } = handover;
+        drop(finalized_suffix);
+        drop(reserved_prefix);
+        drop(paths);
+
+        let f_renum = FileRenumbering(&fmap);
+        let w_renum = WordRenumbering(&wmap);
+        for rec in records {
             for entry in rec.blocks {
                 let renumbered = store.renumber(entry.packed, f_renum, w_renum);
                 let key = BlockKey {
@@ -596,7 +696,7 @@ where
             }
         }
     }
-    BlockCount(joined_blocks)
+    Ok(BlockCount(joined_blocks))
 }
 
 /// Sub-service owning instrumentation for handover suffix finalization and coordinator join.
@@ -665,16 +765,18 @@ where
             manifests: FxHashMap::default(),
         };
 
-        let maps = match canonicalize_handovers(&handed.0, &mut joined) {
-            Ok(maps) => maps,
+        if let Err(err) = intern_canonical_vocabulary(&handed.0, &mut joined) {
+            self.instruments.leave(start, &[]);
+            return Err(err);
+        }
+
+        let joined_blocks = match consume_renumbered_handovers(handed, store, &mut joined) {
+            Ok(blocks) => blocks,
             Err(err) => {
                 self.instruments.leave(start, &[]);
                 return Err(err);
             }
         };
-
-        let joined_blocks =
-            merge_renumbered_records(handed, store, &maps.file_maps, &maps.word_maps, &mut joined);
         self.instruments.leave(
             start,
             &[MeasurementCount {

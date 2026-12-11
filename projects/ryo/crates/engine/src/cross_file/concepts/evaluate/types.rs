@@ -1,14 +1,14 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
 use crate::cross_file::concepts::framing::types::{FileSource, WorkEntry};
-use crate::cross_file::concepts::joined::types::JoinedHandovers;
+use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
 use crate::cross_file::types::CrossFileRequest;
-use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
+use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords, RowKeeping};
 use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::types::ScanBinding;
 use rustc_hash::FxHashMap;
@@ -20,6 +20,14 @@ use ryo_relations::FileId;
 use ryo_symbols::Dictionary;
 use ryo_table::Tables;
 use std::sync::Arc;
+
+/// Materialized emit table paired with its resolved source locations.
+pub(super) struct LocatedEmit<T> {
+    /// Source line/column locations parallel to the emit table's rows.
+    pub(super) places: Vec<AnswerPlace>,
+    /// Materialized emit table handle offered to the repeat memo.
+    pub(super) table: T,
+}
 
 /// Shared handle forwarding `OperatorCatalog` calls through an `Arc<Op>`.
 #[derive(Debug)]
@@ -103,8 +111,8 @@ where
     pub project_for_memo: &'a [ProjectMemoTable<S::Table>],
     /// Bound host tables in `HostedNumber` order.
     pub hosted_for_memo: &'a [HostedMemoTable<S::Table>],
-    /// Worker path slice indexed by joined file ordinal.
-    pub paths: &'a [FilePath],
+    /// Borrowed shard path table indexed by joined file ordinal.
+    pub paths: &'a ShardPaths<'a>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
     /// Worker symbol dictionary used to decode emitted words.

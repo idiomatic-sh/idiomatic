@@ -600,3 +600,117 @@ fn non_empty_two_group_spread_succeeds_deterministically_and_propagates_schedule
         "per-shard failure must record query.spread.cross_file failed=1"
     );
 }
+
+fn run_six_groups_with_workers(loaded: &Programs, workers: u32) -> (Vec<(u32, u32)>, Recorder) {
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let given = GivenProjectInventory::default();
+    let observe = EmptyProject::default();
+    let inv = vec![
+        FilePath::from("src/alpha.txt".to_owned()),
+        FilePath::from("src/beta.txt".to_owned()),
+    ];
+    let inv_files: Vec<RequestFile<'_>> = inv
+        .iter()
+        .enumerate()
+        .map(|(idx, path)| RequestFile::Read {
+            file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            path: SourcePath::from(path.as_ref()),
+            bytes: FileBytes::from(&b"hello"[..]),
+        })
+        .collect();
+    let bindings: Vec<ScanBinding> = (0_usize..6_usize)
+        .map(|idx| ScanBinding {
+            load: Count::from(idx),
+            rule: RuleOrdinal::from(u32::try_from(idx % 2_usize).unwrap_or(0_u32)),
+            slice: BindingSlice::Ordinary,
+            hosted: Box::new([]),
+            layout: BindingLayout::NoneNeeded,
+            given: Box::new([]),
+        })
+        .collect();
+    let closed_rules: Vec<[ClosedRule; 1]> = (0_usize..6_usize)
+        .map(|idx| {
+            [ClosedRule {
+                binding: BindingPlace(Count::from(idx)),
+                rule: RuleOrdinal::from(u32::try_from(idx % 2_usize).unwrap_or(0_u32)),
+                rows: RowKeeping::EveryRow,
+            }]
+        })
+        .collect();
+    let requests: Vec<
+        CrossFileRequest<'_, crate::domain::route::types::RequestHosts, EmptyProject>,
+    > = (0_usize..6_usize)
+        .map(|idx| CrossFileRequest {
+            programs: loaded,
+            request: RequestPlace::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            inputs: ProjectInputs {
+                root: &root,
+                authority: ProjectAuthority::Given,
+                root_check: ProjectRoot::Usable,
+                inventory: &inv,
+                scope: &scope,
+                given_inventory: &given,
+                observe: &observe,
+            },
+            rules: &closed_rules[idx],
+            inventory_files: &inv_files,
+            files: &inv_files,
+            hosted: &[],
+        })
+        .collect();
+
+    let rec = Recorder::default();
+    let sched = rayon_scheduler(WorkersAsked::from(workers), rec.clone());
+    let svc = build_service(sched, rec.clone());
+    let mut handover = Handover::<MinimalStore>::new(
+        ryo_programs::symbols(loaded),
+        AbsentWord::Known(ryo_programs::absent_word(loaded)),
+        &[],
+    );
+    svc.receive(&mut handover);
+    let mut retained = ClosedPopulations::new();
+    let ans = svc
+        .cross_file(
+            CrossFileRun {
+                requests: &requests,
+                bindings: &bindings,
+                registered_work: Count::from(requests.len()),
+            },
+            Handovers(vec![handover]),
+            &mut retained,
+        )
+        .expect("cross-file spread succeeds");
+    let order = ans
+        .rules
+        .iter()
+        .map(|entry| (u32::from(entry.request), u32::from(entry.rule)))
+        .collect();
+    (order, rec)
+}
+
+#[test]
+fn bounded_cross_file_shards_cap_concurrency_and_match_serial_deterministically() {
+    let loaded = build_two_group_programs();
+    let (serial_order, _serial_rec) = run_six_groups_with_workers(&loaded, 1_u32);
+    let (parallel_order, parallel_rec) = run_six_groups_with_workers(&loaded, 10_u32);
+
+    assert_eq!(serial_order.len(), 6_usize);
+    assert_eq!(
+        serial_order, parallel_order,
+        "10w bounded cross-file spread must match 1w deterministically"
+    );
+
+    let snap = parallel_rec.snapshot().expect("balanced 10w spans");
+    let shards_in: u64 = snap
+        .threads
+        .values()
+        .filter_map(|thread_snap| thread_snap.points.get("query.spread.cross_file"))
+        .filter_map(|point_snap| point_snap.counts.get("shards_in"))
+        .sum();
+    assert_eq!(
+        shards_in,
+        u64::try_from(super::constants::MAX_CROSS_FILE_SHARDS).unwrap_or(u64::MAX),
+        "6 groups on 10 workers must cap shards_in at MAX_CROSS_FILE_SHARDS"
+    );
+}

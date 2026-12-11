@@ -47,19 +47,46 @@ pub(crate) fn checked_file_id(ordinal: Count) -> Result<FileId, TableError> {
         .map_err(|_err| TableError::TooManyRows)
 }
 
-impl ShardPaths {
-    /// Interns `path` into this shard's path vector, reusing any existing ordinal.
+impl<'a> ShardPaths<'a> {
+    /// Creates a shard path table borrowing the coordinator's read-only joined path maps.
+    #[must_use = "Pass ShardPaths to cross-file framing and evaluation."]
+    pub(crate) fn borrowing(
+        base_paths: &'a [FilePath],
+        base_path_ids: &'a FxHashMap<FilePath, FileId>,
+    ) -> Self {
+        Self {
+            base_paths,
+            base_path_ids,
+            extra_paths: Vec::new(),
+            extra_path_ids: FxHashMap::default(),
+        }
+    }
+
+    /// Returns the total number of addressable file paths across base and overlay.
+    pub(crate) fn len(&self) -> Count {
+        Count::from(self.base_paths.len().saturating_add(self.extra_paths.len()))
+    }
+
+    /// Iterates over every addressable path in dense `FileId` order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &FilePath> {
+        self.base_paths.iter().chain(self.extra_paths.iter())
+    }
+
+    /// Interns `path` into this shard's path table, reusing coordinator and overlay ordinals.
     ///
     /// # Errors
     ///
-    /// Returns [`FileRefusal::Table`] when the path count exceeds `u32::MAX`.
+    /// Returns [`FileRefusal::Table`] when the combined path count exceeds `u32::MAX`.
     pub(crate) fn intern_path(&mut self, path: &FilePath) -> Result<FileId, FileRefusal> {
-        if let Some(&id) = self.path_ids.get(path) {
+        if let Some(&id) = self.base_path_ids.get(path) {
             return Ok(id);
         }
-        let next = checked_file_id(Count::from(self.paths.len())).map_err(FileRefusal::Table)?;
-        self.paths.push(path.clone());
-        let _prev = self.path_ids.insert(path.clone(), next);
+        if let Some(&id) = self.extra_path_ids.get(path) {
+            return Ok(id);
+        }
+        let next = checked_file_id(self.len()).map_err(FileRefusal::Table)?;
+        self.extra_paths.push(path.clone());
+        let _prev = self.extra_path_ids.insert(path.clone(), next);
         Ok(next)
     }
 }
@@ -162,6 +189,12 @@ where
         for &key in keys {
             let _removed = guard.remove(&key);
         }
+    }
+
+    /// Drops per-file project notes and manifests once closed project collection has finished.
+    pub(crate) fn clear_collection_inputs(&mut self) {
+        self.notes = FxHashMap::default();
+        self.manifests = FxHashMap::default();
     }
 
     /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
@@ -306,6 +339,18 @@ impl RenderRows for PhaseRender {
     }
 }
 
+impl PhaseResources<'_> {
+    /// Resolves a dense file ordinal across shared base paths and shard-local overlay paths.
+    fn resolve_path(&self, file: CellWord) -> Option<&FilePath> {
+        let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
+        if idx < self.base_paths.len() {
+            self.base_paths.get(idx)
+        } else {
+            self.extra_paths.get(idx - self.base_paths.len())
+        }
+    }
+}
+
 impl Resources for PhaseResources<'_> {
     type Render<'a>
         = PhaseRender
@@ -313,16 +358,14 @@ impl Resources for PhaseResources<'_> {
         Self: 'a;
 
     fn path(&self, file: CellWord) -> TextBytes<'_> {
-        let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
-        match self.paths.get(idx) {
+        match self.resolve_path(file) {
             Some(path) => TextBytes::from(path.as_ref().as_bytes()),
             None => TextBytes::from(EMPTY_BYTES),
         }
     }
 
     fn capture_path(&self, file: CellWord) -> Result<CapturePath, OperatorFault> {
-        let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
-        let Some(path) = self.paths.get(idx) else {
+        let Some(path) = self.resolve_path(file) else {
             return Err(OperatorFault::UnboundCaptureFile);
         };
         let owned: Arc<Path> = Arc::from(Path::new(path.as_ref()));
@@ -505,7 +548,7 @@ where
         relation: Relation,
         collected: &CollectedPopulation<S::Packed>,
         packed: &S::Packed,
-        shard_paths: &mut ShardPaths,
+        shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
         buffers: &mut FileBuffers<S>,
     ) -> Result<S::Table, FileRefusal>

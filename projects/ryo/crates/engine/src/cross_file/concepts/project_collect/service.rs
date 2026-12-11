@@ -68,7 +68,13 @@ impl DigestState {
         let len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
         self.0[0] = (self.0[0] ^ tag_u64).wrapping_mul(P0) ^ len;
         self.0[1] = self.0[1].rotate_left(13_u32).wrapping_add(tag_u64) ^ len.wrapping_mul(P1);
-        for &byte in raw {
+        let (chunks, remainder) = raw.as_chunks::<8_usize>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
+            self.0[0] = (self.0[0].rotate_left(13_u32) ^ word).wrapping_mul(P0);
+            self.0[1] = (self.0[1].rotate_left(17_u32) ^ word).wrapping_mul(P1);
+        }
+        for &byte in remainder {
             self.0[0] = (self.0[0] ^ u64::from(byte)).wrapping_mul(P0);
             self.0[1] = (self.0[1].rotate_left(7_u32) ^ u64::from(byte)).wrapping_mul(P1);
         }

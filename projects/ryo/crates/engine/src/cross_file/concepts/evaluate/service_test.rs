@@ -6,7 +6,7 @@ use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::budget::interface::RuleBudget;
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier, ShardPaths,
 };
 use crate::cross_file::concepts::last_reader::service::LastReaderService;
 use crate::cross_file::concepts::last_reader::types::{
@@ -163,6 +163,8 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     };
     let file_sources = FxHashMap::default();
     let answer_words = AnswerWords::new();
+    let empty_path_ids = FxHashMap::default();
+    let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
@@ -178,7 +180,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         carried_for_memo: &[],
         project_for_memo: &[],
         hosted_for_memo: &[],
-        paths: &[],
+        paths: &shard_paths,
         file_sources: &file_sources,
         words: &words,
         answer_words: &answer_words,

@@ -107,13 +107,18 @@ where
     pub manifests: FxHashMap<FileId, ManifestText>,
 }
 
-/// Mutable shard path interning table mapping repository paths to dense [`FileId`] ordinals.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ShardPaths {
-    /// Worker-local repository paths indexed by file ordinal.
-    pub paths: Vec<FilePath>,
-    /// Reverse lookup from repository path to file ordinal.
-    pub path_ids: FxHashMap<FilePath, FileId>,
+/// Shard path table borrowing the coordinator's read-only joined paths and interning only
+/// shard-local overflow paths into a small private overlay.
+#[derive(Debug)]
+pub(crate) struct ShardPaths<'a> {
+    /// Read-only coordinator paths indexed by joined file ordinal `0..base_paths.len()`.
+    pub base_paths: &'a [FilePath],
+    /// Read-only reverse lookup for `base_paths`.
+    pub base_path_ids: &'a FxHashMap<FilePath, FileId>,
+    /// Shard-local overflow paths appended past `base_paths.len()`.
+    pub extra_paths: Vec<FilePath>,
+    /// Reverse lookup for `extra_paths`.
+    pub extra_path_ids: FxHashMap<FilePath, FileId>,
 }
 
 /// Step-scoped cross-file syntax renderer that reports unsupported for every request in order.
@@ -142,8 +147,10 @@ where
 pub(crate) struct PhaseResources<'a> {
     /// Mutable worker dictionary for symbol lookups and interning.
     pub symbols: &'a mut Dictionary,
-    /// Coordinator paths indexed by joined file ordinal.
-    pub paths: &'a [FilePath],
+    /// Shared coordinator base paths indexed by joined file ordinal `0..base_paths.len()`.
+    pub base_paths: &'a [FilePath],
+    /// Shard-local overlay paths appended past `base_paths.len()`.
+    pub extra_paths: &'a [FilePath],
     /// Loaded reserved absent word identity.
     pub absent: TextId,
 }

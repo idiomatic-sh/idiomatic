@@ -7,7 +7,7 @@ use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape};
 use std::cell::{Cell, OnceCell, RefCell};
-use std::rc::Rc;
+use std::rc::Weak;
 use std::sync::Arc;
 
 /// Stable 128-bit identity for one worker room instance (zero global state).
@@ -89,8 +89,9 @@ pub(crate) struct WorkerRoom {
     pub next_id: Cell<SequenceNumber>,
     /// Reusable index-building buffers (`IX_SCRATCH` / `IX_KEPT` in build 139).
     pub index_spare: RefCell<IndexSpare>,
-    /// Per-store `PieceBlock` instances keyed by stable `PackedId`.
-    pub piece_blocks: RefCell<FxHashMap<PackedId, Rc<PieceBlock>>>,
+    /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
+    /// drop their piece postings and column references immediately.
+    pub piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
     /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
     pub empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
     /// Content-hashed schema interner for transfer and receipt.
