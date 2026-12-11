@@ -438,22 +438,28 @@ pub(crate) fn build_routed_shards_with_keeping(
     }
 }
 
-/// Phase-shifts multi-worker shards by moving a small cumulative-weight prefix of trailing small
-/// files to the front of shards `1..W` so workers do not open the `W` largest files at `t = 0`.
-/// Keeps every shard's largest file inside the first third of total shard weight to avoid tail skew.
-fn stagger_shards(shards: &mut [Shard], route_files: &[RouteFile]) {
+/// Phase-shifts multi-worker shards using a deterministic Van der Corput bit-reversed prefix
+/// rotation and strided shard interleaving so initial workers do not open the `W` largest files
+/// in the repository at the same instant while keeping the heaviest shards in early waves.
+fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
     let shard_count = shards.len();
     if shard_count <= 1_usize {
         return;
     }
-    let denom = u128::try_from(shard_count.saturating_sub(1_usize)).unwrap_or(1_u128);
+    const PHASE_SLOTS: [u128; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
     for (shard_idx, shard) in shards.iter_mut().enumerate() {
-        if shard_idx == 0_usize || shard.files.len() < 8_usize {
+        if shard.files.len() < 4_usize {
             continue;
         }
-        let max_prefix_weight = u128::from(shard.total_weight.0) / 3_u128;
-        let target_weight =
-            max_prefix_weight.saturating_mul(u128::try_from(shard_idx).unwrap_or(0_u128)) / denom;
+        let phase = PHASE_SLOTS
+            .get(shard_idx % PHASE_SLOTS.len())
+            .copied()
+            .unwrap_or(0_u128);
+        if phase == 0_u128 {
+            continue;
+        }
+        let max_prefix_weight = u128::from(shard.total_weight.0).saturating_mul(2_u128) / 3_u128;
+        let target_weight = max_prefix_weight.saturating_mul(phase) / 8_u128;
         if target_weight == 0_u128 {
             continue;
         }
@@ -476,6 +482,19 @@ fn stagger_shards(shards: &mut [Shard], route_files: &[RouteFile]) {
         }
         if prefix_files > 0_usize {
             shard.files.rotate_right(prefix_files);
+        }
+    }
+    const STRIDE: usize = 8_usize;
+    if shard_count > STRIDE {
+        let mut slots: Vec<Option<Shard>> = shards.drain(..).map(Some).collect();
+        for offset in 0..STRIDE {
+            let mut idx = offset;
+            while idx < shard_count {
+                if let Some(shard) = slots.get_mut(idx).and_then(Option::take) {
+                    shards.push(shard);
+                }
+                idx = idx.saturating_add(STRIDE);
+            }
         }
     }
 }
