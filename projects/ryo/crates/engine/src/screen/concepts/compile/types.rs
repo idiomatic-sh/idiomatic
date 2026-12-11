@@ -462,6 +462,9 @@ pub(crate) struct CompileState {
     pub program: WitnessProgram,
     /// Map from catalog `Relation` to `FactSlot`.
     pub fact_by_relation: FxHashMap<Relation, FactSlot>,
+    /// Deduplication map from `PatternKey` to `PatternSlot` within this program.
+    pub pattern_by_key:
+        FxHashMap<crate::screen::concepts::patterns::types::PatternKey, PatternSlot>,
     /// Memoized node compilation results by `PlanNodeId`.
     pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
 }

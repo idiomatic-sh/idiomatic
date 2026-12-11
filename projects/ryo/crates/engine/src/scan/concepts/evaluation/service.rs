@@ -919,7 +919,8 @@ where
                 };
                 sync_group_fact_cache(key, state.shared, state.reader_store, state.groups);
             }
-            if canonical_order == BindingOrder::Canonical {
+            let is_skipped = loop_ctx.verdicts.get(rule_idx).copied() == Some(Verdict::Skip);
+            if canonical_order == BindingOrder::Canonical && !is_skipped {
                 advance_group_release(
                     state.shared,
                     state.groups,
@@ -941,7 +942,7 @@ where
             if state.counters.certified != before_certified {
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }
-            if canonical_order == BindingOrder::Canonical {
+            if canonical_order == BindingOrder::Canonical && !is_skipped {
                 advance_group_release(
                     state.shared,
                     state.groups,

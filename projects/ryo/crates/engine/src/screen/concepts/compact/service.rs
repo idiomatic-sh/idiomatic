@@ -6,6 +6,7 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::concepts::patterns::service::pattern_validity;
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
+use rustc_hash::FxHashMap;
 use ryo_table::Count;
 
 /// Sentinel count marking an instruction not yet copied during compaction.
@@ -53,6 +54,10 @@ struct ReachableCompactor<'a> {
     needs: CompactArena<ScreenNeed>,
     /// Deduplication map from compacted `DomainId` to compacted `NeedId` for `Need::Some`.
     some_by_domain: Vec<Count>,
+    /// Structural deduplication map for compacted domains (hash-consing shared syntax/fact witnesses).
+    domain_dedup: FxHashMap<ScreenDomain, DomainId>,
+    /// Structural deduplication map for compacted needs (hash-consing shared predicates).
+    need_dedup: FxHashMap<ScreenNeed, NeedId>,
     /// Original `NeedId` index for each kept compacted need.
     need_origins: Vec<Count>,
 }
@@ -105,8 +110,18 @@ impl ReachableCompactor<'_> {
             }
             return mapped;
         }
+        if let Some(&existing) = self.need_dedup.get(&value) {
+            if let Some(entry) = self.needs.remap.get_mut(old.0) {
+                *entry = Count::from(existing.0);
+            }
+            return existing;
+        }
         self.need_origins.push(Count::from(old.0));
-        NeedId(usize::from(self.needs.keep(Count::from(old.0), value)))
+        let kept = NeedId(usize::from(
+            self.needs.keep(Count::from(old.0), value.clone()),
+        ));
+        let _old = self.need_dedup.insert(value, kept);
+        kept
     }
 
     /// Applies algebraic identities to avoid storing redundant file needs.
@@ -220,7 +235,17 @@ impl ReachableCompactor<'_> {
             }
             return mapped;
         }
-        DomainId(usize::from(self.domains.keep(Count::from(old.0), value)))
+        if let Some(&existing) = self.domain_dedup.get(&value) {
+            if let Some(entry) = self.domains.remap.get_mut(old.0) {
+                *entry = Count::from(existing.0);
+            }
+            return existing;
+        }
+        let kept = DomainId(usize::from(
+            self.domains.keep(Count::from(old.0), value.clone()),
+        ));
+        let _old = self.domain_dedup.insert(value, kept);
+        kept
     }
 }
 
@@ -404,6 +429,8 @@ pub(crate) fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Cou
         domains: CompactArena::new(old_domains),
         needs: CompactArena::new(old_needs),
         some_by_domain: Vec::new(),
+        domain_dedup: FxHashMap::default(),
+        need_dedup: FxHashMap::default(),
         need_origins: Vec::new(),
     };
     let _any_d = compactor

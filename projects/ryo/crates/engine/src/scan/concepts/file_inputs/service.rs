@@ -33,8 +33,8 @@ use ryo_relations::{
 };
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, Shape,
-    StoredRead as _, TableColumns as _, TableWrite as _, Tables,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, DirectSlice, RowCount, RowNumber,
+    Shape, StoredRead as _, TableColumns as _, TableWrite as _, Tables,
 };
 use ryo_tree::FileTree;
 use std::borrow::Cow;
@@ -422,24 +422,25 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
         if self.catalog.kinds(relation).get(col_idx) != Some(&CellKind::Symbol) {
             return WordScan::Unknown;
         }
-        match self.complete_slot(relation).and_then(OnceCell::get) {
-            Some(RelationSlot::Table(table)) => {
-                let reader = self.reader_store.read(table);
-                let cursor = reader.column(column);
-                for row_idx in 0_usize..usize::from(reader.rows()) {
-                    let raw = u64::from(
-                        cursor.at(RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX))),
-                    );
-                    if let Ok(word_id) = u32::try_from(raw)
-                        && test(ScreenWord::Known(TextId::from(word_id))) == WordMatch::Matches
-                    {
-                        return WordScan::Matched;
-                    }
-                }
-                WordScan::NoneMatched
-            }
-            Some(RelationSlot::Absent(_)) => WordScan::NoneMatched,
-            Some(RelationSlot::Refused(_)) | None => WordScan::Unknown,
+        let reader = match self.complete_slot(relation).and_then(OnceCell::get) {
+            Some(RelationSlot::Table(table)) => self.reader_store.read(table),
+            Some(RelationSlot::Absent(_)) => return WordScan::NoneMatched,
+            Some(RelationSlot::Refused(_)) | None => return WordScan::Unknown,
+        };
+        let (cursor, rows) = (reader.column(column), usize::from(reader.rows()));
+        let mut hit = |cell: CellWord| {
+            u32::try_from(u64::from(cell))
+                .is_ok_and(|id| test(ScreenWord::Known(TextId::from(id))) == WordMatch::Matches)
+        };
+        let found = match cursor.direct_slice() {
+            DirectSlice::Contiguous(slice) => slice.iter().take(rows).any(|&cell| hit(cell)),
+            DirectSlice::Translated => (0_usize..rows)
+                .any(|idx| hit(cursor.at(RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))))),
+        };
+        if found {
+            WordScan::Matched
+        } else {
+            WordScan::NoneMatched
         }
     }
 
