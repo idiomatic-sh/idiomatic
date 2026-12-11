@@ -84,6 +84,7 @@ fn producer_profile(
                     subgraph_may_fault: FaultRisk::MayFault,
                     file_domain: FileDomain::General,
                     multiplicity_blind: MultiplicityBlindness::Observing,
+                    relation_deps: crate::prepare::types::RelationDeps::default(),
                 },
                 |up| up.profile,
             ),
@@ -94,6 +95,7 @@ fn producer_profile(
             subgraph_may_fault: FaultRisk::Clean,
             file_domain: FileDomain::General,
             multiplicity_blind: MultiplicityBlindness::Observing,
+            relation_deps: crate::prepare::types::RelationDeps::default(),
         },
         Some(Producer::Hosted(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
@@ -102,6 +104,7 @@ fn producer_profile(
             subgraph_may_fault: FaultRisk::MayFault,
             file_domain: FileDomain::General,
             multiplicity_blind: MultiplicityBlindness::Observing,
+            relation_deps: crate::prepare::types::RelationDeps::default(),
         },
         _ => NodeProfile::default(),
     }

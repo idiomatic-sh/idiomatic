@@ -80,7 +80,17 @@ impl<I: Instruments> StopsService<I> {
         if let Some(entry) = state.known.get(index)
             && entry.epoch == state.known_epoch
         {
-            return entry.answer;
+            if entry.answer == StopAnswer::Empty {
+                return StopAnswer::Empty;
+            }
+            let deps = bound.profile.relation_deps;
+            let mask_clean =
+                (deps.mask.0 & (state.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
+            let overflow_clean = deps.overflow == crate::prepare::types::RelationOverflow::Bounded
+                || entry.seen_overflow == state.empty_fills_overflow;
+            if mask_clean && overflow_clean {
+                return StopAnswer::Proceed;
+            }
         }
         let select = condition(bound);
         let known_empty = select.is_some_and(|test| {
@@ -101,6 +111,8 @@ impl<I: Instruments> StopsService<I> {
         let writable = buffers.as_mut();
         let entry = crate::run::types::KnownStop {
             epoch: writable.known_epoch,
+            seen_empty_mask: writable.empty_fills_mask,
+            seen_overflow: writable.empty_fills_overflow,
             answer: decision,
         };
         if let Some(slot) = writable.known.get_mut(index) {
@@ -110,6 +122,8 @@ impl<I: Instruments> StopsService<I> {
                 index,
                 crate::run::types::KnownStop {
                     epoch: crate::run::types::StopEpoch(0),
+                    seen_empty_mask: crate::run::types::EmptyRelationMask(0),
+                    seen_overflow: crate::run::types::StopEpoch(0),
                     answer: StopAnswer::Proceed,
                 },
             );

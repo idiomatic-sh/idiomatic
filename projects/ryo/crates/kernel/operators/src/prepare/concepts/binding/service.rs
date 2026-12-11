@@ -220,6 +220,52 @@ fn compute_subgraph_cost(
     }
 }
 
+/// Compute the bitmask of upstream `RelationInput` dependencies feeding `inputs`.
+fn compute_relation_deps(
+    inputs: &[PlanInput<'_>],
+    graph: &PreparedProgram,
+) -> crate::prepare::types::RelationDeps {
+    use crate::prepare::types::{RelationDeps, RelationMask, RelationOverflow};
+    let mut rel_mask: u128 = 0;
+    let mut rel_overflow = RelationOverflow::Bounded;
+    for input in inputs {
+        match *input {
+            PlanInput::Catalog { input: rel, .. } | PlanInput::Relation(rel) => {
+                let ord = u32::from(rel);
+                if ord < u128::BITS {
+                    rel_mask |= 1_u128 << ord;
+                } else {
+                    rel_overflow = RelationOverflow::Overflow;
+                }
+            }
+            PlanInput::Tree(tree) => {
+                let ord = u32::from(tree.relation);
+                if ord < u128::BITS {
+                    rel_mask |= 1_u128 << ord;
+                } else {
+                    rel_overflow = RelationOverflow::Overflow;
+                }
+            }
+            PlanInput::Node(id) => {
+                if let Some(up) = graph.as_ref().nodes.get(plan_index(id).0) {
+                    rel_mask |= up.profile.relation_deps.mask.0;
+                    if up.profile.relation_deps.overflow == RelationOverflow::Overflow {
+                        rel_overflow = RelationOverflow::Overflow;
+                    }
+                }
+            }
+            PlanInput::Frontier(_)
+            | PlanInput::Hosted(_)
+            | PlanInput::Supplied(_)
+            | PlanInput::Observation(_) => {}
+        }
+    }
+    RelationDeps {
+        mask: RelationMask(rel_mask),
+        overflow: rel_overflow,
+    }
+}
+
 /// Compute the static evaluation profile for `call` from already-bound upstream node profiles.
 fn compute_node_profile(
     call: &OperatorCall,
@@ -277,6 +323,7 @@ fn compute_node_profile(
             | PlanInput::Supplied(_)
             | PlanInput::Observation(_) => false,
         });
+    let relation_deps = compute_relation_deps(inputs, graph);
     NodeProfile {
         heavy_traversal,
         subgraph_weight,
@@ -292,6 +339,7 @@ fn compute_node_profile(
             FileDomain::General
         },
         multiplicity_blind: crate::prepare::types::MultiplicityBlindness::Observing,
+        relation_deps,
     }
 }
 

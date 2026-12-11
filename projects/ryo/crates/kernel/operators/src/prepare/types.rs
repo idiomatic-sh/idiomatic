@@ -389,6 +389,29 @@ pub(crate) enum MultiplicityBlindness {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SubgraphWeight(pub u16);
 
+/// 128-bit bitmask of `RelationInput` ordinals (`< 128`) feeding a node's upstream DAG.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RelationMask(pub u128);
+
+/// Whether a node's upstream DAG depends on any `RelationInput` with ordinal `>= 128`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RelationOverflow {
+    /// All upstream `RelationInput` ordinals fit inside `RelationMask`.
+    #[default]
+    Bounded,
+    /// At least one upstream `RelationInput` has ordinal `>= 128`.
+    Overflow,
+}
+
+/// Static set of `RelationInput` dependencies for targeted `StopsService::known` invalidation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RelationDeps {
+    /// Bitmask of upstream `RelationInput` ordinals `< 128`.
+    pub mask: RelationMask,
+    /// Whether any upstream `RelationInput` has ordinal `>= 128`.
+    pub overflow: RelationOverflow,
+}
+
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
@@ -404,6 +427,8 @@ pub(crate) struct NodeProfile {
     pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
     /// Whether every consumer of this node is provably blind to duplicate row multiplicity.
     pub multiplicity_blind: MultiplicityBlindness,
+    /// Upstream `RelationInput` dependencies for per-relation stop-cache invalidation.
+    pub relation_deps: RelationDeps,
 }
 
 /// Metadata for one numbered operator with resolved producer references.
