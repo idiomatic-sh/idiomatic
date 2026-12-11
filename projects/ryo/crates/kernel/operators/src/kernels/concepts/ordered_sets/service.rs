@@ -9,7 +9,7 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::{finish, writer};
 use crate::run::service::publish;
-use ryo_table::{StoredRead as _, TableRead, TableWrite as _, Tables};
+use ryo_table::{TableRead, TableWrite as _, Tables};
 
 /// Pair rows at their nearest eligible positions.
 pub(crate) fn as_of<'a, D, S, P, R>(
@@ -26,7 +26,7 @@ where
         return Err(OperatorFault::ShapeMismatch);
     };
     let result = {
-        let mut out = writer(run.buffers, run.node, left.rows())?;
+        let mut out = writer(run.buffers, run.node, 0.into())?;
         operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
                 rows: left,
@@ -67,7 +67,7 @@ where
         return Err(OperatorFault::ShapeMismatch);
     };
     let result = {
-        let mut out = writer(run.buffers, run.node, left.rows())?;
+        let mut out = writer(run.buffers, run.node, 0.into())?;
         operators::ordered_match::item::run(
             &operators::ordered_match::types::Input {
                 rows: left,
@@ -180,7 +180,7 @@ where
         return Err(OperatorFault::Unbound);
     };
     let result = {
-        let mut out = writer(run.buffers, run.node, left.rows())?;
+        let mut out = writer(run.buffers, run.node, 0.into())?;
         operators::difference::item::run(left, right, order, expected, &mut out)?;
         out.finish()
     };
@@ -211,7 +211,7 @@ where
     } else {
         crate::operator_catalog::concepts::arguments::types::FileDomain::General
     };
-    let mut out = writer(run.buffers, run.node, left.rows())?;
+    let mut out = writer(run.buffers, run.node, 0.into())?;
     let answer = operators::antijoin::item::run_with_elision(
         arguments,
         left,

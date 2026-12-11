@@ -448,7 +448,22 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
         }
         self.mark_finished();
         let shape = self.shape().clone();
-        let cols = core::mem::take(self.columns_mut());
+        let mut cols = core::mem::take(self.columns_mut());
+        let row_len = usize::from(rows);
+        if row_len > 0 {
+            let mut oversized: Vec<Vec<CellWord>> = Vec::new();
+            let max_slack_cap = row_len.saturating_mul(4).max(256);
+            for col in &mut cols {
+                if col.capacity() > max_slack_cap {
+                    let compact = col.clone();
+                    let big = core::mem::replace(col, compact);
+                    oversized.push(big);
+                }
+            }
+            if !oversized.is_empty() {
+                self.context().return_fill_columns(oversized);
+            }
+        }
         let table = TableService::new(Rc::clone(self.context())).wrap_owned(shape, rows, cols);
         self.context().rooms.leave_rows(start, rows, rows);
         table

@@ -608,8 +608,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(filtered);
             return Err(OperatorFault::WrongOperation);
         };
-        let room = run.buffers.as_ref().store.read(&filtered).rows();
-        let result = match writer(run.buffers, id, room) {
+        let result = match writer(run.buffers, id, 0.into()) {
             Ok(mut out) => {
                 let outcome = {
                     let state = run.buffers.as_mut();
@@ -672,11 +671,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 crate::kernels::concepts::band::schema::PairPhase::CrossFile
             }
         };
-        let mut out = writer(
-            run.buffers,
-            run.node,
-            sources.first().map_or(0.into(), StoredRead::rows),
-        )?;
+        let mut out = writer(run.buffers, run.node, 0.into())?;
         let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
             self.instruments
                 .enter(crate::kernels::constants::SELECT_BAND.into())
