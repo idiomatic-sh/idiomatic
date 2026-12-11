@@ -106,7 +106,7 @@ pub(crate) fn build_sarif() -> impl asymptote_core::outbound::sarif::interface::
     asymptote_core::outbound::sarif::factory::serde_sarif()
 }
 
-/// The groups and tool ids the tools of `workspace`'s products declare.
+/// The groups, tool ids, and per-product BMF tool id sets the tools of `workspace`'s products declare.
 ///
 /// # Errors
 ///
@@ -117,21 +117,32 @@ pub(crate) fn build_declared(
     (
         Vec<asymptote_values::domain::manifest::types::Group>,
         Vec<asymptote_values::domain::violations::types::ToolId>,
+        std::collections::BTreeMap<
+            String,
+            std::collections::BTreeSet<asymptote_values::domain::violations::types::ToolId>,
+        >,
     ),
     ManifestError,
 > {
     use asymptote_core::outbound::manifest::interface::ManifestPort as _;
+    use asymptote_values::domain::manifest::types::Output;
 
     let manifest = asymptote_core::outbound::manifest::factory::toml();
     let mut groups = Vec::new();
     let mut tools = Vec::new();
+    let mut bmf_tools = std::collections::BTreeMap::new();
     for product in &workspace.products {
+        let mut product_bmf = std::collections::BTreeSet::new();
         for tool in manifest.read(&product.root)?.tools {
+            if tool.output == Output::Bmf {
+                let _: bool = product_bmf.insert(tool.id.clone());
+            }
             tools.push(tool.id);
             groups.extend(tool.groups);
         }
+        drop(bmf_tools.insert(product.path.0.to_string(), product_bmf));
     }
-    Ok((groups, tools))
+    Ok((groups, tools, bmf_tools))
 }
 
 /// The hooks the workspace root of `start` maps to groups.

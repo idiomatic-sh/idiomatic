@@ -237,11 +237,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
+        name: CaseName("tool_flag_perf_only_omits_empty_sarif_counters"),
+        word: Word::Succeeds,
+        input: || (vec!["--tool", "bench"], Scene::Measured),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed(
+                "unseeded: check/wall-ms 100; seed with `asymptote up --reason <why> --tool bench`\nperf: 0 regressed, 1 unseeded, 0 improved, 0 resolved, 0 held\n",
+            ),
+            Outcome::Failure,
+        )),
+    },
+    Case {
         name: CaseName("check_plan_prints_manifest_order_decisions_and_exits_zero"),
         word: Word::Succeeds,
         input: || (vec!["--plan", "--tool", "noop"], Scene::Measured),
         expect: Expect::Value((
-            std::borrow::Cow::Borrowed("SKIP bench (outside --tool)\nRUN  noop (untargeted)\n"),
+            std::borrow::Cow::Borrowed(
+                "SKIP bench (outside --tool)\nRUN  noop (untargeted)\n1 to run, 1 skipped\n",
+            ),
             Outcome::Success,
         )),
     },
@@ -256,7 +269,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         },
         expect: Expect::Value((
             std::borrow::Cow::Borrowed(
-                "crates/a: RUN  lint (untargeted)\ncrates/b: RUN  lint (untargeted)\n",
+                "crates/a: RUN  lint (untargeted)\ncrates/a: 1 to run, 0 skipped\ncrates/b: RUN  lint (untargeted)\ncrates/b: 1 to run, 0 skipped\n",
             ),
             Outcome::Success,
         )),

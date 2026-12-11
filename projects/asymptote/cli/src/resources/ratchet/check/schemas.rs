@@ -528,6 +528,10 @@ pub(super) struct CheckReportSchema {
     /// The SARIF log, under `--format sarif`.
     #[serde(skip)]
     pub sarif: Option<String>,
+    /// True when every executed tool was a BMF perf tool and no findings or unjudged records exist, so empty SARIF
+    /// counters are omitted from the terminal/markdown summary line.
+    #[serde(skip)]
+    pub perf_only: bool,
 }
 
 /// Formats a test case identifier from its classname and name.
@@ -742,6 +746,15 @@ impl std::fmt::Display for CheckReportSchema {
         }
         self.perf.lines(f)?;
         let summary = &self.summary;
+        if self.perf_only
+            && self.perf.spoke()
+            && summary.new == 0
+            && summary.resolved == 0
+            && summary.unjudged == 0
+        {
+            self.perf.standalone_counts(f)?;
+            return writeln!(f);
+        }
         match &self.since {
             Some(since) => write!(
                 f,
@@ -773,6 +786,25 @@ pub(super) fn answer(report: &CheckReport) -> (CheckReportSchema, Outcome) {
         Verdict::Undetermined => Outcome::Error,
     };
     (report.into(), outcome)
+}
+
+/// Shapes one product's report with its CLI presentation context (non-default `--root` hint suffix and BMF tool set).
+fn answer_for(
+    report: &CheckReport,
+    bmf_tools: Option<&std::collections::BTreeSet<ToolId>>,
+    root_flag: &str,
+) -> (CheckReportSchema, Outcome) {
+    let (mut schema, outcome) = answer(report);
+    schema.perf.root_flag = root_flag.to_owned();
+    schema.perf_only = bmf_tools.is_some_and(|bmf| {
+        !report.runs.is_empty()
+            && report.runs.iter().all(|ran| bmf.contains(&ran.run.tool))
+            && report.outcome.new.is_empty()
+            && report.outcome.resolved.is_empty()
+            && report.outcome.stale.is_empty()
+            && schema.perf.spoke()
+    });
+    (schema, outcome)
 }
 
 impl From<&CheckReport> for CheckReportSchema {
@@ -832,6 +864,7 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
             })
             .collect(),
         sarif: None,
+        perf_only: false,
     }
 }
 
@@ -919,6 +952,9 @@ pub(super) struct PerfSchema {
     /// Whether the lock was rewritten for the improvements: it is not printed, only what the improved lines say.
     #[serde(skip)]
     pub rewriting: Rewriting,
+    /// The `--root <path>` suffix for copy-pasteable hints, or empty for the default root.
+    #[serde(skip)]
+    pub root_flag: String,
 }
 
 /// Percentage change from `best` to `value`, omitted when `best` is non-positive or the result is non-finite.
@@ -960,14 +996,14 @@ fn regression_detail(each: &PerfFindingSchema) -> String {
 }
 
 /// Formats `<best> -> <value> (<delta>), <action>` for an improvement, omitting `%` when `best` is zero.
-fn improvement_detail(each: &PerfFindingSchema, rewriting: Rewriting) -> String {
+fn improvement_detail(each: &PerfFindingSchema, rewriting: Rewriting, root_flag: &str) -> String {
     let best = each.best.unwrap_or_default();
     let value = each.value.unwrap_or_default();
     let action = match rewriting {
-        Rewriting::Written => "commit the lock",
-        Rewriting::Withheld => {
-            "the lock is left as it is: a plain `asymptote check` rewrites the best"
-        }
+        Rewriting::Written => "commit the lock".to_owned(),
+        Rewriting::Withheld => format!(
+            "the lock is left as it is: a plain `asymptote check{root_flag}` rewrites the best"
+        ),
     };
     match each.delta_percent {
         Some(delta) => format!("{best} -> {value} ({}), {action}", format_delta(delta)),
@@ -1057,6 +1093,7 @@ impl From<&PerfOutcome> for PerfSchema {
                 held: outcome.held.0,
             },
             rewriting: outcome.rewriting,
+            root_flag: String::new(),
         }
     }
 }
@@ -1085,34 +1122,44 @@ impl PerfSchema {
                 )?,
                 PerfStatusSchema::Unseeded => writeln!(
                     formatter,
-                    "unseeded: {name} {}; seed with `asymptote up --reason <why> --tool {}`",
+                    "unseeded: {name} {}; seed with `asymptote up{} --reason <why> --tool {}`",
                     each.value.unwrap_or_default(),
+                    self.root_flag,
                     each.tool
                 )?,
                 PerfStatusSchema::Improved => writeln!(
                     formatter,
                     "improved: {name} {} ({})",
-                    improvement_detail(each, self.rewriting),
+                    improvement_detail(each, self.rewriting, &self.root_flag),
                     each.tool
                 )?,
                 PerfStatusSchema::Resolved => writeln!(
                     formatter,
-                    "resolved: {name} is no longer reported by {}; `asymptote down` drops its record",
-                    each.tool
+                    "resolved: {name} is no longer reported by {}; `asymptote down{}` drops its record",
+                    each.tool, self.root_flag
                 )?,
             }
         }
         Ok(())
     }
 
-    /// Writes the counts, after the summary of the findings.
-    pub(super) fn counts(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// Writes the standalone perf counts without a leading findings summary.
+    pub(super) fn standalone_counts(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
         let summary = &self.summary;
         write!(
             formatter,
-            "; perf: {} regressed, {} unseeded, {} improved, {} resolved, {} held",
+            "perf: {} regressed, {} unseeded, {} improved, {} resolved, {} held",
             summary.regressed, summary.unseeded, summary.improved, summary.resolved, summary.held
         )
+    }
+
+    /// Writes the counts, after the summary of the findings.
+    pub(super) fn counts(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("; ")?;
+        self.standalone_counts(formatter)
     }
 }
 
@@ -1150,16 +1197,27 @@ pub(super) struct PlannedToolSchema {
     pub matched_path: Option<String>,
 }
 
+/// Counts of tools to run and skipped in one product's `check --plan`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct PlanSummarySchema {
+    /// Configured tools selected to run.
+    pub to_run: usize,
+    /// Configured tools skipped.
+    pub skipped: usize,
+}
+
 /// What `check --plan` prints for one product.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(super) struct CheckPlanSchema {
     /// Each configured tool in manifest order with its planned action and reason.
     pub tools: Vec<PlannedToolSchema>,
+    /// Counts of tools to run and skipped.
+    pub summary: PlanSummarySchema,
 }
 
 impl From<&[PlannedTool]> for CheckPlanSchema {
     fn from(entries: &[PlannedTool]) -> Self {
-        let tools = entries
+        let tools: Vec<PlannedToolSchema> = entries
             .iter()
             .map(|entry| {
                 let (action, reason, matched_path) = match &entry.decision {
@@ -1201,7 +1259,12 @@ impl From<&[PlannedTool]> for CheckPlanSchema {
                 }
             })
             .collect();
-        Self { tools }
+        let to_run = tools.iter().filter(|tool| tool.action == "run").count();
+        let skipped = tools.len().saturating_sub(to_run);
+        Self {
+            tools,
+            summary: PlanSummarySchema { to_run, skipped },
+        }
     }
 }
 
@@ -1211,7 +1274,11 @@ impl std::fmt::Display for CheckPlanSchema {
             let label = if tool.action == "run" { "RUN " } else { "SKIP" };
             writeln!(f, "{label} {} ({})", tool.id, tool.reason)?;
         }
-        Ok(())
+        writeln!(
+            f,
+            "{} to run, {} skipped",
+            self.summary.to_run, self.summary.skipped
+        )
     }
 }
 
@@ -1260,6 +1327,7 @@ impl crate::output::Encoded for CheckAnswerSchema {
 /// ends as an error when any product failed to plan.
 fn answered_plan(
     layout: Layout,
+    root_flag: &str,
     products: Vec<(String, Result<CheckReport, CheckError>)>,
 ) -> Result<(CheckAnswerSchema, Outcome), Outcome> {
     if layout == Layout::Product {
@@ -1270,7 +1338,11 @@ fn answered_plan(
                 )))),
                 Outcome::Success,
             )),
-            Some((_, Err(error))) => Err(crate::output::fail(&error, Outcome::Error)),
+            Some((_, Err(error))) => Err(crate::output::schemas::fail_at(
+                &error,
+                root_flag,
+                Outcome::Error,
+            )),
             None => Ok((
                 CheckAnswerSchema::Plan(AnswerSchema::Workspace(WorkspaceSchema {
                     members: Vec::new(),
@@ -1287,7 +1359,12 @@ fn answered_plan(
                 path,
                 report: CheckPlanSchema::from(report.planned.as_slice()),
             }),
-            Err(error) => outcome = worst(outcome, crate::output::fail(&error, Outcome::Error)),
+            Err(error) => {
+                outcome = worst(
+                    outcome,
+                    crate::output::schemas::fail_at(&error, root_flag, Outcome::Error),
+                );
+            }
         }
     }
     Ok((
@@ -1490,6 +1567,7 @@ fn push_github_product(
     member_path: &str,
     report: &CheckReport,
     schema: &CheckReportSchema,
+    root_flag: &str,
 ) {
     let ignored = schema.suppressed.iter().map(|each| (&each.finding, true));
     let shown = schema
@@ -1501,7 +1579,10 @@ fn push_github_product(
         let full_path = workspace_file_path(member_path, &found.path);
         let title = format!("{}/{}", found.tool, found.rule);
         let message = match (found.status.as_str(), suppressed) {
-            (RESOLVED, _) => format!("{} (resolved; run `asymptote down`)", found.message),
+            (RESOLVED, _) => format!(
+                "{} (resolved; run `asymptote down{root_flag}`)",
+                found.message
+            ),
             (_, true) => format!("{} (an in-source ignore)", found.message),
             _ => found.message.clone(),
         };
@@ -1527,7 +1608,7 @@ fn push_github_product(
                 "error",
                 format!("{} unseeded: {name}", each.tool),
                 format!(
-                    "{}; seed with `asymptote up --reason <why> --tool {}`",
+                    "{}; seed with `asymptote up{root_flag} --reason <why> --tool {}`",
                     each.value.unwrap_or_default(),
                     each.tool
                 ),
@@ -1535,13 +1616,13 @@ fn push_github_product(
             PerfStatusSchema::Improved => (
                 "notice",
                 format!("{} improvement: {name}", each.tool),
-                improvement_detail(each, schema.perf.rewriting),
+                improvement_detail(each, schema.perf.rewriting, root_flag),
             ),
             PerfStatusSchema::Resolved => (
                 "error",
                 format!("{} resolved: {name}", each.tool),
                 format!(
-                    "no longer reported by {}; `asymptote down` drops its record",
+                    "no longer reported by {}; `asymptote down{root_flag}` drops its record",
                     each.tool
                 ),
             ),
@@ -1576,13 +1657,15 @@ fn finish_github_lines(lines: &[String]) -> String {
 /// The outcome the command ends as, when one product alone was checked and could not answer.
 pub(super) fn answered(
     layout: Layout,
-    format: Format,
+    edge: &crate::edge::Edge,
     mode: CheckMode,
     products: Vec<(String, Result<CheckReport, CheckError>)>,
     sarif: Option<String>,
+    bmf_tools: &std::collections::BTreeMap<String, std::collections::BTreeSet<ToolId>>,
 ) -> Result<(CheckAnswerSchema, Outcome), Outcome> {
+    let root_flag = crate::output::schemas::root_flag(edge);
     if mode == CheckMode::Plan {
-        return answered_plan(layout, products);
+        return answered_plan(layout, &root_flag, products);
     }
     let checked: Vec<CheckedSchema> = products
         .into_iter()
@@ -1591,14 +1674,14 @@ pub(super) fn answered(
     for line in said(layout, &checked) {
         crate::output::said(&line);
     }
-    let want_github = format == Format::Github;
+    let want_github = edge.format == Format::Github;
     let mut github_lines = Vec::new();
     if layout == Layout::Product {
         return match checked.first().map(|each| (&each.path, &each.answer)) {
             Some((path, Ok(report))) => {
-                let (schema, outcome) = answer(report);
+                let (schema, outcome) = answer_for(report, bmf_tools.get(path), &root_flag);
                 if want_github {
-                    push_github_product(&mut github_lines, path, report, &schema);
+                    push_github_product(&mut github_lines, path, report, &schema, &root_flag);
                 }
                 Ok((
                     CheckAnswerSchema::Report {
@@ -1611,7 +1694,11 @@ pub(super) fn answered(
                     outcome,
                 ))
             }
-            Some((_, Err(error))) => Err(crate::output::fail(error, Outcome::Error)),
+            Some((_, Err(error))) => Err(crate::output::schemas::fail_at(
+                error,
+                &root_flag,
+                Outcome::Error,
+            )),
             None => Ok((
                 CheckAnswerSchema::Report {
                     answer: AnswerSchema::Workspace(WorkspaceSchema {
@@ -1628,10 +1715,10 @@ pub(super) fn answered(
     for each in &checked {
         match &each.answer {
             Ok(report) => {
-                let (schema, ended) = answer(report);
+                let (schema, ended) = answer_for(report, bmf_tools.get(&each.path), &root_flag);
                 outcome = worst(outcome, ended);
                 if want_github {
-                    push_github_product(&mut github_lines, &each.path, report, &schema);
+                    push_github_product(&mut github_lines, &each.path, report, &schema, &root_flag);
                 }
                 members.push(MemberSchema {
                     path: each.path.clone(),
@@ -1639,7 +1726,10 @@ pub(super) fn answered(
                 });
             }
             Err(error) => {
-                outcome = worst(outcome, crate::output::fail(error, Outcome::Error));
+                outcome = worst(
+                    outcome,
+                    crate::output::schemas::fail_at(error, &root_flag, Outcome::Error),
+                );
                 if want_github {
                     github_lines.push(github_command(
                         "error",
