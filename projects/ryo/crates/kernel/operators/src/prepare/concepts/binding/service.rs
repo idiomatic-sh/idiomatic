@@ -139,17 +139,20 @@ fn is_unfiltered_scan(
     }
 }
 
-/// Compute the static evaluation profile for `call` from already-bound upstream node profiles.
-fn compute_node_profile(
+/// Combined traversal and structural cost tiers derived for one bound node.
+struct SubgraphProfile {
+    /// Whether this node or an upstream producer runs a heavy graph/tree traversal.
+    heavy_traversal: crate::prepare::types::TraversalCost,
+    /// Relative structural cost tier of this node's upstream subgraph.
+    subgraph_cost: crate::prepare::types::SubgraphCost,
+}
+
+/// Classify the static structural cost tier of `call` given already-bound upstream profiles.
+fn compute_subgraph_cost(
     call: &OperatorCall,
     inputs: &[PlanInput<'_>],
-    scope: crate::prepare::types::StepScope,
-    fault: Option<&OperatorFault>,
-    fails: &RowFailure,
     graph: &PreparedProgram,
-) -> NodeProfile {
-    use crate::operator_catalog::concepts::arguments::types::FileDomain;
-    use ryo_relations::Catalog as _;
+) -> SubgraphProfile {
     let is_heavy_op = matches!(
         call,
         OperatorCall::Closure(_)
@@ -169,6 +172,67 @@ fn compute_node_profile(
                 up.profile.heavy_traversal == crate::prepare::types::TraversalCost::Heavy
             }))
     });
+    if is_heavy_op || upstream_heavy {
+        return SubgraphProfile {
+            heavy_traversal: crate::prepare::types::TraversalCost::Heavy,
+            subgraph_cost: crate::prepare::types::SubgraphCost::Heavy,
+        };
+    }
+    let is_compound_op = inputs.len() > 1
+        || matches!(
+            call,
+            OperatorCall::Antijoin(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::Difference(_)
+                | OperatorCall::GroupCount(_)
+                | OperatorCall::GroupDigest(_)
+                | OperatorCall::GroupMax(_)
+                | OperatorCall::GroupMin(_)
+                | OperatorCall::GroupOrdinal(_)
+                | OperatorCall::Intersection(_)
+                | OperatorCall::Order(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Rank(_)
+                | OperatorCall::SpanBetween(_)
+                | OperatorCall::SpanBounds(_)
+                | OperatorCall::Union(_)
+        );
+    let upstream_compound = inputs.iter().any(|input| {
+        matches!(input, PlanInput::Node(id)
+        if graph
+            .as_ref()
+            .nodes
+            .get(plan_index(*id).0)
+            .is_some_and(|up| {
+                up.profile.subgraph_cost != crate::prepare::types::SubgraphCost::Direct
+            }))
+    });
+    let subgraph_cost = if is_compound_op || upstream_compound {
+        crate::prepare::types::SubgraphCost::Compound
+    } else {
+        crate::prepare::types::SubgraphCost::Direct
+    };
+    SubgraphProfile {
+        heavy_traversal: crate::prepare::types::TraversalCost::Light,
+        subgraph_cost,
+    }
+}
+
+/// Compute the static evaluation profile for `call` from already-bound upstream node profiles.
+fn compute_node_profile(
+    call: &OperatorCall,
+    inputs: &[PlanInput<'_>],
+    scope: crate::prepare::types::StepScope,
+    fault: Option<&OperatorFault>,
+    fails: &RowFailure,
+    graph: &PreparedProgram,
+) -> NodeProfile {
+    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    use ryo_relations::Catalog as _;
+    let SubgraphProfile {
+        heavy_traversal,
+        subgraph_cost,
+    } = compute_subgraph_cost(call, inputs, graph);
     let unfiltered_scan = is_unfiltered_scan(call, inputs, graph);
     let subgraph_may_fault = fault.is_some()
         || !matches!(fails, RowFailure::Never)
@@ -207,11 +271,8 @@ fn compute_node_profile(
             | PlanInput::Observation(_) => false,
         });
     NodeProfile {
-        heavy_traversal: if is_heavy_op || upstream_heavy {
-            crate::prepare::types::TraversalCost::Heavy
-        } else {
-            crate::prepare::types::TraversalCost::Light
-        },
+        heavy_traversal,
+        subgraph_cost,
         unfiltered_scan,
         subgraph_may_fault: if subgraph_may_fault {
             crate::prepare::types::FaultRisk::MayFault
@@ -223,6 +284,7 @@ fn compute_node_profile(
         } else {
             FileDomain::General
         },
+        multiplicity_blind: crate::prepare::types::MultiplicityBlindness::Observing,
     }
 }
 
@@ -310,7 +372,151 @@ pub(in crate::prepare) fn build_graph(
         graph.as_mut().nodes.push(bound);
     }
     count_consumers(&mut graph, logical)?;
+    compute_multiplicity_blindness(&mut graph, logical);
     Ok(graph)
+}
+
+/// Whether a node is directly emitted by at least one rule output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NodeEmission {
+    /// Only read by internal operator nodes.
+    Internal,
+    /// Directly emitted as a rule output.
+    Emitted,
+}
+
+/// One downstream consumer edge referencing a producer node at an input ordinal.
+#[derive(Clone, Copy)]
+struct ConsumerEdge {
+    /// Consumer plan node reading the producer.
+    consumer: PlanNodeId,
+    /// Input ordinal on `consumer` at which the producer is read.
+    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+}
+
+/// Classify whether `consumer` ignores duplicate rows received on input `ordinal`.
+fn consumer_multiplicity_view(
+    consumer: &BoundNode,
+    ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+) -> crate::prepare::types::MultiplicityBlindness {
+    use crate::operator_catalog::concepts::arguments::types::{CountMark, CountedRows};
+    use crate::prepare::types::MultiplicityBlindness;
+    let ord = usize::from(ordinal);
+    match &consumer.call {
+        OperatorCall::Antijoin(_) if ord == 1 => MultiplicityBlindness::Blind,
+        OperatorCall::Union(_) | OperatorCall::Project(_) | OperatorCall::GroupOrdinal(_) => {
+            MultiplicityBlindness::Blind
+        }
+        OperatorCall::GroupCount(args) if matches!(&args.distinct, CountedRows::Distinct(col) if !col.as_ref().is_empty()) => {
+            MultiplicityBlindness::Blind
+        }
+        OperatorCall::Select(args) if args.count != CountMark::Counted => {
+            consumer.profile.multiplicity_blind
+        }
+        OperatorCall::Antijoin(_)
+        | OperatorCall::Axis(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::Extend(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::FitsRendered(_)
+            if ord == 0 =>
+        {
+            consumer.profile.multiplicity_blind
+        }
+        OperatorCall::Antijoin(_)
+        | OperatorCall::AsOf(_)
+        | OperatorCall::Axis(_)
+        | OperatorCall::Base(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::Closure(_)
+        | OperatorCall::Cycles(_)
+        | OperatorCall::Difference(_)
+        | OperatorCall::Extend(_)
+        | OperatorCall::FitsRendered(_)
+        | OperatorCall::Follow(_)
+        | OperatorCall::GroupCount(_)
+        | OperatorCall::GroupDigest(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::Intersection(_)
+        | OperatorCall::Order(_)
+        | OperatorCall::OrderedDfs(_)
+        | OperatorCall::OrderedMatch(_)
+        | OperatorCall::Prefixes(_)
+        | OperatorCall::Rank(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Rows(_)
+        | OperatorCall::Select(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SubtreeClass(_)
+        | OperatorCall::Words(_)
+        | OperatorCall::Worklist(_) => MultiplicityBlindness::Observing,
+    }
+}
+
+/// Propagate `MultiplicityBlindness::Blind` backwards across declared-emission graphs.
+fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &LogicalProgram<'_>) {
+    use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+    use crate::prepare::types::{EmissionMode, MultiplicityBlindness};
+    if graph.as_ref().emission != EmissionMode::Declared {
+        return;
+    }
+    let count = graph.as_ref().nodes.len();
+    let mut emitted = vec![NodeEmission::Internal; count];
+    for output in &logical.as_ref().emits {
+        if let Some(slot) = emitted.get_mut(plan_index(output.node).0) {
+            *slot = NodeEmission::Emitted;
+        }
+    }
+    let mut edges: Vec<Vec<ConsumerEdge>> = vec![Vec::new(); count];
+    for (consumer_idx, node) in graph.as_ref().nodes.iter().enumerate() {
+        let Ok(consumer_u32) = u32::try_from(consumer_idx) else {
+            continue;
+        };
+        let consumer = PlanNodeId::from(consumer_u32);
+        for (ord, producer) in node.producers.iter().enumerate() {
+            if let Producer::Node(up_id) = producer
+                && let Some(list) = edges.get_mut(plan_index(*up_id).0)
+            {
+                list.push(ConsumerEdge {
+                    consumer,
+                    ordinal: SourceOrdinal::from(ord),
+                });
+            }
+        }
+    }
+    let nodes = &mut graph.as_mut().nodes;
+    for index in (0..count).rev() {
+        if emitted.get(index) != Some(&NodeEmission::Internal) {
+            continue;
+        }
+        let Some(readers) = edges.get(index) else {
+            continue;
+        };
+        if readers.is_empty() {
+            continue;
+        }
+        let all_blind = readers.iter().all(|edge| {
+            nodes
+                .get(plan_index(edge.consumer).0)
+                .is_some_and(|consumer| {
+                    consumer_multiplicity_view(consumer, edge.ordinal)
+                        == MultiplicityBlindness::Blind
+                })
+        });
+        if all_blind && let Some(node) = nodes.get_mut(index) {
+            node.profile.multiplicity_blind = MultiplicityBlindness::Blind;
+        }
+    }
 }
 
 /// Record whether each node in `graph` is unused, single-consumer, or shared.

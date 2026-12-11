@@ -98,3 +98,85 @@ where
     /// Sorted distinct left keys to probe.
     pub keys: S::DistinctKeys,
 }
+
+/// Whether `u64::MAX` (`NULL`) key words are discarded when extracting driving join keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NullKeyPolicy {
+    /// Exclude `u64::MAX` (SQL/RyoQL equijoin `Select` semantics where null never equals null).
+    SkipNull,
+    /// Retain `u64::MAX` (`Antijoin` key-equality semantics where null matches null).
+    KeepNull,
+}
+
+/// Oriented equijoin column pair `(kept, partner)` extracted from a two-source `Select`.
+#[derive(Clone, Copy)]
+pub(crate) struct PairEquijoinColumns {
+    /// Join key column on the driving (`kept`) input.
+    pub kept: ColumnNumber,
+    /// Join key column on the partner input.
+    pub partner: ColumnNumber,
+}
+
+/// Eligible single-consumer derived node targeted by two-source `Select` keyed pushdown.
+pub(crate) struct PairTarget<'a> {
+    /// Plan node of the eligible derived producer.
+    pub id: PlanNodeId,
+    /// Bound node of the eligible derived producer.
+    pub node: &'a BoundNode,
+    /// Supported restricted form (`Select` or `Anti`).
+    pub form: Form<'a>,
+}
+
+/// Pending outer frame held across `NeedNode` suspensions during `Select` keyed partner descent.
+pub(crate) enum PendingPairFrame<'a, S>
+where
+    S: Tables,
+{
+    /// Two-source `Select` whose keyed side was restricted to `filtered_source`.
+    Select {
+        /// Plan node ID of this derived select.
+        id: PlanNodeId,
+        /// Bound node of this derived select.
+        node: &'a BoundNode,
+        /// Authored arguments of this derived select.
+        args: &'a SelectArguments,
+        /// Companion input ordinal to resolve next.
+        other_source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+        /// Restricted table for `keyed_source`, owned until unwind completes or aborts.
+        filtered_source: S::Table,
+    },
+    /// `Antijoin` whose left side was restricted to `filtered_left`.
+    Anti {
+        /// Plan node ID of this derived antijoin.
+        id: PlanNodeId,
+        /// Bound node of this derived antijoin.
+        node: &'a BoundNode,
+        /// Authored arguments of this derived antijoin.
+        args: &'a AntijoinArguments,
+        /// Restricted table for the left side, owned until unwind completes or aborts.
+        filtered_left: S::Table,
+    },
+}
+
+/// Iterative state machine phase for keyed restriction pushdown in `step_select_pair`.
+pub(crate) enum PairProbePhase<S>
+where
+    S: Tables,
+{
+    /// Descending into `target_id` with sorted distinct `keys` on `target_col`.
+    Descend {
+        /// Candidate derived producer node to restrict.
+        target_id: PlanNodeId,
+        /// Output column on `target_id` restricted to `keys`.
+        target_col: ColumnNumber,
+        /// Store-owned distinct key iterator driving restriction.
+        keys: S::DistinctKeys,
+        /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+        policy: NullKeyPolicy,
+    },
+    /// Unwinding `pair_stack` with an optional restricted child table.
+    Unwind {
+        /// Restricted result produced by the child, or `None` to fall back to unrestricted pull.
+        current: Option<S::Table>,
+    },
+}

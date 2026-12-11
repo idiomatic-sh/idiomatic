@@ -14,7 +14,10 @@ use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PrimaryCount, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
-use crate::kernels::concepts::keyed::schema::{Form, ProbeTarget, RestrictedTarget, SelectProbe};
+use crate::kernels::concepts::keyed::schema::{
+    Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeTarget, RestrictedTarget,
+    SelectProbe,
+};
 use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
@@ -57,6 +60,55 @@ pub struct KernelsService<C, I> {
     compare: C,
     /// Observer supplied by the composition root.
     instruments: I,
+}
+
+/// Whether an empty-width distinct select has already emitted its single empty row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EmptyEmit {
+    /// No empty row emitted yet.
+    NoneYet,
+    /// One empty row has already been emitted.
+    Emitted,
+}
+
+/// Result of advancing a two-source `Select` keyed partner pushdown state machine.
+enum PairProbeOutcome<T> {
+    /// Suspended awaiting upstream node execution.
+    NeedNode(PlanNodeId),
+    /// Completed with a restricted owned partner table.
+    Restricted(T),
+    /// Partner could not be restricted; fall back to standard pull.
+    Fallback,
+}
+
+/// Descent inputs shared by `descend_pair_anti` and `descend_pair_select`.
+struct PairDescent<'r, S>
+where
+    S: Tables,
+{
+    /// Target derived node ID.
+    target_id: PlanNodeId,
+    /// Bound target node metadata.
+    target_node: &'r BoundNode,
+    /// Output column on `target_node` restricted to `keys`.
+    target_col: ryo_table::ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    keys: S::DistinctKeys,
+    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+    policy: NullKeyPolicy,
+}
+
+/// Metadata identifying one unwinding restricted two-source select frame.
+#[derive(Clone, Copy)]
+struct RestrictedSelectFrame<'r> {
+    /// Plan node ID of this derived select.
+    id: PlanNodeId,
+    /// Bound node of this derived select.
+    node: &'r BoundNode,
+    /// Authored arguments of this derived select.
+    args: &'r SelectArguments,
+    /// Companion input ordinal to resolve next.
+    other_source: SourceOrdinal,
 }
 
 /// Bundled recipe, arguments, and bucket/phase metadata for one select execution.
@@ -413,22 +465,24 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         inputs: &[S],
         resources: &mut impl Resources,
         writer: &mut (impl TableWrite + ryo_table::TableFill),
-        answers: &mut crate::compare::types::AnswerBank,
+        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
     ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>
     where
         S: TableRead,
     {
         use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
         use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
+        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
         use crate::operator_catalog::concepts::select_execution::service::{
             Fallibility, has_fallible,
         };
         let select = spec.select;
-        if inputs.len() != 2
-            || select.multiplicity != operators::select::types::Multiplicity::All
-            || has_fallible(&select.condition) == Fallibility::Fallible
-        {
+        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
             return Ok(BandHandled::Fallback);
+        }
+        let distinct = select.multiplicity == Multiplicity::Distinct;
+        if distinct {
+            crate::run::concepts::resources::service::clear(scratch.seen);
         }
         let columns = inputs
             .iter()
@@ -440,6 +494,9 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .iter()
             .map(|_| writer.take())
             .collect::<Vec<_>>();
+        let mut empty_emit = EmptyEmit::NoneYet;
+        let seen = &mut *scratch.seen;
+        let answers = &mut *scratch.answers;
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             self.evaluate_row(term, &columns, rows, answers, resources)
         };
@@ -456,12 +513,44 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             &mut eval,
             &mut |pair, eval_fn| {
                 if fields.is_empty() {
+                    if distinct {
+                        if empty_emit == EmptyEmit::Emitted {
+                            return Ok(());
+                        }
+                        empty_emit = EmptyEmit::Emitted;
+                    }
                     writer.row(&[]);
                     return Ok(());
                 }
+                let row_index = fields.first().map_or(0_usize, Vec::len);
                 for (field, proj) in fields.iter_mut().zip(&projections) {
                     let word = eval_proj(proj, &pair, eval_fn)?;
                     field.push(word);
+                }
+                if distinct {
+                    let next_row = RowNumber::from(
+                        u32::try_from(row_index)
+                            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+                    );
+                    let dup = crate::run::concepts::resources::service::first_by_cell(
+                        seen,
+                        ryo_table::Count::from(fields.len()),
+                        next_row,
+                        |col, at| {
+                            fields
+                                .get(usize::from(col))
+                                .and_then(|column| {
+                                    column.get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
+                                })
+                                .copied()
+                                .unwrap_or_else(|| u64::MAX.into())
+                        },
+                    );
+                    if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
+                        for field in &mut fields {
+                            let _discarded = field.pop();
+                        }
+                    }
                 }
                 Ok(())
             },
@@ -473,6 +562,37 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             ryo_table::TableFill::column(writer, field);
         }
         outcome
+    }
+
+    /// Check whether the newly pushed output row at `row_index` duplicates an earlier row.
+    fn check_output_duplicate(
+        seen: &mut crate::run::concepts::row_groups::schema::DistinctRows,
+        width: ryo_table::Count,
+        row_index: ryo_table::Count,
+        cell_at: impl Fn(ryo_table::Count, RowNumber) -> ryo_table::CellWord,
+    ) -> Result<crate::run::concepts::row_groups::schema::Occurrence, OperatorFault> {
+        let next_row = RowNumber::from(
+            u32::try_from(usize::from(row_index))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        );
+        Ok(crate::run::concepts::resources::service::first_by_cell(
+            seen, width, next_row, cell_at,
+        ))
+    }
+
+    /// Map a pair execution phase to its single-file elision domain.
+    const fn pair_file_domain(
+        phase: crate::kernels::concepts::band::schema::PairPhase,
+    ) -> crate::operator_catalog::concepts::arguments::types::FileDomain {
+        match phase {
+            crate::kernels::concepts::band::schema::PairPhase::SingleFileClean => {
+                crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+            }
+            crate::kernels::concepts::band::schema::PairPhase::SingleFile
+            | crate::kernels::concepts::band::schema::PairPhase::CrossFile => {
+                crate::operator_catalog::concepts::arguments::types::FileDomain::General
+            }
+        }
     }
 
     /// Visit rows in source order; a two-source semijoin stops consuming partners after the first match.
@@ -491,11 +611,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         use crate::kernels::concepts::flat_eval::service::{
             compile_projections, eval_checks, eval_proj,
         };
-        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0) {
-            return Ok(());
-        }
-        if self.run_select_pair(spec, inputs, resources, writer, scratch.answers)?
-            == crate::kernels::concepts::band::schema::BandHandled::Handled
+        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+        if inputs.iter().any(|reader| usize::from(reader.rows()) == 0)
+            || self.run_select_pair(spec, inputs, resources, writer, scratch)?
+                == crate::kernels::concepts::band::schema::BandHandled::Handled
         {
             return Ok(());
         }
@@ -504,15 +623,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .iter()
             .map(crate::operator_catalog::concepts::columns::service::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
-        let unique = select_kernel::distinct_columns(
-            select,
-            inputs,
-            if spec.phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean {
-                crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
-            } else {
-                crate::operator_catalog::concepts::arguments::types::FileDomain::General
-            },
-        )?;
+        let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
+        let unique = if multi_distinct {
+            None
+        } else {
+            select_kernel::distinct_columns(select, inputs, Self::pair_file_domain(spec.phase))?
+        };
         crate::run::concepts::resources::service::clear(scratch.seen);
         let projections = compile_projections(&select.values, &columns);
         let mut fields = select
@@ -520,12 +636,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             .iter()
             .map(|_| writer.take())
             .collect::<Vec<_>>();
-        let plan = plan_select_scan(
-            select,
-            ryo_table::Count::from(inputs.len()),
-            spec.bucketed[0],
-            &columns,
-        );
+        let mut empty_emit = EmptyEmit::NoneYet;
+        let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
         let mut scan = open_candidates(plan.candidates, &spec.args.probe, inputs)?;
         let mut last_hit = RowHit::Miss;
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
@@ -539,17 +651,41 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     last_hit = RowHit::Miss;
                     continue;
                 }
-                if select_kernel::is_repeated(unique.as_deref(), current, scratch.seen)?
-                    == crate::run::concepts::row_groups::schema::Occurrence::Repeated
+                if !multi_distinct
+                    && select_kernel::is_repeated(unique.as_deref(), current, scratch.seen)?
+                        == crate::run::concepts::row_groups::schema::Occurrence::Repeated
                 {
                     last_hit = RowHit::Hit;
                     continue;
                 }
                 if fields.is_empty() {
-                    writer.row(&[]);
+                    if !multi_distinct || empty_emit == EmptyEmit::NoneYet {
+                        empty_emit = EmptyEmit::Emitted;
+                        writer.row(&[]);
+                    }
                 } else {
+                    let row_index = fields.first().map_or(0_usize, Vec::len);
                     for (field, proj) in fields.iter_mut().zip(&projections) {
                         field.push(eval_proj(proj, current, &mut eval)?);
+                    }
+                    if multi_distinct
+                        && Self::check_output_duplicate(
+                            scratch.seen,
+                            fields.len().into(),
+                            row_index.into(),
+                            |col, at| {
+                                let row = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+                                fields
+                                    .get(usize::from(col))
+                                    .and_then(|column| column.get(row))
+                                    .copied()
+                                    .unwrap_or_else(|| u64::MAX.into())
+                            },
+                        )? == crate::run::concepts::row_groups::schema::Occurrence::Repeated
+                    {
+                        for field in &mut fields {
+                            let _discarded = field.pop();
+                        }
                     }
                 }
                 last_hit = RowHit::Hit;
@@ -701,14 +837,543 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Ok(KernelProgress::Done)
     }
 
-    /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
-    fn step_select_pair<D, Store, P, R>(
+    /// Descend one `Form::Anti` node during two-source `Select` keyed partner restriction.
+    fn descend_pair_anti<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        state: &mut KernelState<'r, Store, I::Start>,
+        descent: PairDescent<'r, Store>,
+        anti_args: &'r AntijoinArguments,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        use crate::prepare::types::Producer;
+        use crate::run::concepts::writers::service::gather_keys_ordered;
+        let PairDescent {
+            target_id,
+            target_node,
+            target_col,
+            keys,
+            policy,
+        } = descent;
+        if let Some(missing) = execute::missing_node(run, target_id, 0.into())? {
+            state.pair_phase = Some(PairProbePhase::Descend {
+                target_id,
+                target_col,
+                keys,
+                policy,
+            });
+            return Ok(Some(missing));
+        }
+        let left_slot = OnceCell::new();
+        let left_reader = self.pull_ready(run, target_id, 0.into(), &left_slot)?;
+        let Some(left_shape) = target_node.source_shapes.first() else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let filtered_left = gather_keys_ordered(
+            run.buffers,
+            left_shape,
+            &left_reader,
+            target_col,
+            keys,
+            policy,
+        )?;
+        if usize::from(run.buffers.as_ref().store.read(&filtered_left).rows()) == 0 {
+            crate::run::service::counted(run.buffers, target_id);
+            state.pair_phase = Some(PairProbePhase::Unwind {
+                current: Some(filtered_left),
+            });
+            return Ok(None);
+        }
+        let next_descend = if let (
+            Some(left_name),
+            Some(right_name),
+            Some(Producer::Node(right_id)),
+            Some(right_shape),
+        ) = (
+            anti_args.left_on.first(),
+            anti_args.right_on.first(),
+            target_node.producers.get(1),
+            target_node.source_shapes.get(1),
+        ) {
+            let left_on = crate::operator_catalog::concepts::columns::service::ordinal(
+                left_shape, left_name,
+            )?;
+            let right_on = crate::operator_catalog::concepts::columns::service::ordinal(
+                right_shape,
+                right_name,
+            )?;
+            let next_keys = run.buffers.as_ref().store.each_key(&filtered_left, left_on);
+            Some((*right_id, right_on, next_keys))
+        } else {
+            None
+        };
+        state.pair_stack.push(PendingPairFrame::Anti {
+            id: target_id,
+            node: target_node,
+            args: anti_args,
+            filtered_left,
+        });
+        state.pair_phase = Some(match next_descend {
+            Some((next_id, next_col, next_keys)) => PairProbePhase::Descend {
+                target_id: next_id,
+                target_col: next_col,
+                keys: next_keys,
+                policy: NullKeyPolicy::KeepNull,
+            },
+            None => PairProbePhase::Unwind { current: None },
+        });
+        Ok(None)
+    }
+
+    /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
+    fn descend_pair_select<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        state: &mut KernelState<'r, Store, I::Start>,
+        descent: PairDescent<'r, Store>,
+        sel_key: crate::kernels::concepts::keyed::schema::SelectedKey<'r>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        use crate::prepare::types::Producer;
+        use crate::run::concepts::writers::service::gather_keys_ordered;
+        let PairDescent {
+            target_id,
+            target_node,
+            target_col,
+            keys,
+            policy,
+        } = descent;
+        let keyed_ord = sel_key.term.source;
+        let other_ord = select_order::kept_ordinal(keyed_ord);
+        if let Some(missing) = execute::missing_node(run, target_id, keyed_ord)? {
+            state.pair_phase = Some(PairProbePhase::Descend {
+                target_id,
+                target_col,
+                keys,
+                policy,
+            });
+            return Ok(Some(missing));
+        }
+        let keyed_slot = OnceCell::new();
+        let keyed_reader = self.pull_ready(run, target_id, keyed_ord, &keyed_slot)?;
+        let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        let filtered_source = gather_keys_ordered(
+            run.buffers,
+            keyed_shape,
+            &keyed_reader,
+            sel_key.term.column,
+            keys,
+            policy,
+        )?;
+        if usize::from(run.buffers.as_ref().store.read(&filtered_source).rows()) == 0 {
+            run.buffers.as_mut().store.release(filtered_source);
+            crate::run::service::counted(run.buffers, target_id);
+            let empty = keyed::empty_table_of(run.buffers, target_id, &target_node.shape)?;
+            state.pair_phase = Some(PairProbePhase::Unwind {
+                current: Some(empty),
+            });
+            return Ok(None);
+        }
+        let eq_next = if let (Some(step), Some(Producer::Node(other_id))) = (
+            target_node.binding.as_ref(),
+            target_node.producers.get(usize::from(other_ord)),
+        ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
+            && let Some(eq_cols) =
+                keyed::pair_equijoin_columns(inner_sel, other_ord, &target_node.source_shapes)
+        {
+            let next_keys = run
+                .buffers
+                .as_ref()
+                .store
+                .each_key(&filtered_source, eq_cols.kept);
+            Some((*other_id, eq_cols.partner, next_keys))
+        } else {
+            None
+        };
+        state.pair_stack.push(PendingPairFrame::Select {
+            id: target_id,
+            node: target_node,
+            args: sel_key.arguments,
+            other_source: other_ord,
+            filtered_source,
+        });
+        state.pair_phase = Some(match eq_next {
+            Some((next_id, next_col, next_keys)) => PairProbePhase::Descend {
+                target_id: next_id,
+                target_col: next_col,
+                keys: next_keys,
+                policy: NullKeyPolicy::SkipNull,
+            },
+            None => PairProbePhase::Unwind { current: None },
+        });
+        Ok(None)
+    }
+
+    /// Execute one restricted derived two-source select frame into a temporary owned table.
+    fn run_restricted_pair_table<'t, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'_, D, Store, P, R>,
+        frame: RestrictedSelectFrame<'_>,
+        spec: SelectSpec<'_>,
+        filtered_source: &'t Store::Table,
+        other_read: Store::Reader<'t>,
+    ) -> Result<Store::Table, OperatorFault>
+    where
+        Store: Tables + 't,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        use crate::run::concepts::writers::service::temporary_writer;
+        use crate::run::types::WriterSlot;
+        let mut out = temporary_writer(
+            run.buffers,
+            WriterSlot::Output(frame.id),
+            &frame.node.shape,
+            0.into(),
+        )?;
+        let outcome = {
+            let st = run.buffers.as_mut();
+            let filtered_read = st.store.read(filtered_source);
+            let readers =
+                select_order::order_pair_readers(frame.other_source, filtered_read, other_read);
+            let mut scratch = crate::kernels::schema::SelectScratch {
+                seen: &mut st.projected,
+                answers: &mut st.answers,
+            };
+            self.run_select(spec, &readers, run.resources, &mut out, &mut scratch)
+        };
+        finish(&mut run.buffers.as_mut().store, out, outcome)
+    }
+
+    /// Unwind one `PendingPairFrame::Anti` frame, releasing its owned restricted tables.
+    fn unwind_pair_anti<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        id: PlanNodeId,
         node: &BoundNode,
+        args: &AntijoinArguments,
+        filtered_left: Store::Table,
+        current: Option<Store::Table>,
+    ) -> Result<Store::Table, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let next = if let Some(right_owned) = current {
+            let out = {
+                let right_read = run.buffers.as_ref().store.read(&right_owned);
+                keyed::finish_restricted_anti_elided(
+                    run.buffers,
+                    id,
+                    node,
+                    args,
+                    &filtered_left,
+                    &right_read,
+                )
+            };
+            run.buffers.as_mut().store.release(right_owned);
+            out
+        } else {
+            let slot = OnceCell::new();
+            match self.pull_ready(run, id, 1.into(), &slot) {
+                Ok(fallback) => keyed::finish_restricted_anti_elided(
+                    run.buffers,
+                    id,
+                    node,
+                    args,
+                    &filtered_left,
+                    &fallback,
+                ),
+                Err(fault) => Err(fault),
+            }
+        };
+        run.buffers.as_mut().store.release(filtered_left);
+        let table = next?;
+        crate::run::service::counted(run.buffers, id);
+        Ok(table)
+    }
+
+    /// Unwind one `PendingPairFrame::Select` frame, releasing its owned restricted tables.
+    fn unwind_pair_select<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        frame: RestrictedSelectFrame<'_>,
+        filtered_source: Store::Table,
+        current: Option<Store::Table>,
+    ) -> Result<Store::Table, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let step_result = if let Some(found) = cached_recipe(run.buffers, frame.id, frame.node) {
+            Ok(found)
+        } else {
+            let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
+            self.prepare(
+                run.program,
+                frame.id,
+                &shapes,
+                run.inputs.kind_words(),
+                run.resources.symbols(),
+            )
+            .and_then(|built| store_recipe(run.buffers, frame.id, frame.node, built))
+        };
+        let phase = if frame.node.profile.file_domain
+            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+        {
+            crate::kernels::concepts::band::schema::PairPhase::SingleFileClean
+        } else {
+            crate::kernels::concepts::band::schema::PairPhase::SingleFile
+        };
+        let result = step_result.and_then(|step| {
+            let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+                return Err(OperatorFault::WrongOperation);
+            };
+            let spec = SelectSpec {
+                select: selection,
+                args: frame.args,
+                bucketed: [None, None],
+                phase,
+            };
+            if let Some(other_owned) = current.as_ref() {
+                let other_read = run.buffers.as_ref().store.read(other_owned);
+                self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
+            } else {
+                let slot = OnceCell::new();
+                let other_read = self.pull_ready(run, frame.id, frame.other_source, &slot)?;
+                self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
+            }
+        });
+        if let Some(other_owned) = current {
+            run.buffers.as_mut().store.release(other_owned);
+        }
+        run.buffers.as_mut().store.release(filtered_source);
+        let table = result?;
+        crate::run::service::counted(run.buffers, frame.id);
+        Ok(table)
+    }
+
+    /// Unwind one top frame of `state.pair_stack`, returning `NeedNode` if a fallback input is absent.
+    fn unwind_one_pair_frame<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        state: &mut KernelState<'r, Store, I::Start>,
+        current: Option<Store::Table>,
+    ) -> Result<Option<PairProbeOutcome<Store::Table>>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        match state.pair_stack.last() {
+            Some(PendingPairFrame::Anti { id: frame_id, .. }) => {
+                let missing_id = *frame_id;
+                if current.is_none()
+                    && let Some(missing) = execute::missing_node(run, missing_id, 1.into())?
+                {
+                    state.pair_phase = Some(PairProbePhase::Unwind { current });
+                    return Ok(Some(PairProbeOutcome::NeedNode(missing)));
+                }
+                let Some(PendingPairFrame::Anti {
+                    id,
+                    node,
+                    args,
+                    filtered_left,
+                }) = state.pair_stack.pop()
+                else {
+                    return Err(OperatorFault::NotRun);
+                };
+                let table = self.unwind_pair_anti(run, id, node, args, filtered_left, current)?;
+                state.pair_phase = Some(PairProbePhase::Unwind {
+                    current: Some(table),
+                });
+                Ok(None)
+            }
+            Some(PendingPairFrame::Select {
+                id: frame_id,
+                other_source: frame_other,
+                ..
+            }) => {
+                let (missing_id, missing_ord) = (*frame_id, *frame_other);
+                if current.is_none()
+                    && let Some(missing) = execute::missing_node(run, missing_id, missing_ord)?
+                {
+                    state.pair_phase = Some(PairProbePhase::Unwind { current });
+                    return Ok(Some(PairProbeOutcome::NeedNode(missing)));
+                }
+                let Some(PendingPairFrame::Select {
+                    id,
+                    node,
+                    args,
+                    other_source,
+                    filtered_source,
+                }) = state.pair_stack.pop()
+                else {
+                    return Err(OperatorFault::NotRun);
+                };
+                let frame = RestrictedSelectFrame {
+                    id,
+                    node,
+                    args,
+                    other_source,
+                };
+                let table = self.unwind_pair_select(run, frame, filtered_source, current)?;
+                state.pair_phase = Some(PairProbePhase::Unwind {
+                    current: Some(table),
+                });
+                Ok(None)
+            }
+            None => Ok(Some(match current {
+                Some(owned) => PairProbeOutcome::Restricted(owned),
+                None => PairProbeOutcome::Fallback,
+            })),
+        }
+    }
+
+    /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
+    fn advance_pair_probe<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        loop {
+            match state.pair_phase.take() {
+                Some(PairProbePhase::Descend {
+                    target_id,
+                    target_col,
+                    keys,
+                    policy,
+                }) => {
+                    if state.pair_stack.len() >= 8 {
+                        state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+                        continue;
+                    }
+                    let Some(target) = keyed::pair_probe_target(
+                        run.program,
+                        run.buffers,
+                        &run.inputs.phase(),
+                        target_id,
+                        target_col,
+                    )?
+                    else {
+                        state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+                        continue;
+                    };
+                    let descent = PairDescent {
+                        target_id: target.id,
+                        target_node: target.node,
+                        target_col,
+                        keys,
+                        policy,
+                    };
+                    let suspended = match target.form {
+                        Form::Anti(anti_args) => {
+                            self.descend_pair_anti(run, state, descent, anti_args)?
+                        }
+                        Form::Select(sel_key) => {
+                            self.descend_pair_select(run, state, descent, sel_key)?
+                        }
+                        Form::Union(_) => {
+                            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+                            None
+                        }
+                    };
+                    if let Some(missing) = suspended {
+                        return Ok(PairProbeOutcome::NeedNode(missing));
+                    }
+                }
+                Some(PairProbePhase::Unwind { current }) => {
+                    if let Some(outcome) = self.unwind_one_pair_frame(run, state, current)? {
+                        return Ok(outcome);
+                    }
+                }
+                None => return Ok(PairProbeOutcome::Fallback),
+            }
+        }
+    }
+
+    /// Attempt or resume keyed restriction of a derived partner node for a two-source `Select`.
+    fn try_select_pair_probe<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        node: &'r BoundNode,
+        select: &Selection,
+        partner: SourceOrdinal,
+        kept_ord: SourceOrdinal,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        if state.pair_phase.is_some() {
+            return self.advance_pair_probe(run, state);
+        }
+        let Some(crate::prepare::types::Producer::Node(partner_id)) =
+            node.producers.get(usize::from(partner))
+        else {
+            return Ok(PairProbeOutcome::Fallback);
+        };
+        let Some(eq_cols) = keyed::pair_equijoin_columns(select, partner, &node.source_shapes)
+        else {
+            return Ok(PairProbeOutcome::Fallback);
+        };
+        if keyed::pair_probe_target(
+            run.program,
+            run.buffers,
+            &run.inputs.phase(),
+            *partner_id,
+            eq_cols.partner,
+        )?
+        .is_none()
+        {
+            return Ok(PairProbeOutcome::Fallback);
+        }
+        let Some(kept_table) =
+            keyed::primary_table(run.buffers, node, kept_ord, &run.frame_slots[0])
+        else {
+            return Ok(PairProbeOutcome::Fallback);
+        };
+        let keys = run
+            .buffers
+            .as_ref()
+            .store
+            .each_key(kept_table, eq_cols.kept);
+        state.pair_phase = Some(PairProbePhase::Descend {
+            target_id: *partner_id,
+            target_col: eq_cols.partner,
+            keys,
+            policy: NullKeyPolicy::SkipNull,
+        });
+        self.advance_pair_probe(run, state)
+    }
+
+    /// Advance a two-source `Call::Select` with native keyed and bucket-scan shortcuts.
+    fn step_select_pair<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        node: &'r BoundNode,
         select: &Selection,
         args: &SelectArguments,
-        state: &mut KernelState<'_, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
         Store: Tables,
@@ -742,8 +1407,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         let kept = execute::take_primary(run)?;
         let partner_slot = &run.frame_slots[1];
-        let (matched, partner_bucket) = if let Some(reader) =
-            crate::run::concepts::native_keyed::service::partner(
+        let (matched, partner_bucket) = if state.pair_phase.is_none()
+            && let Some(reader) = crate::run::concepts::native_keyed::service::partner(
                 run,
                 condition,
                 partner,
@@ -751,18 +1416,34 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 partner_slot,
             )? {
             (reader, None)
-        } else if let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
-            run,
-            partner,
-            condition,
-            partner_slot,
-        )? {
+        } else if state.pair_phase.is_none()
+            && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
+                run,
+                partner,
+                condition,
+                partner_slot,
+            )?
+        {
             (bucketed.reader, Some(bucketed.column))
-        } else if let Some(id) = execute::missing_node(run, owner, partner)? {
-            run.primary_reader = Some(kept);
-            return Ok(KernelProgress::NeedNode(id));
         } else {
-            (self.pull_ready(run, owner, partner, partner_slot)?, None)
+            match self.try_select_pair_probe(run, node, select, partner, kept_ord, state)? {
+                PairProbeOutcome::NeedNode(id) => {
+                    run.primary_reader = Some(kept);
+                    return Ok(KernelProgress::NeedNode(id));
+                }
+                PairProbeOutcome::Restricted(restricted) => {
+                    let table = partner_slot.get_or_init(|| restricted);
+                    run.buffers.as_mut().temporaries.push(table.clone());
+                    (run.buffers.as_ref().store.read(table), None)
+                }
+                PairProbeOutcome::Fallback => {
+                    if let Some(id) = execute::missing_node(run, owner, partner)? {
+                        run.primary_reader = Some(kept);
+                        return Ok(KernelProgress::NeedNode(id));
+                    }
+                    (self.pull_ready(run, owner, partner, partner_slot)?, None)
+                }
+            }
         };
         if usize::from(matched.rows()) == 0 {
             run.output = NodeTable::Empty;
@@ -775,13 +1456,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     }
 
     /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
-    fn step_select<D, Store, P, R>(
+    fn step_select<'r, D, Store, P, R>(
         &self,
-        run: &mut Evaluation<'_, D, Store, P, R>,
-        node: &BoundNode,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        node: &'r BoundNode,
         step: &StepRecipe,
         args: &SelectArguments,
-        state: &mut KernelState<'_, Store, I::Start>,
+        state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
         Store: Tables,
@@ -1229,6 +1910,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(owned);
         }
         keyed::release_pending(run.buffers, std::mem::take(&mut state.anti_stack));
+        if let Some(PairProbePhase::Unwind {
+            current: Some(owned),
+        }) = state.pair_phase.take()
+        {
+            run.buffers.as_mut().store.release(owned);
+        }
+        keyed::release_pending_pairs(run.buffers, std::mem::take(&mut state.pair_stack));
         self.leave_probe(&mut state);
     }
 }
@@ -1271,6 +1959,8 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
             anti_phase: None,
             union_next: 0,
             anti_stack: Vec::new(),
+            pair_phase: None,
+            pair_stack: Vec::new(),
         };
         loop {
             match self.step_kernel(run, node, step.as_ref(), &mut state) {

@@ -1,5 +1,5 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
-use crate::kernels::concepts::keyed::schema::PendingAnti;
+use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::render_syntax::item::RenderSyntaxArguments;
 use crate::operator_catalog::collections::operators::select::types::SelectArguments;
@@ -96,4 +96,8 @@ where
     pub union_next: usize,
     /// Pending outer antijoin frames awaiting unwind (released on completion or abort).
     pub anti_stack: Vec<PendingAnti<'a, S>>,
+    /// Active keyed partner pushdown phase for two-source `Call::Select`.
+    pub pair_phase: Option<PairProbePhase<S>>,
+    /// Pending derived `Select`/`Antijoin` frames during two-source `Select` keyed pushdown.
+    pub pair_stack: Vec<PendingPairFrame<'a, S>>,
 }

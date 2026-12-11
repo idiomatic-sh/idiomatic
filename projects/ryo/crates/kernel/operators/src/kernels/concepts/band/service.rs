@@ -10,9 +10,7 @@ use crate::compare::service::{scalar_function, verdict};
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
-use crate::operator_catalog::collections::operators::select::types::{
-    Candidates, Multiplicity, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::service::row_numbers;
 use crate::operator_catalog::concepts::select_execution::service::{
@@ -607,9 +605,7 @@ fn select_band_plan<'a, S>(
 where
     S: TableRead,
 {
-    if select.multiplicity != Multiplicity::All
-        || has_fallible(&select.condition) == Fallibility::Fallible
-    {
+    if has_fallible(&select.condition) == Fallibility::Fallible {
         return None;
     }
     match args_probe {

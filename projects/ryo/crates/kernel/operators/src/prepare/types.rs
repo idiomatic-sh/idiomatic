@@ -375,17 +375,43 @@ pub(crate) enum FaultRisk {
     MayFault,
 }
 
+/// Whether all consumers of a node ignore duplicate row multiplicities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MultiplicityBlindness {
+    /// At least one consumer or rule output may observe duplicate rows.
+    #[default]
+    Observing,
+    /// Every downstream consumer is provably blind to duplicate rows.
+    Blind,
+}
+
+/// Relative structural cost of a node's upstream subgraph for binary join ordering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum SubgraphCost {
+    /// Direct base scan or single-source projection/filter.
+    #[default]
+    Direct,
+    /// Multi-step derived subgraph (join, antijoin, union, aggregate, etc.).
+    Compound,
+    /// Contains an expensive graph or tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
+    Heavy,
+}
+
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
     /// Subgraph contains an expensive graph/tree traversal (`Closure`, `Axis`, `Worklist`, etc.).
     pub heavy_traversal: TraversalCost,
+    /// Relative structural cost tier of this node's upstream subgraph.
+    pub subgraph_cost: SubgraphCost,
     /// Node outputs an unfiltered base/tree scan (high row count, poor short-circuit driver).
     pub unfiltered_scan: ScanSelectivity,
     /// This node or any upstream producer may raise a row/withheld fault whose order matters.
     pub subgraph_may_fault: FaultRisk,
     /// Single-file cleanliness guarantee for `CellKind::File` key elision.
     pub file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+    /// Whether every consumer of this node is provably blind to duplicate row multiplicity.
+    pub multiplicity_blind: MultiplicityBlindness,
 }
 
 /// Metadata for one numbered operator with resolved producer references.

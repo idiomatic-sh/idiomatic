@@ -271,6 +271,71 @@ pub(crate) fn first(
     Occurrence::Repeated
 }
 
+/// Keep only the first row for each cell tuple read via `cell_at(col, row)` over `0..width`.
+pub(crate) fn first_by_cell(
+    keys: &mut DistinctRows,
+    width: ryo_table::Count,
+    row: RowNumber,
+    cell_at: impl Fn(ryo_table::Count, RowNumber) -> ryo_table::CellWord,
+) -> Occurrence {
+    if keys.slots.is_empty()
+        || keys.len.saturating_add(1).saturating_mul(4) > keys.slots.len().saturating_mul(3)
+    {
+        grow_distinct(keys);
+    }
+    let cols = usize::from(width);
+    let mut hasher = rustc_hash::FxHasher::default();
+    match cols {
+        1 => hasher.write_u64(u64::from(cell_at(0.into(), row))),
+        2 => {
+            hasher.write_u64(u64::from(cell_at(0.into(), row)));
+            hasher.write_u64(u64::from(cell_at(1.into(), row)));
+        }
+        3 => {
+            hasher.write_u64(u64::from(cell_at(0.into(), row)));
+            hasher.write_u64(u64::from(cell_at(1.into(), row)));
+            hasher.write_u64(u64::from(cell_at(2.into(), row)));
+        }
+        _ => {
+            for col in 0..cols {
+                hasher.write_u64(u64::from(cell_at(col.into(), row)));
+            }
+        }
+    }
+    let hash = GroupHash(hasher.finish());
+    let mask = keys.slots.len() - 1;
+    let epoch = keys.epoch;
+    let mut idx = slot_index(hash, DistinctMask(mask)).0;
+    while let Some(slot) = keys.slots.get_mut(idx) {
+        if slot.epoch != epoch {
+            *slot = DistinctSlot { epoch, row, hash };
+            keys.len += 1;
+            return Occurrence::First;
+        }
+        if slot.hash == hash {
+            let prior = slot.row;
+            let same = match cols {
+                1 => cell_at(0.into(), prior) == cell_at(0.into(), row),
+                2 => {
+                    cell_at(0.into(), prior) == cell_at(0.into(), row)
+                        && cell_at(1.into(), prior) == cell_at(1.into(), row)
+                }
+                3 => {
+                    cell_at(0.into(), prior) == cell_at(0.into(), row)
+                        && cell_at(1.into(), prior) == cell_at(1.into(), row)
+                        && cell_at(2.into(), prior) == cell_at(2.into(), row)
+                }
+                _ => (0..cols).all(|col| cell_at(col.into(), prior) == cell_at(col.into(), row)),
+            };
+            if same {
+                return Occurrence::Repeated;
+            }
+        }
+        idx = (idx + 1) & mask;
+    }
+    Occurrence::Repeated
+}
+
 /// Publish a group's first key row and its computed number fields in the aggregate's declared order.
 pub(crate) fn write_numbers(
     source: &impl ryo_table::StoredRead,

@@ -131,6 +131,41 @@ where
     Ok(writer.finish())
 }
 
+/// Gather a filtered input matching `keys` in original source row order, optionally skipping `NULL`.
+pub(crate) fn gather_keys_ordered<S>(
+    buffers: &mut FileBuffers<S>,
+    shape: &ryo_table::Shape,
+    read: &impl ryo_table::TableRead,
+    column: ryo_table::ColumnNumber,
+    keys: S::DistinctKeys,
+    policy: crate::kernels::concepts::keyed::schema::NullKeyPolicy,
+) -> Result<S::Table, OperatorFault>
+where
+    S: Tables,
+{
+    use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+    use ryo_table::TableWrite as _;
+    let numbers = &mut buffers.as_mut().numbers;
+    numbers.clear();
+    for key in keys {
+        if policy == NullKeyPolicy::SkipNull && u64::from(key) == u64::MAX {
+            continue;
+        }
+        numbers.extend_from_slice(read.rows_of(column, key).0);
+    }
+    if numbers.len() > 1 {
+        numbers.sort_unstable();
+    }
+    let columns = (0..usize::from(read.width()))
+        .map(|index| u32::try_from(index).map(ryo_table::ColumnNumber::from))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+    let room = numbers.len().into();
+    let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
+    writer.gather(read, &buffers.as_ref().numbers, &columns);
+    Ok(writer.finish())
+}
+
 /// Return a partial table to its writer's store when the operation refused it.
 pub(crate) fn finish<S>(
     store: &mut S,

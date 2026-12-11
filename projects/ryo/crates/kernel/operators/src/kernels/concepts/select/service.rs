@@ -496,11 +496,29 @@ pub(crate) fn build_selection(
     values: Vec<crate::compare::types::Scalar>,
     admission: Option<Box<OperatorFault>>,
 ) -> Selection {
-    let distinct = matches!(shapes, [source] if values.len() < ryo_table::table::service::columns(source).len())
-        && values
-            .iter()
-            .all(|value| matches!(value, crate::compare::types::Scalar::Column(..)))
+    let all_direct_cols = values
+        .iter()
+        .all(|value| matches!(value, crate::compare::types::Scalar::Column(..)));
+    let single_distinct = matches!(shapes, [source] if values.len() < ryo_table::table::service::columns(source).len())
+        && all_direct_cols
         && preserves_unique_key(program, node, &values) == KeyUniqueness::NonUnique;
+    let multi_distinct = shapes.len() > 1
+        && !values.is_empty()
+        && all_direct_cols
+        && program
+            .as_ref()
+            .nodes
+            .get(crate::prepare::concepts::demands::service::plan_index(node).0)
+            .is_some_and(|bound| {
+                bound.profile.multiplicity_blind
+                    == crate::prepare::types::MultiplicityBlindness::Blind
+            })
+        && values.len()
+            < shapes
+                .iter()
+                .map(|shape| ryo_table::table::service::columns(shape).len())
+                .sum::<usize>();
+    let distinct = single_distinct || multi_distinct;
     Selection {
         admission,
         candidates: crate::operator_catalog::concepts::select_execution::service::candidates(
