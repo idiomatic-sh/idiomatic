@@ -694,12 +694,9 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         "--no-tests=fail",
     ]
     expected_default_run = [
-        "uv",
-        "run",
-        "--quiet",
-        "--script",
-        "../../ci/scripts/checks/junit_run.py",
+        "cargo",
         "nextest",
+        "run",
         "--workspace",
         "--locked",
     ]
@@ -716,7 +713,6 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert {"pr", "pr-test"} <= set(affected_tool["groups"]), product
         assert "target" not in affected_tool, product
         assert product_tools["test-default"]["run"] == expected_default_run, product
-        assert product_tools["test-default"]["output"] == "junit", product
         pr_test_nextest = [
             tid for tid, t in product_tools.items() if "pr-test" in t["groups"] and ("nextest" in " ".join(t["run"]) or tid == "test-affected")
         ]

@@ -121,9 +121,8 @@ timeout-seconds = 3600
 id = "test-default"
 groups = ["release-tests"]
 # Tests are strictly pass or fail: no lock holds a failing test. nextest runs every libtest target; the BDD runners and the
-# doctests, which it cannot list, run in `test-bdd` and `test-doc`. Uses `uv run --script` because `release-tests` runs cross-OS (incl. Windows).
-run = ["uv", "run", "--quiet", "--script", "../../ci/scripts/checks/junit_run.py", "nextest", "--workspace", "--locked"]
-output = "junit"
+# doctests, which it cannot list, run in `test-bdd` and `test-doc`.
+run = ["cargo", "nextest", "run", "--workspace", "--locked"]
 timeout-seconds = 3600
 
 [[tools]]
