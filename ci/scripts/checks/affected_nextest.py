@@ -1,8 +1,9 @@
 """Run `cargo nextest` once on the exact cargo-metadata reverse-dependency closure of changed files.
 
 In a Rust workspace, editing one crate only needs tests for that crate and its transitive reverse dependents
-(across normal, dev, and build dependencies). Workspace-level Cargo/nextest/toolchain configuration edits fall
-back safely to `--workspace`; non-Rust edits inside a product (such as `README.md`) skip `nextest` cleanly.
+(across normal, dev, and build dependencies, including transitive non-member local path dependencies). Shared CI
+test-defining inputs and any unmatched file inside the workspace root fail closed to `--workspace`, except an
+explicit allowlist of non-code files (`*.md`, `LICENSE`, `CHANGELOG.md`, `.asymptote/operations/*.lock`).
 """
 
 from __future__ import annotations
@@ -16,10 +17,18 @@ import sys
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-REPO_WORKSPACE_TRIGGERS = frozenset({"rust-toolchain.toml", ".cargo/config.toml"})
-WORKSPACE_TRIGGERS = frozenset({"Cargo.toml", "Cargo.lock", ".config/nextest.toml", ".cargo/config.toml"})
+REPO_WORKSPACE_TRIGGERS = frozenset(
+    {
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+        "tools/install.py",
+        ".github/workflows/check.yml",
+    }
+)
+REPO_WORKSPACE_TRIGGER_PREFIXES = ("ci/scripts/checks/", ".cargo/")
+WORKSPACE_NON_CODE_FILENAMES = frozenset({"LICENSE", "CHANGELOG.md"})
 EXCLUDED_NEXTEST_BINARIES = frozenset({"bdd", "distribution"})
 
 
@@ -65,43 +74,125 @@ def has_nextest_targets(package: Mapping[str, object]) -> bool:
 
 
 def load_graph(metadata: Mapping[str, object]) -> WorkspaceGraph:
-    """Build the workspace package directory map and exact reverse-dependency graph from `cargo metadata`."""
+    """Build the workspace package directory map and exact reverse-dependency graph from `cargo metadata`.
+
+    Traverses every local (`source is None`) package in `metadata["packages"]` and `metadata["resolve"]` so
+    transitive non-member path dependencies (such as a local helper crate depending on `instrumentation/interface`)
+    are never missed.
+    """
     workspace_root = Path(str(metadata["workspace_root"])).resolve()
-    member_ids = set(metadata["workspace_members"])  # type: ignore[arg-type]
-    member_packages = [pkg for pkg in metadata["packages"] if pkg["id"] in member_ids]  # type: ignore[index]
+    member_ids = {str(mid) for mid in metadata["workspace_members"]}  # type: ignore[union-attr]
+    all_packages: Sequence[Mapping[str, object]] = metadata["packages"]  # type: ignore[assignment]
 
     members: dict[str, Path] = {}
-    dir_to_member: dict[Path, str] = {}
+    id_to_member: dict[str, str] = {}
+    member_name_to_id: dict[str, str] = {}
+    local_dir_by_id: dict[str, Path] = {}
+    dir_to_local_id: dict[Path, str] = {}
     testable: set[str] = set()
-    for pkg in member_packages:
-        name = str(pkg["name"])
-        pkg_dir = Path(str(pkg["manifest_path"])).resolve().parent
-        members[name] = pkg_dir
-        dir_to_member[pkg_dir] = name
-        if has_nextest_targets(pkg):
-            testable.add(name)
 
-    rdeps_mut: dict[str, set[str]] = {name: set() for name in members}
-    external_mut: dict[Path, set[str]] = {}
-    for pkg in member_packages:
-        dependent = str(pkg["name"])
+    local_packages: list[Mapping[str, object]] = []
+    for pkg in all_packages:
+        pkg_id = str(pkg["id"])
+        is_member = pkg_id in member_ids
+        if not is_member and pkg.get("source") is not None:
+            continue
+        local_packages.append(pkg)
+        pkg_dir = Path(str(pkg["manifest_path"])).resolve().parent
+        local_dir_by_id[pkg_id] = pkg_dir
+        dir_to_local_id[pkg_dir] = pkg_id
+        if is_member:
+            name = str(pkg["name"])
+            members[name] = pkg_dir
+            id_to_member[pkg_id] = name
+            member_name_to_id[name] = pkg_id
+            if has_nextest_targets(pkg):
+                testable.add(name)
+
+    local_rdeps: dict[str, set[str]] = {pkg_id: set() for pkg_id in local_dir_by_id}
+    unresolved_external: dict[Path, set[str]] = {}
+
+    resolve = metadata.get("resolve")
+    if isinstance(resolve, Mapping):
+        for node in resolve.get("nodes") or []:
+            if not isinstance(node, Mapping):
+                continue
+            dependent_id = str(node["id"])
+            if dependent_id not in local_rdeps:
+                continue
+            dep_ids: set[str] = {str(dep_id) for dep_id in node.get("dependencies") or []}
+            for dep_entry in node.get("deps") or []:
+                if isinstance(dep_entry, Mapping) and "pkg" in dep_entry:
+                    dep_ids.add(str(dep_entry["pkg"]))
+            for dep_id in dep_ids:
+                if dep_id in local_rdeps:
+                    local_rdeps[dep_id].add(dependent_id)
+
+    for pkg in local_packages:
+        dependent_id = str(pkg["id"])
         for dep in pkg.get("dependencies") or []:
-            dep_name = str(dep["name"])
-            if dep_name in rdeps_mut:
-                rdeps_mut[dep_name].add(dependent)
+            if not isinstance(dep, Mapping):
                 continue
             dep_path = dep.get("path")
             if dep_path:
                 resolved = Path(str(dep_path)).resolve()
-                if resolved in dir_to_member:
-                    rdeps_mut[dir_to_member[resolved]].add(dependent)
+                target_id = dir_to_local_id.get(resolved)
+                if target_id is not None:
+                    local_rdeps[target_id].add(dependent_id)
                 else:
-                    external_mut.setdefault(resolved, set()).add(dependent)
+                    unresolved_external.setdefault(resolved, set()).add(dependent_id)
+                continue
+            if not isinstance(resolve, Mapping):
+                dep_name = str(dep["name"])
+                target_id = member_name_to_id.get(dep_name)
+                if target_id is not None:
+                    local_rdeps[target_id].add(dependent_id)
+
+    def _nearest_members(start_ids: Iterable[str], *, include_self: bool) -> frozenset[str]:
+        found: set[str] = set()
+        queue: deque[str] = deque()
+        seen: set[str] = set()
+        for start in start_ids:
+            if include_self:
+                if start not in seen:
+                    seen.add(start)
+                    queue.append(start)
+            else:
+                for nxt in local_rdeps.get(start, ()):
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        queue.append(nxt)
+        while queue:
+            cur = queue.popleft()
+            if cur in id_to_member:
+                found.add(id_to_member[cur])
+                continue
+            for nxt in local_rdeps.get(cur, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    queue.append(nxt)
+        return frozenset(found)
+
+    rdeps: dict[str, frozenset[str]] = {}
+    for name, m_id in member_name_to_id.items():
+        rdeps[name] = _nearest_members((m_id,), include_self=False) - {name}
+
+    external_mut: dict[Path, set[str]] = {}
+    for pkg_id, pkg_dir in local_dir_by_id.items():
+        if pkg_id in id_to_member:
+            continue
+        owners = _nearest_members((pkg_id,), include_self=False)
+        if owners:
+            external_mut.setdefault(pkg_dir, set()).update(owners)
+    for ext_dir, dep_ids in unresolved_external.items():
+        owners = _nearest_members(dep_ids, include_self=True)
+        if owners:
+            external_mut.setdefault(ext_dir, set()).update(owners)
 
     return WorkspaceGraph(
         workspace_root=workspace_root,
         members=members,
-        rdeps={name: frozenset(deps) for name, deps in rdeps_mut.items()},
+        rdeps=rdeps,
         external_path_rdeps={path: frozenset(deps) for path, deps in external_mut.items()},
         testable=frozenset(testable),
     )
@@ -120,15 +211,24 @@ def reverse_closure(starts: Iterable[str], rdeps: Mapping[str, frozenset[str]]) 
     return tuple(sorted(visited))
 
 
+def is_repo_workspace_trigger(repo_rel_posix: str) -> bool:
+    """Whether a repository-level shared test-defining file requires a safe `--workspace` run."""
+    return repo_rel_posix in REPO_WORKSPACE_TRIGGERS or repo_rel_posix.startswith(REPO_WORKSPACE_TRIGGER_PREFIXES)
+
+
+def is_non_code_workspace_file(ws_rel_posix: str) -> bool:
+    """Explicit allowlist of non-code files inside a product workspace root that never affect Rust tests."""
+    path = PurePosixPath(ws_rel_posix)
+    if path.suffix.lower() == ".md":
+        return True
+    if path.name in WORKSPACE_NON_CODE_FILENAMES:
+        return True
+    return ws_rel_posix.startswith(".asymptote/operations/") and ws_rel_posix.endswith(".lock")
+
+
 def is_workspace_trigger(ws_rel_posix: str) -> bool:
-    """Whether a non-member file inside the workspace root requires a safe `--workspace` fallback."""
-    if ws_rel_posix in WORKSPACE_TRIGGERS:
-        return True
-    if ws_rel_posix.startswith("examples/"):
-        return True
-    if ws_rel_posix.startswith((".config/", ".cargo/")) and ws_rel_posix != ".cargo/mutants.toml":
-        return True
-    return ws_rel_posix.endswith(".rs")
+    """Whether a non-member file inside the workspace root requires a safe `--workspace` fallback (fail closed)."""
+    return not is_non_code_workspace_file(ws_rel_posix)
 
 
 def _match_prefix(abs_path: Path, candidates: Sequence[tuple[Path, tuple[str, ...]]]) -> tuple[str, ...] | None:
@@ -157,15 +257,11 @@ def _resolve_changed_path(
     if repo_candidate.is_relative_to(workspace_root):
         return repo_candidate
     repo_rel = repo_candidate.relative_to(repo_root).as_posix() if repo_candidate.is_relative_to(repo_root) else ""
-    if repo_rel in REPO_WORKSPACE_TRIGGERS:
+    if is_repo_workspace_trigger(repo_rel) or repo_candidate.exists():
         return repo_candidate
     ws_candidate = (workspace_root / path).resolve()
-    if _match_prefix(ws_candidate, candidates) is not None:
+    if _match_prefix(ws_candidate, candidates) is not None or ws_candidate.exists():
         return ws_candidate
-    if ws_candidate.is_relative_to(workspace_root):
-        ws_rel = ws_candidate.relative_to(workspace_root).as_posix()
-        if is_workspace_trigger(ws_rel):
-            return ws_candidate
     return repo_candidate
 
 
@@ -199,8 +295,8 @@ def select_targets(
         )
         if abs_path.is_relative_to(resolved_repo):
             repo_rel = abs_path.relative_to(resolved_repo).as_posix()
-            if repo_rel in REPO_WORKSPACE_TRIGGERS:
-                return Selection(mode="workspace", packages=(), direct=(), reason=f"repository config changed: {repo_rel}")
+            if is_repo_workspace_trigger(repo_rel):
+                return Selection(mode="workspace", packages=(), direct=(), reason=f"shared CI/toolchain config changed: {repo_rel}")
 
         matched = _match_prefix(abs_path, candidates)
         if matched is not None:
@@ -268,7 +364,7 @@ def build_nextest_command(selection: Selection, extra_args: Sequence[str] = ()) 
         return None
     if selection.mode == "workspace":
         return ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", *extra_args]
-    command = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=fail"]
+    command = ["cargo", "nextest", "run", "--locked", "--all-features", "--no-tests=pass"]
     for package in selection.packages:
         command.extend(["-p", package])
     command.extend(extra_args)
@@ -309,7 +405,7 @@ def _git_changed_paths(repo_root: Path, base_ref: str) -> list[str] | None:
 
 def _load_cargo_metadata(cwd: Path) -> dict[str, object]:
     done = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+        ["cargo", "metadata", "--locked", "--format-version", "1"],
         cwd=cwd,
         capture_output=True,
         text=True,

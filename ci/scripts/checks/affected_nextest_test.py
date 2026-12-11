@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ci.changes.use_case import shared as is_shared_change
+
 SPEC = importlib.util.spec_from_file_location("affected_nextest", Path(__file__).with_name("affected_nextest.py"))
 assert SPEC is not None and SPEC.loader is not None
 affected = importlib.util.module_from_spec(SPEC)
@@ -103,7 +105,7 @@ def test_single_leaf_crate_edit_selects_only_crate_and_rdeps_once(tmp_path: Path
         "run",
         "--locked",
         "--all-features",
-        "--no-tests=fail",
+        "--no-tests=pass",
         "-p",
         "ryo-cli",
         "-p",
@@ -156,16 +158,23 @@ def test_fixture_file_edit_inside_language_adapter_selects_adapter_and_rdeps(tmp
     assert selection.packages == ("ryo-cli", "ryo-python")
 
 
-def test_workspace_manifest_lockfile_and_nextest_config_fall_back_to_workspace(tmp_path: Path) -> None:
+def test_workspace_manifest_lockfile_nextest_config_and_unmatched_files_fail_closed_to_workspace(tmp_path: Path) -> None:
     graph = _ryo_like_graph(tmp_path)
     for trigger in (
         "projects/ryo/Cargo.toml",
         "projects/ryo/Cargo.lock",
         "projects/ryo/.config/nextest.toml",
         "projects/ryo/.cargo/config.toml",
+        "projects/ryo/asymptote.toml",
+        "projects/ryo/fixtures/shared.json",
         "projects/ryo/examples/python/api/main.py",
+        "projects/ryo/clippy.toml",
         "rust-toolchain.toml",
         ".cargo/config.toml",
+        "tools/install.py",
+        ".github/workflows/check.yml",
+        "ci/scripts/checks/affected_nextest.py",
+        "ci/scripts/checks/cargo_diagnostics.py",
     ):
         selection = affected.select_targets(graph, tmp_path, [trigger])
         assert selection.mode == "workspace", trigger
@@ -180,17 +189,88 @@ def test_workspace_manifest_lockfile_and_nextest_config_fall_back_to_workspace(t
         ]
 
 
-def test_docs_only_and_unrelated_edits_skip_nextest_cleanly(tmp_path: Path) -> None:
+def test_repo_workspace_triggers_are_covered_by_changes_shared_fanout() -> None:
+    for path in affected.REPO_WORKSPACE_TRIGGERS:
+        assert is_shared_change(path), path
+    for prefix in affected.REPO_WORKSPACE_TRIGGER_PREFIXES:
+        assert is_shared_change(f"{prefix}example.py"), prefix
+
+
+def test_docs_only_asymptote_locks_and_unrelated_edits_skip_nextest_cleanly(tmp_path: Path) -> None:
     graph = _ryo_like_graph(tmp_path)
     for ignored in (
         ["projects/ryo/README.md"],
-        ["projects/ryo/docs/architecture.md", "projects/ryo/asymptote.toml"],
+        ["projects/ryo/docs/architecture.md"],
+        ["projects/ryo/LICENSE", "projects/ryo/CHANGELOG.md"],
+        ["projects/ryo/.asymptote/operations/03c3896695a8e27bc0de857557b2c84ae7217c3232d53672564406822d1c5b48.lock"],
         ["tools/perf/e2e-gate/e2e-gate.py"],
         ["projects/tastemaker/cli/src/main.rs"],
     ):
         selection = affected.select_targets(graph, tmp_path, ignored)
         assert selection.mode == "skip", ignored
         assert affected.build_nextest_command(selection) is None
+
+
+def test_package_with_zero_test_functions_uses_no_tests_pass_in_packages_mode(tmp_path: Path) -> None:
+    ws = tmp_path / "projects/demo"
+    packages = [_pkg(tmp_path, "types-only", "projects/demo/crates/types-only", testable=True)]
+    graph = affected.load_graph({"workspace_root": str(ws), "workspace_members": [p["id"] for p in packages], "packages": packages})
+    selection = affected.select_targets(graph, tmp_path, ["projects/demo/crates/types-only/src/lib.rs"])
+    assert selection.mode == "packages"
+    assert selection.packages == ("types-only",)
+    cmd = affected.build_nextest_command(selection)
+    assert cmd is not None
+    assert "--no-tests=pass" in cmd
+    assert "--no-tests=fail" not in cmd
+
+
+def test_transitive_non_member_local_path_dependency_is_tracked_via_resolve(tmp_path: Path) -> None:
+    ws = tmp_path / "projects/demo"
+    inst = _pkg(tmp_path, "inst-iface", "tools/perf/instrumentation/interface")
+    inst["source"] = None
+    helper = _pkg(
+        tmp_path,
+        "local-replay",
+        "tools/perf/runners/replay",
+        [{"name": "inst-iface", "kind": None, "path": str(tmp_path / "tools/perf/instrumentation/interface")}],
+    )
+    helper["source"] = None
+    member_a = _pkg(
+        tmp_path,
+        "demo-core",
+        "projects/demo/crates/core",
+        [{"name": "local-replay", "kind": None, "path": str(tmp_path / "tools/perf/runners/replay")}],
+    )
+    member_a["source"] = None
+    member_b = _pkg(tmp_path, "demo-cli", "projects/demo/crates/cli", [{"name": "demo-core", "kind": None}])
+    member_b["source"] = None
+    registry_pkg = {
+        "id": "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0",
+        "name": "serde",
+        "source": "registry+https://github.com/rust-lang/crates.io-index",
+        "manifest_path": "/cargo/registry/serde/Cargo.toml",
+        "dependencies": [],
+        "targets": [{"name": "serde", "kind": ["lib"], "test": True}],
+    }
+    metadata = {
+        "workspace_root": str(ws),
+        "workspace_members": [member_a["id"], member_b["id"]],
+        "packages": [inst, helper, member_a, member_b, registry_pkg],
+        "resolve": {
+            "nodes": [
+                {"id": inst["id"], "dependencies": [registry_pkg["id"]]},
+                {"id": helper["id"], "dependencies": [inst["id"]]},
+                {"id": member_a["id"], "dependencies": [helper["id"]]},
+                {"id": member_b["id"], "dependencies": [member_a["id"]]},
+                {"id": registry_pkg["id"], "dependencies": []},
+            ]
+        },
+    }
+    graph = affected.load_graph(metadata)
+    selection = affected.select_targets(graph, tmp_path, ["tools/perf/instrumentation/interface/src/lib.rs"])
+    assert selection.mode == "packages"
+    assert selection.direct == ("demo-core",)
+    assert selection.packages == ("demo-cli", "demo-core")
 
 
 def test_non_testable_distribution_package_only_edit_skips_instead_of_failing_no_tests(tmp_path: Path) -> None:

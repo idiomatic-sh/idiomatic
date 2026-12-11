@@ -16,7 +16,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "cargo-machete"
 groups = ["lint", "pr"]
-# Every member's unused dependencies, as tastemaker's and asymptote's lint groups find theirs. Without `--with-metadata`: with it,
+# Every member's unused dependencies, as asymptote's lint group finds theirs. Without `--with-metadata`: with it,
 # cargo-machete 0.9.2 reports the `dhat` of every language's harness-less allocation test and a crate's own fixtures
 # dev-dependency as unused, which the source names. `idiomatic-sh-ryo-engine` and `idiomatic-sh-ryo-language` import workspace
 # crates by `[lib] name = "ryo_*"` without manifest aliases (which non-metadata machete cannot resolve; rustc still checks them).
@@ -72,9 +72,8 @@ run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "
 timeout-seconds = 3600
 
 [[tools]]
-id = "test-manifest"
+id = "test-main"
 groups = ["pr-main"]
-target = "Cargo.*"
 # Full workspace test suite on push to main and manual workflow_dispatch runs.
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
 timeout-seconds = 3600
@@ -160,9 +159,8 @@ timeout-seconds = 3600
 [[tools]]
 id = "check-e2e-gate"
 groups = ["pr", "pr-test"]
-target = "../../tools/perf/e2e-gate/**"
-# Fast compile and syntax check for the Ryo-owned E2E gate runner and script (without compiling jemalloc C sources or running corpora).
-run = ["bash", "-c", "set -euo pipefail; cp Cargo.lock ../../tools/perf/e2e-gate/runner/Cargo.lock; cargo check --manifest-path ../../tools/perf/e2e-gate/runner/Cargo.toml --all-targets; python3 -B -c \"import pathlib; p = pathlib.Path('../../tools/perf/e2e-gate/e2e-gate.py'); compile(p.read_text(encoding='utf-8'), str(p), 'exec')\""]
+# Fast compile and syntax check for the Ryo-owned E2E gate runner and script whenever the gate or any crate it depends on changes.
+run = ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
 timeout-seconds = 1800
 
 [[tools]]
