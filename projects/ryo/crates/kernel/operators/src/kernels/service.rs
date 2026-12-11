@@ -47,7 +47,7 @@ use crate::run::service::{RunService, publish};
 use crate::run::types::NodeTable;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
-use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead, TableRead, TableWrite, Tables};
+use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead as _, TableRead, TableWrite, Tables};
 use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
@@ -591,7 +591,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             return Ok(None);
         };
         let bound = bound_node(run.program, id)?;
-        let step = if let Some(found) = cached_recipe(run.buffers, id, bound)? {
+        let step = if let Some(found) = cached_recipe(run.buffers, id, bound) {
             found
         } else {
             let shapes = bound.source_shapes.iter().collect::<Vec<_>>();

@@ -427,7 +427,7 @@ where
         fills: rustc_hash::FxHashSet::default(),
         known: Vec::new(),
         known_epoch: super::types::StopEpoch(1),
-        constants: rustc_hash::FxHashMap::default(),
+        constants: std::collections::BTreeMap::new(),
         protected: rustc_hash::FxHashSet::default(),
         made: Vec::new(),
         prepared_shapes: Vec::new(),
@@ -476,11 +476,11 @@ where
 /// Return uniquely owned request-wide constant storage to this worker.
 fn clear_constants<S>(
     store: &mut S,
-    constants: &mut rustc_hash::FxHashMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
+    constants: &mut std::collections::BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
 ) where
     S: Tables,
 {
-    for (_, node) in constants.drain() {
+    for (_, node) in std::mem::take(constants) {
         if let NodeTable::Materialized(TableHandle::Owned(value)) = node {
             store.release(value);
         }
@@ -590,7 +590,7 @@ where
 /// Replace one request-wide constant without stranding the previous table.
 fn replace_constant<S>(
     store: &mut S,
-    constants: &mut rustc_hash::FxHashMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
+    constants: &mut std::collections::BTreeMap<PlanNodeId, NodeTable<TableHandle<S::Table>>>,
     node: PlanNodeId,
     value: NodeTable<TableHandle<S::Table>>,
 ) -> SlotReplacement

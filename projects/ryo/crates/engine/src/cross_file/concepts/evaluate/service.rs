@@ -46,7 +46,6 @@ use ryo_language::SourcePath;
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::RuleCut;
 use ryo_relations::Catalog;
-use ryo_symbols::Dictionary;
 use ryo_table::{CellWord, Count, StoreFactory, StoredRead as _, Tables, WorkerShare};
 use ryo_tree::{Line, LineColumn, Locate};
 use std::sync::Arc;
@@ -404,13 +403,13 @@ where
             hosted_for_memo: &framed.hosted_for_memo,
             paths: &scratch.paths.paths,
             file_sources: &framed.file_sources,
+            words: &scratch.words,
+            answer_words: &scratch.answer_words,
         };
         let answer = self.publish_emit_answer(
             &mut scratch.buffers,
             &publish_req,
             input.req.inputs.observe,
-            &scratch.words,
-            &scratch.answer_words,
             &mut scratch.locate_cache,
             &mut memos.evaluated,
         )?;
@@ -582,8 +581,6 @@ where
         buffers: &mut FileBuffers<F::Store>,
         req: &PublishRequest<'_, F::Store>,
         observe: &O,
-        words: &Dictionary,
-        answer_words: &AnswerWords,
         locate_cache: &mut LocateCache<L, I>,
         evaluated_memo: &mut EvaluatedMemo<F::Store>,
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
@@ -645,7 +642,7 @@ where
             .collect();
         let published = AnswerTable::<F::Store>::publish(
             PublishAnswers {
-                words: answer_words,
+                words: req.answer_words,
                 buffers,
                 plan: req.plan,
                 emit: AnswerEmit {
@@ -655,7 +652,7 @@ where
                     origin: NodeOrigin::InCell,
                 },
                 absent: req.absent_word,
-                source: words,
+                source: req.words,
                 paths: &source_paths,
             },
             |rn| {
@@ -683,7 +680,7 @@ where
         } else {
             Ok(RuleAnswer::Rows {
                 rows: published,
-                words: answer_words.clone(),
+                words: req.answer_words.clone(),
                 partial: Vec::new(),
             })
         }

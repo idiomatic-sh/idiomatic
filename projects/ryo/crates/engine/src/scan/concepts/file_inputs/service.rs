@@ -179,14 +179,18 @@ impl<S: Tables> FileFactCache<S> {
 }
 
 /// Validates a completed catalog filler, binds its words, and stores the table or refusal in `slot_cell`.
-fn validate_and_store_slot<S: Tables, F: FactAccess>(
+fn validate_and_store_slot<S, F>(
     req: &CatalogFillRequest<'_, '_, S, F>,
     rel_name: RelationName,
     filler: S::Filler,
     slot_cell: &OnceCell<RelationSlot<S::Table>>,
     buffers: &mut FileBuffers<S>,
     run_words: &mut Dictionary,
-) -> Result<(), FileRefusal> {
+) -> Result<(), FileRefusal>
+where
+    S: Tables,
+    F: FactAccess,
+{
     let validated = match ryo_operators::run::service::filled(buffers, filler) {
         Ok(slot) => slot,
         Err(table_err) => {
@@ -230,11 +234,13 @@ fn validate_and_store_slot<S: Tables, F: FactAccess>(
 }
 
 /// Stores an empty `RelationSlot::Absent` table for `prepared` inside `slot_cell`.
-fn store_absent_slot<S: Tables>(
+fn store_absent_slot<S>(
     buffers: &mut FileBuffers<S>,
     prepared: &S::Prepared,
     slot_cell: &OnceCell<RelationSlot<S::Table>>,
-) {
+) where
+    S: Tables,
+{
     let empty =
         ryo_operators::run::service::write(buffers, prepared, RowCount::from(0_usize)).finish();
     let _set = slot_cell.set(RelationSlot::Absent(empty));
@@ -246,11 +252,15 @@ fn store_absent_slot<S: Tables>(
 /// # Errors
 ///
 /// Returns [`FileRefusal`] when filling or extent validation fails.
-pub(crate) fn fill_catalog_relation<S: Tables, F: FactAccess>(
+pub(crate) fn fill_catalog_relation<S, F>(
     req: &CatalogFillRequest<'_, '_, S, F>,
     buffers: &mut FileBuffers<S>,
     run_words: &mut Dictionary,
-) -> Result<(), FileRefusal> {
+) -> Result<(), FileRefusal>
+where
+    S: Tables,
+    F: FactAccess,
+{
     let ordinal = req.catalog.number_of(req.relation);
     let Some(slot_cell) = req.facts.slot(ordinal) else {
         return Err(FileRefusal::Operator(OperatorFault::MissingInput));

@@ -126,15 +126,15 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     };
 
     let mut sources_map = FxHashMap::default();
-    let _prev = sources_map.insert(
+    let _prev_0 = sources_map.insert(
         FileId::from(0_u32),
         FileSource::Resident(FileBytes::from(&b"ab\ncd"[..])),
     );
-    let _prev = sources_map.insert(
+    let _prev_1 = sources_map.insert(
         FileId::from(1_u32),
         FileSource::OnDisk(SourcePath::from("lazy.py")),
     );
-    let _prev = sources_map.insert(
+    let _prev_2 = sources_map.insert(
         FileId::from(2_u32),
         FileSource::OnDisk(SourcePath::from("untouched.py")),
     );
@@ -181,7 +181,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     ]);
     w_lazy.row(&[
         CellWord::from(1_u64),
-        CellWord::from((0_u64 << 32_u32) | 2_u64),
+        CellWord::from(2_u64),
         CellWord::from(0_u64),
     ]);
     let t_lazy = w_lazy.finish();

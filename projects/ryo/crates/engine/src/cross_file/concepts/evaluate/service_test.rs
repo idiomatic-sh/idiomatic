@@ -162,6 +162,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
+    let answer_words = AnswerWords::new();
     let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
@@ -179,21 +180,14 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         hosted_for_memo: &[],
         paths: &[],
         file_sources: &file_sources,
+        words: &words,
+        answer_words: &answer_words,
     };
-    let answer_words = AnswerWords::new();
     let mut locate_cache = LocateCache::new(LocateService::new(Off), Off);
     let mut memo = EvaluatedMemo::<TestStore>::default();
     let obs = StubObs(ProjectSearchScope::default());
     let answer = svc
-        .publish_emit_answer(
-            &mut buffers,
-            &req,
-            &obs,
-            &words,
-            &answer_words,
-            &mut locate_cache,
-            &mut memo,
-        )
+        .publish_emit_answer(&mut buffers, &req, &obs, &mut locate_cache, &mut memo)
         .expect("publish");
     assert!(matches!(answer, RuleAnswer::Empty { .. }));
 }

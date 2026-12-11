@@ -164,7 +164,7 @@ where
 /// Gather the restricted left table for a nested antijoin if keys are smaller than `whole`.
 pub(crate) fn gather_anti_left<S>(
     buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
+    _id: PlanNodeId,
     node: &BoundNode,
     column: ColumnNumber,
     keys: S::DistinctKeys,
@@ -180,7 +180,6 @@ where
     let [left_shape, _] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let _ = id;
     let left = gather_keys(buffers, left_shape, whole, column, keys)?;
     Ok(Some(left))
 }
@@ -241,7 +240,7 @@ where
 /// Gather the restricted table for one select input using already-opened readers (zero extra `read`).
 pub(crate) fn gather_select_input<S>(
     buffers: &mut FileBuffers<S>,
-    id: PlanNodeId,
+    _id: PlanNodeId,
     node: &BoundNode,
     term: select::types::ProjectedColumn,
     keys: S::DistinctKeys,
@@ -267,7 +266,6 @@ where
     let Some(shape) = node.source_shapes.get(source) else {
         return Err(OperatorFault::MissingInput);
     };
-    let _ = id;
     gather_keys(buffers, shape, selected, term.column, keys).map(Some)
 }
 

@@ -581,6 +581,16 @@ pub(super) struct ScanShardOutputs<S: ryo_table::Tables> {
     pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
 }
 
+/// Per-file and cross-file execution outputs decoded into a slot [`QueryReport`].
+pub(super) struct ExecutedSlotOutputs<'a, S: ryo_table::Tables> {
+    /// Ordered per-file outcomes from parallel scan shards.
+    pub(super) file_outcomes: &'a [FileOutcomes<S>],
+    /// Closed cross-file rule answers produced by the cross-file phase.
+    pub(super) closed_answers: &'a [ryo_engine::CrossFileAnswer<S>],
+    /// Worker-time read failures observed when reading deferred disk files.
+    pub(super) worker_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
+}
+
 /// Output of one worker batch: file outcomes, sealed handover, scan counters, and open counters.
 pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
     /// Per-file outcomes collected by this worker.

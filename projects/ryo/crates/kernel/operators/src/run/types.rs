@@ -214,8 +214,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub known_epoch: StopEpoch,
     /// Relations populated for this file.
     pub fills: rustc_hash::FxHashSet<crate::prepare::concepts::steps::types::RelationInput>,
-    /// Request-lifetime results kept across file transitions (sparse map).
-    pub constants: rustc_hash::FxHashMap<
+    /// Request-lifetime results kept across file transitions (sparse deterministic map).
+    pub constants: std::collections::BTreeMap<
         crate::prepare::concepts::steps::types::PlanNodeId,
         NodeTable<TableHandle<S::Table>>,
     >,
@@ -245,8 +245,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub graph: crate::kernels::schema::GraphScratch,
     /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
     pub prepared_shapes: Vec<S::Prepared>,
-    /// Canonical `Shape` to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
-    pub shape_index: rustc_hash::FxHashMap<ryo_table::Shape, PreparedShapeId>,
+    /// Canonical column-list key to deduplicated `PreparedShapeId` index (~20-80 unique schemas per worker).
+    pub shape_index: rustc_hash::FxHashMap<Box<[ryo_table::ShapeColumn]>, PreparedShapeId>,
     /// Sparse mapping from prepared plan node to its deduplicated `PreparedShapeId`.
     pub prepared:
         rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,

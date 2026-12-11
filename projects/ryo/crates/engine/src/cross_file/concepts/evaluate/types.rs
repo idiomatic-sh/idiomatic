@@ -8,7 +8,7 @@ use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
 use crate::cross_file::types::CrossFileRequest;
-use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
+use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
 use crate::scan::concepts::completeness::types::IncompleteRead;
 use crate::scan::types::ScanBinding;
 use rustc_hash::FxHashMap;
@@ -17,6 +17,7 @@ use ryo_operators::PreparedProgram;
 use ryo_plan::RuleCut;
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
+use ryo_symbols::Dictionary;
 use ryo_table::Tables;
 use std::sync::Arc;
 
@@ -106,4 +107,8 @@ where
     pub paths: &'a [FilePath],
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
+    /// Worker symbol dictionary used to decode emitted words.
+    pub words: &'a Dictionary,
+    /// Shared answer-side word table reused across published answers.
+    pub answer_words: &'a AnswerWords,
 }

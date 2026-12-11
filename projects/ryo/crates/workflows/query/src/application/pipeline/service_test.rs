@@ -1903,12 +1903,12 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
         scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
         instruments: discard_rec,
     });
-    let discard_rep = discard_svc
+    let discard_report = discard_svc
         .execute(vec![disk_req.clone()])
         .remove(0_usize)
         .expect("ok");
     assert_eq!(discard_reads.load(Ordering::SeqCst), 1_usize);
-    assert_eq!(discard_rep.unread.len(), 1_usize);
+    assert_eq!(discard_report.unread.len(), 1_usize);
 
     // CachePersistence::Active: admission reads once to digest (call 0 succeeds), worker scan reads
     // on cache miss (call 1 fails Unstable) -> surfaced as unread and NOT published to cache.
@@ -1936,12 +1936,12 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
             instruments: active_rec,
         },
     );
-    let active_rep = active_svc
+    let active_report = active_svc
         .execute(vec![disk_req])
         .remove(0_usize)
         .expect("ok");
     assert_eq!(active_reads.load(Ordering::SeqCst), 2_usize);
-    assert_eq!(active_rep.unread.len(), 1_usize);
+    assert_eq!(active_report.unread.len(), 1_usize);
     assert!(
         active_cache.read().expect("read").scopes.is_empty(),
         "worker-time Unstable read must skip cache publish"

@@ -442,11 +442,13 @@ pub(crate) fn build_routed_shards_with_keeping(
 /// rotation and strided shard interleaving so initial workers do not open the `W` largest files
 /// in the repository at the same instant while keeping the heaviest shards in early waves.
 fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
+    const PHASE_SLOTS: [u128; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
+    const STRIDE: usize = 8_usize;
+
     let shard_count = shards.len();
     if shard_count <= 1_usize {
         return;
     }
-    const PHASE_SLOTS: [u128; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
     for (shard_idx, shard) in shards.iter_mut().enumerate() {
         if shard.files.len() < 4_usize {
             continue;
@@ -484,7 +486,6 @@ fn stagger_shards(shards: &mut Vec<Shard>, route_files: &[RouteFile]) {
             shard.files.rotate_right(prefix_files);
         }
     }
-    const STRIDE: usize = 8_usize;
     if shard_count > STRIDE {
         let mut slots: Vec<Option<Shard>> = shards.drain(..).map(Some).collect();
         for offset in 0..STRIDE {

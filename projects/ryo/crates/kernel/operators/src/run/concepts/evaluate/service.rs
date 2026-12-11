@@ -43,7 +43,7 @@ pub(crate) fn cached_recipe<S>(
     buffers: &mut FileBuffers<S>,
     id: PlanNodeId,
     node: &BoundNode,
-) -> Result<Option<Arc<PreparedStep>>, OperatorFault>
+) -> Option<Arc<PreparedStep>>
 where
     S: Tables,
 {
@@ -65,7 +65,7 @@ where
         let _slot =
             crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
     }
-    Ok(found)
+    found
 }
 
 /// Store a freshly prepared worker-local step recipe and ensure its output shape is prepared.
@@ -289,7 +289,7 @@ macro_rules! evaluate_demanded {
             } else {
                 None
             };
-            let step = if let Some(found) = cached_recipe($buffers, $node, bound)? {
+            let step = if let Some(found) = cached_recipe($buffers, $node, bound) {
                 found
             } else {
                 let shapes = bound.source_shapes.iter().collect::<Vec<_>>();

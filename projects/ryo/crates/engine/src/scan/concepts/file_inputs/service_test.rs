@@ -860,7 +860,7 @@ impl FactSource for KeySensitiveFacts {
 }
 
 #[test]
-fn lazy_fill_uses_whole_demand_and_missing_claimed_provider_records_partial() {
+fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let rel = Relation::Function;
     let bound = ryo_programs::bound_programs(
@@ -954,7 +954,27 @@ fn lazy_fill_uses_whole_demand_and_missing_claimed_provider_records_partial() {
         RowCount::from(3_usize),
         "lazy OnceCell fill must use whole-relation demand, never caching key-narrowed rows"
     );
+}
 
+#[test]
+fn lazy_fill_missing_claimed_provider_records_partial() {
+    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let rel = Relation::Function;
+    let bound = ryo_programs::bound_programs(
+        PreparedProgram::default(),
+        ryo_plan::lower::service::step_nodes(BTreeMap::new()),
+        vec![InputSource::Filled(rel)],
+        Vec::new(),
+    );
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
+    let mut run_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let tree = FileTree::default();
+    let hosted = BTreeMap::new();
+    let walk = LanguageWalkSnapshot::default();
+    let view_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let mut missing_inputs = FileInputs::<_, KeySensitiveFacts> {
         file: FileId::from(0_u32),

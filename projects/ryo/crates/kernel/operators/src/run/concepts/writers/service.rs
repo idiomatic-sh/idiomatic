@@ -5,18 +5,22 @@ use crate::run::types::{FileBuffers, PreparedShapeId, WorkerStorage, WriterSlot}
 use ryo_table::Tables;
 
 /// Deduplicate `shape` into `state.prepared_shapes`, calling `store.prepare` at most once per unique schema.
-fn ensure_shape<S: Tables>(
+fn ensure_shape<S>(
     store: &mut S,
     prepared_shapes: &mut Vec<S::Prepared>,
-    shape_index: &mut rustc_hash::FxHashMap<ryo_table::Shape, PreparedShapeId>,
+    shape_index: &mut rustc_hash::FxHashMap<Box<[ryo_table::ShapeColumn]>, PreparedShapeId>,
     shape: &ryo_table::Shape,
-) -> PreparedShapeId {
-    if let Some(&slot) = shape_index.get(shape) {
+) -> PreparedShapeId
+where
+    S: Tables,
+{
+    let cols = ryo_table::table::service::columns(shape);
+    if let Some(&slot) = shape_index.get(cols) {
         return slot;
     }
     let slot = PreparedShapeId(prepared_shapes.len());
     prepared_shapes.push(store.prepare(shape));
-    let _old = shape_index.insert(shape.clone(), slot);
+    let _old = shape_index.insert(cols.to_vec().into_boxed_slice(), slot);
     slot
 }
 
@@ -79,11 +83,14 @@ where
 }
 
 /// Ensure `node` maps to its deduplicated `PreparedShapeId` in `state`.
-pub(crate) fn ensure_output_slot<S: Tables>(
+pub(crate) fn ensure_output_slot<S>(
     state: &mut WorkerStorage<S>,
     node: PlanNodeId,
     shape: &ryo_table::Shape,
-) -> PreparedShapeId {
+) -> PreparedShapeId
+where
+    S: Tables,
+{
     if let Some(&slot) = state.prepared.get(&node) {
         return slot;
     }

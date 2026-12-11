@@ -48,6 +48,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
+    let answer_words = crate::scan::concepts::answers::types::AnswerWords::new();
     let req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
@@ -65,6 +66,8 @@ fn publish_request_holds_bound_emit_and_scope() {
         hosted_for_memo: &[],
         paths: &[],
         file_sources: &file_sources,
+        words: &dict,
+        answer_words: &answer_words,
     };
     assert_eq!(req.admit_memo, MemoAdmissionGate::Skip);
 }

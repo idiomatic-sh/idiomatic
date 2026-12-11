@@ -1059,7 +1059,7 @@ fn compute_slot_coloring(
     for (first, last, node_idx) in intervals {
         while let Some(&Reverse((end_turn, freed))) = active.peek() {
             if end_turn < first {
-                let _ = active.pop();
+                let _popped = active.pop();
                 free_slots.push(Reverse(freed));
             } else {
                 break;

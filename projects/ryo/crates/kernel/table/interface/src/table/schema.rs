@@ -41,13 +41,19 @@ impl PartialEq for ShapeStorage {
 impl Eq for ShapeStorage {}
 
 impl std::hash::Hash for ShapeStorage {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
         self.as_ref().hash(state);
     }
 }
 
 impl std::hash::Hash for Shape {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
         self.0.as_ref().hash(state);
     }
 }
