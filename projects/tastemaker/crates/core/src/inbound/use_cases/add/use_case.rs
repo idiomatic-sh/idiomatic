@@ -17,10 +17,11 @@ use crate::outbound::repository::types::Presence;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use tastemaker_values::domain::captures::types::Interpolations;
-use tastemaker_values::domain::definitions::constants::{LOCK_FILE, MISSING_ROOT, WORKSPACE_FILE};
+use tastemaker_values::domain::definitions::constants::MISSING_ROOT;
 use tastemaker_values::domain::definitions::service::{
     description, governed, local, locals, shared, unloaded,
 };
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::{LoadedWorkspace, LocalFile, Role};
 use tastemaker_values::domain::entries::service::{derived, literal_params, pin};
 use tastemaker_values::domain::files::types::FileText;
@@ -32,7 +33,6 @@ use tastemaker_values::domain::packages::types::{
     DefinitionKind, DefinitionName, PackageRoot, Reach, Release, ResolvedPackage, SourcePath,
     VersionText,
 };
-use tastemaker_values::domain::paths::service::join;
 use tastemaker_values::domain::paths::types::{PathText, RepoPath};
 use tastemaker_values::domain::selectors::errors::SelectorsError;
 use tastemaker_values::domain::selectors::service::resolve as resolve_selectors;
@@ -70,7 +70,7 @@ impl AddUseCaseImpl {
         found: &dyn FoundRepository,
     ) -> Result<Option<tastemaker_values::domain::packages::types::Lock>, AddError> {
         let repository = found;
-        let lock_file = join(found.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock_file = lock_file(found.workspace());
         // Only a lock that is not there is none: one that is there and does not read fails, never a lock to rewrite.
         if repository.exists(&lock_file) == Presence::Absent {
             return Ok(None);
@@ -224,7 +224,13 @@ impl AddUseCaseImpl {
         workspace.locals = pinned_locals;
         let loaded = self.load_definitions(workspace)?;
         let lock = lock(&direct, &loaded.packages, shared(&loaded).iter());
-        Ok(self.manifest.lock_text(&lock))
+        let lock_file = lock_file(found.workspace());
+        self.manifest
+            .lock_text(&lock)
+            .map_err(|source| AddError::Manifest {
+                file: lock_file.0.to_string(),
+                source,
+            })
     }
 
     /// Reads the selected member manifests before their definitions are resolved.
@@ -360,7 +366,7 @@ impl AddUseCase for AddUseCaseImpl {
     fn add(&self, request: AddRequest) -> Result<AddReport, AddError> {
         let found = self.repository.find(&request.start)?;
         let repository = &*found;
-        let file = join(found.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(found.workspace());
         let text = repository.read(&file)?;
         let manifest_error = |source| AddError::Manifest {
             file: file.0.to_string(),
@@ -407,7 +413,7 @@ impl AddUseCase for AddUseCaseImpl {
                 let description = self
                     .description(kind, &DefinitionText(definition_text.0))
                     .map_err(manifest_error)?;
-                let at = super::service::entry_path(found.as_ref(), PathText(&request.at.0));
+                let at = super::service::entry_path(found.as_ref(), PathText(&request.at.0))?;
                 let pattern = PathPattern(at.0.clone());
                 let draft = EntryDraft {
                     kind,
@@ -439,8 +445,7 @@ impl AddUseCase for AddUseCaseImpl {
                 };
                 if request.writing == Writing::Write {
                     repository.write(&file, &edited)?;
-                    let lock_file =
-                        join(found.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+                    let lock_file = lock_file(found.workspace());
                     repository
                         .write(&lock_file, &FileText(lock.0))
                         .map_err(|source| AddError::Relock { source })?;

@@ -45,6 +45,8 @@ fn select_operator() -> OperatorPage {
 
 /// What the query of the comparison's rule over the scopes of a file holds.
 const MODULE_SCOPE: &str = "from \"scope\"";
+/// What a rule querying `tastemaker.placed` holds.
+const PLACED_RELATION: &str = "from \"tastemaker.placed\"";
 
 /// One row a rule of the fake finds: its path and its key.
 pub type Row = (Box<str>, Box<str>);
@@ -188,6 +190,7 @@ impl AnalysisPort for AnalysisFake {
         }
         let mut report = AnalysisReport::default();
         module_scope_findings(&request, &mut report);
+        placed_findings(&request, &mut report);
         self.row_findings(&request, &mut report);
         Ok(report)
     }
@@ -230,6 +233,29 @@ impl AnalysisPort for AnalysisFake {
 #[cfg(test)]
 #[path = "fake_test.rs"]
 mod tests;
+
+/// The findings of the rules that query `tastemaker.placed`: one for each placed row in the corpus.
+fn placed_findings(request: &AnalysisRequest, report: &mut AnalysisReport) {
+    for rule in request
+        .rules
+        .iter()
+        .filter(|rule| rule.query.0.contains(PLACED_RELATION))
+    {
+        for row in &request.placed {
+            if !listed(&request.corpus, &row.path.0) {
+                continue;
+            }
+            report.findings.push(LintAnswer {
+                rule: rule.id.clone(),
+                path: row.path.clone(),
+                cells: vec![AnswerCell {
+                    name: tastemaker_values::domain::definitions::types::ColumnName("path".into()),
+                    value: CellValue::File(row.path.clone()),
+                }],
+            });
+        }
+    }
+}
 
 /// The findings of the rules that ask for the module scope: one for each glob a rule includes.
 fn module_scope_findings(request: &AnalysisRequest, report: &mut AnalysisReport) {

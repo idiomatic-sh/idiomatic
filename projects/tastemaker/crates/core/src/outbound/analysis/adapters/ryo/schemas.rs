@@ -13,7 +13,9 @@ use ryo::linter::{
     RuleId, Slot, SourceLanguage, SourceText,
 };
 
-use super::constants::{PLACED, PLACED_COLUMNS, RYO_STORE, SPAN_TEXT};
+use super::constants::{
+    PLACED, PLACED_COLUMNS, RYO_STORE, SPAN_TEXT, UNSUPPORTED_CELL, UNSUPPORTED_SLOT,
+};
 use crate::outbound::analysis::errors::AnalysisError;
 use crate::outbound::analysis::types::{AnalysisReport, AnalysisRequest, Corpus, Hosted};
 use tastemaker_values::domain::applications::types::{
@@ -493,8 +495,10 @@ impl TryFrom<AnalysisRequestSchema> for LintRequest {
     }
 }
 
-impl From<LintReportSchema> for AnalysisReport {
-    fn from(schema: LintReportSchema) -> Self {
+impl TryFrom<LintReportSchema> for AnalysisReport {
+    type Error = AnalysisError;
+
+    fn try_from(schema: LintReportSchema) -> Result<Self, Self::Error> {
         convert_report(schema.0)
     }
 }
@@ -515,8 +519,12 @@ pub(super) fn request(request: AnalysisRequest) -> Result<LintRequest, AnalysisE
 }
 
 /// The core's report for the SDK's.
-pub(super) fn report(report: LintReport) -> AnalysisReport {
-    LintReportSchema(report).into()
+///
+/// # Errors
+///
+/// `Engine` when the SDK returns a `Slot` or `Cell` variant this adapter does not recognize.
+pub(super) fn report(report: LintReport) -> Result<AnalysisReport, AnalysisError> {
+    LintReportSchema(report).try_into()
 }
 
 /// The core's error for the SDK's: one rule's failure names the rule, so the caller can leave it out.
@@ -640,53 +648,76 @@ fn offset(offset: u32) -> ByteOffset {
 
 /// The path a finding is of, read from its subject: a file as it is. A subject of another kind is the text it reads as, as before
 /// the SDK typed its cells (a later step reads the finding's file from the SDK, not from its subject's text).
-fn subject_path(subject: Slot) -> RepoPath {
-    RepoPath(match subject {
-        Slot::Is(Cell::File(path)) => path.0,
-        Slot::Is(Cell::Text(text)) => text.0,
-        Slot::Is(Cell::Number(number)) => number.0.to_string().into(),
-        Slot::Is(Cell::Span(span)) => format!("{}{SPAN_TEXT}{}", span.start.0, span.end.0).into(),
-        Slot::Is(_) | Slot::Nothing | _ => Box::default(),
-    })
+fn subject_path(subject: Slot) -> Result<RepoPath, AnalysisError> {
+    let text = match subject {
+        Slot::Nothing => Box::default(),
+        Slot::Is(cell) => match cell {
+            Cell::File(path) => path.0,
+            Cell::Text(text) => text.0,
+            Cell::Number(number) => number.0.to_string().into(),
+            Cell::Span(span) => format!("{}{SPAN_TEXT}{}", span.start.0, span.end.0).into(),
+            unknown => {
+                drop(unknown);
+                return Err(engine(UNSUPPORTED_CELL));
+            }
+        },
+        unknown => {
+            drop(unknown);
+            return Err(engine(UNSUPPORTED_SLOT));
+        }
+    };
+    Ok(RepoPath(text))
 }
 
-/// A column of the SDK's row as a cell, by the kind the SDK typed it: the row's own file, a span, or text; a number and any other
-/// kind are the text they read as, and a value that reads as nothing is empty text.
-fn cell(path: &RepoPath, name: ColumnName, value: Slot) -> AnswerCell {
+/// A column of the SDK's row as a cell, by the kind the SDK typed it: the row's own file, a span, or text; a number is
+/// the text it reads as, and `Slot::Nothing` is empty text. Any unrecognized `#[non_exhaustive]` SDK variant fails the
+/// report conversion instead of silently becoming empty text.
+fn cell(path: &RepoPath, name: ColumnName, value: Slot) -> Result<AnswerCell, AnalysisError> {
     let value = match value {
-        Slot::Is(Cell::File(file)) if file.0 == path.0 => CellValue::File(path.clone()),
-        Slot::Is(Cell::File(file)) => CellValue::Text(CellText(file.0)),
-        Slot::Is(Cell::Span(span)) => CellValue::Span(ByteSpan {
-            start: offset(span.start.0),
-            end: offset(span.end.0),
-        }),
-        Slot::Is(Cell::Text(text)) => CellValue::Text(CellText(text.0)),
-        Slot::Is(Cell::Number(number)) => CellValue::Text(CellText(number.0.to_string().into())),
-        Slot::Is(_) | Slot::Nothing | _ => CellValue::Text(CellText(Box::default())),
+        Slot::Nothing => CellValue::Text(CellText(Box::default())),
+        Slot::Is(cell) => match cell {
+            Cell::File(file) if file.0 == path.0 => CellValue::File(path.clone()),
+            Cell::File(file) => CellValue::Text(CellText(file.0)),
+            Cell::Span(span) => CellValue::Span(ByteSpan {
+                start: offset(span.start.0),
+                end: offset(span.end.0),
+            }),
+            Cell::Text(text) => CellValue::Text(CellText(text.0)),
+            Cell::Number(number) => CellValue::Text(CellText(number.0.to_string().into())),
+            unknown => {
+                drop(unknown);
+                return Err(engine(UNSUPPORTED_CELL));
+            }
+        },
+        unknown => {
+            drop(unknown);
+            return Err(engine(UNSUPPORTED_SLOT));
+        }
     };
-    AnswerCell { name, value }
+    Ok(AnswerCell { name, value })
 }
 
 /// The core's report for the SDK's.
-fn convert_report(report: LintReport) -> AnalysisReport {
-    AnalysisReport {
-        findings: report
-            .findings
-            .into_iter()
-            .map(|finding| {
-                let path = subject_path(finding.subject);
-                let cells: Vec<AnswerCell> = finding
-                    .columns
-                    .into_iter()
-                    .map(|column| cell(&path, ColumnName(column.name.0), column.value))
-                    .collect();
-                LintAnswer {
-                    rule: LintRuleId(finding.rule.as_ref().into()),
-                    path,
-                    cells,
-                }
+fn convert_report(report: LintReport) -> Result<AnalysisReport, AnalysisError> {
+    let findings = report
+        .findings
+        .into_iter()
+        .map(|finding| {
+            let path = subject_path(finding.subject)?;
+            let cells: Vec<AnswerCell> = finding
+                .columns
+                .into_iter()
+                .map(|column| cell(&path, ColumnName(column.name.0), column.value))
+                .collect::<Result<Vec<_>, AnalysisError>>()?;
+            Ok(LintAnswer {
+                rule: LintRuleId(finding.rule.as_ref().into()),
+                path,
+                cells,
             })
-            .collect(),
+        })
+        .collect::<Result<Vec<_>, AnalysisError>>()?;
+    Ok(AnalysisReport {
+        findings,
         unknowns: report
             .unknowns
             .into_iter()
@@ -701,7 +732,7 @@ fn convert_report(report: LintReport) -> AnalysisReport {
             .into_iter()
             .map(|unread| RepoPath(unread.path.0))
             .collect(),
-    }
+    })
 }
 
 /// The core's error for the SDK's failure.

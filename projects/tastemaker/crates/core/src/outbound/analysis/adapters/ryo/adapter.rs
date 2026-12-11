@@ -124,8 +124,8 @@ impl AnalysisPort for AnalysisRyoAdapter {
             .as_ref()
             .map_err(Clone::clone)?;
         ryo::linter::lint_with(linter, sdk)
-            .map(report)
             .map_err(error)
+            .and_then(report)
     }
 
     fn relations(&self) -> Result<CatalogEntries, AnalysisError> {

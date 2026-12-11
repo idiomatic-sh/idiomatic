@@ -62,7 +62,7 @@ impl ManifestPort for ManifestTomlAdapter {
         schemas::lock(text)
     }
 
-    fn lock_text(&self, lock: &Lock) -> DefinitionText {
+    fn lock_text(&self, lock: &Lock) -> Result<DefinitionText, ManifestError> {
         schemas::lock_text(lock)
     }
 

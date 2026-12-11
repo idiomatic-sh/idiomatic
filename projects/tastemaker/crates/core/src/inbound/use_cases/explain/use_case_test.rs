@@ -103,6 +103,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("an_escaping_path_is_refused_not_explained_as_root"),
+        word: Word::Refuses,
+        input: || (Workspace::Placed, "../../etc/passwd"),
+        expect: Expect::Refusal(|actual| selection(matches!(actual, ExplainError::Unknown { .. }))),
+    },
+    Case {
         name: CaseName("a_relation_ryo_has_not_is_refused"),
         word: Word::Refuses,
         input: || (Workspace::Placed, "relation/nothing"),

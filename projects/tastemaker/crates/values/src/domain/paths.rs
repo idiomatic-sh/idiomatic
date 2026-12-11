@@ -1,6 +1,7 @@
 //! The `paths` concept.
 
 pub mod constants;
+pub mod errors;
 pub mod service;
 pub mod types;
 

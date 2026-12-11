@@ -241,8 +241,10 @@ fn pairs(
             let path = if wildcards(Template(&expected)) == Wildcards::Held {
                 scope.dir.clone()
             } else {
-                join(&scope.dir, PathText(&unescaped(Template(&expected)).0))
-                    .unwrap_or_else(|| scope.dir.clone())
+                match join(&scope.dir, PathText(&unescaped(Template(&expected)).0)) {
+                    Ok(joined) => joined,
+                    Err(_) => scope.dir.clone(),
+                }
             };
             findings.push(error(
                 check_id(&identity_text, MISSING),
@@ -302,7 +304,7 @@ fn spec_pairs(
                         .0;
                         findings.push(error(
                             check_id(&template_identity, MISSING),
-                            join(&workspace.directory, PathText(&path)).unwrap_or_default(),
+                            joined_or_directory(&workspace.directory, PathText(&path)),
                             format!(
                                 "`{path}` is missing: `{}` has an instance for {}, and `{template_identity}` requires its own",
                                 instances.applied.identity.0,
@@ -325,7 +327,7 @@ fn spec_pairs(
                         .0;
                         findings.push(error(
                             check_id(&instances.applied.identity.0, MISSING),
-                            join(&workspace.directory, PathText(&path)).unwrap_or_default(),
+                            joined_or_directory(&workspace.directory, PathText(&path)),
                             format!(
                                 "`{path}` is missing: `{template_identity}` has a file for {}, and `{}` requires an instance there",
                                 captures_text(&projected),
@@ -338,6 +340,17 @@ fn spec_pairs(
         }
     }
     findings
+}
+
+/// Joins `path` beneath `directory`, keeping `directory` when `path` escapes.
+fn joined_or_directory(
+    directory: &crate::domain::paths::types::RepoPath,
+    path: PathText<'_>,
+) -> crate::domain::paths::types::RepoPath {
+    match join(directory, path) {
+        Ok(joined) => joined,
+        Err(_) => directory.clone(),
+    }
 }
 
 /// The captures as the name and value bindings a path template substitutes.

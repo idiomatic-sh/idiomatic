@@ -403,9 +403,20 @@ struct IdentitySchema {
     name: String,
 }
 
+/// Refuses a package name, definition name, or version that is empty, `.`, `..`, or holds a path separator or NUL byte.
+fn valid_segment(value: &str, what: &str) -> Result<(), ManifestError> {
+    if value.is_empty() || value == "." || value == ".." || value.contains(['/', '\\', '\0']) {
+        return Err(shape(format!(
+            "`{value}` is not a valid {what}: it must be a single path segment without `/`, `\\`, `.`, or `..`"
+        )));
+    }
+    Ok(())
+}
+
 /// Splits a written definition name into its package, version and name, refusing a malformed one.
 fn identity(written: &str) -> Result<IdentitySchema, ManifestError> {
     let Some((package, rest)) = written.split_once('/') else {
+        valid_segment(written, "definition name")?;
         return Ok(IdentitySchema {
             package: String::new(),
             version: String::new(),
@@ -422,6 +433,11 @@ fn identity(written: &str) -> Result<IdentitySchema, ManifestError> {
         return Err(shape(format!(
             "`{written}` is no definition: write `package/name`, as `idiomatic.arch/crate`"
         )));
+    }
+    valid_segment(package, "package name")?;
+    valid_segment(name, "definition name")?;
+    if !version.is_empty() {
+        valid_segment(version, "version")?;
     }
     Ok(IdentitySchema {
         package: package.to_owned(),
@@ -746,6 +762,7 @@ impl TryFrom<DependencySchema> for Dependency {
     type Error = ManifestError;
 
     fn try_from(schema: DependencySchema) -> Result<Self, Self::Error> {
+        valid_segment(&schema.package, "package name")?;
         let source = match (schema.path, schema.git, schema.rev) {
             (Some(path), None, None) => PackageSource::Path(SourcePath(path.into())),
             (None, Some(url), Some(revision)) => PackageSource::Git(GitSource {
@@ -1565,6 +1582,7 @@ impl TryFrom<PackageFileSchema> for PackageManifest {
         let name = schema
             .name
             .ok_or_else(|| shape("a package.toml names its package: add `name = \"...\"`"))?;
+        valid_segment(&name, "package name")?;
         Ok(Self {
             name: PackageName(name.into()),
             dependencies: schema
@@ -1640,8 +1658,15 @@ impl TryFrom<LockSchema> for Lock {
                 ),
             });
         }
+        for dependency in &schema.dependencies {
+            valid_segment(dependency, "package name")?;
+        }
         let mut packages = Vec::new();
         for (name, package) in schema.packages {
+            valid_segment(&name, "package name")?;
+            for dependency in &package.dependencies {
+                valid_segment(dependency, "package name")?;
+            }
             let source = match (package.path, package.git, package.rev) {
                 (Some(path), None, None) => PackageSource::Path(SourcePath(path.into())),
                 (None, Some(url), Some(revision)) => PackageSource::Git(GitSource {
@@ -1662,11 +1687,13 @@ impl TryFrom<LockSchema> for Lock {
                 (DefinitionKind::Template, package.templates),
             ] {
                 for (definition, versions) in used {
+                    valid_segment(&definition, "definition name")?;
                     let versions = match versions {
                         LockedVersionsSchema::One(version) => vec![version],
                         LockedVersionsSchema::Several(versions) => versions,
                     };
                     for version in versions {
+                        valid_segment(&version, "version")?;
                         releases.push(LockedRelease {
                             kind,
                             name: DefinitionName(definition.clone().into()),
@@ -2109,9 +2136,12 @@ pub(super) fn lock(text: &DefinitionText) -> Result<Lock, ManifestError> {
 }
 
 /// What `lock_text` of the port answers: the lock's head, then the lock as its schema serializes it.
-pub(super) fn lock_text(lock: &Lock) -> DefinitionText {
-    let body = toml::to_string(&LockSchema::from(lock)).unwrap_or_default();
-    DefinitionText(format!("{LOCK_HEAD}{body}").into())
+pub(super) fn lock_text(lock: &Lock) -> Result<DefinitionText, ManifestError> {
+    let body =
+        toml::to_string(&LockSchema::from(lock)).map_err(|error| ManifestError::Serialize {
+            reason: error.to_string(),
+        })?;
+    Ok(DefinitionText(format!("{LOCK_HEAD}{body}").into()))
 }
 
 /// What `add_entry` of the port answers, read or written in TOML.

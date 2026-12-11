@@ -3,10 +3,11 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::constants::{
-    CURRENT, GIT, HELD, HELD_PACKAGES, MISSING, NOT_UTF8, PARENT, REGISTRY, SEPARATOR,
+    CURRENT, ESCAPES_ROOT, GIT, HELD, HELD_PACKAGES, MISSING, PARENT, REGISTRY, SEPARATOR,
     SEPARATOR_TEXT,
 };
-use super::types::HeldPackages;
+use super::types::{ContainedPath, HeldPackages};
+use super::writer::{contained, listed, validate_relative};
 use crate::outbound::packages::errors::PackagesError;
 use crate::outbound::packages::interface::PackagesPort;
 use crate::outbound::packages::types::{HeldFiles, Located, PackageFile};
@@ -151,6 +152,7 @@ impl PackagesPort for PackagesPathAdapter {
     }
 
     fn read(&self, directory: &PackageRoot, file: &PackageFile) -> Result<FileText, PackagesError> {
+        validate_relative(file)?;
         let path = Path::new(&*directory.0).join(&*file.0);
         if let Some(held) = self.with_held(directory, |held| held.0.get(file).cloned()) {
             return held.ok_or_else(|| PackagesError::Read {
@@ -158,7 +160,16 @@ impl PackagesPort for PackagesPathAdapter {
                 reason: MISSING.to_owned(),
             });
         }
-        std::fs::read_to_string(&path)
+        let Some(ContainedPath {
+            target: resolved, ..
+        }) = contained(directory, file)?
+        else {
+            return Err(PackagesError::Read {
+                path: path.display().to_string(),
+                reason: std::io::Error::from(std::io::ErrorKind::NotFound).to_string(),
+            });
+        };
+        std::fs::read_to_string(&resolved)
             .map(|text| FileText(text.into()))
             .map_err(|error| PackagesError::Read {
                 path: path.display().to_string(),
@@ -167,11 +178,21 @@ impl PackagesPort for PackagesPathAdapter {
     }
 
     fn offers(&self, directory: &PackageRoot, file: &PackageFile) -> Result<(), PackagesError> {
+        validate_relative(file)?;
         if self.with_held(directory, |_| ()).is_some() {
             return self.read(directory, file).map(drop);
         }
         let path = Path::new(&*directory.0).join(&*file.0);
-        std::fs::File::open(&path)
+        let Some(ContainedPath {
+            target: resolved, ..
+        }) = contained(directory, file)?
+        else {
+            return Err(PackagesError::Read {
+                path: path.display().to_string(),
+                reason: std::io::Error::from(std::io::ErrorKind::NotFound).to_string(),
+            });
+        };
+        std::fs::File::open(&resolved)
             .and_then(|opened| opened.metadata())
             .and_then(|metadata| {
                 if metadata.is_file() {
@@ -191,6 +212,7 @@ impl PackagesPort for PackagesPathAdapter {
         directory: &PackageRoot,
         within: &PackageFile,
     ) -> Result<crate::outbound::packages::types::Versions, PackagesError> {
+        validate_relative(within)?;
         // A held package's versions are the directories its files are in, right beneath `within`.
         if let Some(found) = self.with_held(directory, |held| {
             held_beneath(held, within)
@@ -202,9 +224,14 @@ impl PackagesPort for PackagesPathAdapter {
                 found.into_iter().collect(),
             ));
         }
-        let path = Path::new(&*directory.0).join(&*within.0);
+        let Some(ContainedPath {
+            target: resolved, ..
+        }) = contained(directory, within)?
+        else {
+            return Ok(crate::outbound::packages::types::Versions(Vec::new()));
+        };
         let mut found = Vec::new();
-        for entry in listed(&path)? {
+        for entry in listed(&resolved)? {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 found.push(VersionText(entry.file_name().to_string_lossy().into()));
             }
@@ -218,6 +245,7 @@ impl PackagesPort for PackagesPathAdapter {
         directory: &PackageRoot,
         within: &PackageFile,
     ) -> Result<crate::outbound::packages::types::PackageFiles, PackagesError> {
+        validate_relative(within)?;
         if let Some(found) = self.with_held(directory, |held| {
             held_beneath(held, within)
                 .map(|rest| PackageFile(rest.0.into()))
@@ -225,7 +253,13 @@ impl PackagesPort for PackagesPathAdapter {
         }) {
             return Ok(crate::outbound::packages::types::PackageFiles(found));
         }
-        let root = Path::new(&*directory.0).join(&*within.0);
+        let Some(ContainedPath {
+            root: canonical_root,
+            target: root,
+        }) = contained(directory, within)?
+        else {
+            return Ok(crate::outbound::packages::types::PackageFiles(Vec::new()));
+        };
         let mut found = Vec::new();
         let mut pending = vec![(root, String::new())];
         while let Some((current, prefix)) = pending.pop() {
@@ -236,7 +270,24 @@ impl PackagesPort for PackagesPathAdapter {
                 } else {
                     format!("{prefix}{SEPARATOR_TEXT}{name}")
                 };
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    let entry_path = entry.path();
+                    let target = std::fs::canonicalize(&entry_path).map_err(|error| {
+                        PackagesError::Read {
+                            path: entry_path.display().to_string(),
+                            reason: error.to_string(),
+                        }
+                    })?;
+                    if !target.starts_with(&canonical_root) {
+                        return Err(PackagesError::Read {
+                            path: entry_path.display().to_string(),
+                            reason: ESCAPES_ROOT.to_owned(),
+                        });
+                    }
+                    if target.is_file() {
+                        found.push(PackageFile(relative.into()));
+                    }
+                } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     pending.push((entry.path(), relative));
                 } else {
                     found.push(PackageFile(relative.into()));
@@ -266,10 +317,13 @@ impl PackagesPort for PackagesPathAdapter {
                     }) {
                         return held.unwrap_or_default();
                     }
-                    let stamped = std::fs::metadata(
-                        Path::new(&*packaged.directory.0).join(&*packaged.file.0),
-                    )
-                    .and_then(|meta| {
+                    let Ok(Some(ContainedPath {
+                        target: resolved, ..
+                    })) = contained(&packaged.directory, &packaged.file)
+                    else {
+                        return Stamp::default();
+                    };
+                    let stamped = std::fs::metadata(&resolved).and_then(|meta| {
                         let modified = meta
                             .modified()?
                             .duration_since(std::time::UNIX_EPOCH)
@@ -308,31 +362,4 @@ impl PackagesPort for PackagesPathAdapter {
         }
         directory
     }
-}
-
-/// Each entry of the directory at `path`, its kind read and its name UTF-8: none when there is no such directory, and a
-/// failure for one that cannot be listed, an entry whose kind cannot be read and a name that is not UTF-8, which would
-/// otherwise be left out unseen.
-fn listed(path: &Path) -> Result<Vec<std::fs::DirEntry>, PackagesError> {
-    let failed = |at: &Path, reason: &dyn std::fmt::Display| PackagesError::Read {
-        path: at.display().to_string(),
-        reason: reason.to_string(),
-    };
-    let entries = match std::fs::read_dir(path) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(failed(path, &error)),
-    };
-    entries
-        .map(|entry| {
-            let entry = entry.map_err(|error| failed(path, &error))?;
-            let _kind: std::fs::FileType = entry
-                .file_type()
-                .map_err(|error| failed(&entry.path(), &error))?;
-            if entry.file_name().to_str().is_none() {
-                return Err(failed(&entry.path(), &NOT_UTF8));
-            }
-            Ok(entry)
-        })
-        .collect()
 }

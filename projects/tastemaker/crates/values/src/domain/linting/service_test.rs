@@ -150,7 +150,10 @@ fn said(scenario: Scenario) -> (String, &'static str) {
             )
         }
         Scenario::Within => (
-            shown(&within_paths(&RepoPath("crates".into()), &paths(&["a"]))),
+            match within_paths(&RepoPath("crates".into()), &paths(&["a"])) {
+                Ok(found) => shown(&found),
+                Err(error) => error.to_string(),
+            },
             "crates/a",
         ),
     }

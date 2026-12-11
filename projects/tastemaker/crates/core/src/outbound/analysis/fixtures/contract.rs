@@ -4,17 +4,24 @@
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::outbound::analysis::errors::AnalysisError;
 use crate::outbound::analysis::interface::AnalysisPort;
-use crate::outbound::analysis::types::{AnalysisRequest, Corpus, Hosted, QueryVerdict};
-use tastemaker_values::domain::applications::types::{GlobText, LintRuleId, PlannedRule};
+use crate::outbound::analysis::types::{AnalysisRequest, Corpus, GivenFile, Hosted, QueryVerdict};
+use tastemaker_values::domain::applications::types::{
+    CellValue, GlobText, LintRuleId, PlacedRow, PlacingSpec, PlannedRule,
+};
 use tastemaker_values::domain::catalog::types::{CatalogName, OperatorAnswer, RelationAnswer};
+use tastemaker_values::domain::contracts::types::RenderedContent;
 use tastemaker_values::domain::definitions::types::QueryText;
 use tastemaker_values::domain::files::types::MachinePath;
+use tastemaker_values::domain::packages::types::{DefinitionName, PackageName, VersionText};
+use tastemaker_values::domain::paths::types::RepoPath;
 
 /// Which question is asked.
 #[derive(Clone, Copy, Debug)]
 pub enum Question {
     /// A lint of no rules over an empty directory finds nothing.
     NothingToLint,
+    /// A lint of one rule over one given file executes the rule and converts its finding.
+    GivenFileRule,
     /// A blank query is refused.
     Blank,
     /// A lint of two rules of one id is refused whole, by the engine: one of them would never run.
@@ -38,6 +45,12 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::NothingToLint,
         expect: Expect::Value(0),
+    },
+    Case {
+        name: CaseName("a_lint_of_one_rule_over_one_given_file_emits_its_finding"),
+        word: Word::Succeeds,
+        input: || Question::GivenFileRule,
+        expect: Expect::Value(1),
     },
     Case {
         name: CaseName("a_blank_query_is_refused"),
@@ -101,6 +114,47 @@ fn answer(
                 })
                 .map_err(|error| error.to_string())?;
             Ok(report.findings.len())
+        }
+        Question::GivenFileRule => {
+            let file = RepoPath("a.txt".into());
+            let rule = PlannedRule {
+                id: LintRuleId("rule-0".into()),
+                query: QueryText(
+                    "let p = select * from \"tastemaker.placed\" where template = \"tmpl\"; emit p subject \"path\" key(\"path\");"
+                        .into(),
+                ),
+                parameters: std::collections::BTreeMap::new(),
+                include: vec![GlobText("**".into())],
+                exclude: Vec::new(),
+            };
+            let report = adapter
+                .lint(AnalysisRequest {
+                    root: root.clone(),
+                    rules: vec![rule],
+                    placed: vec![PlacedRow {
+                        path: file.clone(),
+                        entry: DefinitionName("p/tmpl".into()),
+                        package: PackageName("p".into()),
+                        template: DefinitionName("tmpl".into()),
+                        version: VersionText("0.1.0".into()),
+                        spec: PlacingSpec::Workspace,
+                    }],
+                    corpus: Corpus::Given(vec![GivenFile {
+                        path: file.clone(),
+                        text: RenderedContent("hello\n".into()),
+                    }]),
+                    beside: Vec::new(),
+                    hosted: Hosted::Nothing,
+                })
+                .map_err(|error| error.to_string())?;
+            let matched = report.findings.iter().filter(|finding| {
+                finding.rule == LintRuleId("rule-0".into())
+                    && finding.path == file
+                    && finding.cells.iter().any(|cell| {
+                        &*cell.name.0 == "path" && cell.value == CellValue::File(file.clone())
+                    })
+            });
+            Ok(matched.count())
         }
         Question::DuplicateIds => {
             // A valid rule, sent twice under one id.

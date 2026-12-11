@@ -42,6 +42,12 @@ pub enum Question {
     OpenedIsBound,
     /// A file written through one project is neither seen nor read through another, bound to another root.
     RootsAreApart,
+    /// A repository with `.git` and no `tastemaker.toml` is refused with `NoWorkspace`.
+    FindNoWorkspaceInRepo,
+    /// A directory with neither `.git` nor `tastemaker.toml` is refused with `NoWorkspace`, never `NoRepository`.
+    FindNoWorkspaceNoRepo,
+    /// A directory with `tastemaker.toml` and no `.git` is refused with `NoRepository`.
+    FindNoRepository,
 }
 
 /// What a row asks.
@@ -151,6 +157,43 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::RootsAreApart,
         expect: Expect::Value(true),
     },
+    Case {
+        name: CaseName("a_repository_without_a_workspace_is_refused_as_no_workspace"),
+        word: Word::Refuses,
+        input: || Question::FindNoWorkspaceInRepo,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, RepositoryError::NoWorkspace { start } if !start.is_empty()) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_directory_without_git_or_workspace_is_refused_as_no_workspace"),
+        word: Word::Refuses,
+        input: || Question::FindNoWorkspaceNoRepo,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, RepositoryError::NoWorkspace { start } if !start.is_empty()) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_workspace_without_git_is_refused_as_no_repository"),
+        word: Word::Refuses,
+        input: || Question::FindNoRepository,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, RepositoryError::NoRepository { workspace } if !workspace.is_empty())
+            {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
 ];
 
 /// Whether `adapter` answers `question` as the contract expects, over the repository at `root`.
@@ -190,10 +233,9 @@ fn answer(
             repository.write(&file, &text)?;
             repository.remove(&file)?;
             let file_gone = repository.exists(&file) == Presence::Absent;
-            if repository.exists(&directory) == Presence::Present {
-                repository.remove(&directory)?;
-            }
-            Ok(file_gone && repository.exists(&directory) == Presence::Absent)
+            let dir_present = repository.exists(&directory) == Presence::Present;
+            repository.remove(&directory)?;
+            Ok(file_gone && dir_present && repository.exists(&directory) == Presence::Absent)
         }
         Question::NeverWrittenIsNotRead => repository
             .read(&RepoPath("contract/never.txt".into()))
@@ -218,9 +260,9 @@ fn answer(
         Question::StampsMove => {
             let never = RepoPath("contract/never.txt".into());
             repository.write(&path, &text)?;
-            let before = repository.stamps(&[path.clone(), never.clone()]);
+            let before = repository.stamps(&[path.clone(), never.clone()])?;
             repository.write(&path, &FileText("contract, longer\n".into()))?;
-            let after = repository.stamps(&[path.clone(), never]);
+            let after = repository.stamps(&[path.clone(), never])?;
             Ok(match (before.0.as_slice(), after.0.as_slice()) {
                 ([was, _], [now, absent]) => {
                     was != now && *absent == Stamp::default() && *now != Stamp::default()
@@ -239,6 +281,26 @@ fn answer(
         Question::ScratchIsNew => scratch_is_new(adapter, root),
         Question::OpenedIsBound => Ok(repository.root() == root),
         Question::RootsAreApart => roots_are_apart(adapter, root),
+        Question::FindNoWorkspaceInRepo => {
+            let scratch = MachinePath(format!("{}-no-ws-in-repo", root.0).into());
+            let held = adapter.project(&scratch)?;
+            held.write(
+                &RepoPath(".git/HEAD".into()),
+                &FileText("ref: refs/heads/main\n".into()),
+            )?;
+            adapter.find(&scratch).map(|_| true)
+        }
+        Question::FindNoWorkspaceNoRepo => {
+            let scratch = MachinePath(format!("{}-no-ws-no-repo", root.0).into());
+            let _held = adapter.project(&scratch)?;
+            adapter.find(&scratch).map(|_| true)
+        }
+        Question::FindNoRepository => {
+            let scratch = MachinePath(format!("{}-no-repo", root.0).into());
+            let held = adapter.project(&scratch)?;
+            held.write(&RepoPath("tastemaker.toml".into()), &FileText("".into()))?;
+            adapter.find(&scratch).map(|_| true)
+        }
     }
 }
 

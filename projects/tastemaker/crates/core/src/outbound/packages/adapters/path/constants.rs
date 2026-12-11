@@ -21,3 +21,9 @@ pub(super) const CURRENT: &str = tastemaker_values::domain::paths::constants::CU
 pub(super) const PARENT: &str = tastemaker_values::domain::paths::constants::PARENT;
 /// Why a name in a package is refused when it is not UTF-8: a definition's path is text.
 pub(super) const NOT_UTF8: &str = tastemaker_values::domain::paths::constants::NOT_UTF8;
+/// Why a path within a package is refused when it is rooted or escapes the package directory.
+pub(super) const ESCAPES_ROOT: &str = "path escapes the package root";
+/// The character that never appears in a valid package path.
+pub(super) const NUL: char = '\0';
+/// The Windows path separator, also refused in package paths on every platform.
+pub(super) const BACKSLASH: char = '\\';

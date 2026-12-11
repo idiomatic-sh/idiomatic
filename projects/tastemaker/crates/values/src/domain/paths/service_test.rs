@@ -1,15 +1,16 @@
 //! What the `paths` service answers, one row of `CASES` for each path.
 
+use super::errors::PathsError;
 use super::service::{ancestors, beneath, directories, join, name, normalize, parent, relative};
 use super::types::PathText;
-use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::domain::paths::types::RepoPath;
 
 /// A path, and which question is asked of it.
 type Input = (&'static str, Question);
 /// The answer, as text.
 type Value = String;
-type Failure = ();
+type Failure = PathsError;
 
 /// A question asked of a path.
 #[derive(Clone, Copy, Debug)]
@@ -81,7 +82,37 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_path_climbing_above_the_root_is_refused"),
         word: Word::Refuses,
         input: || ("../a", Question::Normalize),
-        expect: Expect::error(()),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PathsError::EscapesRoot { path } if path == "../a") {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("joining_a_path_climbing_above_the_root_is_refused"),
+        word: Word::Refuses,
+        input: || ("../../etc/passwd", Question::JoinedUnder("a")),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PathsError::EscapesRoot { path } if path == "../../etc/passwd") {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("joining_a_rooted_path_is_refused"),
+        word: Word::Refuses,
+        input: || ("/etc/passwd", Question::JoinedUnder("a")),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PathsError::EscapesRoot { path } if path == "/etc/passwd") {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
     },
 ];
 
@@ -102,18 +133,25 @@ fn expected(input: Input) -> &'static str {
 fn subject((text, question): Input) -> Result<Value, Failure> {
     let given = path(text);
     let answer = match question {
-        Question::Normalize => normalize(PathText(text)).ok_or(())?.0.into_string(),
-        Question::Parent => parent(&given).ok_or(())?.0.into_string(),
+        Question::Normalize => normalize(PathText(text))?.0.into_string(),
+        Question::Parent => parent(&given)
+            .ok_or_else(|| PathsError::EscapesRoot {
+                path: text.to_owned(),
+            })?
+            .0
+            .into_string(),
         Question::Name => name(&given).0.into_string(),
         Question::Ancestors => ancestors(&given)
             .into_iter()
             .map(|path| path.0.into_string())
             .collect::<Vec<_>>()
             .join("|"),
-        Question::JoinedUnder(base) => join(&path(base), PathText(text)).ok_or(())?.0.into_string(),
+        Question::JoinedUnder(base) => join(&path(base), PathText(text))?.0.into_string(),
         Question::RelativeTo(base) => relative(&given, &path(base))
             .map(|relative| relative.0)
-            .ok_or(())?
+            .ok_or_else(|| PathsError::EscapesRoot {
+                path: text.to_owned(),
+            })?
             .to_owned(),
         Question::Directories => directories(&[given])
             .into_iter()

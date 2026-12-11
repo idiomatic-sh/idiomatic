@@ -38,8 +38,8 @@ use tastemaker_values::domain::captures::types::Template;
 use tastemaker_values::domain::captures::types::{
     CaptureName, CaptureValue, Captures, Interpolations,
 };
-use tastemaker_values::domain::definitions::constants::{LOCK_FILE, WORKSPACE_FILE};
 use tastemaker_values::domain::definitions::service::{content, local, locals, package_paths};
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::{
     Governed, LoadedWorkspace, RepositoryText, Role,
 };
@@ -97,7 +97,7 @@ impl ScaffoldUseCaseImpl {
         found: &dyn FoundRepository,
     ) -> Result<Option<tastemaker_values::domain::packages::types::Lock>, ScaffoldError> {
         let repository = found;
-        let lock_file = join(found.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock_file = lock_file(found.workspace());
         // Only a lock that is not there is none: one that is there and does not read fails, never a lock to rewrite.
         if repository.exists(&lock_file) == Presence::Absent {
             return Ok(None);
@@ -331,7 +331,7 @@ impl ScaffoldUseCaseImpl {
     fn load(&self, start: &MachinePath) -> Result<Workspace, ScaffoldError> {
         let found = self.repository.find(start)?;
         let repository = &*found;
-        let file = join(found.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(found.workspace());
         let text = repository.read(&file)?;
         let mut workspace = self
             .manifest
@@ -447,8 +447,11 @@ impl ScaffoldUseCaseImpl {
                 capture: capture.0,
             });
         }
-        let path =
-            join(placing.directory, PathText(&unescaped(Template(&file.0)).0)).unwrap_or_default();
+        let Ok(path) = join(placing.directory, PathText(&unescaped(Template(&file.0)).0)) else {
+            return Err(ScaffoldError::InvalidPath {
+                path: file.0.to_string(),
+            });
+        };
         if repository.exists(&path) == Presence::Present {
             report.kept.push(path);
             return Ok(());
@@ -844,11 +847,11 @@ impl ScaffoldUseCaseImpl {
                 path: request.at.0.to_string(),
             });
         }
-        let at = join(workspace.found.start(), PathText(&request.at.0)).ok_or_else(|| {
-            ScaffoldError::InvalidPath {
+        let Ok(at) = join(workspace.found.start(), PathText(&request.at.0)) else {
+            return Err(ScaffoldError::InvalidPath {
                 path: request.at.0.to_string(),
-            }
-        })?;
+            });
+        };
         let placement = tastemaker_values::domain::placement::service::place_at(
             &workspace.loaded,
             &self.compile(),
@@ -954,7 +957,7 @@ impl ScaffoldUseCaseImpl {
         report: &mut ScaffoldReport,
         staged: &mut Staging,
     ) -> Result<(), ScaffoldError> {
-        let local = join(placing.directory, PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let local = workspace_file(placing.directory);
         let Some(text) = staged.texts.get(&local) else {
             return Ok(());
         };
@@ -1034,11 +1037,14 @@ impl ScaffoldUseCaseImpl {
                         capture: capture.0,
                     });
                 }
-                let inner = join(
+                let Ok(inner) = join(
                     placing.directory,
                     PathText(&unescaped(Template(&placed.0)).0),
-                )
-                .unwrap_or_default();
+                ) else {
+                    return Err(ScaffoldError::InvalidPath {
+                        path: placed.0.to_string(),
+                    });
+                };
                 let mut nested = placing.values.clone();
                 nested.0.extend(
                     named_by_directory(&spec.params, &inner, &workspace.loaded.section.name).0,
