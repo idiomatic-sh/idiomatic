@@ -1,4 +1,4 @@
-"""The repository's workflows are a thin edge over Asymptote 0.2.0: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
+"""The repository's workflows are a thin edge over Asymptote 0.2.1: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
 
 from __future__ import annotations
 
@@ -138,17 +138,7 @@ def problems(workflow: dict) -> list[str]:
     found = []
     for name, job in jobs.items():
         positions = checks(job)
-        # Asymptote 0.2.0 `--diff <rev>` reads `.asymptote/operations/*.lock` from `<rev>` alone (ignoring PR `up`/`down`),
-        # so a PR job may pair working-tree `lint,pr-clippy` (or `lint,clippy` on main) with `pr-test --diff origin/<base_ref>`.
-        is_ratchet_plus_diff_tests = (
-            len(positions) == 2
-            and positions[1] == positions[0] + 1
-            and "lint,pr-clippy" in job["steps"][positions[0]]["run"]
-            and "lint,clippy" in job["steps"][positions[0]]["run"]
-            and 'pr-test --diff "origin/${BASE_REF:-main}"' in job["steps"][positions[1]]["run"]
-            and job["steps"][positions[1]].get("env", {}).get("BASE_REF") == "${{ github.base_ref }}"
-        )
-        if len(positions) > 1 and not is_ratchet_plus_diff_tests:
+        if len(positions) > 1:
             found.append(f"{name} calls asymptote check {len(positions)} times")
         elif positions:
             for pos in positions:
@@ -431,7 +421,8 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
                 assert "github.base_ref" not in expr, f"check.yml:{job_name} interpolates github.base_ref directly in run:"
                 assert "inputs.product" not in expr, f"check.yml:{job_name} interpolates inputs.product directly in run:"
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # runs --profile pr-rust --no-build, judges lint,pr-clippy (or lint,clippy on main) against the working-tree lock, and runs pr-test with quoted BASE_REF on PRs.
+    # runs --profile pr-rust --no-build, and ends in one `asymptote check` call (PR `pr --diff "origin/${BASE_REF:-main}"` with
+    # quoted BASE_REF via env, or `lint,clippy,pr-main` on main/dispatch).
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -439,16 +430,14 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
-    assert (
+    expected_check_run = (
         "asymptote check --root projects/${{ matrix.product }} --groups "
-        "${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}"
-    ) in linux_runs
-    expected_test_run = (
-        "asymptote check --root projects/${{ matrix.product }} --groups "
-        "${{ github.event_name == 'pull_request' && 'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main' }}"
+        "${{ github.event_name == 'pull_request' && 'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main' }}"
     )
-    test_step = next(step for step in linux_steps if step.get("run") == expected_test_run)
-    assert test_step.get("env") == {"BASE_REF": "${{ github.base_ref }}"}
+    check_steps = [step for step in linux_steps if "asymptote check" in step.get("run", "")]
+    assert len(check_steps) == 1
+    assert check_steps[0].get("run") == expected_check_run
+    assert check_steps[0].get("env") == {"BASE_REF": "${{ github.base_ref }}"}
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
@@ -697,6 +686,12 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert pr_test_nextest == ["test-affected"], (product, pr_test_nextest)
         pr_clippy_tools = [t for t in product_tools.values() if "pr-clippy" in t["groups"]]
         assert len(pr_clippy_tools) == 1, product
+        assert [tid for tid, t in product_tools.items() if "clippy" in t["groups"]] == ["cargo-clippy"], product
+        for tid, tool in product_tools.items():
+            in_pr_subgroups = bool(set(tool["groups"]) & {"lint", "pr-clippy", "pr-test"})
+            assert ("pr" in tool["groups"]) == in_pr_subgroups, (product, tid)
+            if "lint" in tool["groups"] or "pr-clippy" in tool["groups"]:
+                assert "target" not in tool, (product, tid)
         if product in ("ryo", "tastemaker"):
             assert "--benches" not in " ".join(pr_clippy_tools[0]["run"]), product
             assert "--lib --bins --tests --examples" in " ".join(pr_clippy_tools[0]["run"]), product

@@ -41,10 +41,10 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     assert "pr" in pr_quality["groups"]
     assert "cargo clippy" in " ".join(pr_quality["run"])
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
-    # lint,pr-clippy (PR working-tree ratchet, skipping benches unless changed) / lint,clippy (main) and pr-test run in check-linux.
-    assert "'lint,pr-clippy' || 'lint,clippy'" in workflow
+    # Single asymptote check in check-linux: PR runs `pr --diff "origin/${BASE_REF:-main}"` (working-tree ratchet via Asymptote 0.2.1),
+    # while main / workflow_dispatch runs `lint,clippy,pr-main`.
     assert "BASE_REF: ${{ github.base_ref }}" in workflow
-    assert "'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main'" in workflow
+    assert "'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main'" in workflow
     for line in workflow.splitlines():
         if line.lstrip().startswith("run:"):
             assert "github.base_ref" not in line, line

@@ -1,4 +1,4 @@
-"""What every `asymptote.toml` promises under Asymptote 0.2.0: literal tools, `groups` arrays, no retired `inputs` or `group` keys."""
+"""What every `asymptote.toml` promises under Asymptote 0.2.1: literal tools, `groups` arrays, no retired `inputs` or `group` keys."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def test_every_manifest_uses_asymptote_0_2_0_schema() -> None:
+def test_every_manifest_uses_asymptote_0_2_1_schema() -> None:
     root_manifest = tomllib.loads((ROOT / "asymptote.toml").read_text(encoding="utf-8"))
-    assert root_manifest["asymptote"] == "0.2.0"
+    assert root_manifest["asymptote"] == "0.2.1"
     for manifest in [ROOT / "asymptote.toml", *sorted(ROOT.glob("projects/*/asymptote.toml"))]:
         data = tomllib.loads(manifest.read_text(encoding="utf-8"))
         for tool in data.get("tools", []):

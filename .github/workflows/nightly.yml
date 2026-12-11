@@ -1,4 +1,4 @@
-# Full nightly verification suite on GitHub Actions (thin edge over Asymptote 0.2.0).
+# Full nightly verification suite on GitHub Actions (thin edge over Asymptote 0.2.1).
 # Runs every slow, cross-OS (Linux x64/ARM, macOS, Windows), coverage, memory, benchmark (`e2e-gate.py --full`),
 # `python-release`, nightly doctest, `release-*`, SDK `api` (filtered to products with `[workspace.metadata.api] package`),
 # and root `repository-nightly` check driven by `ci/groups/command.py --nightly-rows`.
