@@ -205,6 +205,7 @@ fn drained(report: &DownReport) -> DownReportSchema {
 pub(super) fn answered(
     layout: Layout,
     products: Vec<(String, Result<DownReport, DownError>)>,
+    root_flag: &str,
 ) -> Result<(AnswerSchema<DownReportSchema>, Outcome), Outcome> {
     if layout == Layout::Product {
         return match products.into_iter().next() {
@@ -212,7 +213,11 @@ pub(super) fn answered(
                 AnswerSchema::Product(Box::new(answer(&report))),
                 Outcome::Success,
             )),
-            Some((_, Err(error))) => Err(crate::output::fail(&error, Outcome::Error)),
+            Some((_, Err(error))) => Err(crate::output::schemas::fail_at(
+                &error,
+                root_flag,
+                Outcome::Error,
+            )),
             None => Ok((
                 AnswerSchema::Workspace(WorkspaceSchema {
                     members: Vec::new(),
@@ -229,7 +234,9 @@ pub(super) fn answered(
                 path,
                 report: answer(&report),
             }),
-            Err(error) => outcome = crate::output::fail(&error, Outcome::Error),
+            Err(error) => {
+                outcome = crate::output::schemas::fail_at(&error, root_flag, Outcome::Error);
+            }
         }
     }
     Ok((

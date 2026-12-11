@@ -29,6 +29,7 @@ pub(super) fn answer(
     arguments: DownArguments,
     edge: &crate::edge::Edge,
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
+    let root_flag = crate::output::schemas::root_flag(edge);
     let (tool, plan) = arguments.into_parts();
     let request = super::schemas::request(tool, plan, edge);
     let workspace = super::composition::build(
@@ -36,8 +37,9 @@ pub(super) fn answer(
         &super::connections::connect(&edge.build, &edge.store),
     )
     .map_err(|error| {
-        crate::output::fail(
+        crate::output::schemas::fail_at(
             &asymptote_core::inbound::use_cases::down::errors::DownError::from(error),
+            &root_flag,
             Outcome::Error,
         )
     })?;
@@ -57,7 +59,7 @@ pub(super) fn answer(
             )
         })
         .collect();
-    super::schemas::answered(workspace.layout, answered)
+    super::schemas::answered(workspace.layout, answered, &root_flag)
 }
 
 /// Runs `down`: drains the lock of every finding the last check found fixed, in one lock operation.
