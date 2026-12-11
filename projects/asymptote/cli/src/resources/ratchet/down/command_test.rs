@@ -45,6 +45,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
+        name: CaseName("down_plan_previews_clears_without_writing"),
+        word: Word::Succeeds,
+        input: || (vec!["--plan"], Before::Fixed),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "would drain src/a.rs: lint/r (fixed, 0 left; ignored in the source)\n1 would drain\n",
+        )),
+    },
+    Case {
+        name: CaseName("down_tool_selector_leaves_other_tools_untouched"),
+        word: Word::Succeeds,
+        input: || (vec!["--tool", "other"], Before::Fixed),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0 drained\n")),
+    },
+    Case {
+        name: CaseName("down_refuses_an_unknown_selector_flag"),
+        word: Word::Refuses,
+        input: || (vec!["--rule", "r"], Before::Unchecked),
+        expect: Expect::error(Outcome::Error),
+    },
+    Case {
         name: CaseName("a_new_ignored_violation_is_recorded"),
         word: Word::Succeeds,
         input: || (Vec::new(), Before::Ignored),
@@ -126,21 +146,27 @@ fn scene(before: Before) -> (tempfile::TempDir, crate::edge::Edge) {
     (directory, edge)
 }
 
-/// Parses the row's command line, which every row writes to parse.
-fn parsed(line: Vec<&'static str>) -> Line {
+/// Parses the row's command line, returning `Outcome::Error` on usage refusal.
+fn parsed(line: Vec<&'static str>) -> Result<Line, Outcome> {
     <Line as clap::Parser>::try_parse_from(std::iter::once("down").chain(line))
-        .expect("the row's command line parses")
+        .map_err(|error| crate::resources::usage(&error))
 }
 
 /// Runs `down` with the row's command line over its scene.
 fn subject((line, before): Input) -> Result<Value, Failure> {
+    let parsed = parsed(line)?;
     let (_directory, edge) = scene(before);
-    answer(parsed(line).arguments, &edge).map(|(said, _)| std::borrow::Cow::Owned(said.to_string()))
+    answer(parsed.arguments, &edge).map(|(said, _)| std::borrow::Cow::Owned(said.to_string()))
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
 }
 
 #[test]

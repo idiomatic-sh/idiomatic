@@ -10,7 +10,8 @@ use asymptote_values::domain::judgement::constants::ACCEPTED;
 const RESOLVED: &str = asymptote_values::domain::judgement::constants::RESOLVED;
 use asymptote_core::inbound::use_cases::check::errors::CheckError;
 use asymptote_core::inbound::use_cases::check::types::{
-    Against, CheckReport, CheckRequest, Fixing, Reuse,
+    Against, CheckMode, CheckReport, CheckRequest, Fixing, PlanDecision, PlannedTool, Reuse,
+    RunReason, SkipReason,
 };
 use asymptote_core::outbound::manifest::types::HookTable;
 use asymptote_values::domain::judgement::types::{
@@ -71,12 +72,29 @@ pub(crate) enum CheckSchemaError {
         /// The groups the tools declare, comma separated.
         declared: String,
     },
+    /// A `--tool` names a tool id no manifest of the products run declares.
+    #[error("`--tool {tool}` names a tool no manifest declares: {}", declares_tools(.declared))]
+    UnknownTool {
+        /// The tool named.
+        tool: String,
+        /// The tools the manifests declare, comma separated.
+        declared: String,
+    },
 }
 
 /// The groups the tools declare, said for a refused `--groups`.
 fn declares(declared: &str) -> String {
     if declared.is_empty() {
         "no tool declares one".to_owned()
+    } else {
+        format!("they declare {declared}")
+    }
+}
+
+/// The tools the manifests declare, said for a refused `--tool`.
+fn declares_tools(declared: &str) -> String {
+    if declared.is_empty() {
+        "no tool is declared".to_owned()
     } else {
         format!("they declare {declared}")
     }
@@ -118,6 +136,10 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
                 "name a group a tool's `groups` declares ({}), or none to run every tool",
                 declares(declared)
             )),
+            Self::UnknownTool { declared, .. } => crate::outcome::remedy::Next::Fix(format!(
+                "name a tool declared in asymptote.toml ({}), or omit `--tool` to run every selected tool",
+                declares_tools(declared)
+            )),
         }
     }
 }
@@ -134,6 +156,8 @@ struct CheckArgumentsSchema<'a> {
     fix: bool,
     /// Requested group labels.
     groups: Vec<String>,
+    /// Requested tool ids.
+    tool: Vec<String>,
     /// Where the command runs, and how.
     edge: &'a crate::edge::Edge,
 }
@@ -181,6 +205,13 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
                 Fixing::Report
             },
             groups: groups(&words),
+            tools: schema
+                .tool
+                .into_iter()
+                .map(|tool| ToolId(tool.into()))
+                .collect(),
+            writing: edge.writing,
+            mode: CheckMode::Run,
         })
     }
 }
@@ -216,41 +247,57 @@ pub(super) fn hooked_request(
     })
 }
 
-/// Refuses a `--groups` that names a group none of `declared` is: a typo would otherwise run nothing and pass. A
-/// `--hook`'s groups were held to the whole workspace's by the root's table, so they are not held again here.
+/// Refuses a `--groups` or `--tool` naming a label or id none of the workspace's manifests declare: a typo would
+/// otherwise run nothing and pass. A `--hook`'s groups were held to the whole workspace's by the root's table, so they
+/// are not held again here.
 ///
 /// # Errors
 ///
-/// `UnknownGroup` naming the first such group.
+/// `UnknownGroup` naming the first undeclared group, or `UnknownTool` naming the first undeclared tool id.
 pub(super) fn known(
     request: &CheckRequest,
     hook: Option<&str>,
-    declared: &[Group],
+    declared_groups: &[Group],
+    declared_tools: &[ToolId],
 ) -> Result<(), CheckSchemaError> {
-    let (None, Groups::Only(named)) = (hook, &request.groups) else {
-        return Ok(());
-    };
-    match named.iter().find(|group| !declared.contains(group)) {
-        None => Ok(()),
-        Some(unknown) => {
-            let mut listed: Vec<&str> = declared.iter().map(|group| &*group.0).collect();
-            listed.sort_unstable();
-            listed.dedup();
-            Err(CheckSchemaError::UnknownGroup {
-                group: unknown.0.to_string(),
-                declared: listed.join(", "),
-            })
-        }
+    if let (None, Groups::Only(named)) = (hook, &request.groups)
+        && let Some(unknown) = named.iter().find(|group| !declared_groups.contains(group))
+    {
+        let mut listed: Vec<&str> = declared_groups.iter().map(|group| &*group.0).collect();
+        listed.sort_unstable();
+        listed.dedup();
+        return Err(CheckSchemaError::UnknownGroup {
+            group: unknown.0.to_string(),
+            declared: listed.join(", "),
+        });
     }
+    if let Some(unknown) = request
+        .tools
+        .iter()
+        .find(|tool| !declared_tools.contains(tool))
+    {
+        let mut listed: Vec<&str> = declared_tools.iter().map(|tool| &*tool.0).collect();
+        listed.sort_unstable();
+        listed.dedup();
+        return Err(CheckSchemaError::UnknownTool {
+            tool: unknown.0.to_string(),
+            declared: listed.join(", "),
+        });
+    }
+    Ok(())
 }
 
-/// Refuses a SARIF log of a workspace.
+/// Refuses a SARIF log of a workspace during a normal check; `--plan` falls back to plain text cleanly.
 ///
 /// # Errors
 ///
-/// `WorkspaceSarif` when `format` is SARIF and the products are several.
-pub(super) fn layout(layout: Layout, format: Format) -> Result<(), CheckSchemaError> {
-    if layout == Layout::Workspace && format == Format::Sarif {
+/// `WorkspaceSarif` when `format` is SARIF, `mode` is `Run`, and the products are several.
+pub(super) fn layout(
+    layout: Layout,
+    format: Format,
+    mode: CheckMode,
+) -> Result<(), CheckSchemaError> {
+    if mode == CheckMode::Run && layout == Layout::Workspace && format == Format::Sarif {
         return Err(CheckSchemaError::WorkspaceSarif);
     }
     Ok(())
@@ -267,6 +314,7 @@ pub(super) fn request(
     hook: Option<&str>,
     fix: bool,
     groups: Vec<String>,
+    tool: Vec<String>,
     edge: &crate::edge::Edge,
 ) -> Result<CheckRequest, CheckSchemaError> {
     CheckArgumentsSchema {
@@ -275,9 +323,18 @@ pub(super) fn request(
         hook,
         fix,
         groups,
+        tool,
         edge,
     }
     .try_into()
+}
+
+/// Switches `request` into `CheckMode::Plan` when `plan` is set.
+pub(super) fn planned(request: CheckRequest, plan: bool) -> CheckRequest {
+    CheckRequest {
+        mode: if plan { CheckMode::Plan } else { request.mode },
+        ..request
+    }
 }
 
 /// A violation an in-source ignore suppresses, as JSON reads it: the violation, and the ignore's reason.
@@ -1067,32 +1124,122 @@ pub(super) struct CheckedSchema {
     pub answer: Result<CheckReport, CheckError>,
 }
 
-/// The one product's report a SARIF log is rendered from, when `--format sarif` asked for one: a workspace has none.
+/// The one product's report a SARIF log is rendered from, when `--format sarif` asked for one on a run check.
 pub(super) fn sarif_report(
     format: Format,
+    mode: CheckMode,
     checked: &[(String, Result<CheckReport, CheckError>)],
 ) -> Option<&CheckReport> {
-    if format != Format::Sarif {
+    if format != Format::Sarif || mode == CheckMode::Plan {
         return None;
     }
     checked.first()?.1.as_ref().ok() // ignore: idiomatic.arch/no-ok-on-result - a product whose check failed has no SARIF log to render: its error is said in the answer (`answered`)
 }
 
-/// What `check` prints: the standard product/workspace answer, or GitHub Actions workflow commands (`--format github`).
+/// One configured tool's planned action under `check --plan`, as JSON reads it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct PlannedToolSchema {
+    /// The tool id in manifest order.
+    pub id: String,
+    /// `"run"` or `"skip"`.
+    pub action: String,
+    /// Human-readable reason for the action.
+    pub reason: String,
+    /// Matched file path, when selected by a target glob match.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_path: Option<String>,
+}
+
+/// What `check --plan` prints for one product.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct CheckPlanSchema {
+    /// Each configured tool in manifest order with its planned action and reason.
+    pub tools: Vec<PlannedToolSchema>,
+}
+
+impl From<&[PlannedTool]> for CheckPlanSchema {
+    fn from(entries: &[PlannedTool]) -> Self {
+        let tools = entries
+            .iter()
+            .map(|entry| {
+                let (action, reason, matched_path) = match &entry.decision {
+                    PlanDecision::Run(RunReason::Untargeted) => {
+                        ("run", "untargeted".to_owned(), None)
+                    }
+                    PlanDecision::Run(RunReason::FullCheck) => {
+                        ("run", "full check".to_owned(), None)
+                    }
+                    PlanDecision::Run(RunReason::MatchedPath(path)) => (
+                        "run",
+                        format!("matched {}", path.0),
+                        Some(path.0.to_string()),
+                    ),
+                    PlanDecision::Run(RunReason::LockChanged) => {
+                        ("run", "lock changed".to_owned(), None)
+                    }
+                    PlanDecision::Skip(SkipReason::OutsideGroups) => {
+                        ("skip", "outside --groups".to_owned(), None)
+                    }
+                    PlanDecision::Skip(SkipReason::OutsideTools) => {
+                        ("skip", "outside --tool".to_owned(), None)
+                    }
+                    PlanDecision::Skip(SkipReason::OutsideGroupsAndTools) => {
+                        ("skip", "outside --groups / --tool".to_owned(), None)
+                    }
+                    PlanDecision::Skip(SkipReason::NoMatchedFiles) => {
+                        ("skip", "no files matched targets".to_owned(), None)
+                    }
+                    PlanDecision::Skip(SkipReason::Untargeted) => {
+                        ("skip", "untargeted".to_owned(), None)
+                    }
+                };
+                PlannedToolSchema {
+                    id: entry.tool.0.to_string(),
+                    action: action.to_owned(),
+                    reason,
+                    matched_path,
+                }
+            })
+            .collect();
+        Self { tools }
+    }
+}
+
+impl std::fmt::Display for CheckPlanSchema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for tool in &self.tools {
+            let label = if tool.action == "run" { "RUN " } else { "SKIP" };
+            writeln!(f, "{label} {} ({})", tool.id, tool.reason)?;
+        }
+        Ok(())
+    }
+}
+
+/// What `check` prints: the standard product/workspace answer, GitHub Actions workflow commands, or a `--plan`.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct CheckAnswerSchema {
-    /// The structured product or workspace answer (for terminal, markdown, JSON, and SARIF).
-    answer: AnswerSchema<CheckReportSchema>,
-    /// GitHub Actions workflow commands, populated only under `--format github`.
-    github: Option<String>,
+pub(super) enum CheckAnswerSchema {
+    /// Findings, perf, and tool runs of a check.
+    Report {
+        /// The structured product or workspace answer (for terminal, markdown, JSON, and SARIF).
+        answer: AnswerSchema<CheckReportSchema>,
+        /// GitHub Actions workflow commands, populated only under `--format github`.
+        github: Option<String>,
+    },
+    /// Planned tool selection of `check --plan` (terminal, markdown, JSON, and plain text fallback for github/sarif).
+    Plan(AnswerSchema<CheckPlanSchema>),
 }
 
 impl std::fmt::Display for CheckAnswerSchema {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(github) = &self.github {
-            return f.write_str(github);
+        match self {
+            Self::Report { answer, github } => {
+                if let Some(commands) = github {
+                    return f.write_str(commands);
+                }
+                answer.fmt(f)
+            }
+            Self::Plan(answer) => answer.fmt(f),
         }
-        self.answer.fmt(f)
     }
 }
 
@@ -1102,8 +1249,51 @@ impl crate::output::Encoded for CheckAnswerSchema {
         to: &mut dyn std::io::Write,
         spacing: crate::output::Spacing,
     ) -> std::io::Result<()> {
-        self.answer.json(to, spacing)
+        match self {
+            Self::Report { answer, .. } => answer.json(to, spacing),
+            Self::Plan(answer) => answer.json(to, spacing),
+        }
     }
+}
+
+/// The answer for `check --plan` across one product or a workspace; exits 0 when every product planned cleanly, or
+/// ends as an error when any product failed to plan.
+fn answered_plan(
+    layout: Layout,
+    products: Vec<(String, Result<CheckReport, CheckError>)>,
+) -> Result<(CheckAnswerSchema, Outcome), Outcome> {
+    if layout == Layout::Product {
+        return match products.into_iter().next() {
+            Some((_, Ok(report))) => Ok((
+                CheckAnswerSchema::Plan(AnswerSchema::Product(Box::new(CheckPlanSchema::from(
+                    report.planned.as_slice(),
+                )))),
+                Outcome::Success,
+            )),
+            Some((_, Err(error))) => Err(crate::output::fail(&error, Outcome::Error)),
+            None => Ok((
+                CheckAnswerSchema::Plan(AnswerSchema::Workspace(WorkspaceSchema {
+                    members: Vec::new(),
+                })),
+                Outcome::Success,
+            )),
+        };
+    }
+    let mut outcome = Outcome::Success;
+    let mut members = Vec::new();
+    for (path, planned) in products {
+        match planned {
+            Ok(report) => members.push(MemberSchema {
+                path,
+                report: CheckPlanSchema::from(report.planned.as_slice()),
+            }),
+            Err(error) => outcome = worst(outcome, crate::output::fail(&error, Outcome::Error)),
+        }
+    }
+    Ok((
+        CheckAnswerSchema::Plan(AnswerSchema::Workspace(WorkspaceSchema { members })),
+        outcome,
+    ))
 }
 
 /// Escapes a GitHub Actions workflow-command property value (`file`, `title`).
@@ -1387,9 +1577,13 @@ fn finish_github_lines(lines: &[String]) -> String {
 pub(super) fn answered(
     layout: Layout,
     format: Format,
+    mode: CheckMode,
     products: Vec<(String, Result<CheckReport, CheckError>)>,
     sarif: Option<String>,
 ) -> Result<(CheckAnswerSchema, Outcome), Outcome> {
+    if mode == CheckMode::Plan {
+        return answered_plan(layout, products);
+    }
     let checked: Vec<CheckedSchema> = products
         .into_iter()
         .map(|(path, answer)| CheckedSchema { path, answer })
@@ -1407,7 +1601,7 @@ pub(super) fn answered(
                     push_github_product(&mut github_lines, path, report, &schema);
                 }
                 Ok((
-                    CheckAnswerSchema {
+                    CheckAnswerSchema::Report {
                         answer: AnswerSchema::Product(Box::new(CheckReportSchema {
                             sarif,
                             ..schema
@@ -1419,7 +1613,7 @@ pub(super) fn answered(
             }
             Some((_, Err(error))) => Err(crate::output::fail(error, Outcome::Error)),
             None => Ok((
-                CheckAnswerSchema {
+                CheckAnswerSchema::Report {
                     answer: AnswerSchema::Workspace(WorkspaceSchema {
                         members: Vec::new(),
                     }),
@@ -1460,7 +1654,7 @@ pub(super) fn answered(
         }
     }
     Ok((
-        CheckAnswerSchema {
+        CheckAnswerSchema::Report {
             answer: AnswerSchema::Workspace(WorkspaceSchema { members }),
             github: want_github.then(|| finish_github_lines(&github_lines)),
         },

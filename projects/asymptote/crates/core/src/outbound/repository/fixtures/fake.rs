@@ -29,6 +29,8 @@ pub struct RepositoryFake {
     pub at_other: Vec<TrackedFile>,
     /// The targets whose changed paths match.
     pub changed_targets: Vec<Pathspec>,
+    /// Sample matched file paths for changed targets, used by `matching_target_paths`.
+    pub changed_target_paths: std::collections::BTreeMap<Pathspec, RepoPath>,
     /// The files of the product.
     pub files: Vec<RepoPath>,
     /// How many times git's rename detection was asked: the renames to the working tree, or the rename history.
@@ -46,6 +48,7 @@ impl Default for RepositoryFake {
             at_base: Vec::new(),
             at_other: Vec::new(),
             changed_targets: Vec::new(),
+            changed_target_paths: std::collections::BTreeMap::new(),
             files: Vec::new(),
             renamed: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -102,10 +105,31 @@ impl RepositoryPort for RepositoryFake {
             targets
                 .0
                 .iter()
-                .filter(|target| self.changed_targets.contains(target))
+                .filter(|target| {
+                    self.changed_targets.contains(target)
+                        || self.changed_target_paths.contains_key(target)
+                })
                 .cloned()
                 .collect(),
         ))
+    }
+
+    fn matching_target_paths(
+        &self,
+        _changes: &super::super::types::ChangedPaths,
+        targets: &super::super::types::Targets,
+    ) -> Result<super::super::types::MatchedTargets, RepositoryError> {
+        let mut matched = std::collections::BTreeMap::new();
+        for target in &targets.0 {
+            if let Some(path) = self.changed_target_paths.get(target) {
+                let _inserted = matched.insert(target.clone(), path.clone());
+            } else if self.changed_targets.contains(target) {
+                let _inserted = matched.insert(target.clone(), RepoPath(target.0.clone()));
+            } else {
+                // Target did not match any changed path.
+            }
+        }
+        Ok(super::super::types::MatchedTargets(matched))
     }
 
     fn renames_to_worktree(&self, _from: &Revision) -> Result<Renames, RepositoryError> {

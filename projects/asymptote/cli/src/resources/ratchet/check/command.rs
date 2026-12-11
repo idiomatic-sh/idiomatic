@@ -11,7 +11,7 @@ use crate::outcome::Outcome;
     reason = "clap fills these fields, the command hands them to the sibling `schemas.rs` and that file's tests read them; `pub` would publish them through the library's public `CheckArguments`, where Tastemaker's `no-public-options` refuses a public `Option`, and private fields would hide them from those tests"
 )]
 #[command(
-    after_help = "Examples:\n  asymptote check --groups edit src/lib.rs\n  asymptote check --groups commit --diff working-tree\n  asymptote check --groups commit --diff staged\n  asymptote check --groups ci --diff origin/main\n  asymptote check\n  asymptote check --fix --format sarif\n  asymptote check --groups lint,check\n  asymptote check --groups perf\n  asymptote check --hook pre-commit\n\nGroups: every tool in asymptote.toml declares one or more labels in `groups`; its `output` is read the same in any group. A plain `check` runs every tool, and `--groups a,b` each tool labelled a or b once, including a tool in both. Tools outside the groups named are not run, not reported, and their lock records are not judged. Each selected tool executes its literal argv on every check.\n\nHooks: the root asymptote.toml's `[hooks]` table maps a git hook to the groups it runs (none when it has no `[hooks]` table, which `--hook` refuses), and `asymptote init` installs a script for each that runs `asymptote check --hook <name>`. Inside a member, `--hook` reads the root's table. Pre-commit runs matching tools (by target or changed lock records) against the index snapshot. Untargeted tools also run for a revision such as --diff origin/main or a full run. Positional paths, --diff working-tree and --diff staged select tools in the chosen groups whose target or lock records changed.\n\nPerf: a tool with `output = \"bmf\"` reports medians with an optional spread (`lower_value`, `upper_value`). A run whose `lower_value` is over its record's best fails; one with no record fails as unseeded (seed it with `asymptote up --reason <why> --tool <id>`); one whose `upper_value` is under the best rewrites the best to the run's `value` in the lock, and passes: this is the one place `check` writes the lock, and only a plain check writes it (positional paths, `--fix` and `--diff` never do), so commit it. A run that reports no spread is compared by its `value` alone. A tool's `tolerance-percent` table lets a measure it names rise that many whole percent over its best before the run fails.\n\nWorkspace: at a root whose asymptote.toml names `members` (globs of directories that each hold an asymptote.toml), `check` runs the root's tools, then each member's against its own lock and report, and prefixes each line with the member's path; it ends as the worst of them (2 a tool failed, 1 new or resolved, 0 clean). Inside a member it runs that member alone."
+    after_help = "Examples:\n  asymptote check --groups edit src/lib.rs\n  asymptote check --groups commit --diff working-tree\n  asymptote check --groups commit --diff staged\n  asymptote check --groups ci --diff origin/main\n  asymptote check --tool cargo-clippy\n  asymptote check --plan --diff origin/main\n  asymptote check\n  asymptote check --fix --format sarif\n  asymptote check --groups lint,check\n  asymptote check --groups perf\n  asymptote check --hook pre-commit\n\nGroups and tools: every tool in asymptote.toml declares one or more labels in `groups`; its `output` is read the same in any group. A plain `check` runs every tool, `--groups a,b` runs each tool labelled a or b once, and `--tool <id>` (repeatable, combinable with `--groups`/`--hook` as an intersection) selects only the named tool(s). Tools outside the selection are not run, not reported, and their lock records are not judged. Each selected tool executes its literal argv on every check.\n\nPlan vs dry-run: `--plan` resolves tool selection (`--groups`, `--hook`, `--tool`, `--diff`, paths) and prints `RUN`/`SKIP` with reasons without executing any tools or writing any locks. `--dry-run` (`-n`) runs checks normally while withholding lockfile writes.\n\nHooks: the root asymptote.toml's `[hooks]` table maps a git hook to the groups it runs (none when it has no `[hooks]` table, which `--hook` refuses), and `asymptote init` installs a script for each that runs `asymptote check --hook <name>`. Inside a member, `--hook` reads the root's table. Pre-commit runs matching tools (by target or changed lock records) against the index snapshot. Untargeted tools also run for a revision such as --diff origin/main or a full run. Positional paths, --diff working-tree and --diff staged select tools in the chosen groups whose target or lock records changed.\n\nPerf: a tool with `output = \"bmf\"` reports medians with an optional spread (`lower_value`, `upper_value`). A run whose `lower_value` is over its record's best fails; one with no record fails as unseeded (seed it with `asymptote up --reason <why> --tool <id>`); one whose `upper_value` is under the best rewrites the best to the run's `value` in the lock, and passes: this is the one place `check` writes the lock, and only a plain check writes it (positional paths, `--fix`, `--diff` and `--dry-run` never do), so commit it. A run that reports no spread is compared by its `value` alone. A tool's `tolerance-percent` table lets a measure it names rise that many whole percent over its best before the run fails.\n\nWorkspace: at a root whose asymptote.toml names `members` (globs of directories that each hold an asymptote.toml), `check` runs the root's tools, then each member's against its own lock and report, and prefixes each line with the member's path; it ends as the worst of them (2 a tool failed, 1 new or resolved, 0 clean). Inside a member it runs that member alone."
 )]
 pub struct CheckArguments {
     /// Select targets by Git changes: working-tree (on disk vs HEAD), staged (check the index snapshot), or a revision (merge base to HEAD).
@@ -30,6 +30,12 @@ pub struct CheckArguments {
     /// installs does; not with `--groups`.
     #[arg(long, value_name = "HOOK", conflicts_with = "groups")]
     pub(super) hook: Option<String>,
+    /// Run only this tool (by `id` in `asymptote.toml`); repeat it for more.
+    #[arg(long, value_name = "TOOL")]
+    pub(super) tool: Vec<String>,
+    /// Preview which tools would run or be skipped without executing any tools or writing any locks.
+    #[arg(long)]
+    pub(super) plan: bool,
 }
 
 /// Checks the arguments, composes the products, calls each once and shapes their answer, with the outcome the answer
@@ -41,15 +47,19 @@ pub(super) fn answer(
     on_signal: fn(Box<dyn Fn() + Send>),
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
     let hook = arguments.hook.clone();
-    let mut request = super::schemas::request(
-        arguments.diff,
-        arguments.files,
-        hook.as_deref(),
-        arguments.fix,
-        arguments.groups,
-        edge,
-    )
-    .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
+    let mut request = super::schemas::planned(
+        super::schemas::request(
+            arguments.diff,
+            arguments.files,
+            hook.as_deref(),
+            arguments.fix,
+            arguments.groups,
+            arguments.tool,
+            edge,
+        )
+        .map_err(|error| crate::output::fail(&error, Outcome::Failure))?,
+        arguments.plan,
+    );
     let refused = |error: asymptote_core::outbound::manifest::errors::ManifestError| {
         crate::output::fail(
             &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
@@ -76,10 +86,11 @@ pub(super) fn answer(
         on_signal,
     )
     .map_err(refused)?;
-    let declared = super::composition::build_declared(&workspace).map_err(refused)?;
-    super::schemas::known(&request, hook.as_deref(), &declared)
+    let (declared_groups, declared_tools) =
+        super::composition::build_declared(&workspace).map_err(refused)?;
+    super::schemas::known(&request, hook.as_deref(), &declared_groups, &declared_tools)
         .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
-    super::schemas::layout(workspace.layout, edge.format)
+    super::schemas::layout(workspace.layout, edge.format, request.mode)
         .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
     let checked: Vec<(String, _)> = workspace
         .products
@@ -105,13 +116,13 @@ pub(super) fn answer(
         })
         .collect();
     // A SARIF log is one product's, rendered here: the format is the edge's choice, never the core's.
-    let sarif = super::schemas::sarif_report(edge.format, &checked).map(|report| {
+    let sarif = super::schemas::sarif_report(edge.format, request.mode, &checked).map(|report| {
         use asymptote_core::outbound::sarif::interface::SarifPort as _;
         let runs: Vec<_> = report.runs.iter().map(|run| run.run.clone()).collect();
         let log = super::composition::build_sarif().write(&report.root, &runs, &report.outcome);
         log.0.to_string()
     });
-    super::schemas::answered(workspace.layout, edge.format, checked, sarif)
+    super::schemas::answered(workspace.layout, edge.format, request.mode, checked, sarif)
 }
 
 /// Runs `check`: runs the tools, judges them against the lock, prints each finding and the summary in the format

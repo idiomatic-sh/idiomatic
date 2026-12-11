@@ -114,6 +114,7 @@ fn told(line: Input) -> Result<String, Failure> {
         parsed.arguments.path,
         parsed.arguments.tool,
         parsed.arguments.at,
+        parsed.arguments.plan,
         &edge,
     )
     .map_err(Refused::Schema)?;

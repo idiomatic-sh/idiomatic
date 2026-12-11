@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::application::accepted_state::service::AcceptedState;
+use crate::domain::ratchet::types::Writing;
 use crate::outbound::bmf::interface::BmfPort;
 use crate::outbound::check_store::interface::CheckStorePort;
 use crate::outbound::digest::interface::DigestPort;
@@ -18,7 +19,7 @@ use asymptote_values::domain::judgement::types::{Judgement, Run, Verdict};
 use asymptote_values::domain::manifest::types::{Groups, ProductRoot, Tool};
 use asymptote_values::domain::operations::types::Revision;
 use asymptote_values::domain::perf::types::PerfOutcome;
-use asymptote_values::domain::violations::types::ToolId;
+use asymptote_values::domain::violations::types::{RepoPath, ToolId};
 
 /// What the run is judged against.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,15 @@ pub enum Fixing {
     Report,
 }
 
+/// Whether `check` executes tools or only plans tool selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckMode {
+    /// Execute selected tools and judge their output.
+    Run,
+    /// Resolve tool selection without executing any tools or writing any locks.
+    Plan,
+}
+
 /// What `check` is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckRequest {
@@ -56,6 +66,58 @@ pub struct CheckRequest {
     pub fixing: Fixing,
     /// The groups whose tools run; the lock's records of any other tool are not judged.
     pub groups: Groups,
+    /// Specific tool ids to run; empty selects every tool in `groups`.
+    pub tools: Vec<ToolId>,
+    /// Whether perf improvements may write the lock; `DryRun` withholds lock writes.
+    pub writing: Writing,
+    /// Whether to execute selected tools or only plan selection.
+    pub mode: CheckMode,
+}
+
+/// Why a tool is selected to run in a check plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunReason {
+    /// The tool declares no target glob and runs on full checks and revision diffs.
+    Untargeted,
+    /// Full check with no path filter runs every selected tool.
+    FullCheck,
+    /// A changed or supplied file matched the tool's target glob.
+    MatchedPath(RepoPath),
+    /// The tool's lock records changed across the diff.
+    LockChanged,
+}
+
+/// Why a tool is skipped in a check plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipReason {
+    /// The tool's groups do not intersect the requested `--groups` / `--hook`.
+    OutsideGroups,
+    /// The tool's id is not among the requested `--tool` ids.
+    OutsideTools,
+    /// The tool is excluded by both `--groups` / `--hook` and `--tool`.
+    OutsideGroupsAndTools,
+    /// No changed or supplied file matched the tool's target glob.
+    NoMatchedFiles,
+    /// The tool declares no target glob and is skipped on changed-path checks unless its lock changed.
+    Untargeted,
+}
+
+/// Whether a tool will run or be skipped, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanDecision {
+    /// The tool will run.
+    Run(RunReason),
+    /// The tool will be skipped.
+    Skip(SkipReason),
+}
+
+/// One configured tool's planned action, in manifest order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedTool {
+    /// The tool id.
+    pub tool: ToolId,
+    /// Whether it runs or is skipped, and why.
+    pub decision: PlanDecision,
 }
 
 /// Whether a tool ran, or its last run was reused.
@@ -111,6 +173,8 @@ pub struct CheckReport {
     pub perf: PerfOutcome,
     /// The fix commands that did not succeed, in the order they ran; the check ran on over what they left.
     pub failed_fixes: Vec<FailedFix>,
+    /// Planned tool decisions in manifest order, populated when `CheckMode::Plan` is requested.
+    pub planned: Vec<PlannedTool>,
 }
 
 /// A fix command that did not succeed.

@@ -106,28 +106,32 @@ pub(crate) fn build_sarif() -> impl asymptote_core::outbound::sarif::interface::
     asymptote_core::outbound::sarif::factory::serde_sarif()
 }
 
-/// The groups the tools of `workspace`'s products declare.
+/// The groups and tool ids the tools of `workspace`'s products declare.
 ///
 /// # Errors
 ///
 /// The manifest's, when a product's cannot be read.
 pub(crate) fn build_declared(
     workspace: &Reach<Box<dyn CheckUseCase>>,
-) -> Result<Vec<asymptote_values::domain::manifest::types::Group>, ManifestError> {
+) -> Result<
+    (
+        Vec<asymptote_values::domain::manifest::types::Group>,
+        Vec<asymptote_values::domain::violations::types::ToolId>,
+    ),
+    ManifestError,
+> {
     use asymptote_core::outbound::manifest::interface::ManifestPort as _;
 
     let manifest = asymptote_core::outbound::manifest::factory::toml();
     let mut groups = Vec::new();
+    let mut tools = Vec::new();
     for product in &workspace.products {
-        groups.extend(
-            manifest
-                .read(&product.root)?
-                .tools
-                .into_iter()
-                .flat_map(|tool| tool.groups),
-        );
+        for tool in manifest.read(&product.root)?.tools {
+            tools.push(tool.id);
+            groups.extend(tool.groups);
+        }
     }
-    Ok(groups)
+    Ok((groups, tools))
 }
 
 /// The hooks the workspace root of `start` maps to groups.

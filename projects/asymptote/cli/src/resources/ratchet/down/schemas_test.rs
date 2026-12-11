@@ -46,6 +46,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("dry")),
     },
     Case {
+        name: CaseName("plan_does_not_write"),
+        word: Word::Succeeds,
+        input: || vec!["--plan", "--tool", "lint"],
+        expect: Expect::Value(std::borrow::Cow::Borrowed("dry")),
+    },
+    Case {
         name: CaseName("a_selector_is_refused_down_drains_every_fixed_record"),
         word: Word::Refuses,
         input: || vec!["--rule", "r"],
@@ -73,7 +79,8 @@ fn subject(line: Input) -> Result<Value, Failure> {
             asymptote_core::domain::ratchet::types::Writing::Write
         },
     };
-    let request = super::request(&edge);
+    let (tool, plan) = parsed.arguments.into_parts();
+    let request = super::request(tool, plan, &edge);
     Ok(std::borrow::Cow::Borrowed(
         if request.writing == asymptote_core::domain::ratchet::types::Writing::Write {
             "writes"

@@ -29,6 +29,12 @@ pub struct Targets(
     pub std::collections::BTreeSet<asymptote_values::domain::manifest::types::Pathspec>,
 );
 
+/// Manifest-relative Git globs that matched a changed path, mapped to the first matched file path.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MatchedTargets(
+    pub std::collections::BTreeMap<asymptote_values::domain::manifest::types::Pathspec, RepoPath>,
+);
+
 /// A file as a revision holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackedFile {

@@ -5,8 +5,9 @@ use super::types::{CheckReport, CheckRequest};
 
 /// What `check` offers its callers.
 pub trait CheckUseCase: Send + Sync {
-    /// Runs the product's selected tools and judges what they report against the working-tree lock; keeps the report
-    /// `up` and `down` read (except under `--diff staged`).
+    /// Runs the product's selected tools and judges what they report against the working-tree lock (or resolves the
+    /// tool selection plan without executing tools or writing locks when `CheckMode::Plan` is requested); keeps the
+    /// report `up` and `down` read (except under `--diff staged` or `CheckMode::Plan`).
     ///
     /// # Errors
     ///
