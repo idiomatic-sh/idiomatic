@@ -23,6 +23,14 @@ enum Scenario {
     HeldWithinTheirBound,
     /// More packages are held than the adapter may, by several threads at once: the bound holds when they are done.
     HeldAtOnce,
+    /// Reading a traversal or absolute path out of the package root is refused.
+    ReadTraversal(&'static str),
+    /// Listing versions under a traversal path out of the package root is refused.
+    VersionsTraversal,
+    /// Listing files under a traversal path out of the package root is refused.
+    FilesTraversal,
+    /// Reading a symbolic link inside the package pointing outside the package root is refused.
+    SymlinkEscape,
 }
 
 type Input = Scenario;
@@ -114,6 +122,66 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             }
         }),
     },
+    Case {
+        name: CaseName("a_parent_traversal_read_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::ReadTraversal("../outside.txt"),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("an_absolute_path_read_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::ReadTraversal("/etc/passwd"),
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_traversal_versions_listing_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::VersionsTraversal,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_traversal_files_listing_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::FilesTraversal,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_symlink_escaping_the_package_root_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::SymlinkEscape,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, PackagesError::Read { reason, .. } if reason.contains("escapes")) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
 ];
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
@@ -195,6 +263,39 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             )?;
             return Ok(text.0.into_string());
         }
+        Scenario::ReadTraversal(target) => {
+            let pkg_root = PackageRoot(directory.path().join("pkg").display().to_string().into());
+            std::fs::write(directory.path().join("outside.txt"), "secret").map_err(|error| {
+                PackagesError::Read {
+                    path: String::new(),
+                    reason: error.to_string(),
+                }
+            })?;
+            let text = PackagesPathAdapter::default().read(
+                &pkg_root,
+                &crate::outbound::packages::types::PackageFile(target.into()),
+            )?;
+            return Ok(text.0.into_string());
+        }
+        Scenario::VersionsTraversal => {
+            let pkg_root = PackageRoot(directory.path().join("pkg").display().to_string().into());
+            let versions = PackagesPathAdapter::default().versions(
+                &pkg_root,
+                &crate::outbound::packages::types::PackageFile("../".into()),
+            )?;
+            return Ok(format!("{} versions", versions.0.len()));
+        }
+        Scenario::FilesTraversal => {
+            let pkg_root = PackageRoot(directory.path().join("pkg").display().to_string().into());
+            let files = PackagesPathAdapter::default().files(
+                &pkg_root,
+                &crate::outbound::packages::types::PackageFile("../".into()),
+            )?;
+            return Ok(format!("{} files", files.0.len()));
+        }
+        Scenario::SymlinkEscape => {
+            return symlink_escape(directory.path());
+        }
     };
     let located = PackagesPathAdapter::default().locate(
         &Dependency {
@@ -211,6 +312,36 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             format!("{:?}", located.pin)
         },
     )
+}
+
+#[cfg(unix)]
+fn symlink_escape(directory: &std::path::Path) -> Result<Value, Failure> {
+    let outside = directory.join("outside.txt");
+    std::fs::write(&outside, "secret").map_err(|error| PackagesError::Read {
+        path: String::new(),
+        reason: error.to_string(),
+    })?;
+    let pkg = directory.join("pkg");
+    std::os::unix::fs::symlink(&outside, pkg.join("escape.toml")).map_err(|error| {
+        PackagesError::Read {
+            path: String::new(),
+            reason: error.to_string(),
+        }
+    })?;
+    let pkg_root = PackageRoot(pkg.display().to_string().into());
+    let text = PackagesPathAdapter::default().read(
+        &pkg_root,
+        &crate::outbound::packages::types::PackageFile("escape.toml".into()),
+    )?;
+    Ok(text.0.into_string())
+}
+
+#[cfg(not(unix))]
+fn symlink_escape(_directory: &std::path::Path) -> Result<Value, Failure> {
+    Err(PackagesError::Read {
+        path: "escape.toml".to_owned(),
+        reason: "path escapes the package root".to_owned(),
+    })
 }
 
 #[test]

@@ -106,7 +106,7 @@ impl ManifestPort for ManifestFake {
             .ok_or_else(|| missing(text))
     }
 
-    fn lock_text(&self, lock: &Lock) -> DefinitionText {
+    fn lock_text(&self, lock: &Lock) -> Result<DefinitionText, ManifestError> {
         let text: Box<str> = format!("{lock:?}").into();
         drop(
             self.locks
@@ -114,7 +114,7 @@ impl ManifestPort for ManifestFake {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(text.clone(), lock.clone()),
         );
-        DefinitionText(text)
+        Ok(DefinitionText(text))
     }
 
     fn add_entry(&self, file: &FileText, entry: &EntryDraft) -> Result<FileText, ManifestError> {

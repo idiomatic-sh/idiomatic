@@ -36,3 +36,7 @@ pub(super) const SPAN_TEXT: &str =
 
 /// Ryo's own directory within the store.
 pub(super) const RYO_STORE: &str = "ryo";
+/// Why report conversion fails when the SDK returns an unrecognized `Cell` variant.
+pub(super) const UNSUPPORTED_CELL: &str = "analysis engine returned an unsupported cell variant";
+/// Why report conversion fails when the SDK returns an unrecognized `Slot` variant.
+pub(super) const UNSUPPORTED_SLOT: &str = "analysis engine returned an unsupported slot variant";

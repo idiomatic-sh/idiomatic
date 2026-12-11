@@ -69,7 +69,11 @@ pub trait ManifestPort:
     fn lock(&self, text: &DefinitionText) -> Result<Lock, ManifestError>;
 
     /// The text of a `tastemaker.lock`.
-    fn lock_text(&self, lock: &Lock) -> DefinitionText;
+    ///
+    /// # Errors
+    ///
+    /// `Serialize` when the lock cannot be serialized.
+    fn lock_text(&self, lock: &Lock) -> Result<DefinitionText, ManifestError>;
 
     /// A `tastemaker.toml` as the repository holds it with one entry added, its layout kept.
     ///

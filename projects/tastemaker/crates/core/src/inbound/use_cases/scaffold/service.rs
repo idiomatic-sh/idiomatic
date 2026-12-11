@@ -35,11 +35,12 @@ pub(super) fn instance_at(
             path: request.at.0.to_string(),
         });
     }
-    join(workspace.found.start(), PathText(&request.at.0)).ok_or_else(|| {
-        ScaffoldError::InvalidPath {
+    let Ok(at) = join(workspace.found.start(), PathText(&request.at.0)) else {
+        return Err(ScaffoldError::InvalidPath {
             path: request.at.0.to_string(),
-        }
-    })
+        });
+    };
+    Ok(at)
 }
 
 /// Checks that every condition needed by a draft has all of its rule parameters.

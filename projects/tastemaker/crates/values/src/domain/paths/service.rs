@@ -1,6 +1,7 @@
 //! The `paths` service: free functions named by verb over the repository's paths, with no IO and no ports.
 
 use super::constants::{CURRENT, NOTHING, PARENT, SEPARATOR};
+use super::errors::PathsError;
 use super::types::{Containment, PathText, Relative, RepoPath, Segment};
 
 /// The root of the repository: the empty path.
@@ -9,30 +10,50 @@ pub fn root() -> RepoPath {
     RepoPath(Box::default())
 }
 
-/// `text` as a path of the repository: separators folded to `/`, `.` segments and empty segments dropped; none when it
-/// climbs above the root with `..`.
-#[must_use]
-pub fn normalize(text: PathText<'_>) -> Option<RepoPath> {
+/// `text` as a path of the repository: separators folded to `/`, `.` segments and empty segments dropped.
+///
+/// # Errors
+///
+/// `EscapesRoot` when `text` climbs above the root with `..`.
+pub fn normalize(text: PathText<'_>) -> Result<RepoPath, PathsError> {
     let mut segments: Vec<&str> = Vec::new();
     for segment in text.0.split(['/', '\\']) {
         match segment {
             NOTHING | CURRENT => {}
             PARENT => {
-                let _: &str = segments.pop()?;
+                if segments.pop().is_none() {
+                    return Err(PathsError::EscapesRoot {
+                        path: text.0.to_owned(),
+                    });
+                }
             }
             other => segments.push(other),
         }
     }
-    Some(RepoPath(segments.join(SEPARATOR).into()))
+    Ok(RepoPath(segments.join(SEPARATOR).into()))
 }
 
-/// `child`, relative, beneath `directory`; none when `child` climbs above the root.
-#[must_use]
-pub fn join(directory: &RepoPath, child: PathText<'_>) -> Option<RepoPath> {
+/// `child`, relative, beneath `directory`.
+///
+/// # Errors
+///
+/// `EscapesRoot` when `child` is rooted or climbs above the root with `..`.
+pub fn join(directory: &RepoPath, child: PathText<'_>) -> Result<RepoPath, PathsError> {
+    if child.0.starts_with(['/', '\\']) || std::path::Path::new(child.0).has_root() {
+        return Err(PathsError::EscapesRoot {
+            path: child.0.to_owned(),
+        });
+    }
     if directory.0.is_empty() {
         return normalize(child);
     }
-    normalize(PathText(&format!("{}{SEPARATOR}{}", directory.0, child.0)))
+    normalize(PathText(&format!("{}{SEPARATOR}{}", directory.0, child.0))).map_err(|error| {
+        match error {
+            PathsError::EscapesRoot { .. } => PathsError::EscapesRoot {
+                path: child.0.to_owned(),
+            },
+        }
+    })
 }
 
 /// The directory holding `path`; none for the root.

@@ -311,13 +311,7 @@ fn unreadable_allows(plan: &Plan, sets: &dyn SetCompiler, whole: &mut Vec<Findin
                             &check.identity.0,
                             tastemaker_values::domain::imports::constants::IMPORTS,
                         ),
-                        tastemaker_values::domain::paths::service::join(
-                            &plan.base,
-                            tastemaker_values::domain::paths::types::PathText(
-                                tastemaker_values::domain::definitions::constants::WORKSPACE_FILE,
-                            ),
-                        )
-                        .unwrap_or_default(),
+                        tastemaker_values::domain::definitions::service::workspace_file(&plan.base),
                         tastemaker_values::domain::imports::service::unreadable_allow(
                             &check.identity,
                             item,

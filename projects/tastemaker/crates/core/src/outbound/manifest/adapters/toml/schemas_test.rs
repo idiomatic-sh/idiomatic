@@ -52,6 +52,12 @@ enum Reading {
     SharedGiven,
     /// A rule with the header every rule has, and each scenario that breaks the shape; the text is ignored.
     ScenarioShapes,
+    /// A `package.toml` whose text is the value's, returning `Err(())` when refused.
+    Package,
+    /// A `spec.toml` whose text is the value's, returning `Err(())` when refused.
+    Spec,
+    /// A `tastemaker.lock` whose text is the value's, returning `Err(())` when refused.
+    LockRefusal,
 }
 
 /// A holder serde reads one value into.
@@ -223,6 +229,56 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || ("\"one\"", Reading::Count),
         expect: Expect::error(()),
     },
+    Case {
+        name: CaseName("a_traversal_in_a_spec_entry_version_is_refused"),
+        word: Word::Refuses,
+        input: || {
+            (
+                "version = 2\nrules = [{ rule = \"p/r@../1.0\", include = [\"**\"] }]\n",
+                Reading::Spec,
+            )
+        },
+        expect: Expect::error(()),
+    },
+    Case {
+        name: CaseName("a_traversal_in_a_spec_entry_package_is_refused"),
+        word: Word::Refuses,
+        input: || {
+            (
+                "version = 2\nrules = [{ rule = \"../r\", include = [\"**\"] }]\n",
+                Reading::Spec,
+            )
+        },
+        expect: Expect::error(()),
+    },
+    Case {
+        name: CaseName("a_traversal_in_a_spec_entry_name_is_refused"),
+        word: Word::Refuses,
+        input: || {
+            (
+                "version = 2\nrules = [{ rule = \"p/..\", include = [\"**\"] }]\n",
+                Reading::Spec,
+            )
+        },
+        expect: Expect::error(()),
+    },
+    Case {
+        name: CaseName("a_traversal_in_a_package_name_is_refused"),
+        word: Word::Refuses,
+        input: || ("name = \"../evil\"\n", Reading::Package),
+        expect: Expect::error(()),
+    },
+    Case {
+        name: CaseName("a_traversal_in_a_lock_version_is_refused"),
+        word: Word::Refuses,
+        input: || {
+            (
+                "version = 1\ndependencies = [\"p\"]\n[packages.p]\npath = \"../p\"\n[packages.p.rules]\nr = \"../../evil\"\n",
+                Reading::LockRefusal,
+            )
+        },
+        expect: Expect::error(()),
+    },
 ];
 
 /// A root naming the Tastemaker that runs.
@@ -365,7 +421,7 @@ fn subject((text, reading): Input) -> Result<Value, Failure> {
                     }],
                 }],
             };
-            let locked = super::lock_text(&lock).0;
+            let locked = super::lock_text(&lock).map_err(|_refusal| ())?.0;
             // The head, the version, then the package by name, its path and its rules by name; no empty list.
             let body = locked
                 .lines()
@@ -410,6 +466,27 @@ fn subject((text, reading): Input) -> Result<Value, Failure> {
             ))
             .map_err(|_refusal| ())?;
             format!("{:?}", read.composition.closed)
+        }
+        Reading::Package => {
+            let parsed = super::package(&crate::outbound::manifest::types::DefinitionText(
+                text.into(),
+            ))
+            .map_err(|_refusal| ())?;
+            format!("{parsed:?}")
+        }
+        Reading::Spec => {
+            let parsed = super::spec(&crate::outbound::manifest::types::DefinitionText(
+                text.into(),
+            ))
+            .map_err(|_refusal| ())?;
+            format!("{parsed:?}")
+        }
+        Reading::LockRefusal => {
+            let parsed = super::lock(&crate::outbound::manifest::types::DefinitionText(
+                text.into(),
+            ))
+            .map_err(|_refusal| ())?;
+            format!("{parsed:?}")
         }
     };
     Ok(if answer == expected(text) {

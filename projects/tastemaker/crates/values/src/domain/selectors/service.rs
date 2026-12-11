@@ -334,7 +334,10 @@ pub fn group(matcher: &PathMatcher, captures: &Captures) -> Option<RepoPath> {
         {
             return None;
         }
-        directory = join(&directory, PathText(&unescaped(Template(&text)).0))?;
+        let Ok(next) = join(&directory, PathText(&unescaped(Template(&text)).0)) else {
+            return None;
+        };
+        directory = next;
     }
     None
 }

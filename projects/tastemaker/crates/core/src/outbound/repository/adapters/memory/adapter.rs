@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use super::constants::{
-    ALREADY_THERE, GIT, GIT_IGNORE, IGNORE, MISSING_FILE, TASTEMAKER, TOO_MANY, TREES,
+    ALREADY_THERE, GIT, GIT_IGNORE, IGNORE, MISSING_FILE, SEPARATOR, TASTEMAKER, TOO_MANY, TREES,
     WORKSPACE_FILE,
 };
 use super::types::{
@@ -17,7 +17,7 @@ use super::types::{
 };
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::{FoundRepository, Repository, RepositoryPort};
-use crate::outbound::repository::types::{Presence, RepoPaths, Walk};
+use crate::outbound::repository::types::{Marker, Presence, RepoPaths, Walk};
 use tastemaker_values::domain::files::types::{
     Declarer, DirectoryName, FileSize, FileText, MachinePath, ModifiedTime, SkippedDirectories,
     SkippedDirectory, Stamp,
@@ -43,21 +43,20 @@ fn missing() -> Error {
     Error::from_raw_os_error(MISSING_FILE)
 }
 
-/// `path` beneath `directory`; the directory itself when it climbs above it.
-fn beneath(directory: &RepoPath, path: PathText<'_>) -> RepoPath {
-    join(directory, path).unwrap_or_else(|| directory.clone())
-}
-
-/// Why a write or a removal of `path` is refused.
-fn unwritten(path: &RepoPath, reason: &Error) -> RepositoryError {
-    RepositoryError::Write {
-        path: path.0.to_string(),
-        reason: reason.to_string(),
+/// A fixed marker name directly beneath `directory`.
+fn marker_path(directory: &RepoPath, marker: Marker<'_>) -> RepoPath {
+    if directory.0.is_empty() {
+        RepoPath(marker.0.into())
+    } else {
+        RepoPath(format!("{}{SEPARATOR}{}", directory.0, marker.0).into())
     }
 }
 
-/// Whether `tree` holds a file at `path`, or a file beneath it.
+/// Whether `tree` holds a file or directory at `path`, or beneath it.
 fn holds(tree: &Tree, path: &RepoPath) -> Presence {
+    if tree.files.contains_key(path) || tree.directories.contains(path) {
+        return Presence::Present;
+    }
     let after = tree.files.range(path.clone()..).map(|(file, _)| file);
     let inside = |file: &RepoPath| containment(file, path) == Containment::Inside;
     let mut below = after.take_while(|file| file.0.starts_with(&*path.0));
@@ -68,9 +67,40 @@ fn holds(tree: &Tree, path: &RepoPath) -> Presence {
     }
 }
 
+/// Whether `tree` holds any file or subdirectory strictly beneath `directory`.
+fn has_children(tree: &Tree, directory: &RepoPath) -> Presence {
+    let strict = |candidate: &RepoPath| {
+        candidate != directory && containment(candidate, directory) == Containment::Inside
+    };
+    let found = tree
+        .files
+        .range(directory.clone()..)
+        .map(|(file, _)| file)
+        .take_while(|file| file.0.starts_with(&*directory.0))
+        .any(strict)
+        || tree
+            .directories
+            .range(directory.clone()..)
+            .take_while(|dir| dir.0.starts_with(&*directory.0))
+            .any(strict);
+    if found {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Why a write or a removal of `path` is refused.
+fn unwritten(path: &RepoPath, reason: &Error) -> RepositoryError {
+    RepositoryError::Write {
+        path: path.0.to_string(),
+        reason: reason.to_string(),
+    }
+}
+
 /// The ignore file `file` of `directory` compiled, when `tree` holds it, leaving out a line that does not compile.
 fn matcher(tree: &Tree, directory: &RepoPath, file: IgnoreFile) -> Option<Gitignore> {
-    let held = tree.files.get(&beneath(directory, PathText(file.0)))?;
+    let held = tree.files.get(&marker_path(directory, Marker(file.0)))?;
     let mut builder = GitignoreBuilder::new(format!("/{}", directory.0));
     for line in held.text.0.lines() {
         drop(builder.add_line(None, line));
@@ -83,7 +113,7 @@ fn matcher(tree: &Tree, directory: &RepoPath, file: IgnoreFile) -> Option<Gitign
 fn ignored(tree: &Tree, path: &RepoPath, kind: Kind, matchers: &mut Matchers) -> Ignoring {
     let absolute = format!("/{}", path.0);
     let mut matched = |directory: &RepoPath, file: IgnoreFile| {
-        let entry = matchers.0.entry(beneath(directory, PathText(file.0)));
+        let entry = matchers.0.entry(marker_path(directory, Marker(file.0)));
         let compiled = entry.or_insert_with(|| matcher(tree, directory, file));
         let is_directory = kind == Kind::Directory;
         let matched =
@@ -100,7 +130,7 @@ fn ignored(tree: &Tree, path: &RepoPath, kind: Kind, matchers: &mut Matchers) ->
             by_git = matched(&directory, IgnoreFile(GIT_IGNORE));
         }
         if saw_git == Presence::Absent {
-            saw_git = holds(tree, &beneath(&directory, PathText(GIT)));
+            saw_git = holds(tree, &marker_path(&directory, Marker(GIT)));
         }
     }
     if by_ignore.is_ignore() || (by_ignore.is_none() && by_git.is_ignore()) {
@@ -162,8 +192,12 @@ impl RepositoryMemoryRepository {
         let Some((scratch, below, tree)) = found else {
             return missing();
         };
-        let below = beneath(&RepoPath::default(), below);
-        let target = beneath(&below, PathText(&path.0));
+        let Ok(below) = join(&RepoPath::default(), below) else {
+            return missing();
+        };
+        let Ok(target) = join(&below, PathText(&path.0)) else {
+            return missing();
+        };
         let at = ScratchPlace {
             scratch,
             below,
@@ -217,26 +251,45 @@ impl RepositoryPort for RepositoryMemoryAdapter {
             &RepoPath::default(),
             || Err(no_workspace()),
             |tree, at| {
-                if holds(tree, &RepoPath(GIT.into())) == Presence::Absent {
-                    return Err(RepositoryError::NoRepository {
-                        workspace: start.0.to_string(),
-                    });
-                }
-                let marked = |directory: &RepoPath| {
-                    tree.files
-                        .contains_key(&beneath(directory, PathText(WORKSPACE_FILE)))
+                let has_entry = |directory: &RepoPath, entry: Marker<'_>| {
+                    holds(tree, &marker_path(directory, entry)) == Presence::Present
                 };
-                let mut above = std::iter::once(at.below.clone()).chain(ancestors(&at.below));
-                above
-                    .find(marked)
-                    .map(|workspace| -> Arc<dyn FoundRepository> {
-                        Arc::new(RepositoryMemoryRepository {
-                            workspace,
-                            start: at.below.clone(),
-                            ..self.bound(at.scratch.clone())
-                        })
+                let above = || std::iter::once(at.below.clone()).chain(ancestors(&at.below));
+                let Some(repository) = above().find(|directory| has_entry(directory, Marker(GIT)))
+                else {
+                    let workspace = above()
+                        .find(|directory| has_entry(directory, Marker(WORKSPACE_FILE)))
+                        .ok_or_else(no_workspace)?;
+                    let workspace_path = if workspace.0.is_empty() {
+                        at.scratch.0.to_string()
+                    } else {
+                        format!("{}{SEPARATOR}{}", at.scratch.0, workspace.0)
+                    };
+                    return Err(RepositoryError::NoRepository {
+                        workspace: workspace_path,
+                    });
+                };
+                let workspace = above()
+                    .take_while(|directory| {
+                        containment(directory, &repository) == Containment::Inside
                     })
-                    .ok_or_else(no_workspace)
+                    .find(|directory| has_entry(directory, Marker(WORKSPACE_FILE)))
+                    .ok_or_else(no_workspace)?;
+                let repo_root = if repository.0.is_empty() {
+                    at.scratch.clone()
+                } else {
+                    MachinePath(format!("{}{SEPARATOR}{}", at.scratch.0, repository.0).into())
+                };
+                let relative_to_repo = |path: &RepoPath| {
+                    relative(path, &repository)
+                        .map_or_else(RepoPath::default, |rest| RepoPath(rest.0.into()))
+                };
+                let found: Arc<dyn FoundRepository> = Arc::new(RepositoryMemoryRepository {
+                    workspace: relative_to_repo(&workspace),
+                    start: relative_to_repo(&at.below),
+                    ..self.bound(repo_root)
+                });
+                Ok(found)
             },
         )
     }
@@ -341,6 +394,23 @@ impl Repository for RepositoryMemoryRepository {
                     files.push(answered(path));
                 }
             }
+            for directory in tree.directories.iter().filter(|directory| {
+                *directory != start && containment(directory, start) == Containment::Inside
+            }) {
+                let chain = ancestors(directory)
+                    .into_iter()
+                    .take_while(|ancestor| ancestor != start)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .chain(std::iter::once(directory.clone()));
+                let _entered = chain.into_iter().all(|dir| {
+                    let known = decided.get(&dir).copied();
+                    let entering = known.unwrap_or_else(|| self.enters(tree, &dir, &mut matchers));
+                    let _: Option<Entering> = decided.insert(dir, entering);
+                    entering == Entering::Enters
+                });
+            }
             let entered = decided
                 .iter()
                 .filter(|(_, entering)| **entering == Entering::Enters);
@@ -396,6 +466,11 @@ impl Repository for RepositoryMemoryRepository {
                     text: text.clone(),
                     writes: Writes(writes.saturating_add(1)),
                 };
+                for ancestor in ancestors(target) {
+                    if !ancestor.0.is_empty() {
+                        let _: bool = tree.directories.insert(ancestor);
+                    }
+                }
                 drop(tree.files.insert(target.clone(), held));
                 Ok(())
             },
@@ -411,8 +486,13 @@ impl Repository for RepositoryMemoryRepository {
                 if tree.files.remove(&at.target).is_some() {
                     return Ok(());
                 }
-                // A directory is there only while it holds a file: one that holds one cannot be removed, and one that holds
-                // none is not there.
+                if tree.directories.contains(&at.target) {
+                    if has_children(tree, &at.target) == Presence::Present {
+                        return Err(refused(Error::from(ErrorKind::DirectoryNotEmpty)));
+                    }
+                    let _: bool = tree.directories.remove(&at.target);
+                    return Ok(());
+                }
                 Err(refused(if holds(tree, &at.target) == Presence::Present {
                     Error::from(ErrorKind::DirectoryNotEmpty)
                 } else {
@@ -422,17 +502,29 @@ impl Repository for RepositoryMemoryRepository {
         )
     }
 
-    fn stamps(&self, paths: &[RepoPath]) -> tastemaker_values::domain::files::types::Stamps {
-        tastemaker_values::domain::files::types::Stamps(self.with(
+    fn stamps(
+        &self,
+        paths: &[RepoPath],
+    ) -> Result<tastemaker_values::domain::files::types::Stamps, RepositoryError> {
+        let found = self.with(
             &RepoPath::default(),
-            || vec![Stamp::default(); paths.len()],
+            || Ok(vec![Stamp::default(); paths.len()]),
             |tree, at| {
-                let stamped = paths
+                paths
                     .iter()
-                    .map(|path| stamp(tree, &beneath(&at.below, PathText(&path.0))));
-                stamped.collect()
+                    .map(|path| {
+                        let target = join(&at.below, PathText(&path.0)).map_err(|error| {
+                            RepositoryError::Read {
+                                path: path.0.to_string(),
+                                reason: error.to_string(),
+                            }
+                        })?;
+                        Ok(stamp(tree, &target))
+                    })
+                    .collect::<Result<Vec<_>, RepositoryError>>()
             },
-        ))
+        )?;
+        Ok(tastemaker_values::domain::files::types::Stamps(found))
     }
 }
 
@@ -465,7 +557,10 @@ impl Repository for RepositoryMemoryProject {
         self.repository.remove(path)
     }
 
-    fn stamps(&self, paths: &[RepoPath]) -> tastemaker_values::domain::files::types::Stamps {
+    fn stamps(
+        &self,
+        paths: &[RepoPath],
+    ) -> Result<tastemaker_values::domain::files::types::Stamps, RepositoryError> {
         self.repository.stamps(paths)
     }
 }

@@ -85,6 +85,7 @@ fn manifest(error: &ManifestError) -> Next {
         ManifestError::Needs { needs, .. } => Next::Fix(format!(
             "install tastemaker {needs}, the version the workspace's `tastemaker.toml` needs: in a repository that has one, run the repository's tool installer with `uv run --script`, which installs every tool at the version the repository declares; elsewhere install it the way Tastemaker's README installs it",
         )),
+        ManifestError::Serialize { .. } => Next::Report,
     }
 }
 
@@ -235,6 +236,9 @@ impl Remedy for add::errors::AddError {
             AddError::Packages(error) => packages(error),
             AddError::Resolution { .. } => {
                 Next::Fix("repair the workspace definitions before changing entries".to_owned())
+            }
+            AddError::InvalidPath { .. } => {
+                Next::Fix("use a relative target inside the repository".to_owned())
             }
             AddError::Relock { .. } => Next::Run("tm check --fix".to_owned()),
             AddError::NoDefinition { .. } => Next::Run("tm list".to_owned()),

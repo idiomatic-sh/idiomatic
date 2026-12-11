@@ -45,6 +45,8 @@ enum Scenario {
     /// A repository whose `kept.txt` only the user's global git excludes file names is listed: `kept.txt` is found, since only
     /// the repository's own ignore files apply.
     GlobalExcludes,
+    /// Symlink refusal across read, write, exists, and walk for file symlinks, directory symlinks, and dangling symlinks.
+    SymlinkRefusal,
 }
 
 /// The repository `Lists` walks: dependency, environment and build directories at the root and nested, and one source file.
@@ -118,6 +120,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_file_only_the_global_git_excludes_name_is_listed"),
         word: Word::Succeeds,
         input: || Scenario::GlobalExcludes,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("symlinks_are_refused_on_read_write_exists_and_walk"),
+        word: Word::Succeeds,
+        input: || Scenario::SymlinkRefusal,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -426,6 +434,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             return listed(directory.path(), &root, &adapter, under, expected);
         }
         Scenario::GlobalExcludes => return global_excludes(),
+        Scenario::SymlinkRefusal => return symlink_refusal(),
         Scenario::WriteBelowFile => {
             let text = FileText("text".into());
             let repository = disk().open(&root);
@@ -443,6 +452,75 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     }
     let found = disk().find(&root)?;
     Ok(found.workspace().0.clone().into_string())
+}
+
+/// Verifies that symbolic links cannot be used to read, write, probe, or walk outside the repository root.
+#[cfg(unix)]
+fn symlink_refusal() -> Result<Value, Failure> {
+    use crate::outbound::repository::types::Presence;
+    let scratch = tempfile::tempdir().map_err(failure)?;
+    let outside_dir = scratch.path().join("outside");
+    let repo_dir = scratch.path().join("repo");
+    std::fs::create_dir_all(&outside_dir).map_err(failure)?;
+    std::fs::create_dir_all(repo_dir.join(".git")).map_err(failure)?;
+    let secret = outside_dir.join("secret.txt");
+    std::fs::write(&secret, "top-secret").map_err(failure)?;
+    std::os::unix::fs::symlink(&secret, repo_dir.join("file_link.txt")).map_err(failure)?;
+    std::os::unix::fs::symlink(&outside_dir, repo_dir.join("dir_link")).map_err(failure)?;
+    let dangling_target = outside_dir.join("created.txt");
+    std::os::unix::fs::symlink(&dangling_target, repo_dir.join("dangling.txt")).map_err(failure)?;
+
+    let repository = disk().open(&MachinePath(repo_dir.display().to_string().into()));
+    let mut problems = Vec::new();
+    let is_symlink_read = |outcome: Result<FileText, RepositoryError>| matches!(outcome, Err(RepositoryError::Read { reason, .. }) if reason.contains("symbolic links"));
+    let is_symlink_write = |outcome: Result<(), RepositoryError>| matches!(outcome, Err(RepositoryError::Write { reason, .. }) if reason.contains("symbolic links"));
+    if !is_symlink_read(repository.read(&RepoPath("file_link.txt".into()))) {
+        problems.push("read followed leaf file symlink");
+    }
+    if !is_symlink_read(repository.read(&RepoPath("dir_link/secret.txt".into()))) {
+        problems.push("read followed ancestor directory symlink");
+    }
+    if !is_symlink_write(
+        repository.write(&RepoPath("file_link.txt".into()), &FileText("pwned".into())),
+    ) {
+        problems.push("write followed leaf file symlink");
+    }
+    if std::fs::read_to_string(&secret).map_err(failure)? != "top-secret" {
+        problems.push("outside secret file was modified through leaf symlink");
+    }
+    if !is_symlink_write(repository.write(
+        &RepoPath("dir_link/pwned.txt".into()),
+        &FileText("pwned".into()),
+    )) {
+        problems.push("write followed ancestor directory symlink");
+    }
+    if outside_dir.join("pwned.txt").exists() {
+        problems.push("file was created outside repository through directory symlink");
+    }
+    if !is_symlink_write(
+        repository.write(&RepoPath("dangling.txt".into()), &FileText("pwned".into())),
+    ) {
+        problems.push("write followed dangling symlink");
+    }
+    if dangling_target.exists() {
+        problems.push("dangling symlink target was created outside repository");
+    }
+    if repository.exists(&RepoPath("dir_link/secret.txt".into())) != Presence::Absent {
+        problems.push("exists leaked presence through ancestor directory symlink");
+    }
+    if !matches!(
+        repository.walk(&RepoPath("dir_link".into())),
+        Err(RepositoryError::Read { reason, .. }) if reason.contains("symbolic links")
+    ) {
+        problems.push("walk followed symlinked start directory");
+    }
+    Ok(problems.join("; "))
+}
+
+/// On non-Unix platforms symlink creation may require privileges.
+#[cfg(not(unix))]
+fn symlink_refusal() -> Result<Value, Failure> {
+    Ok(String::new())
 }
 
 #[test]

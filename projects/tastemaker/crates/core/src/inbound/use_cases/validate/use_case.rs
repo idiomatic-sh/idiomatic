@@ -47,6 +47,7 @@ use tastemaker_values::domain::applications::types::{
     AnswerCell, CellValue, LintAnswer, LintUnknown,
 };
 use tastemaker_values::domain::definitions::constants::{LOCK_FILE, WORKSPACE_FILE};
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::ErrorFile;
 use tastemaker_values::domain::definitions::types::LocalText;
 use tastemaker_values::domain::definitions::types::QueryText;
@@ -894,7 +895,8 @@ impl ValidateUseCaseImpl {
                 Err(
                     ManifestError::Shape { .. }
                     | ManifestError::LockVersion { .. }
-                    | ManifestError::Needs { .. },
+                    | ManifestError::Needs { .. }
+                    | ManifestError::Serialize { .. },
                 ) => {}
             }
         }
@@ -1672,20 +1674,19 @@ impl ValidateUseCaseImpl {
         refused: &mut BTreeSet<tastemaker_values::domain::applications::types::LintRuleId>,
     ) -> Result<AnalysisReport, Problem> {
         // The corpus is relative to the plan's base; the files written are relative to the project's root.
-        let given = corpus
-            .iter()
-            .filter_map(|path| {
-                let at = join(&plan.base, PathText(&path.0)).unwrap_or_else(|| path.clone());
-                written
-                    .get(&at)
-                    .map(|text| crate::outbound::analysis::types::GivenFile {
-                        path: path.clone(),
-                        text: tastemaker_values::domain::contracts::types::RenderedContent(
-                            text.0.clone(),
-                        ),
-                    })
-            })
-            .collect::<Vec<_>>();
+        let mut given = Vec::with_capacity(corpus.len());
+        for path in corpus {
+            let at = join(&plan.base, PathText(&path.0))
+                .map_err(|error| Problem(error.to_string().into()))?;
+            if let Some(text) = written.get(&at) {
+                given.push(crate::outbound::analysis::types::GivenFile {
+                    path: path.clone(),
+                    text: tastemaker_values::domain::contracts::types::RenderedContent(
+                        text.0.clone(),
+                    ),
+                });
+            }
+        }
         self.linted(root, plan, &given, corpus, findings, refused)
     }
 
@@ -1796,7 +1797,7 @@ impl ValidateUseCaseImpl {
         use tastemaker_values::domain::selectors::service::{covers_any, first_match, resolve};
         use tastemaker_values::domain::selectors::types::{Coverage, SelectionContext};
         let directory = RepoPath::default();
-        let file = join(&directory, PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(&directory);
         let root_text = repository.read(&file).map_err(unchecked)?;
         let mut workspace = self
             .manifest
@@ -2283,7 +2284,7 @@ impl ValidateUseCaseImpl {
         located: &dyn crate::outbound::repository::interface::FoundRepository,
     ) -> Result<BTreeMap<PackageName, ResolvedPackage>, ValidateError> {
         let repository = located;
-        let file = join(located.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(located.workspace());
         let text = repository.read(&file)?;
         let workspace = self
             .manifest
@@ -2363,7 +2364,7 @@ impl ValidateUseCaseImpl {
         >,
     ) -> Result<(), ValidateError> {
         let repository = located;
-        let own_lock = join(located.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let own_lock = lock_file(located.workspace());
         if repository.exists(&own_lock) != Presence::Present {
             return Ok(());
         }
@@ -2421,7 +2422,7 @@ impl ValidateUseCaseImpl {
         located: &dyn crate::outbound::repository::interface::FoundRepository,
     ) -> BTreeSet<Release> {
         let repository = located;
-        let lock = join(located.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock = lock_file(located.workspace());
         repository
             .read(&lock)
             .ok() // ignore: idiomatic.arch/no-ok-on-result - a lock that does not read pins none (the doc above), and `check` says why

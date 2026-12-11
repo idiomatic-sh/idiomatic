@@ -176,7 +176,8 @@ fn answer(adapter: &impl ManifestPort, question: Question) -> Result<Value, Fail
                     }],
                 }],
             };
-            Ok(adapter.lock(&adapter.lock_text(&lock))? == lock)
+            let written = adapter.lock_text(&lock)?;
+            Ok(adapter.lock(&written)? == lock)
         }
         Question::EntryAdded => {
             // A rule entry to add.

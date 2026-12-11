@@ -3,19 +3,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use super::project::ProjectFake;
+use super::project::{ProjectFake, find_in_scratch, stamps_of};
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::{FoundRepository, Repository, RepositoryPort};
 use crate::outbound::repository::types::{Presence, RepoPaths, Walk};
 use tastemaker_values::domain::files::types::{
-    Declarer, DirectoryName, FileText, MachinePath, SkippedDirectories, SkippedDirectory, Stamp,
+    Declarer, DirectoryName, FileText, MachinePath, SkippedDirectories, SkippedDirectory,
 };
 use tastemaker_values::domain::paths::service::containment;
 use tastemaker_values::domain::paths::types::{Containment, RepoPath};
 
 /// The directory every repository skips, as the disk adapter does: Tastemaker's own, declared by Tastemaker.
 const VERSION_CONTROL: &str = ".git";
-
 /// The root of the fake's own repository, which `find` and `repository` answer outside a scratch directory.
 const FAKE_ROOT: &str = "/fake";
 
@@ -44,10 +43,14 @@ pub struct RepositoryFake {
     pub scratched: Arc<std::sync::atomic::AtomicUsize>,
     /// The files of each scratch directory, apart from the repository's and from one another, as on a disk.
     pub scratches: Scratches,
+    /// The directories created by writes, keyed by root, kept even when empty until removed.
+    pub directories: Directories,
 }
 
 /// The files of every scratch directory, by directory.
 type Scratches = Arc<Mutex<BTreeMap<MachinePath, BTreeMap<RepoPath, FileText>>>>;
+/// The directories created under each root, by root.
+type Directories = Arc<Mutex<BTreeMap<MachinePath, BTreeSet<RepoPath>>>>;
 
 /// `mutex`, locked: a test that panicked holding it leaves the data as it was.
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -108,12 +111,29 @@ impl RepositoryFake {
 
     /// The project `path` is, or is within, and the rest of the path below it: one made by `project` and not yet dropped.
     fn scratch_of(&self, path: &MachinePath) -> Option<(MachinePath, String)> {
-        let scratches = locked(&self.scratches);
-        scratches.keys().find_map(|scratch| {
+        locked(&self.scratches).keys().find_map(|scratch| {
             let rest = path.0.strip_prefix(&*scratch.0)?;
             let below = rest.strip_prefix('/').or(rest.is_empty().then_some(rest))?;
             Some((scratch.clone(), below.to_owned()))
         })
+    }
+
+    /// The bucket key in `directories` for `root`.
+    fn directory_bucket(&self, root: &MachinePath) -> MachinePath {
+        self.scratch_of(root)
+            .map_or_else(|| MachinePath(FAKE_ROOT.into()), |(scratch, _)| scratch)
+    }
+
+    /// Records every non-empty ancestor of `path` as a created directory under `root`.
+    fn record_ancestors(&self, root: &MachinePath, path: &RepoPath) {
+        let bucket = self.directory_bucket(root);
+        let mut all = locked(&self.directories);
+        let entry = all.entry(bucket).or_default();
+        let mut rest = &*path.0;
+        while let Some((directory, _)) = rest.rsplit_once('/') {
+            let _: bool = entry.insert(RepoPath(directory.into()));
+            rest = directory;
+        }
     }
 
     /// The files of the repository `root` names: a scratch directory's own, or the fake's.
@@ -125,6 +145,15 @@ impl RepositoryFake {
                 .unwrap_or_default(),
             None => self.files().clone(),
         }
+    }
+
+    /// The directories tracked for `root`.
+    fn directories_of(&self, root: &MachinePath) -> BTreeSet<RepoPath> {
+        let bucket = self.directory_bucket(root);
+        locked(&self.directories)
+            .get(&bucket)
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -144,28 +173,14 @@ impl RepositoryPort for RepositoryFake {
 
     fn find(&self, start: &MachinePath) -> Result<Arc<dyn FoundRepository>, RepositoryError> {
         if let Some((scratch, below)) = self.scratch_of(start) {
-            let files = self.files_of(&scratch);
-            let mut directory = below;
-            loop {
-                let candidate = if directory.is_empty() {
-                    "tastemaker.toml".to_owned()
-                } else {
-                    format!("{directory}/tastemaker.toml")
-                };
-                if files.contains_key(&RepoPath(candidate.into())) {
-                    let workspace = RepoPath(directory.clone().into());
-                    return Ok(self.found(scratch, workspace));
-                }
-                match directory.rsplit_once('/') {
-                    Some((above, _)) => directory = above.to_owned(),
-                    None if directory.is_empty() => {
-                        return Err(RepositoryError::NoWorkspace {
-                            start: start.0.to_string(),
-                        });
-                    }
-                    None => directory = String::new(),
-                }
-            }
+            let workspace = find_in_scratch(
+                start,
+                &scratch,
+                below,
+                &self.files_of(&scratch),
+                &self.directories_of(&scratch),
+            )?;
+            return Ok(self.found(scratch, workspace));
         }
         let workspace = match self.workspace.clone() {
             FakeWorkspace::At(workspace) => workspace,
@@ -215,6 +230,7 @@ impl RepositoryPort for RepositoryFake {
         Ok(Box::new(ProjectFake {
             repository: Box::new(self.bound(root.clone())),
             scratches: Arc::clone(&self.scratches),
+            directories: Arc::clone(&self.directories),
             root: root.clone(),
         }))
     }
@@ -236,13 +252,11 @@ impl Repository for RepositoryFake {
     }
 
     fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError> {
-        let repository = &self.root;
         Ok(RepoPaths(
-            self.files_of(repository)
+            self.files_of(&self.root)
                 .keys()
-                // A scratch directory's `.git` is the marker of a repository, never one of its files, as on a disk.
                 .filter(|path| {
-                    self.scratch_of(repository).is_none() || !path.0.starts_with(".git/")
+                    self.scratch_of(&self.root).is_none() || !path.0.starts_with(".git/")
                 })
                 .filter(|path| containment(path, under) == Containment::Inside)
                 .cloned()
@@ -292,6 +306,7 @@ impl Repository for RepositoryFake {
             .files_of(&self.root)
             .keys()
             .any(|file| containment(file, path) == Containment::Inside)
+            || self.directories_of(&self.root).contains(path)
         {
             Presence::Present
         } else {
@@ -313,10 +328,10 @@ impl Repository for RepositoryFake {
                     .or_default()
                     .insert(path.clone(), text.clone()),
             );
+            self.record_ancestors(&self.root, path);
             return Ok(());
         }
         let mut files = self.files();
-        // A file cannot be written below another file, as on a disk.
         let mut above = &*path.0;
         while let Some((directory, _)) = above.rsplit_once('/') {
             if files.contains_key(&RepoPath(directory.into())) {
@@ -328,6 +343,8 @@ impl Repository for RepositoryFake {
             above = directory;
         }
         drop(files.insert(path.clone(), text.clone()));
+        drop(files);
+        self.record_ancestors(&self.root, path);
         Ok(())
     }
 
@@ -339,50 +356,42 @@ impl Repository for RepositoryFake {
         } else {
             self.files().remove(path)
         };
-        // A directory is there only while it holds a file, as the memory adapter says it.
-        match removed {
-            Some(_) => Ok(()),
-            None if self.exists(path) == Presence::Absent => Ok(()),
-            None => Err(RepositoryError::Write {
+        if removed.is_some() {
+            return Ok(());
+        }
+        let has_children = self
+            .files_of(&self.root)
+            .keys()
+            .any(|file| file != path && containment(file, path) == Containment::Inside)
+            || self
+                .directories_of(&self.root)
+                .iter()
+                .any(|dir| dir != path && containment(dir, path) == Containment::Inside);
+        if has_children {
+            return Err(RepositoryError::Write {
                 path: path.0.to_string(),
                 reason: "the directory holds files".to_owned(),
-            }),
+            });
+        }
+        let bucket = self.directory_bucket(&self.root);
+        let removed_dir = locked(&self.directories)
+            .get_mut(&bucket)
+            .is_some_and(|dirs| dirs.remove(path));
+        if removed_dir {
+            Ok(())
+        } else {
+            Err(RepositoryError::Write {
+                path: path.0.to_string(),
+                reason: "no such file or directory".to_owned(),
+            })
         }
     }
 
-    fn stamps(&self, paths: &[RepoPath]) -> tastemaker_values::domain::files::types::Stamps {
-        let found: Vec<Stamp> = {
-            let files = self.files_of(&self.root);
-            paths
-                .iter()
-                .map(|path| {
-                    files.get(path).map_or_else(
-                        || {
-                            // A directory's size is how many files it holds, so an added file changes it.
-                            let held = files
-                                .keys()
-                                .filter(|file| {
-                                    containment(file, path) == Containment::Inside && *file != path
-                                })
-                                .count();
-                            Stamp {
-                                size: tastemaker_values::domain::files::types::FileSize(
-                                    u64::try_from(held).unwrap_or(u64::MAX),
-                                ),
-                                modified: tastemaker_values::domain::files::types::ModifiedTime(0),
-                            }
-                        },
-                        |text| Stamp {
-                            size: tastemaker_values::domain::files::types::FileSize(
-                                u64::try_from(text.0.len()).unwrap_or(u64::MAX),
-                            ),
-                            modified: tastemaker_values::domain::files::types::ModifiedTime(0),
-                        },
-                    )
-                })
-                .collect()
-        };
-        tastemaker_values::domain::files::types::Stamps(found)
+    fn stamps(
+        &self,
+        paths: &[RepoPath],
+    ) -> Result<tastemaker_values::domain::files::types::Stamps, RepositoryError> {
+        Ok(stamps_of(&self.files_of(&self.root), paths))
     }
 }
 

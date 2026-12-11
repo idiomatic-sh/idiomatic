@@ -96,5 +96,9 @@ pub trait Repository: Send + Sync + std::fmt::Debug {
     fn remove(&self, path: &RepoPath) -> Result<(), RepositoryError>;
 
     /// What each file's size and modification time come to, in order; an empty stamp for one that is gone.
-    fn stamps(&self, paths: &[RepoPath]) -> Stamps;
+    ///
+    /// # Errors
+    ///
+    /// `Read` when a file's metadata cannot be read for a reason other than absence.
+    fn stamps(&self, paths: &[RepoPath]) -> Result<Stamps, RepositoryError>;
 }

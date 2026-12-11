@@ -1,8 +1,27 @@
 //! The disk adapter's own plain types: a directory it binds, and a project it makes.
 
+use std::path::PathBuf;
+
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::types::Walk;
 use tastemaker_values::domain::files::types::{DirectoryName, MachinePath, SkippedDirectory};
+
+/// What walking each component of a repository path beneath its root found without following symbolic links.
+pub(super) enum PathState {
+    /// An ancestor directory along the path is a symbolic link.
+    AncestorSymlink,
+    /// The leaf entry itself is a symbolic link.
+    LeafSymlink,
+    /// Every component exists and none is a symbolic link.
+    Existing(std::fs::Metadata),
+    /// A component is missing; carries the deepest existing ancestor and the system error.
+    Missing {
+        /// Deepest existing directory on disk along the path.
+        deepest: PathBuf,
+        /// The system's `NotFound` error.
+        error: std::io::Error,
+    },
+}
 
 /// A directory of the disk, bound to its root: the files beneath it, walked as the adapter that bound it walks.
 #[derive(Debug)]
@@ -48,14 +67,18 @@ pub(super) struct Kept<'a> {
 
 impl Drop for Kept<'_> {
     fn drop(&mut self) {
-        if let Ok(mut shared) = self.into.lock() {
-            shared.files.append(&mut self.walk.files);
-            shared.directories.append(&mut self.walk.directories);
-            shared.links.append(&mut self.walk.links);
-        }
-        if let Ok(mut failed) = self.failed.lock()
-            && failed.is_none()
-        {
+        let mut shared = self
+            .into
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        shared.files.append(&mut self.walk.files);
+        shared.directories.append(&mut self.walk.directories);
+        shared.links.append(&mut self.walk.links);
+        let mut failed = self
+            .failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if failed.is_none() {
             *failed = self.failure.take();
         }
     }

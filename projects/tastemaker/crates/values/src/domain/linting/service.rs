@@ -82,11 +82,17 @@ pub fn git_exclude() -> RepoPath {
 }
 
 /// The paths of `within`, given relative to where the run started, as paths of the repository.
-#[must_use]
-pub fn within_paths(start: &RepoPath, within: &[RepoPath]) -> Vec<RepoPath> {
+///
+/// # Errors
+///
+/// `EscapesRoot` when a path in `within` is rooted or climbs above the repository root.
+pub fn within_paths(
+    start: &RepoPath,
+    within: &[RepoPath],
+) -> Result<Vec<RepoPath>, crate::domain::paths::errors::PathsError> {
     within
         .iter()
-        .map(|path| join(start, PathText(&path.0)).unwrap_or_else(|| path.clone()))
+        .map(|path| join(start, PathText(&path.0)))
         .collect()
 }
 
@@ -141,7 +147,10 @@ pub fn repository_path(base: &RepoPath, path: RepoPath) -> RepoPath {
     if base.0.is_empty() {
         return path;
     }
-    join(base, PathText(&path.0)).unwrap_or(path)
+    match join(base, PathText(&path.0)) {
+        Ok(joined) => joined,
+        Err(_) => path,
+    }
 }
 
 /// The rules whose queries this ryo refuses, `invalid` by query: each a `#query` error in `findings`, on the rule or on
