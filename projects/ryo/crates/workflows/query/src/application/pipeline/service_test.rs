@@ -2134,3 +2134,83 @@ fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches(
         );
     }
 }
+
+#[test]
+fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
+    use super::types::GiantFileGate;
+    use crate::domain::route::types::FileIndex;
+    use std::sync::{Barrier, Mutex};
+
+    let gate = Arc::new(GiantFileGate::new(Count::from(2_usize)));
+    let in_flight = Arc::new(AtomicUsize::new(0_usize));
+    let peak = Arc::new(AtomicUsize::new(0_usize));
+    let seen = Arc::new(Mutex::new(Vec::<FileIndex>::new()));
+    let start_barrier = Arc::new(Barrier::new(8_usize));
+
+    std::thread::scope(|scope| {
+        for worker in 0_usize..8_usize {
+            let gate = Arc::clone(&gate);
+            let in_flight = Arc::clone(&in_flight);
+            let peak = Arc::clone(&peak);
+            let seen = Arc::clone(&seen);
+            let start_barrier = Arc::clone(&start_barrier);
+            let _handle = scope.spawn(move || {
+                let _wait = start_barrier.wait();
+                let record = |idx: FileIndex| {
+                    let current = in_flight.fetch_add(1_usize, Ordering::SeqCst) + 1_usize;
+                    let _prev_peak = peak.fetch_max(current, Ordering::SeqCst);
+                    std::thread::yield_now();
+                    seen.lock().expect("seen lock").push(idx);
+                    let _prev_flight = in_flight.fetch_sub(1_usize, Ordering::SeqCst);
+                };
+                for round in 0_usize..3_usize {
+                    let file_index = FileIndex::from(worker * 3_usize + round);
+                    if let Some(permit) = gate.try_enter() {
+                        record(file_index);
+                        drop(permit);
+                    } else {
+                        gate.defer(file_index);
+                    }
+                    if let Some(admitted) = gate.try_take_deferred() {
+                        record(admitted.file_index);
+                        drop(admitted.permit);
+                    }
+                }
+                while let Some(admitted) = gate.wait_take_deferred() {
+                    record(admitted.file_index);
+                    drop(admitted.permit);
+                }
+            });
+        }
+    });
+
+    assert!(
+        peak.load(Ordering::SeqCst) <= 2_usize,
+        "peak concurrent giant-file permits must never exceed limit"
+    );
+    let mut processed = seen.lock().expect("seen lock").clone();
+    processed.sort_unstable();
+    let expected: Vec<FileIndex> = (0_usize..24_usize).map(FileIndex::from).collect();
+    assert_eq!(
+        processed, expected,
+        "every giant file must run exactly once"
+    );
+
+    // Verify RAII drop releases the permit cleanly even across an unwinding panic.
+    let single_gate = GiantFileGate::new(Count::from(1_usize));
+    let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _permit = single_gate.try_enter().expect("initial permit");
+        assert!(single_gate.try_enter().is_none(), "second permit blocked");
+        panic!("simulated worker panic");
+    }));
+    let Err(payload) = panic_res;
+    assert_eq!(
+        payload.downcast_ref::<&str>(),
+        Some(&"simulated worker panic")
+    );
+    let recovered = single_gate.try_enter();
+    assert!(
+        recovered.is_some(),
+        "permit must be released on drop even after panic"
+    );
+}

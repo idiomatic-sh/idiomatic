@@ -207,16 +207,26 @@ impl CatalogSnapshot {
 }
 
 impl WordTranslationCache {
-    /// Clears only the per-file own-word suffix while retaining the cached frozen base prefix.
+    /// Clears only the per-file own-word suffix while retaining the cached frozen base prefix,
+    /// shrinking oversized file-local buffers back to soft caps.
     pub(crate) fn clear_file(&mut self) {
         self.own_words.clear();
+        if self.own_words.capacity() > crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE {
+            self.own_words
+                .shrink_to(crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE);
+        }
     }
 
-    /// Clears both base and per-file cached translations when the destination run dictionary resets.
+    /// Clears both base and per-file cached translations when the destination run dictionary resets,
+    /// shrinking oversized buffers back to soft caps.
     pub(crate) fn clear_all(&mut self) {
         self.base_snapshot = None;
         self.base_words.clear();
-        self.own_words.clear();
+        if self.base_words.capacity() > crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE {
+            self.base_words
+                .shrink_to(crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE);
+        }
+        self.clear_file();
     }
 
     /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]

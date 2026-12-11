@@ -9,20 +9,30 @@ use ryo_language::Offset;
 /// Scenarios for clearing per-file read indexes.
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
-    /// Clearing empties bindings and lines while preserving capacity.
+    /// Clearing empties bindings and lines while preserving small capacity.
     ClearRetainsCapacity,
+    /// Clearing shrinks oversized buffers from giant files back to soft caps and stays usable.
+    ShrinkOversizedBuffers,
 }
 
 type Input = Scenario;
 type Value = bool;
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("clearing_empties_indexes_and_resets_state"),
-    word: Word::Succeeds,
-    input: || Scenario::ClearRetainsCapacity,
-    expect: Expect::Value(true),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("clearing_empties_indexes_and_resets_state"),
+        word: Word::Succeeds,
+        input: || Scenario::ClearRetainsCapacity,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("clearing_shrinks_oversized_buffers_to_soft_caps"),
+        word: Word::Succeeds,
+        input: || Scenario::ShrinkOversizedBuffers,
+        expect: Expect::Value(true),
+    },
+];
 
 fn subject(scenario: Scenario) -> bool {
     match scenario {
@@ -34,6 +44,25 @@ fn subject(scenario: Scenario) -> bool {
             indexes.bindings.get_mut().state == IndexState::Pending
                 && indexes.lines.get_mut().is_empty()
                 && indexes.lines.get_mut().capacity() >= 1
+        }
+        Scenario::ShrinkOversizedBuffers => {
+            let mut indexes = ReadIndexes::default();
+            indexes
+                .lines
+                .get_mut()
+                .resize(32_768_usize, Offset::from(0_u32));
+            indexes.shapes.get_mut().classes.resize(40_000_usize, None);
+            indexes
+                .word_buf
+                .get_mut()
+                .0
+                .push_str(&"x".repeat(32_768_usize));
+            ModelService.clear(&mut indexes);
+            let shrunk = indexes.lines.get_mut().capacity() <= 4_096_usize
+                && indexes.shapes.get_mut().classes.capacity() <= 16_384_usize
+                && indexes.word_buf.get_mut().0.capacity() <= 4_096_usize;
+            indexes.lines.get_mut().push(Offset::from(7_u32));
+            shrunk && indexes.lines.get_mut().as_slice() == [Offset::from(7_u32)]
         }
     }
 }

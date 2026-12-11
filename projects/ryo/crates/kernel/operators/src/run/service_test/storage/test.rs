@@ -400,3 +400,43 @@ fn released_address(call: &crate::test_tables::PortCall) -> Option<usize> {
         None
     }
 }
+
+#[test]
+fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
+    use crate::run::constants::{
+        SOFT_CAP_GRAPH, SOFT_CAP_LINES, SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES,
+    };
+    use crate::test_tables::Store;
+    use ryo_table::{Count, RowNumber, WorkerShare};
+
+    let mut worker = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    {
+        let state = worker.as_mut();
+        state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));
+        state.spelling.0.resize(SOFT_CAP_SPELLING_BYTES * 4, b'a');
+        state
+            .numbers
+            .resize(SOFT_CAP_NUMBERS * 4, RowNumber::from(0_u32));
+        state
+            .graph
+            .reached_rows
+            .resize(SOFT_CAP_GRAPH * 4, RowNumber::from(0_u32));
+        state.projected.slots.resize(
+            32_768_usize,
+            crate::run::concepts::row_groups::schema::DistinctSlot {
+                epoch: 1_u32,
+                row: RowNumber::from(0_u32),
+                hash: crate::run::concepts::row_groups::schema::GroupHash(0_u64),
+            },
+        );
+        state.projected.len = 1_usize;
+    }
+    crate::run::service::ended(&mut worker);
+    let state = worker.as_ref();
+    assert!(state.lines.capacity() <= SOFT_CAP_LINES);
+    assert!(state.spelling.0.capacity() <= SOFT_CAP_SPELLING_BYTES);
+    assert!(state.numbers.capacity() <= SOFT_CAP_NUMBERS);
+    assert!(state.graph.reached_rows.capacity() <= SOFT_CAP_GRAPH);
+    assert!(state.projected.slots.is_empty());
+    assert_eq!(state.projected.len, 0_usize);
+}

@@ -1,6 +1,6 @@
 //! Cache line starts while a caller visits offsets in a single file.
 
-use super::constants::{LINE_STARTS_NAME, NEXT_FILE_NAME};
+use super::constants::{LINE_STARTS_NAME, NEXT_FILE_NAME, SOFT_CAP_LINE_OFFSETS};
 use super::interface::Locate;
 use super::types::EncodedColumn;
 use super::types::EncodedLine;
@@ -123,6 +123,9 @@ impl<I: Instruments> Locate for LocateService<I> {
     fn next_file(&mut self) {
         let span = self.instruments.enter(PointName::from(TreePoint::NextFile));
         self.starts.offsets.clear();
+        if self.starts.offsets.capacity() > SOFT_CAP_LINE_OFFSETS {
+            self.starts.offsets.shrink_to(SOFT_CAP_LINE_OFFSETS);
+        }
         self.starts.last = 0;
         self.instruments.leave(span, &[]);
     }

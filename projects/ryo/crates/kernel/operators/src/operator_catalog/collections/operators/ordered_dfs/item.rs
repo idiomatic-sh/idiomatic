@@ -75,6 +75,33 @@ pub(crate) struct Walk {
     stack: Vec<EdgeRange>,
 }
 
+/// Shrink oversized DFS scratch buffers back to `cap` at file boundaries; small files do no work.
+pub(crate) fn shrink_to_cap(walk: &mut Walk, cap: ryo_table::Count) {
+    let limit = usize::from(cap);
+    if walk.ordered.capacity() > limit {
+        walk.ordered.clear();
+        walk.ordered.shrink_to(limit);
+    }
+    if walk.outgoing.capacity() > limit {
+        walk.outgoing.clear();
+        walk.outgoing.shrink_to(limit, |entry| entry.hash.0);
+    }
+    if walk.visited.capacity() > limit {
+        walk.visited.clear();
+        walk.visited.shrink_to(limit);
+    }
+    if walk.roots_seen.groups.capacity() > limit {
+        walk.roots_seen.groups.clear();
+        walk.roots_seen
+            .groups
+            .shrink_to(limit, |entry| entry.hash.0);
+    }
+    if walk.stack.capacity() > limit {
+        walk.stack.clear();
+        walk.stack.shrink_to(limit);
+    }
+}
+
 /// Hash a prefix once so visits to further vertices only need to add their source cell.
 fn hash_prefix(columns: &[impl ColumnRead], row: RowNumber) -> rustc_hash::FxHasher {
     let mut hash = rustc_hash::FxHasher::default();

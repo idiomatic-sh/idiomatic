@@ -90,6 +90,19 @@ impl FileClauseState {
         self.present_fields.clear();
         self.deferred_excluded.clear();
     }
+
+    /// Releases oversized per-file clause scratch buffers at file boundaries.
+    pub(crate) fn end_file_and_shrink(&mut self) {
+        use crate::screen::concepts::evaluate::constants::SOFT_CAP_CLAUSE_SCRATCH;
+        self.present_fields.clear();
+        if self.present_fields.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
+            self.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        }
+        self.deferred_excluded.clear();
+        if self.deferred_excluded.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
+            self.deferred_excluded.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        }
+    }
 }
 
 /// Builds an offer map from `language.relations` for provenance checks.

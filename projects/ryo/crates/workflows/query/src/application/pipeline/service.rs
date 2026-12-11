@@ -5,16 +5,17 @@
 
 use super::constants::{
     CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG,
-    MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE,
-    NOT_A_FILE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE,
-    UNCLAIMED_LANGUAGE_REASON,
+    GIANT_FILE_BYTES, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
+    MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, NOT_A_FILE_MESSAGE, RECOGNIZED_LANGUAGE_SEED,
+    ROOT_NOT_DIR_MESSAGE, SESSION_CACHE, UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
 use super::types::{
-    AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest, CachedProgramGroup,
-    CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DiskAccess, DiskObservationLog,
-    ExecutedSlotOutputs, ExecutedSlotReport, ExtractedInventory, FinishedObservations, HeldBytes,
-    HeldFile, HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
+    AdmittedGiantFile, AdmittedSlot, BatchCounters, CachedAdmission, CachedCatalogDigest,
+    CachedProgramGroup, CaseSource, CompiledSlotGlobs, Corpus, CorpusQueryRequest, DiskAccess,
+    DiskObservationLog, ExecutedSlotOutputs, ExecutedSlotReport, ExtractedInventory,
+    FinishedObservations, GiantFileGate, GiantFilePermit, GiantGateState, HeldBytes, HeldFile,
+    HeldReadFailure, HeldSource, ListedSlot, LoadedGroupState, ObservationCompleteness,
     PendingAdmission, Port, PublishEligibility, QueryCount, QueryOutcome, QueryPoint, QueryReport,
     ReadFailureKind, RuleGlobs, ScanShardOutputs, SessionCache, ShardWorkerResult, UnclaimedPolicy,
     Unread, WorkerReadFailure,
@@ -114,7 +115,8 @@ use ryo_ryoql::syntax::service::identity as catalog_identity;
 use ryo_table::{Count, PackTables, WorkerShare};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// Output of [`PipelineService::execute_checked`] carrying both per-slot results and the
 /// pre-publish gate check outcome.
@@ -2605,6 +2607,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             })
             .collect();
         let shard_queue = Mutex::new(VecDeque::from(shards));
+        let giant_gate = GiantFileGate::new(Count::from(MAX_CONCURRENT_GIANT_FILES));
         let spread_result = self
             .parts
             .scheduler
@@ -2614,7 +2617,14 @@ impl<E: PipelineEnv> PipelineService<E> {
                         .unwrap_or(1_usize)
                         .max(1_usize),
                 ));
-                self.execute_worker_batch(ctx, &shared, worker_share, &transfer_vocab, &shard_queue)
+                self.execute_worker_batch(
+                    ctx,
+                    &shared,
+                    worker_share,
+                    &transfer_vocab,
+                    &shard_queue,
+                    &giant_gate,
+                )
             })
             .map_err(|err| PipelineError::Execution {
                 reason: Message::from(err.to_string()),
@@ -2631,6 +2641,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         worker_share: WorkerShare,
         transfer_vocab: &[TransferVocabulary<'_>],
         shard_queue: &Mutex<VecDeque<Shard>>,
+        giant_gate: &GiantFileGate,
     ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
         let mut scratch = self.parts.scan.open(
             shared,
@@ -2664,14 +2675,14 @@ impl<E: PipelineEnv> PipelineService<E> {
                 .enter(PointName::from(QueryPoint::Job));
             let mut shard_files = 0_usize;
             for file_index in batch_shard.files {
-                if let Some(outcome) =
-                    self.scan_shard_file(ctx, file_index, &mut scratch, &mut state)
-                {
-                    shard_files = shard_files.saturating_add(1_usize);
-                    if !outcome.outcomes.is_empty() {
-                        per_file_outcomes.push(outcome);
-                    }
-                }
+                shard_files = shard_files.saturating_add(usize::from(self.scan_shard_entry(
+                    ctx,
+                    file_index,
+                    giant_gate,
+                    &mut scratch,
+                    &mut state,
+                    &mut per_file_outcomes,
+                )));
             }
             self.parts.instruments.leave(
                 job_start,
@@ -2681,6 +2692,13 @@ impl<E: PipelineEnv> PipelineService<E> {
                 }],
             );
         }
+        self.drain_deferred_giants(
+            ctx,
+            giant_gate,
+            &mut scratch,
+            &mut state,
+            &mut per_file_outcomes,
+        );
         scratch.close();
         self.parts.cross_file.receive(&mut state.handover);
         ShardWorkerResult {
@@ -2690,6 +2708,103 @@ impl<E: PipelineEnv> PipelineService<E> {
             open_counters,
             reads: state.reads,
             read_failures: state.read_failures,
+        }
+    }
+
+    /// Scans one shard entry under giant-file admission bounding and opportunistically drains a
+    /// deferred giant file when a permit is free.
+    fn scan_shard_entry<'s>(
+        &'s self,
+        ctx: &ScanRunContext<'_, E>,
+        file_index: FileIndex,
+        giant_gate: &GiantFileGate,
+        scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
+    ) -> Count {
+        let is_giant = ctx
+            .slot
+            .files
+            .get(usize::from(file_index))
+            .is_some_and(|held| held_file_byte_length(held).0 >= GIANT_FILE_BYTES);
+        if is_giant {
+            let Some(permit) = giant_gate.try_enter() else {
+                giant_gate.defer(file_index);
+                return Count::from(0_usize);
+            };
+            let scanned =
+                self.scan_and_collect_file(ctx, file_index, scratch, state, per_file_outcomes);
+            drop(permit);
+            return scanned;
+        }
+        let mut scanned = usize::from(self.scan_and_collect_file(
+            ctx,
+            file_index,
+            scratch,
+            state,
+            per_file_outcomes,
+        ));
+        if let Some(admitted) = giant_gate.try_take_deferred() {
+            scanned = scanned.saturating_add(usize::from(self.scan_and_collect_file(
+                ctx,
+                admitted.file_index,
+                scratch,
+                state,
+                per_file_outcomes,
+            )));
+            drop(admitted.permit);
+        }
+        Count::from(scanned)
+    }
+
+    /// Drains any remaining deferred giant files under bounded concurrency once all shards are claimed.
+    fn drain_deferred_giants<'s>(
+        &'s self,
+        ctx: &ScanRunContext<'_, E>,
+        giant_gate: &GiantFileGate,
+        scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
+    ) {
+        while let Some(admitted) = giant_gate.wait_take_deferred() {
+            let job_start = self
+                .parts
+                .instruments
+                .enter(PointName::from(QueryPoint::Job));
+            let drained = usize::from(self.scan_and_collect_file(
+                ctx,
+                admitted.file_index,
+                scratch,
+                state,
+                per_file_outcomes,
+            ));
+            drop(admitted.permit);
+            self.parts.instruments.leave(
+                job_start,
+                &[MeasurementCount {
+                    name: CountName::from(QueryCount::RowsIn),
+                    value: CountAmount::from(u64::try_from(drained).unwrap_or(u64::MAX)),
+                }],
+            );
+        }
+    }
+
+    /// Scans one file and records any non-empty outcomes, returning `Count(1)` when the file existed.
+    fn scan_and_collect_file<'s>(
+        &'s self,
+        ctx: &ScanRunContext<'_, E>,
+        file_index: FileIndex,
+        scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
+    ) -> Count {
+        if let Some(outcome) = self.scan_shard_file(ctx, file_index, scratch, state) {
+            if !outcome.outcomes.is_empty() {
+                per_file_outcomes.push(outcome);
+            }
+            Count::from(1_usize)
+        } else {
+            Count::from(0_usize)
         }
     }
 
@@ -2995,5 +3110,115 @@ fn group_cross_file_requests(
     GroupedCrossFileRequests {
         rule_requests,
         groups: cf_groups,
+    }
+}
+
+/// Returns the known source byte length of a held file before on-disk reading.
+#[must_use = "compare the file byte length against the giant-file admission threshold"]
+fn held_file_byte_length(held: &HeldFile) -> ByteLength {
+    match &held.source {
+        HeldSource::OnDisk { length, .. } => *length,
+        HeldSource::Resident(bytes) => {
+            ByteLength::from(u64::try_from(bytes.0.len()).unwrap_or(u64::MAX))
+        }
+        HeldSource::Unavailable => ByteLength::from(0_u64),
+    }
+}
+
+impl GiantFileGate {
+    /// Creates a per-run giant-file admission gate allowing at most `limit.max(1)` concurrent
+    /// workers to expand giant files at the same time.
+    #[must_use = "share GiantFileGate across workers in run_scan_shards"]
+    pub(super) fn new(limit: Count) -> Self {
+        Self {
+            limit: Count::from(usize::from(limit).max(1_usize)),
+            deferred_count: AtomicUsize::new(0_usize),
+            state: Mutex::new(GiantGateState::default()),
+            ready: Condvar::new(),
+        }
+    }
+
+    /// Non-blocking attempt to acquire a giant-file permit immediately.
+    #[must_use = "hold the returned permit while scanning the giant file"]
+    pub(super) fn try_enter(&self) -> Option<GiantFilePermit<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = usize::from(state.active);
+        (active < usize::from(self.limit)).then(|| {
+            state.active = Count::from(active.saturating_add(1_usize));
+            GiantFilePermit { gate: self }
+        })
+    }
+
+    /// Defers a giant file to the shared queue while all permits are currently occupied.
+    pub(super) fn defer(&self, file_index: FileIndex) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.deferred.push_back(file_index);
+        let _prev = self.deferred_count.fetch_add(1_usize, Ordering::Release);
+        self.ready.notify_one();
+    }
+
+    /// Opportunistically pops one deferred giant file and acquires a permit without blocking.
+    #[must_use = "scan the returned deferred giant file while holding its permit"]
+    pub(super) fn try_take_deferred(&self) -> Option<AdmittedGiantFile<'_>> {
+        if self.deferred_count.load(Ordering::Acquire) == 0_usize {
+            return None;
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = usize::from(state.active);
+        if active < usize::from(self.limit)
+            && let Some(file_index) = state.deferred.pop_front()
+        {
+            let _prev = self.deferred_count.fetch_sub(1_usize, Ordering::AcqRel);
+            state.active = Count::from(active.saturating_add(1_usize));
+            if state.deferred.is_empty() {
+                self.ready.notify_all();
+            }
+            return Some(AdmittedGiantFile {
+                file_index,
+                permit: GiantFilePermit { gate: self },
+            });
+        }
+        None
+    }
+
+    /// Blocks until a permit is available to scan the next deferred giant file, or returns `None`
+    /// once no deferred giant files remain.
+    #[must_use = "scan the returned deferred giant file while holding its permit"]
+    pub(super) fn wait_take_deferred(&self) -> Option<AdmittedGiantFile<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if state.deferred.is_empty() {
+                return None;
+            }
+            let active = usize::from(state.active);
+            if active < usize::from(self.limit) {
+                let file_index = state.deferred.pop_front()?;
+                let _prev = self.deferred_count.fetch_sub(1_usize, Ordering::AcqRel);
+                state.active = Count::from(active.saturating_add(1_usize));
+                if state.deferred.is_empty() {
+                    self.ready.notify_all();
+                }
+                return Some(AdmittedGiantFile {
+                    file_index,
+                    permit: GiantFilePermit { gate: self },
+                });
+            }
+            state = self
+                .ready
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+impl Drop for GiantFilePermit<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.active = Count::from(usize::from(state.active).saturating_sub(1_usize));
+        self.gate.ready.notify_one();
     }
 }

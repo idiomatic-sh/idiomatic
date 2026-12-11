@@ -163,3 +163,19 @@ pub(crate) const MSG_TARGET_NOT_PREPARED: &str = "target group not prepared";
 
 /// Demand refusal message when a binding is missing from its prepared target group.
 pub(crate) const MSG_BINDING_MISSING: &str = "binding missing from target";
+
+/// Soft capacity retained in `ScanScratchCore::position_words` between files (`16384 × 4 B = 64 KiB`).
+pub(crate) const SOFT_CAP_POSITION_WORDS: usize = 16_384_usize;
+
+/// Soft capacity retained in `ScanScratchCore::file_field_words` between files.
+pub(crate) const SOFT_CAP_FILE_FIELD_WORDS: usize = 1_024_usize;
+
+/// Soft capacity retained in `WordTranslationCache::own_words` between files (`8192 × 4 B = 32 KiB`).
+pub(crate) const SOFT_CAP_OWN_WORD_CACHE: usize = 8_192_usize;
+
+/// Soft capacity retained in `WordTranslationCache::base_words` when reset (`16384 × 4 B = 64 KiB`).
+pub(crate) const SOFT_CAP_BASE_WORD_CACHE: usize = 16_384_usize;
+
+/// Source byte threshold above which `ScanScratchCore::visit_symbols` is replaced after a file visit
+/// so oversized per-file symbol tables are freed immediately without touching small-file reuse.
+pub(crate) const LARGE_FILE_SYMBOLS_SHRINK_BYTES: usize = 64 * 1024;

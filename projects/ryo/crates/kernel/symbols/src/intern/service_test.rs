@@ -397,3 +397,29 @@ fn untouched_layers_share_the_original_prefix_until_an_actual_write() {
     assert_eq!(writer.find(name), TextLookup::Found(assigned));
     assert_eq!(original.find(name), TextLookup::Missing);
 }
+
+#[test]
+fn clear_releases_oversized_suffix_and_preserves_subsequent_interning() {
+    let base_dict = vocabulary();
+    let base_count = base_dict.count();
+    let mut words = layer(&base_dict);
+    for idx in 0_u32..10_000_u32 {
+        let spelling = format!("giant_symbol_{idx:05}_padding");
+        let _id = words.intern(spelling.as_bytes().into());
+    }
+    assert!(words.own.is_some());
+    clear(&mut words);
+    assert!(
+        words.own.is_none(),
+        "oversized suffix must be released on clear instead of staying ratcheted"
+    );
+    assert_eq!(words.count(), base_count);
+    let fresh = TextBytes::from(b"next_file_word".as_slice());
+    let id = words.intern(fresh);
+    assert_eq!(words.find(fresh), TextLookup::Found(id));
+    assert_eq!(words.text(id), fresh);
+    assert_eq!(
+        words.find(b"print".as_slice().into()),
+        TextLookup::Found(3.into())
+    );
+}

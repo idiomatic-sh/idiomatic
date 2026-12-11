@@ -44,7 +44,8 @@ use ryo_ryoql::{CatalogIdentity, RyoQlQuery};
 use ryo_table::Count;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Condvar, Mutex};
 
 /// The outbound port named by an I/O failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -607,4 +608,40 @@ pub(super) struct ShardWorkerResult<S: ryo_table::Tables> {
     pub(super) reads: Count,
     /// Worker-time read failures observed for deferred disk sources.
     pub(super) read_failures: Vec<WorkerReadFailure>,
+}
+
+/// Synchronized concurrency state for [`GiantFileGate`].
+#[derive(Default)]
+pub(super) struct GiantGateState {
+    /// Number of workers currently expanding a giant file.
+    pub(super) active: Count,
+    /// Giant files deferred while all permits were occupied.
+    pub(super) deferred: VecDeque<FileIndex>,
+}
+
+/// Bounded per-run admission gate capping concurrent expansion of giant files across workers
+/// without blocking workers while normal files remain.
+pub(super) struct GiantFileGate {
+    /// Maximum concurrent workers allowed to expand giant files at once (always `>= 1`).
+    pub(super) limit: Count,
+    /// Fast lock-free count of queued deferred giant files to avoid mutex traffic on normal files.
+    pub(super) deferred_count: AtomicUsize,
+    /// Guarded active permit count and deferred giant-file queue.
+    pub(super) state: Mutex<GiantGateState>,
+    /// Condition variable signaled when a permit is released or the deferred queue empties.
+    pub(super) ready: Condvar,
+}
+
+/// RAII concurrency permit returned by [`GiantFileGate`] that releases its slot on drop.
+pub(super) struct GiantFilePermit<'g> {
+    /// Owning per-run gate released when this permit leaves scope.
+    pub(super) gate: &'g GiantFileGate,
+}
+
+/// Deferred giant file paired with the concurrency permit acquired to scan it.
+pub(super) struct AdmittedGiantFile<'g> {
+    /// Canonical file index popped from the deferred giant-file queue.
+    pub(super) file_index: FileIndex,
+    /// RAII permit held for the duration of scanning `file_index`.
+    pub(super) permit: GiantFilePermit<'g>,
 }

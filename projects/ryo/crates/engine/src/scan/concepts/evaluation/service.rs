@@ -651,7 +651,19 @@ where
             worker_group.file_word_cache.clear_file();
             worker_group.named_word_cache.clear_file();
         }
+        worker_group.screen_scratch.end_file_and_shrink();
         ryo_operators::run::service::ended(&mut worker_group.buffers);
+    }
+    core.position_words.clear();
+    if core.position_words.capacity() > crate::scan::constants::SOFT_CAP_POSITION_WORDS {
+        core.position_words
+            .shrink_to(crate::scan::constants::SOFT_CAP_POSITION_WORDS);
+    }
+    if let std::borrow::Cow::Owned(words) = &mut core.file_field_words.0 {
+        words.clear();
+        if words.capacity() > crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS {
+            words.shrink_to(crate::scan::constants::SOFT_CAP_FILE_FIELD_WORDS);
+        }
     }
     failed_by_group
 }

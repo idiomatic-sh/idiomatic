@@ -1,6 +1,9 @@
 //! Fill the reusable columns, assign node positions first and resolve queued token positions on closing each segment.
 
-use super::constants::UNSPECIFIED;
+use super::constants::{
+    SOFT_CAP_DECODED, SOFT_CAP_ELEMENTS, SOFT_CAP_FIELD_BUCKET, SOFT_CAP_SETS, SOFT_CAP_SPARSE,
+    SOFT_CAP_TEXT_BYTES, UNSPECIFIED,
+};
 use super::interface::TreeWrite;
 use super::types::{Completion, FileTreeWriter, OpenNode, PendingToken, Segment, Structure};
 use crate::numbering::{interface::Numbering as _, service::list};
@@ -275,15 +278,17 @@ fn attach_node<I>(
     writer_state.cursor = writer_state.cursor.max(start);
 }
 
-/// Begin a parser pass, preserving the previous file's column capacity.
-///
-/// ```
-/// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
-/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
-/// sink.enter_node(7.into(),0.into(),0.into()); sink.leave_node(1.into());
-/// assert_eq!(finished(&mut sink).kind_of(0.into()), 7.into());
-/// ```
-pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> {
+/// Shrink an already-cleared `Vec` back to `cap` only when its capacity exceeds `cap`.
+#[inline]
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+/// Clear all per-file columns and lazy indexes while preserving existing buffer capacities.
+fn reset_columns<I>(tree: &mut FileTree<I>) {
     let columns = &mut tree.columns;
     invalidate(columns);
     columns.kind.clear();
@@ -296,15 +301,13 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
     columns.topology.children.clear();
     columns.topology.nodes = Count::from(0);
     invalidate_kind_postings(&mut columns.topology.by_kind);
-    columns.topology.by_field.iter_mut().for_each(Vec::clear);
+    for bucket in &mut columns.topology.by_field {
+        bucket.clear();
+    }
     columns.present.0.clear();
     let decoded = &mut columns.decoded;
     decoded.ready.clear();
     decoded.pending.clear();
-    // Reuse last file's actual text record storage during this parse.
-    if decoded.ready.capacity() > decoded.pending.capacity() {
-        std::mem::swap(&mut decoded.ready, &mut decoded.pending);
-    }
     columns.properties.clear();
     columns.texts.clear();
     columns.diagnostics.clear();
@@ -314,7 +317,71 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
     columns.topology.implied.previous.clear();
     columns.sets.clear();
     columns.enclosing_sets.clear();
-    columns.topology.enclosing.iter_mut().for_each(Vec::clear);
+    for bucket in &mut columns.topology.enclosing {
+        bucket.clear();
+    }
+}
+
+/// Clear all per-file columns and lazy indexes, shrinking only buffers that grew past soft caps.
+pub fn clear<I>(tree: &mut FileTree<I>) {
+    let elem_cap = Count::from(SOFT_CAP_ELEMENTS);
+    let field_cap = Count::from(SOFT_CAP_FIELD_BUCKET);
+    let decoded_cap = Count::from(SOFT_CAP_DECODED);
+    let sparse_cap = Count::from(SOFT_CAP_SPARSE);
+    let sets_cap = Count::from(SOFT_CAP_SETS);
+    let oversized_tree = tree.columns.kind.capacity() > SOFT_CAP_ELEMENTS;
+    reset_columns(tree);
+    let columns = &mut tree.columns;
+    if oversized_tree {
+        *columns
+            .topology
+            .spare
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ryo_table::IndexSpare::default();
+    }
+    shrink_vec(&mut columns.kind, elem_cap);
+    shrink_vec(&mut columns.topology.parent, elem_cap);
+    shrink_vec(&mut columns.field, elem_cap);
+    shrink_vec(&mut columns.topology.span, elem_cap);
+    shrink_vec(&mut columns.topology.subtree_end, elem_cap);
+    shrink_vec(&mut columns.ordinal, elem_cap);
+    shrink_vec(&mut columns.topology.child_range, elem_cap);
+    shrink_vec(&mut columns.topology.children, elem_cap);
+    shrink_vec(&mut columns.topology.by_kind.positions, elem_cap);
+    for bucket in &mut columns.topology.by_field {
+        shrink_vec(bucket, field_cap);
+    }
+    let decoded = &mut columns.decoded;
+    shrink_vec(&mut decoded.ready, decoded_cap);
+    shrink_vec(&mut decoded.pending, decoded_cap);
+    shrink_vec(&mut columns.properties, sparse_cap);
+    if columns.texts.capacity() > SOFT_CAP_TEXT_BYTES {
+        columns.texts.shrink_to(SOFT_CAP_TEXT_BYTES);
+    }
+    shrink_vec(&mut columns.diagnostics, sparse_cap);
+    shrink_vec(&mut columns.segments, sparse_cap);
+    shrink_vec(&mut columns.topology.implied.previous, sparse_cap);
+    shrink_vec(&mut columns.sets, sets_cap);
+    for bucket in &mut columns.topology.enclosing {
+        shrink_vec(bucket, elem_cap);
+    }
+}
+
+/// Begin a parser pass, preserving the previous file's column capacity.
+///
+/// ```
+/// use ryo_tree::{FileTree, TreeRead as _, TreeWrite as _, tree_write::service::{finished,writer}};
+/// let mut tree=FileTree::<instrumentation::Off>::default(); let mut sink=writer(&mut tree, 8.into());
+/// sink.enter_node(7.into(),0.into(),0.into()); sink.leave_node(1.into());
+/// assert_eq!(finished(&mut sink).kind_of(0.into()), 7.into());
+/// ```
+pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> {
+    reset_columns(tree);
+    let decoded = &mut tree.columns.decoded;
+    // Reuse last file's actual text record storage during this parse.
+    if decoded.ready.capacity() > decoded.pending.capacity() {
+        std::mem::swap(&mut decoded.ready, &mut decoded.pending);
+    }
     FileTreeWriter {
         tree,
         kinds,

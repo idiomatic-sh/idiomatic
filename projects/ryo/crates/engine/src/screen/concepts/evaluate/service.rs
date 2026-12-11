@@ -120,6 +120,15 @@ impl LazyFactIndex {
     pub(crate) fn clear(&mut self) {
         self.columns.clear();
     }
+
+    /// Drops cached column maps and shrinks the outer map when it grew past the soft cap.
+    pub(crate) fn clear_and_shrink(&mut self) {
+        self.columns.clear();
+        if self.columns.capacity() > super::constants::SOFT_CAP_FACT_COLUMNS {
+            self.columns
+                .shrink_to(super::constants::SOFT_CAP_FACT_COLUMNS);
+        }
+    }
 }
 
 impl LiteralPosIndex {
@@ -128,6 +137,19 @@ impl LiteralPosIndex {
         self.heads.clear();
         self.previous.clear();
         self.scanned_delta = Count::from(0_usize);
+    }
+
+    /// Clears the inverted index and shrinks oversized buffers back to soft caps.
+    pub(crate) fn clear_and_shrink(&mut self) {
+        self.clear();
+        if self.heads.capacity() > super::constants::SOFT_CAP_LITERAL_HEADS {
+            self.heads
+                .shrink_to(super::constants::SOFT_CAP_LITERAL_HEADS);
+        }
+        if self.previous.capacity() > super::constants::SOFT_CAP_LITERAL_PREVIOUS {
+            self.previous
+                .shrink_to(super::constants::SOFT_CAP_LITERAL_PREVIOUS);
+        }
     }
 
     /// Indexes any unindexed tail of `words` and returns all tree positions holding `target`.
@@ -165,6 +187,20 @@ impl DistinctWordScan {
             }
         }
         self.cursor = Count::from(0_usize);
+    }
+
+    /// Resets the distinct-word scan and shrinks oversized buffers back to soft caps.
+    pub(crate) fn clear_and_shrink(&mut self) {
+        self.clear();
+        if self.unique.capacity() > super::constants::SOFT_CAP_DISTINCT_UNIQUE {
+            self.unique
+                .shrink_to(super::constants::SOFT_CAP_DISTINCT_UNIQUE);
+        }
+        if self.seen.capacity() > super::constants::SOFT_CAP_DISTINCT_SEEN_WORDS {
+            self.seen.clear();
+            self.seen
+                .shrink_to(super::constants::SOFT_CAP_DISTINCT_SEEN_WORDS);
+        }
     }
 
     /// Advances the scan until the next unseen `TextId` is discovered.
@@ -266,6 +302,20 @@ impl WitnessEvalState {
             .resize(usize::from(fact_count), FactSlotStatus::Unread);
         self.active_bindings.clear();
         self.distinct_pairs = Count::from(0_usize);
+    }
+
+    /// Releases per-file witness indexes and bitsets immediately after file evaluation, shrinking
+    /// only buffers that grew past soft caps while preserving `tag_cache` across files.
+    pub(crate) fn end_file_and_shrink(&mut self) {
+        self.fact_index.clear_and_shrink();
+        self.literal_positions.clear_and_shrink();
+        self.distinct_words.clear_and_shrink();
+        self.domain_answers.clear();
+        self.active_bindings.clear();
+        if self.active_bindings.capacity() > super::constants::SOFT_CAP_ACTIVE_BINDINGS {
+            self.active_bindings
+                .shrink_to(super::constants::SOFT_CAP_ACTIVE_BINDINGS);
+        }
     }
 }
 

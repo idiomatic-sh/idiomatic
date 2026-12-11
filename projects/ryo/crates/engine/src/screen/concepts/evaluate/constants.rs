@@ -23,3 +23,27 @@ pub(crate) const BITS_PER_WORD: usize = 64_usize;
 
 /// Safe upper bound for dense fact-key bitmask positions before falling back to `Unconstrained`.
 pub(crate) const MAX_FACT_BITMASK_KEY: u32 = 65_536_u32;
+
+/// Soft capacity retained in `LazyFactIndex::columns` between files.
+pub(crate) const SOFT_CAP_FACT_COLUMNS: usize = 32_usize;
+
+/// Soft capacity retained in `LiteralPosIndex::heads` between files.
+pub(crate) const SOFT_CAP_LITERAL_HEADS: usize = 4_096_usize;
+
+/// Soft capacity retained in `LiteralPosIndex::previous` between files.
+pub(crate) const SOFT_CAP_LITERAL_PREVIOUS: usize = 16_384_usize;
+
+/// Soft capacity retained in `DistinctWordScan::unique` between files.
+pub(crate) const SOFT_CAP_DISTINCT_UNIQUE: usize = 4_096_usize;
+
+/// Soft word capacity retained in `DistinctWordScan::seen` (`256 × 64 = 16384` bits).
+pub(crate) const SOFT_CAP_DISTINCT_SEEN_WORDS: usize = 256_usize;
+
+/// Soft capacity retained in `WitnessEvalState::active_bindings` between files.
+pub(crate) const SOFT_CAP_ACTIVE_BINDINGS: usize = 512_usize;
+
+/// Soft capacity retained in per-file clause scratch sets (`present_fields`, `deferred_excluded`).
+pub(crate) const SOFT_CAP_CLAUSE_SCRATCH: usize = 256_usize;
+
+/// Soft capacity retained in `ScreenScratch::{absent, exact}` maps between files.
+pub(crate) const SOFT_CAP_VERDICT_MAPS: usize = 64_usize;

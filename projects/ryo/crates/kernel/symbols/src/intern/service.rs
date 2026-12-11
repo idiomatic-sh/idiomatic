@@ -39,13 +39,33 @@ pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
     &dictionary.base
 }
 
-/// Forget worker additions. Unshared buffers retain their allocation for the next file.
+/// Maximum spelling byte capacity retained in a cleared worker suffix (`128 KiB`).
+const SOFT_CAP_BYTES: usize = 128 * 1024;
+
+/// Maximum boundary / hash-table slot capacity retained in a cleared worker suffix.
+const SOFT_CAP_SLOTS: usize = 8_192;
+
+/// Forget worker additions. Unshared buffers below soft caps retain their allocation for the next
+/// file; oversized suffixes from large files are released so Peak RSS does not ratchet across files.
 pub fn clear(dictionary: &mut Dictionary) {
     drop(dictionary.own.as_deref().and_then(take_published));
     dictionary.prefix = ReadPrefix::Base;
     dictionary.next = dictionary.base.count();
     if let Some(slots) = dictionary.own.as_mut().and_then(Arc::get_mut) {
-        if let Ok(first) = u32::try_from(u64::from(dictionary.next)) {
+        let ordinary_cap = match &slots.ordinary {
+            OrdinaryIndex::Compact(index) => index.capacity(),
+            OrdinaryIndex::Wide(index) => index.capacity(),
+        };
+        let boundaries_cap = match &slots.boundaries {
+            SlotBounds::Small(small) => small.capacity(),
+            SlotBounds::Full(full) => full.capacity(),
+        };
+        let oversized = slots.bytes.0.capacity() > SOFT_CAP_BYTES
+            || ordinary_cap > SOFT_CAP_SLOTS
+            || boundaries_cap > SOFT_CAP_SLOTS;
+        if oversized {
+            dictionary.own = None;
+        } else if let Ok(first) = u32::try_from(u64::from(dictionary.next)) {
             drop(slots.view.0.take());
             slots.first = TextId::from(first);
             match &mut slots.ordinary {
