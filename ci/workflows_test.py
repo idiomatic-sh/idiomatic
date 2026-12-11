@@ -1,4 +1,4 @@
-"""The repository's workflows are a thin edge over Asymptote 0.2.1: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
+"""The repository's workflows are a thin edge over Asymptote 0.2.2: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / ".github/workflows"
 WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
-# The one command a job's checks are, with optional root, groups, and --diff <rev>.
+# The one command a job's checks are, with optional format, root, groups, and --diff <rev>.
 CHECK = re.compile(
-    r'asymptote check( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?'
+    r'asymptote check( --format github)?( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?'
 )
 # A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
@@ -432,13 +432,16 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
     expected_check_run = (
-        'asymptote check --root "projects/$PRODUCT" --groups '
+        'asymptote check --format github --root "projects/$PRODUCT" --groups '
         "${{ github.event_name == 'pull_request' && 'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main' }}"
     )
     check_steps = [step for step in linux_steps if "asymptote check" in step.get("run", "")]
     assert len(check_steps) == 1
     assert check_steps[0].get("run") == expected_check_run
     assert check_steps[0].get("env") == {"BASE_REF": "${{ github.base_ref }}", "PRODUCT": "${{ matrix.product }}"}
+    assert [step["run"] for step in jobs["pull-request"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        "asymptote check --format github --root . --groups pull-request"
+    ]
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
@@ -468,6 +471,9 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
         "release-hack",
         "release-resolution",
     } <= groups
+    assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        "asymptote check --format github --root ${{ matrix.root }} --groups ${{ matrix.group }}"
+    ]
     # No product currently declares [workspace.metadata.api] package, so no wasted macOS api row is scheduled.
     assert not any(row["group"] == "api" for row in rows)
 
@@ -523,7 +529,7 @@ def test_root_runs_only_the_repository_s_own_groups_on_every_event() -> None:
     root = jobs["root"]
     assert root.get("if") == READY and "needs" not in root
     assert [step["run"] for step in root["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --root . --groups repository,repository-check"
+        "asymptote check --format github --root . --groups repository,repository-check"
     ]
     root_groups = {g for tool in tomllib.loads(read(ROOT / "asymptote.toml"))["tools"] for g in tool["groups"]}
     assert {"repository", "repository-check", "repository-nightly", "pull-request"} <= root_groups
@@ -563,6 +569,9 @@ def test_release_yml_uses_hexagonal_dispatch_and_publish_with_zero_bash_loops() 
 def test_a_hand_release_asks_each_product_only_the_groups_it_declares() -> None:
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     assert workflow["jobs"]["check"]["strategy"]["matrix"]["include"] == HAND_ROWS
+    assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
+        "asymptote check --format github --root ${{ matrix.root || format('projects/{0}', inputs.product) }} --groups ${{ matrix.group }}"
+    ]
     assert [step["run"] for step in workflow["jobs"]["groups"]["steps"] if "run" in step] == [
         "uv run ci/groups/command.py --product ${{ inputs.product }} --rows"
     ]
@@ -604,7 +613,7 @@ def test_a_hand_run_opens_one_product_s_release_pull_request_after_its_lint_and_
     jobs = workflow["jobs"]
     assert set(jobs) == {"check", "release_pr"}
     assert [step["run"] for step in jobs["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
-        "asymptote check --root projects/${{ inputs.product }} --groups lint"
+        "asymptote check --format github --root projects/${{ inputs.product }} --groups lint"
     ]
     assert "secrets." not in read(DIRECTORY / "release-pr.yml")
     for name in PRODUCTS:
@@ -675,17 +684,39 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         assert retired not in by_id, retired
     # Every product wires `test-affected` as its single nextest runner in `pr-test`, a uniform full-workspace
     # `test-main` in `pr-main`, and `pr-clippy` for PR clippy (skipping heavy benches on products that have them).
-    expected_main_run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
+    expected_main_run = [
+        "python3",
+        "../../ci/scripts/checks/junit_run.py",
+        "nextest",
+        "--workspace",
+        "--locked",
+        "--all-features",
+        "--no-tests=fail",
+    ]
+    expected_default_run = [
+        "uv",
+        "run",
+        "--quiet",
+        "--script",
+        "../../ci/scripts/checks/junit_run.py",
+        "nextest",
+        "--workspace",
+        "--locked",
+    ]
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         assert pr_main_tools == ["test-main"], (product, pr_main_tools)
         assert product_tools["test-main"]["run"] == expected_main_run, product
+        assert product_tools["test-main"]["output"] == "junit", product
         assert "target" not in product_tools["test-main"], product
         affected_tool = product_tools["test-affected"]
-        assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py"], product
+        assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py", "--junit"], product
+        assert affected_tool["output"] == "junit", product
         assert {"pr", "pr-test"} <= set(affected_tool["groups"]), product
         assert "target" not in affected_tool, product
+        assert product_tools["test-default"]["run"] == expected_default_run, product
+        assert product_tools["test-default"]["output"] == "junit", product
         pr_test_nextest = [
             tid for tid, t in product_tools.items() if "pr-test" in t["groups"] and ("nextest" in " ".join(t["run"]) or tid == "test-affected")
         ]

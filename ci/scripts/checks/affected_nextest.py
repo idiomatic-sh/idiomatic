@@ -19,6 +19,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+if not __package__:
+    _REPO_ROOT = str(Path(__file__).resolve().parents[3])
+    if _REPO_ROOT not in sys.path:
+        sys.path.insert(0, _REPO_ROOT)
+
+from ci.scripts.checks.junit_run import EMPTY_JUNIT_XML, run_nextest  # noqa: E402
+
 REPO_WORKSPACE_TRIGGERS = frozenset(
     {
         "rust-toolchain.toml",
@@ -433,6 +440,11 @@ def parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, tuple[str, ...]
     parser.add_argument("--all", action="store_true", help="Run nextest across the entire workspace (--workspace).")
     parser.add_argument("--dry-run", action="store_true", help="Print the selected packages and nextest command without executing.")
     parser.add_argument(
+        "--junit",
+        action="store_true",
+        help='Emit JUnit XML on stdout and send runner logs to stderr (for Asymptote `output = "junit"`).',
+    )
+    parser.add_argument(
         "--files",
         nargs="+",
         default=None,
@@ -469,22 +481,33 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, env: Map
                 else:
                     selection = select_targets(graph, repo_root, changed)
 
+    log_stream = sys.stderr if args.junit else sys.stdout
     command = build_nextest_command(selection, extra_args)
     if command is None:
-        print(f"affected_nextest: {selection.reason}; skipping nextest")
+        print(f"affected_nextest: {selection.reason}; skipping nextest", file=log_stream)
+        if args.junit:
+            sys.stdout.write(EMPTY_JUNIT_XML)
+            sys.stdout.flush()
         return 0
 
     if selection.mode == "packages":
-        print(f"affected_nextest: {selection.reason}")
-        print(f"affected_nextest: direct=[{', '.join(selection.direct)}]")
-        print(f"affected_nextest: affected=[{', '.join(selection.packages)}]")
+        print(f"affected_nextest: {selection.reason}", file=log_stream)
+        print(f"affected_nextest: direct=[{', '.join(selection.direct)}]", file=log_stream)
+        print(f"affected_nextest: affected=[{', '.join(selection.packages)}]", file=log_stream)
     else:
-        print(f"affected_nextest: {selection.reason}; running --workspace")
-    print(f"affected_nextest: command={shlex.join(command)}")
+        print(f"affected_nextest: {selection.reason}; running --workspace", file=log_stream)
+    print(f"affected_nextest: command={shlex.join(command)}", file=log_stream)
 
     if args.dry_run:
+        if args.junit:
+            sys.stdout.write(EMPTY_JUNIT_XML)
+            sys.stdout.flush()
         return 0
 
+    if args.junit:
+        if command[:3] != ["cargo", "nextest", "run"]:
+            raise RuntimeError(f"unexpected nextest command prefix: {command[:3]!r}")
+        return run_nextest(command[3:], cwd=work_dir)
     completed = subprocess.run(command, cwd=work_dir, check=False)
     return completed.returncode
 

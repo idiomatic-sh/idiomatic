@@ -380,3 +380,42 @@ def test_real_git_branch_and_uncommitted_edit_detected_by_dry_run(tmp_path: Path
 
     changed = affected._git_changed_paths(tmp_path, "main")
     assert changed == ["README.md", "crates/a/src/lib.rs"]
+
+
+def test_junit_flag_emits_valid_empty_xml_on_skip_and_routes_logs_to_stderr() -> None:
+    import xml.etree.ElementTree as ET
+
+    script = Path(__file__).with_name("affected_nextest.py")
+    done = subprocess.run(
+        [sys.executable, str(script), "--junit", "--files", "projects/ryo/README.md"],
+        cwd=REPO_ROOT / "projects/ryo",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "skipping nextest" in done.stderr
+    assert "skipping nextest" not in done.stdout
+    root = ET.fromstring(done.stdout)
+    assert root.tag == "testsuites"
+    assert root.attrib.get("failures") == "0"
+    assert root.attrib.get("errors") == "0"
+
+
+def test_junit_flag_executes_run_nextest_and_forwards_exit_code(monkeypatch, capsys) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run_nextest(args, *, cwd=None):
+        captured["args"] = list(args)
+        captured["cwd"] = cwd
+        print('<?xml version="1.0" encoding="UTF-8"?><testsuites tests="1" failures="1" errors="0"/>')
+        return 100
+
+    monkeypatch.setattr(affected, "run_nextest", fake_run_nextest)
+    code = affected.main(["--all", "--junit"], cwd=REPO_ROOT / "projects/asymptote")
+    out = capsys.readouterr()
+    assert code == 100
+    assert captured["args"] == ["--workspace", "--locked", "--all-features", "--no-tests=fail"]
+    assert "running --workspace" in out.err
+    assert "running --workspace" not in out.out
+    assert "<testsuites" in out.out
