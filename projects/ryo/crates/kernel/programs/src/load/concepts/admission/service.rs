@@ -1,15 +1,37 @@
 //! Admission flags and reverse reachability coverage derived from lowered plans.
 
 use crate::load::types::{
-    Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse, RuleCoverage,
+    Admission, CompactCatalog, CompactPlannedRule, HostFiles, HostSlicing, InventoryNeed,
+    LayoutUse, PoolStepIndex, RuleCoverage,
 };
 use ryo_operators::{HostedNumber, OperatorCall, RelationInput, StepNumber, StepScope};
-use ryo_plan::{Plan, PlanEmit, PlannedRule, RelationSource, RuleSlice};
+use ryo_plan::{PlanEmit, RelationSource, RuleSlice};
 use ryo_relations::{
     Catalog as _, CatalogService, HostKind, HostedRelation, Relation, RelationName,
 };
 use ryo_table::Count;
 use std::collections::BTreeSet;
+
+/// Look up one pooled [`OperatorCall`] by its compact [`PoolStepIndex`].
+pub(crate) fn step_call(
+    catalog: &CompactCatalog,
+    pool_index: PoolStepIndex,
+) -> Option<&OperatorCall> {
+    let Ok(idx) = usize::try_from(pool_index.0) else {
+        return None;
+    };
+    catalog.step_pool.get(idx)
+}
+
+/// Look up the [`OperatorCall`] at `step_index` inside `rule`.
+pub(crate) fn rule_step<'a>(
+    catalog: &'a CompactCatalog,
+    rule: &CompactPlannedRule,
+    step_index: StepNumber,
+) -> Option<&'a OperatorCall> {
+    let &pool_idx = rule.step_indices.get(usize::from(step_index))?;
+    step_call(catalog, pool_idx)
+}
 
 /// Convert a [`RelationInput`] into a slice index.
 pub(crate) fn relation_index(input: RelationInput) -> Count {
@@ -34,14 +56,14 @@ fn host_file_keying(hosted: &[HostedRelation], number: HostedNumber) -> HostFile
 
 /// Check whether every `File`-bearing host base occurrence stays `PerFile` under `scopes`.
 fn host_slicing_for(
-    plan: &Plan,
-    planned: &PlannedRule,
+    catalog: &CompactCatalog,
+    planned: &CompactPlannedRule,
     hosted: &[HostedRelation],
     scopes: &[StepScope],
 ) -> HostSlicing {
-    for (step_index, call) in planned.steps.iter().enumerate() {
-        if let OperatorCall::Base(input) = call
-            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+    for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
             && let RelationSource::Hosted(number) = relation.source
             && host_file_keying(hosted, number) == HostFiles::Keyed
             && scopes.get(step_index) != Some(&StepScope::PerFile)
@@ -54,8 +76,8 @@ fn host_slicing_for(
 
 /// Derive a rule's admission flags from its lowered steps, scopes, slice, and hosted schema.
 pub(crate) fn compute_admission(
-    plan: &Plan,
-    planned: &PlannedRule,
+    catalog: &CompactCatalog,
+    planned: &CompactPlannedRule,
     referenced_hosts: &[HostedNumber],
     hosted: &[HostedRelation],
 ) -> Admission {
@@ -69,11 +91,11 @@ pub(crate) fn compute_admission(
     };
     let sliced_host = match file_cells {
         HostFiles::Unkeyed => HostSlicing::Unsliced,
-        HostFiles::Keyed => host_slicing_for(plan, planned, hosted, &planned.scopes),
+        HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
     };
-    let reads_inventory = planned.steps.iter().any(|call| {
-        if let OperatorCall::Base(input) = call
-            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+    let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
+        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
         {
             return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
                 || relation.name.as_ref()
@@ -88,10 +110,12 @@ pub(crate) fn compute_admission(
     };
     let layout = match &planned.slice {
         RuleSlice::Unsliced => LayoutUse::Unproved,
-        RuleSlice::Sliced(slice) => match host_slicing_for(plan, planned, hosted, &slice.steps) {
-            HostSlicing::Sliced => LayoutUse::Proved,
-            HostSlicing::Unsliced => LayoutUse::Unproved,
-        },
+        RuleSlice::Sliced(slice) => {
+            match host_slicing_for(catalog, planned, hosted, &slice.steps) {
+                HostSlicing::Sliced => LayoutUse::Proved,
+                HostSlicing::Unsliced => LayoutUse::Unproved,
+            }
+        }
     };
     Admission {
         file_cells,
@@ -196,12 +220,12 @@ fn canonical_relations(mut names: Vec<RelationName>) -> Box<[RelationName]> {
 
 /// Derive reverse reachability and negative dependency coverage for one step-scope assignment.
 pub(crate) fn compute_coverage(
-    plan: &Plan,
-    planned: &PlannedRule,
+    catalog: &CompactCatalog,
+    planned: &CompactPlannedRule,
     emit_info: &PlanEmit,
     scopes: &[StepScope],
 ) -> RuleCoverage {
-    let step_count = planned.steps.len();
+    let step_count = planned.step_indices.len();
     let mut reached = vec![false; step_count];
     let mut negative_file = vec![false; step_count];
     let mut negative_project = vec![false; step_count];
@@ -220,7 +244,7 @@ pub(crate) fn compute_coverage(
         if !reached.get(step_index).copied().unwrap_or(false) {
             continue;
         }
-        let Some(call) = planned.steps.get(step_index) else {
+        let Some(call) = rule_step(catalog, planned, StepNumber::from(step_index)) else {
             continue;
         };
         let step_scope = scopes
@@ -264,9 +288,9 @@ pub(crate) fn compute_coverage(
     let mut reads_list = Vec::new();
     let mut neg_file_list = Vec::new();
     let mut neg_project_list = Vec::new();
-    for (step_index, call) in planned.steps.iter().enumerate() {
-        if let OperatorCall::Base(input) = call
-            && let Some(relation) = plan.relations.get(usize::from(relation_index(*input)))
+    for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+        if let Some(OperatorCall::Base(input)) = step_call(catalog, pool_idx)
+            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
             && matches!(relation.source, RelationSource::Catalog(_))
         {
             if reached.get(step_index).copied().unwrap_or(false) {

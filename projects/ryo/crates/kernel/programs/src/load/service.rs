@@ -6,13 +6,14 @@ use super::constants::{
 };
 use super::interface::Load;
 use super::types::{
-    Admission, AdmittedRecord, LoadEntry, LoadRequest, LoadedRules, PlanLocation, ProgramBase,
-    Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule,
-    RuleCoverage, RuleRefusal, SharedLoadedPlan, SharedPrograms,
+    Admission, AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadEntry, LoadRequest,
+    LoadedRules, PlanLocation, PoolStepIndex, ProgramBase, Programs, ProgramsCount,
+    ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule, RuleCoverage, RuleRefusal,
+    SharedLoadedPlan, SharedPrograms,
 };
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
 use crate::load::concepts::assembly::service::{
-    classify_load_candidates, resolve_candidate_slot, seed_dictionary,
+    classify_load_candidates, compact_plan, resolve_candidate_slot, seed_dictionary,
 };
 use crate::load::concepts::assembly::types::{
     AssembledEntry, AssembledLoad, ClassifiedCandidates, SharedPlanBuild, SliceRuleCoverage,
@@ -25,10 +26,12 @@ use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName, count_literal,
     outcome_literal, point_literal,
 };
-use ryo_operators::{HostedNumber, OperatorFault, Prepare, PreparedProgram, RuleOrdinal};
+use ryo_operators::{
+    HostedNumber, OperatorCall, OperatorFault, Prepare, PreparedProgram, RuleOrdinal,
+};
 use ryo_plan::{
-    BindingSlice, Lower, LowerRequest, PackPrograms, Plan, PlanEmit, PlanError, PlannedRule,
-    RuleCut, RuleEmit,
+    BindingSlice, Lower, LowerRequest, PackPrograms, Plan, PlanEmit, PlanError, RuleCut, RuleEmit,
+    WorkerRule,
 };
 use ryo_relations::{HostedRelation, KindVocabularies, Terms};
 use ryo_ryoql::{Parse, ParsedModules, QueryModuleCatalog, UnreadFragment};
@@ -164,7 +167,8 @@ impl<E: LoadEnv> LoadService<E> {
     fn assemble_load(
         &self,
         plan: Plan,
-        parsed: &ParsedLoad,
+        order: &[RuleOrderEntry],
+        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
         hosted_declarations: &[HostedRelation],
     ) -> AssembledLoad {
         let mut seeded = seed_dictionary(self.terms.declared_terms());
@@ -174,18 +178,34 @@ impl<E: LoadEnv> LoadService<E> {
         }
 
         let ClassifiedCandidates { slots, workers } =
-            classify_load_candidates(&plan, parsed, &unplanned_by_rule);
-        let shared_build = if workers.is_empty() {
+            classify_load_candidates(&plan, order, pre_refused, &unplanned_by_rule);
+        // Snapshot the merged LogicalProgram first, then immediately compact `plan` (deduplicating
+        // all per-rule OperatorCall vectors) so `Prepare::prepare` runs without 35+ MB of duplicate
+        // per-rule plan steps live on the heap simultaneously.
+        let captured = if workers.is_empty() {
             None
         } else {
             Some(self.lower.logical(&plan, &workers, |logical, nodes| {
-                let prepared = self.prepare.prepare(logical, &[], &mut seeded.dictionary);
-                SharedPlanBuild {
-                    prepared: prepared.map(Arc::new),
+                (
+                    ryo_operators::prepare::service::capture_logical(logical),
                     nodes,
-                }
+                )
             }))
         };
+        let compact = compact_plan(plan);
+        let shared_build = captured.map(|(owned_logical, nodes)| {
+            let lists = ryo_operators::prepare::service::borrow_owned_lists(&owned_logical);
+            let logical =
+                ryo_operators::prepare::service::build_borrowed_logical(&owned_logical, &lists);
+            let prepared = self.prepare.prepare(&logical, &[], &mut seeded.dictionary);
+            drop(logical);
+            drop(lists);
+            drop(owned_logical);
+            SharedPlanBuild {
+                prepared: prepared.map(Arc::new),
+                nodes,
+            }
+        });
 
         let mut refused_by_dense: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
         if let Some(build) = &shared_build
@@ -202,7 +222,7 @@ impl<E: LoadEnv> LoadService<E> {
         let mut refused = Vec::new();
         for slot in slots {
             let entry = resolve_candidate_slot(
-                &plan,
+                &compact,
                 hosted_declarations,
                 shared_build.as_ref(),
                 &refused_by_dense,
@@ -226,7 +246,7 @@ impl<E: LoadEnv> LoadService<E> {
         }
 
         let frozen = ryo_symbols::intern::service::freeze(seeded.dictionary);
-        let catalogs = vec![plan];
+        let catalogs = vec![compact];
         let reusable_build = shared_build.and_then(|build| {
             let Ok(shared_plan) = build.prepared else {
                 return None;
@@ -262,10 +282,26 @@ impl<E: LoadEnv> LoadService<E> {
 
 /// Borrowed catalog plan and planned rule resolved for an original load ordinal.
 pub(crate) struct PlannedEntry<'a> {
-    /// Owning catalog plan.
-    pub plan: &'a Plan,
-    /// Planned rule inside `plan`.
-    pub rule: &'a PlannedRule,
+    /// Owning compacted catalog plan.
+    pub plan: &'a CompactCatalog,
+    /// Compact planned rule inside `plan`.
+    pub rule: &'a CompactPlannedRule,
+}
+
+/// Reconstruct a temporary [`Plan`] for `workers` from a [`CompactCatalog`].
+pub(crate) fn materialize_plan_for_workers(
+    catalog: &CompactCatalog,
+    workers: &[WorkerRule],
+) -> Plan {
+    crate::load::concepts::assembly::service::materialize_plan_for_workers(catalog, workers)
+}
+
+/// Look up one pooled [`OperatorCall`] by its [`PoolStepIndex`].
+pub(crate) fn compact_step_call(
+    catalog: &CompactCatalog,
+    pool_index: PoolStepIndex,
+) -> Option<&OperatorCall> {
+    crate::load::concepts::admission::service::step_call(catalog, pool_index)
 }
 
 /// Build `rows_in` and `rows_out` measurement counts.
@@ -319,10 +355,15 @@ impl<E: LoadEnv> Load for LoadService<E> {
         let total_rules: usize = request.packs.iter().map(|pack| pack.rules.len()).sum();
 
         let parse_start = self.instruments.enter(ProgramsPoint::LoadParse.into());
-        let parsed = self.parse_packs(&request);
+        let ParsedLoad {
+            packs,
+            pre_refused,
+            order,
+            parsed_count,
+        } = self.parse_packs(&request);
         self.instruments.leave(
             parse_start,
-            &row_counts(Count::from(total_rules), parsed.parsed_count),
+            &row_counts(Count::from(total_rules), parsed_count),
         );
 
         let declared = merge_declared_shapes(request.languages);
@@ -335,8 +376,8 @@ impl<E: LoadEnv> Load for LoadService<E> {
         );
 
         let lower_start = self.instruments.enter(ProgramsPoint::LoadLower.into());
-        let pack_count = Count::from(parsed.packs.len());
-        let plan = if parsed.packs.is_empty() {
+        let pack_count = Count::from(packs.len());
+        let plan = if packs.is_empty() {
             Plan {
                 relations: Vec::new(),
                 rules: Vec::new(),
@@ -345,18 +386,21 @@ impl<E: LoadEnv> Load for LoadService<E> {
             }
         } else {
             self.lower.lower(LowerRequest {
-                packs: &parsed.packs,
+                packs: &packs,
                 hosted: request.hosted,
                 declared: &declared,
                 kinds: &kinds,
             })
         };
+        drop(packs);
+        drop(declared);
+        drop(kinds);
         let planned_count = Count::from(plan.rules.len());
         self.instruments
             .leave(lower_start, &row_counts(pack_count, planned_count));
 
         let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
-        let assembled = self.assemble_load(plan, &parsed, request.hosted);
+        let assembled = self.assemble_load(plan, &order, &pre_refused, request.hosted);
         let built = build_programs(
             assembled.symbols,
             assembled.absent,
@@ -384,7 +428,7 @@ impl<E: LoadEnv> Load for LoadService<E> {
 fn build_programs(
     symbols: FrozenDictionary,
     absent: TextId,
-    catalogs: Vec<Plan>,
+    catalogs: Vec<CompactCatalog>,
     rules: Vec<AssembledEntry>,
     shared_build: Option<SharedLoadedPlan>,
 ) -> Programs {
@@ -478,6 +522,7 @@ pub fn programs(
     catalogs: Vec<Plan>,
     rules: Vec<LoadEntry>,
 ) -> Programs {
+    let catalogs: Vec<CompactCatalog> = catalogs.into_iter().map(compact_plan).collect();
     let mut refusals = BTreeMap::new();
     let mut admitted_index = BTreeMap::new();
     let mut admitted = Vec::new();

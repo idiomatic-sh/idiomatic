@@ -6,8 +6,10 @@ use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::interface::Prepare;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::{
-    BoundSource, DeclaredInput, Gate, InputDemand, LogicalNode, LogicalProgram, PlanInput,
-    PreparedProgram, RuleFault, RuleOrdinal, RuleOutput, StepSummary, SubjectScope,
+    BorrowedPlanLists, BoundSource, DeclaredInput, Gate, InputDemand, LogicalCapacity, LogicalNode,
+    LogicalProgram, OwnedDeclaredSource, OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput,
+    PlanInput, PlanInputList, PreparedProgram, RuleFault, RuleOrdinal, RuleOutput, StepSummary,
+    SubjectScope, TreeInput,
 };
 
 use ryo_table::{ColumnNumber, Shape};
@@ -18,6 +20,164 @@ use super::concepts::demands::service::plan_index;
 #[must_use = "the new graph is empty until the caller adds nodes"]
 pub fn logical_program<'p>() -> LogicalProgram<'p> {
     LogicalProgram::default()
+}
+/// Pre-allocate storage for a logical program with known input, node, and emit counts.
+pub fn reserve_logical(program: &mut LogicalProgram<'_>, capacity: LogicalCapacity) {
+    let inner = program.as_mut();
+    inner.sources.reserve_exact(usize::from(capacity.sources));
+    inner.nodes.reserve_exact(usize::from(capacity.nodes));
+    inner.subjects.reserve_exact(usize::from(capacity.nodes));
+    inner.emits.reserve_exact(usize::from(capacity.emits));
+}
+
+/// Convert a borrowed [`PlanInput`] into an owned [`OwnedPlanInput`].
+fn own_plan_input(input: PlanInput<'_>) -> OwnedPlanInput {
+    match input {
+        PlanInput::Frontier(place) => OwnedPlanInput::Frontier(place),
+        PlanInput::Hosted(host) => OwnedPlanInput::Hosted(host),
+        PlanInput::Supplied(idx) => OwnedPlanInput::Supplied(idx),
+        PlanInput::Node(id) => OwnedPlanInput::Node(id),
+        PlanInput::Observation(obs) => OwnedPlanInput::Observation(obs),
+        PlanInput::Relation(rel) => OwnedPlanInput::Relation(rel),
+        PlanInput::Catalog {
+            input,
+            relation,
+            slot,
+        } => OwnedPlanInput::Catalog {
+            input,
+            relation,
+            slot,
+        },
+        PlanInput::Tree(tree) => OwnedPlanInput::Tree {
+            relation: tree.relation,
+            catalog: tree.catalog,
+            slot: tree.slot,
+            form: tree.form,
+            columns: tree.columns.into(),
+        },
+    }
+}
+
+/// Borrow an [`OwnedPlanInput`] as a [`PlanInput`].
+fn borrow_owned_input(input: &OwnedPlanInput) -> PlanInput<'_> {
+    match input {
+        OwnedPlanInput::Frontier(place) => PlanInput::Frontier(*place),
+        OwnedPlanInput::Hosted(host) => PlanInput::Hosted(*host),
+        OwnedPlanInput::Supplied(idx) => PlanInput::Supplied(*idx),
+        OwnedPlanInput::Node(id) => PlanInput::Node(*id),
+        OwnedPlanInput::Observation(obs) => PlanInput::Observation(*obs),
+        OwnedPlanInput::Relation(rel) => PlanInput::Relation(*rel),
+        OwnedPlanInput::Catalog {
+            input,
+            relation,
+            slot,
+        } => PlanInput::Catalog {
+            input: *input,
+            relation: *relation,
+            slot: *slot,
+        },
+        OwnedPlanInput::Tree {
+            relation,
+            catalog,
+            slot,
+            form,
+            columns,
+        } => PlanInput::Tree(TreeInput {
+            relation: *relation,
+            catalog: *catalog,
+            slot: *slot,
+            form: *form,
+            columns,
+        }),
+    }
+}
+
+/// Snapshot a borrowed [`LogicalProgram`] into an [`OwnedLogicalProgram`] so the caller can drop
+/// or compact its backing `Plan` before running [`Prepare::prepare`].
+#[must_use = "Pass the captured OwnedLogicalProgram into with_owned_logical to prepare it."]
+pub fn capture_logical(program: &LogicalProgram<'_>) -> OwnedLogicalProgram {
+    let inner = program.as_ref();
+    let mut calls = Vec::with_capacity(inner.nodes.len());
+    let mut node_inputs = Vec::with_capacity(inner.nodes.len());
+    let mut scopes = Vec::with_capacity(inner.nodes.len());
+    for node in &inner.nodes {
+        calls.push(node.call.clone());
+        node_inputs.push(node.inputs.0.iter().copied().map(own_plan_input).collect());
+        scopes.push(node.scope);
+    }
+    let sources = inner
+        .sources
+        .iter()
+        .map(|decl| OwnedDeclaredSource {
+            input: own_plan_input(decl.source),
+            shape: decl.shape.clone(),
+        })
+        .collect();
+    OwnedLogicalProgram(OwnedLogicalGraph {
+        calls,
+        node_inputs,
+        scopes,
+        sources,
+        emits: inner.emits.clone(),
+        subjects: inner.subjects.clone(),
+    })
+}
+
+/// Materialize borrowed per-node input slices referencing `owned` prior to [`build_borrowed_logical`].
+#[must_use = "Pass the BorrowedPlanLists into build_borrowed_logical to construct a LogicalProgram."]
+pub fn borrow_owned_lists(owned: &OwnedLogicalProgram) -> BorrowedPlanLists<'_> {
+    BorrowedPlanLists(
+        owned
+            .0
+            .node_inputs
+            .iter()
+            .map(|list| list.iter().map(borrow_owned_input).collect())
+            .collect(),
+    )
+}
+
+/// Assemble a borrowed [`LogicalProgram`] backed by `owned` and `lists` without a closure.
+#[must_use = "Pass the borrowed LogicalProgram into Prepare::prepare."]
+pub fn build_borrowed_logical<'p>(
+    owned: &'p OwnedLogicalProgram,
+    lists: &'p BorrowedPlanLists<'p>,
+) -> LogicalProgram<'p> {
+    let graph = &owned.0;
+    let mut program = logical_program();
+    reserve_logical(
+        &mut program,
+        LogicalCapacity {
+            sources: ryo_table::Count::from(graph.sources.len()),
+            nodes: ryo_table::Count::from(graph.calls.len()),
+            emits: ryo_table::Count::from(graph.emits.len()),
+        },
+    );
+    for decl in &graph.sources {
+        input(
+            &mut program,
+            borrow_owned_input(&decl.input),
+            decl.shape.clone(),
+        );
+    }
+    for ((call, inputs), &scope) in graph.calls.iter().zip(&lists.0).zip(&graph.scopes) {
+        let _id = node(
+            &mut program,
+            LogicalNode {
+                call,
+                inputs: PlanInputList(inputs.as_slice()),
+                scope,
+            },
+        );
+    }
+    for (idx, &scope) in graph.subjects.iter().enumerate() {
+        if let Ok(raw) = u32::try_from(idx) {
+            subject(&mut program, PlanNodeId::from(raw), scope);
+        }
+    }
+    for emit_rec in &graph.emits {
+        emit(&mut program, emit_rec.rule, emit_rec.node, emit_rec.column);
+    }
+    program
 }
 /// Register the shape supplied by a plan input.
 pub fn input<'p>(program: &mut LogicalProgram<'p>, source: PlanInput<'p>, shape: Shape) {
@@ -285,6 +445,7 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
                 node.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
             }
         }
+        crate::prepare::concepts::stop_meta::service::populate_stop_metadata(graph);
         Ok(faults)
     }
 }

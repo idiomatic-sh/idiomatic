@@ -416,3 +416,33 @@ fn load_accepts_the_rules_it_can_lower_and_names_each_one_it_refuses() {
     );
     assert_eq!(emit(&loaded.programs, ord0).step, StepNumber::from(0_usize));
 }
+
+#[test]
+fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
+    let [ord0, ord1] = [0_u32, 1].map(RuleOrdinal::from);
+    let plan_data = make_plan(
+        vec![catalog_rel(Relation::Function)],
+        vec![
+            simple_rule(ord0, 0, RuleCut::FileLocal),
+            simple_rule(ord1, 0, RuleCut::FileLocal),
+        ],
+        Vec::new(),
+    );
+    let expected_steps = plan_data.rules[0].steps.clone();
+    let compact = super::service::compact_plan(plan_data);
+    assert_eq!(
+        compact.step_pool.len(),
+        expected_steps.len(),
+        "identical steps across rules must share one pooled OperatorCall"
+    );
+    let worker = ryo_plan::WorkerRule {
+        rule: ord1,
+        given: Vec::new(),
+        binding: ryo_plan::BindingNumber(ryo_table::Count::from(0_usize)),
+        slice: ryo_plan::BindingSlice::Ordinary,
+    };
+    let materialized = super::service::materialize_plan_for_workers(&compact, &[worker]);
+    assert_eq!(materialized.rules.len(), 1);
+    assert_eq!(materialized.rules[0].rule, ord1);
+    assert_eq!(materialized.rules[0].steps, expected_steps);
+}

@@ -272,6 +272,92 @@ pub struct ColumnSet(pub Box<[ryo_table::ColumnNumber]>);
 #[derive(Default, Debug)]
 pub struct LogicalProgram<'p>(LogicalGraph<'p>);
 
+/// Owned input descriptor mirroring [`PlanInput`] so a logical program can outlive its source `Plan`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OwnedPlanInput {
+    /// Per-file frontier crossing entry.
+    Frontier(FrontierPlace),
+    /// Host declaration table.
+    Hosted(HostedNumber),
+    /// Supplied alias input.
+    Supplied(InputNumber),
+    /// Earlier logical node.
+    Node(PlanNodeId),
+    /// Bound rule observation.
+    Observation(BoundObservationPlace),
+    /// Declared relation input.
+    Relation(RelationInput),
+    /// Catalog filled relation.
+    Catalog {
+        /// Input in the owning plan.
+        input: RelationInput,
+        /// Relation supplying these facts.
+        relation: ryo_relations::Relation,
+        /// Position of this relation in the caller's input set.
+        slot: ryo_table::Count,
+    },
+    /// Native tree reading with owned physical column projection.
+    Tree {
+        /// Relation supplying these facts.
+        relation: RelationInput,
+        /// Catalog identity used to resolve the native relation.
+        catalog: ryo_relations::Relation,
+        /// Position of this relation in the caller's input set.
+        slot: ryo_table::Count,
+        /// Native tree traversal form.
+        form: TreeForm,
+        /// Physical column ordinals in projection order.
+        columns: Box<[ryo_table::ColumnNumber]>,
+    },
+}
+
+/// Declared capacity hint passed to [`crate::prepare::service::reserve_logical`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogicalCapacity {
+    /// Expected number of declared external inputs.
+    pub sources: ryo_table::Count,
+    /// Expected number of logical nodes.
+    pub nodes: ryo_table::Count,
+    /// Expected number of emitted rule outputs.
+    pub emits: ryo_table::Count,
+}
+
+/// Owned declared input and schema pair inside [`OwnedLogicalGraph`].
+#[derive(Debug)]
+pub(crate) struct OwnedDeclaredSource {
+    /// Owned external input descriptor.
+    pub input: OwnedPlanInput,
+    /// Admitted schema for `input`.
+    pub shape: ryo_table::Shape,
+}
+
+/// Owned backing storage for [`OwnedLogicalProgram`].
+#[derive(Debug)]
+pub(crate) struct OwnedLogicalGraph {
+    /// Owned operator calls in dense node order.
+    pub calls: Vec<crate::operator_catalog::types::OperatorCall>,
+    /// Owned per-node input lists in dense node order.
+    pub node_inputs: Vec<Box<[OwnedPlanInput]>>,
+    /// Per-node execution scope in dense node order.
+    pub scopes: Vec<StepScope>,
+    /// Owned declared external inputs and shapes.
+    pub sources: Vec<OwnedDeclaredSource>,
+    /// Emitted rule outputs.
+    pub emits: Vec<RuleOutput>,
+    /// Subject scope per node.
+    pub subjects: Vec<SubjectScope>,
+}
+
+/// Borrowed per-node input slices backing a temporary [`LogicalProgram`] assembled from an
+/// [`OwnedLogicalProgram`].
+#[derive(Debug)]
+pub struct BorrowedPlanLists<'p>(pub(crate) Vec<Vec<PlanInput<'p>>>);
+
+/// Owned snapshot of a [`LogicalProgram`] allowing callers to compact or drop the source `Plan`
+/// before invoking [`crate::Prepare::prepare`].
+#[derive(Debug)]
+pub struct OwnedLogicalProgram(pub(crate) OwnedLogicalGraph);
+
 /// Input and shape declared together by the plan author.
 #[derive(Debug)]
 pub(crate) struct DeclaredInput<'p> {
@@ -451,6 +537,26 @@ pub(crate) enum ProbeReachability {
     HeavyPartition,
 }
 
+/// Bitmask of static stop checks applicable to a prepared node (precomputed once at `prepare` time).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StopFlags(pub u8);
+
+/// Precomputed upstream producer dependency rule for O(1) `StopsService` emptiness propagation.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum StopDeps {
+    /// No upstream node emptiness can force this node empty.
+    #[default]
+    None,
+    /// Empty if this single upstream node is empty.
+    One(PlanNodeId),
+    /// Empty if either of these two upstream nodes is empty.
+    AnyTwo(PlanNodeId, PlanNodeId),
+    /// Empty if any of these upstream nodes is empty (3 or more nodes).
+    AnyMany(Box<[PlanNodeId]>),
+    /// Empty only if every listed upstream node is empty (`Union` over node producers).
+    AllOf(Box<[PlanNodeId]>),
+}
+
 /// Static evaluation profile used to order binary short-circuiting and file-key elision safely.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeProfile {
@@ -470,6 +576,32 @@ pub(crate) struct NodeProfile {
     pub relation_deps: RelationDeps,
     /// Whether keyed partner pushdown can reach a heavy closed partition-keyed subgraph.
     pub probe_reachable: ProbeReachability,
+}
+
+/// 64-bit hash key of a `Shape`'s column slice for deduplication.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct InternedShapeHash(pub u64);
+
+/// Dense index into [`InternedShapes::shapes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InternedShapeIndex(pub usize);
+
+/// Bucket of shape indices sharing one 64-bit column-slice hash.
+#[derive(Debug)]
+pub(crate) struct InternedShapeBucket {
+    /// First shape index stored under this hash.
+    pub first: InternedShapeIndex,
+    /// Rare hash-collision overflow indices (stays unallocated on collision-free runs).
+    pub extra: Vec<InternedShapeIndex>,
+}
+
+/// Deduplicates `Shape` handles by column slice without allocating per-shape keys.
+#[derive(Debug, Default)]
+pub(crate) struct InternedShapes {
+    /// Deduplicated `Shape` handles in insertion order.
+    pub shapes: Vec<ryo_table::Shape>,
+    /// Index buckets keyed by 64-bit hash of the shape's column slice.
+    pub buckets: rustc_hash::FxHashMap<InternedShapeHash, InternedShapeBucket>,
 }
 
 /// Metadata for one numbered operator with resolved producer references.
@@ -503,6 +635,10 @@ pub(crate) struct BoundNode {
     pub lifetime: StepScope,
     /// Static cost/selectivity/fault profile for short-circuit input ordering.
     pub profile: NodeProfile,
+    /// Static bitmask of `StopsService` checks applicable to this node.
+    pub stop_flags: StopFlags,
+    /// Precomputed upstream producer dependency rule for O(1) `StopsService` checks.
+    pub stop_deps: StopDeps,
 }
 
 /// Graph requests and emitted findings may each retain a prepared node.

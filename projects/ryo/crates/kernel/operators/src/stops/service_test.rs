@@ -542,3 +542,178 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         StopAnswer::Empty
     );
 }
+
+#[test]
+fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
+    use crate::prepare::concepts::stop_meta::service::has_stop_flag;
+    use crate::prepare::constants::{STOP_FLAG_FILE, STOP_FLAG_KIND};
+    use crate::prepare::types::TreeForm;
+    use ryo_tree::Presence;
+    let file_schema = shape(&[
+        ("id", CellKind::Node),
+        ("kind", CellKind::Symbol),
+        ("parent", CellKind::Node),
+        ("file", CellKind::File),
+    ]);
+    let tree_input = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    });
+    let file_eq = PlanExpression::Compare(RowComparison {
+        comparator: crate::Comparator::Equal,
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
+            column: "file".to_owned().into(),
+        })),
+        right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+            "other.py".to_owned().into(),
+        ))),
+    });
+    let call = select(file_eq);
+
+    // Tree input is SingleFileClean -> STOP_FLAG_FILE must be set and stop on mismatched open file.
+    let mut clean_work = worker::restore(
+        &call,
+        [tree_input],
+        std::slice::from_ref(&file_schema),
+        vec![],
+        Off,
+    )
+    .unwrap();
+    let clean_bound = crate::prepare::service::bound_node(&clean_work.plan, clean_work.node);
+    assert_eq!(
+        has_stop_flag(clean_bound.stop_flags, STOP_FLAG_FILE),
+        Presence::Present,
+        "SingleFileClean tree select with file equality must set STOP_FLAG_FILE"
+    );
+    assert_eq!(
+        has_stop_flag(clean_bound.stop_flags, STOP_FLAG_KIND),
+        Presence::Absent,
+        "select without kind predicate must not set STOP_FLAG_KIND"
+    );
+    assert_eq!(
+        stop(&mut clean_work),
+        StopAnswer::Empty,
+        "SingleFileClean file equality against mismatched open file must stop empty"
+    );
+
+    // Unqualified Relation input is FileDomain::General -> STOP_FLAG_FILE must NOT be set,
+    // and rows carrying foreign file words must not be rejected before reading rows.
+    let foreign_word = ryo_symbols::Intern::intern(
+        &mut clean_work.context.dictionary,
+        ryo_symbols::TextBytes::from(b"other.py".as_slice()),
+    );
+    let general_table = TestTable::from_rows(
+        &file_schema,
+        &[&[0, 0, 0, u64::from(u32::from(foreign_word))]],
+    );
+    let mut general_work = worker::restore(
+        &call,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&file_schema),
+        vec![general_table],
+        Off,
+    )
+    .unwrap();
+    let general_bound = crate::prepare::service::bound_node(&general_work.plan, general_work.node);
+    assert_eq!(
+        has_stop_flag(general_bound.stop_flags, STOP_FLAG_FILE),
+        Presence::Absent,
+        "FileDomain::General relation select must NOT set STOP_FLAG_FILE for file column test"
+    );
+    assert_eq!(
+        stop(&mut general_work),
+        StopAnswer::Proceed,
+        "FileDomain::General relation select must proceed so foreign file rows are preserved"
+    );
+}
+
+#[test]
+fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
+    use crate::prepare::concepts::stop_meta::service::has_stop_flag;
+    use crate::prepare::constants::STOP_FLAG_KIND;
+    use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
+    use ryo_symbols::Intern as _;
+    use ryo_tree::{Presence, TreeWrite as _};
+    let elements_schema = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let tree_input = PlanInput::Tree(TreeInput {
+        relation: 0.into(),
+        catalog: ryo_relations::Relation::SyntaxTree,
+        slot: 0.into(),
+        form: TreeForm::Elements,
+        columns: &[],
+    });
+    let in_kinds = PlanExpression::In(crate::ExpressionPair {
+        left: Box::new(PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
+            column: "kind".to_owned().into(),
+        })),
+        right: Box::new(PlanExpression::List(vec![
+            PlanExpression::Literal(PlanConstant::Text("call".to_owned().into())),
+            PlanExpression::Literal(PlanConstant::Text("import".to_owned().into())),
+            PlanExpression::Literal(PlanConstant::Text("class".to_owned().into())),
+        ])),
+    });
+    let scan = select(in_kinds);
+    let downstream = select(equals("kind", "call"));
+    let mut work = worker::restore_graph(
+        &[
+            (&scan, &[tree_input]),
+            (&downstream, &[PlanInput::Node(0.into())]),
+        ],
+        std::slice::from_ref(&elements_schema),
+        vec![],
+        Off,
+    )
+    .unwrap();
+    let scan_bound = crate::prepare::service::bound_node(&work.plan, 0.into());
+    assert_eq!(
+        has_stop_flag(scan_bound.stop_flags, STOP_FLAG_KIND),
+        Presence::Present,
+        "tree kind MemberSet select must set STOP_FLAG_KIND"
+    );
+    let down_bound = crate::prepare::service::bound_node(&work.plan, 1.into());
+    assert_eq!(
+        down_bound.stop_flags,
+        StopFlags(0_u8),
+        "downstream node-to-node select over non-Base node must have zero static leaf flags"
+    );
+    assert!(
+        matches!(down_bound.stop_deps, StopDeps::One(id) if id == 0.into()),
+        "downstream select must record StopDeps::One(0)"
+    );
+    // Set Whole native extent and grammar_kinds vocabulary (only "other" present, none of call/import/class).
+    work.input.extent = crate::NativeExtent::Whole;
+    let call_id = crate::Resources::symbols(&mut work.context).intern(b"call".as_slice().into());
+    let other_id = crate::Resources::symbols(&mut work.context).intern(b"other".as_slice().into());
+    work.input.grammar_kinds = TestTable::vocabulary([
+        u64::from(u32::from(other_id)).into(),
+        u64::from(u32::from(call_id)).into(),
+    ]);
+    let mut write_absent = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+    write_absent.enter_node(0.into(), 0.into(), 0.into());
+    write_absent.leave_node(1.into());
+    let _tree = ryo_tree::tree_write::service::finished(&mut write_absent);
+
+    work.node = 1.into();
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Empty,
+        "absent multi-word kind set must stop node 0 and propagate via StopDeps to node 1"
+    );
+
+    // Once kind code 1 ("call") is present in the tree, node 0 and downstream node 1 must proceed.
+    let mut write_present = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+    write_present.enter_node(1.into(), 0.into(), 0.into());
+    write_present.leave_node(1.into());
+    let _tree2 = ryo_tree::tree_write::service::finished(&mut write_present);
+    crate::run::service::ended(&mut work.worker);
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Proceed,
+        "present kind in multi-word MemberSet must allow node 0 and downstream node 1 to proceed"
+    );
+}

@@ -112,6 +112,30 @@ pub(crate) struct LazyFactIndex {
     pub columns: FxHashMap<FactColumnKey, FactColumnIndex>,
 }
 
+/// Cached distinct symbol words observed in one filled fact column for the current file.
+#[derive(Debug)]
+pub(crate) enum FactColumnWords {
+    /// First probe matched early; a second probe collects the complete distinct word list once.
+    SeenOnce,
+    /// Complete deduplicated set of `TextId`s present in this column for the current file.
+    CompleteKnown(Box<[TextId]>),
+    /// Fallback reader encountered a non-u32 cell; conservatively treat every probe as `MayHold`.
+    AlwaysMayHold,
+    /// Column yielded raw `ScreenWord::Text` or out-of-range IDs; bypass the word cache.
+    Uncacheable,
+}
+
+/// Lazy per-file cache of distinct symbol words per filled fact column.
+#[derive(Debug, Default)]
+pub(crate) struct LazyFactWordCache {
+    /// Cached distinct-word summaries keyed by `(FactSlot, ColumnNumber)`.
+    pub columns: FxHashMap<FactColumnKey, FactColumnWords>,
+    /// Reusable bitset for O(1) `TextId` deduplication during column scans.
+    pub seen: Vec<BitWord>,
+    /// Reusable distinct-word scratch buffer populated during one column scan.
+    pub unique_scratch: Vec<TextId>,
+}
+
 /// Linked-list node pointer inside [`LiteralPosIndex`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PosLink(pub u32);
@@ -197,6 +221,8 @@ pub(crate) struct WitnessEvalState {
     pub tag_cache: TagSlotTable,
     /// Lazy value-to-position indexes cleared on every file boundary.
     pub fact_index: LazyFactIndex,
+    /// Lazy distinct-word cache per fact column cleared on every file boundary.
+    pub fact_words: LazyFactWordCache,
     /// Lazy literal position index cleared on every file boundary.
     pub literal_positions: LiteralPosIndex,
     /// Lazy distinct-word scanner cleared on every file boundary.

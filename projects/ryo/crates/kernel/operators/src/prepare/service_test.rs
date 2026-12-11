@@ -35,8 +35,20 @@ fn prepared_program_is_send_sync() {
 fn empty_prepared_program_reads_empty() {
     let mut dictionary =
         ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut logical = service::logical_program();
+    service::reserve_logical(
+        &mut logical,
+        crate::prepare::types::LogicalCapacity {
+            sources: ryo_table::Count::from(0_usize),
+            nodes: ryo_table::Count::from(0_usize),
+            emits: ryo_table::Count::from(0_usize),
+        },
+    );
+    let captured = service::capture_logical(&logical);
+    let lists = service::borrow_owned_lists(&captured);
+    let borrowed = service::build_borrowed_logical(&captured, &lists);
     let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
-        .prepare(&service::logical_program(), &[], &mut dictionary)
+        .prepare(&borrowed, &[], &mut dictionary)
         .unwrap();
     assert!(service::demands(&plan).is_empty());
     assert!(service::rule_demands(&plan, 9.into()).is_empty());

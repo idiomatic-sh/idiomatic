@@ -5,12 +5,12 @@ use crate::bind::concepts::classification::types::{FilledCandidate, PreparedAtte
 use crate::bind::types::{
     BindEntry, BoundCrossing, BoundEmit, BoundKey, BoundRule, FilledRead, RuleReads,
 };
-use crate::load::types::RuleRefusal;
+use crate::load::types::{CompactPlannedRule, RuleRefusal};
 use ryo_operators::{
     ColumnSet, Demand, OperatorFault, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
     StepScope,
 };
-use ryo_plan::{BindingSlice, PlanEmit, PlannedRule, RuleCut, RuleSlice, StepNodes};
+use ryo_plan::{BindingSlice, PlanEmit, RuleCut, RuleSlice, StepNodes};
 use ryo_relations::Relation;
 use ryo_symbols::Intern;
 use ryo_table::{ColumnNumber, Count, NameText};
@@ -39,7 +39,7 @@ pub(crate) const fn engine_supply(relation: Relation) -> EngineSupply {
 }
 
 /// Resolve the effective cut for a binding given its selected slice.
-pub(crate) fn effective_cut(planned: &PlannedRule, slice: BindingSlice) -> RuleCut {
+pub(crate) fn effective_cut(planned: &CompactPlannedRule, slice: BindingSlice) -> RuleCut {
     match slice {
         BindingSlice::Ordinary => planned.cut.clone(),
         BindingSlice::FileSlice => RuleCut::FileLocal,
@@ -48,7 +48,7 @@ pub(crate) fn effective_cut(planned: &PlannedRule, slice: BindingSlice) -> RuleC
 
 /// Classify whether a step runs in the file phase under the selected cut and slice.
 pub(crate) fn step_phase(
-    planned: &PlannedRule,
+    planned: &CompactPlannedRule,
     cut: &RuleCut,
     slice: BindingSlice,
     step_index: Count,

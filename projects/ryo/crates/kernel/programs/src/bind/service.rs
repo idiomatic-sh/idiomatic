@@ -14,17 +14,20 @@ use crate::bind::concepts::merge::service::{
     effective_cut, intern_crossings, publish_entries, relation_index, step_phase,
 };
 use crate::bind::concepts::merge::types::{BindingSlot, MergedBuild, StepPhase};
-use crate::load::service::{PlannedEntry, load_refusal, planned_rule};
+use crate::load::service::{
+    PlannedEntry, compact_step_call, load_refusal, materialize_plan_for_workers, planned_rule,
+};
 use crate::load::types::{
-    Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint, RuleRefusal, SharedLoadedPlan,
+    CompactCatalog, CompactPlannedRule, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint,
+    RuleRefusal, SharedLoadedPlan,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_operators::{
     OperatorCall, PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Lower, Plan, PlannedRule, RelationSource, RuleCut, RuleEmit,
-    RuleSlice, StepNodes, WorkerRule,
+    BindingNumber, BindingSlice, Lower, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes,
+    WorkerRule,
 };
 use ryo_relations::{Catalog, RowScope};
 use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextId};
@@ -86,18 +89,21 @@ impl<E: BindEnv> BindService<E> {
     /// Scan the selected file steps of one binding and classify its inputs.
     fn scan_binding_steps(
         &self,
-        plan: &Plan,
-        planned: &PlannedRule,
+        plan: &CompactCatalog,
+        planned: &CompactPlannedRule,
         worker: &WorkerRule,
         cut: &RuleCut,
         language: BindLanguage<'_>,
         inputs: &mut [InputSource],
     ) -> Result<StepScan, RuleRefusal> {
         let mut scan = new_step_scan();
-        for (step_index, call) in planned.steps.iter().enumerate() {
+        for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
             if step_phase(planned, cut, worker.slice, Count::from(step_index)) != StepPhase::File {
                 continue;
             }
+            let Some(call) = compact_step_call(plan, pool_idx) else {
+                continue;
+            };
             match call {
                 OperatorCall::RenderSyntax(_) | OperatorCall::FitsRendered(_) => {
                     scan.render = NeedState::Needed;
@@ -221,7 +227,7 @@ impl<E: BindEnv> BindService<E> {
     /// Populate `inputs` for ordinary relations not visited in file steps (including project-scope catalog inputs).
     fn fill_remaining_ordinary_inputs(
         &self,
-        plan: &Plan,
+        plan: &CompactCatalog,
         language: BindLanguage<'_>,
         inputs: &mut [InputSource],
     ) {
@@ -251,6 +257,40 @@ impl<E: BindEnv> BindService<E> {
                 }
                 RelationSource::Observation(_) => {}
             }
+        }
+    }
+    /// Lower and prepare a merged graph when the load-time shared plan cannot be reused.
+    fn build_merged_program(
+        &self,
+        compact: &CompactCatalog,
+        merge_rules: &[WorkerRule],
+        kind_words: &[ryo_table::CellWord],
+        words: &mut impl Intern,
+    ) -> MergedBuild {
+        let temp_plan = materialize_plan_for_workers(compact, merge_rules);
+        let (owned_logical, step_nodes) =
+            self.lower
+                .logical(&temp_plan, merge_rules, |logical, step_nodes| {
+                    (
+                        ryo_operators::prepare::service::capture_logical(logical),
+                        step_nodes,
+                    )
+                });
+        drop(temp_plan);
+        let lists = ryo_operators::prepare::service::borrow_owned_lists(&owned_logical);
+        let logical =
+            ryo_operators::prepare::service::build_borrowed_logical(&owned_logical, &lists);
+        let prepared = self
+            .prepare
+            .prepare(&logical, kind_words, words)
+            .map(Arc::new);
+        drop(logical);
+        drop(lists);
+        drop(owned_logical);
+        MergedBuild {
+            prepared,
+            nodes: step_nodes,
+            dense_ordinals: None,
         }
     }
 }
@@ -323,19 +363,8 @@ impl<E: BindEnv> Bind for BindService<E> {
             reused
         } else {
             match accum.merge_plan {
-                Some(plan) if !merge_rules.is_empty() => {
-                    self.lower
-                        .logical(plan, &merge_rules, |logical, step_nodes| {
-                            let prepared = self
-                                .prepare
-                                .prepare(logical, kind_words, words)
-                                .map(Arc::new);
-                            MergedBuild {
-                                prepared,
-                                nodes: step_nodes,
-                                dense_ordinals: None,
-                            }
-                        })
+                Some(compact) if !merge_rules.is_empty() => {
+                    self.build_merged_program(compact, &merge_rules, kind_words, words)
                 }
                 _ => MergedBuild {
                     prepared: Ok(Arc::new(PreparedProgram::default())),
@@ -426,11 +455,33 @@ fn try_reuse_shared_plan(
     let mut remapped = BTreeMap::new();
     let mut dense_ordinals = Vec::with_capacity(merge_rules.len());
     for worker in merge_rules {
-        if !worker.given.is_empty()
-            || worker.slice != BindingSlice::Ordinary
-            || !seen_rules.insert(worker.rule)
-        {
+        if !seen_rules.insert(worker.rule) {
             return None;
+        }
+        let slice_matches = match worker.slice {
+            BindingSlice::Ordinary => true,
+            BindingSlice::FileSlice => {
+                planned_rule(programs, worker.rule).is_some_and(|entry| match &entry.rule.slice {
+                    RuleSlice::Unsliced => true,
+                    RuleSlice::Sliced(slice) => slice.steps == entry.rule.scopes,
+                })
+            }
+        };
+        if !slice_matches {
+            return None;
+        }
+        if !worker.given.is_empty() {
+            let entry = planned_rule(programs, worker.rule)?;
+            let touches_given = entry.rule.step_indices.iter().any(|&pool_idx| {
+                matches!(
+                    compact_step_call(entry.plan, pool_idx),
+                    Some(OperatorCall::Base(rel))
+                        if worker.given.iter().any(|given| given.relation == *rel)
+                )
+            });
+            if touches_given {
+                return None;
+            }
         }
         let loaded = shared.rule_bindings.get(&worker.rule)?;
         let ryo_plan::lower::types::BindingNodes::Present(steps) =

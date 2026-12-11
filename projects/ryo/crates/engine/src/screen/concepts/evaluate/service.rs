@@ -8,20 +8,20 @@ use super::constants::{
 use super::interface::WitnessRun;
 use super::types::{
     BitHit, BitWord, DistinctWordScan, DomainMemoAnswer, DomainPrecision, FactSlotStatus,
-    LazyFactIndex, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag, PreparedTagProbe,
-    SlotVerdict, TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
+    LazyFactIndex, LazyFactWordCache, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag,
+    PreparedTagProbe, SlotVerdict, TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
 };
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
     NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag,
     WitnessEdge, WitnessProgram,
 };
+use crate::screen::concepts::fact_words::service::eval_fact_column_need;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::probe::service::{
-    CompiledWordMatcher, PatternCheck, eval_fact_column_need, eval_fact_column_scalar,
-    eval_fact_domain, eval_syntax_matches, for_each_position, match_compiled_word_in_cache,
-    probe_fact_exists,
+    CompiledWordMatcher, PatternCheck, eval_fact_column_scalar, eval_fact_domain,
+    eval_syntax_matches, for_each_position, match_compiled_word_in_cache, probe_fact_exists,
 };
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -127,6 +127,27 @@ impl LazyFactIndex {
         if self.columns.capacity() > super::constants::SOFT_CAP_FACT_COLUMNS {
             self.columns
                 .shrink_to(super::constants::SOFT_CAP_FACT_COLUMNS);
+        }
+    }
+}
+
+impl LazyFactWordCache {
+    /// Drops all per-column distinct word caches at a file boundary while keeping scratch capacity.
+    pub(crate) fn clear(&mut self) {
+        self.columns.clear();
+        self.unique_scratch.clear();
+    }
+
+    /// Clears per-column distinct word caches and shrinks oversized scratch buffers to soft caps.
+    pub(crate) fn clear_and_shrink(&mut self) {
+        self.clear();
+        if self.seen.capacity() > super::constants::SOFT_CAP_DISTINCT_SEEN_WORDS {
+            self.seen
+                .shrink_to(super::constants::SOFT_CAP_DISTINCT_SEEN_WORDS);
+        }
+        if self.unique_scratch.capacity() > super::constants::SOFT_CAP_DISTINCT_UNIQUE {
+            self.unique_scratch
+                .shrink_to(super::constants::SOFT_CAP_DISTINCT_UNIQUE);
         }
     }
 }
@@ -283,6 +304,7 @@ impl WitnessEvalState {
     /// Resets all file-local evaluation state while preserving `tag_cache` across files.
     pub(crate) fn reset_file(&mut self, need_count: Count, domain_count: Count, fact_count: Count) {
         self.fact_index.clear();
+        self.fact_words.clear();
         self.literal_positions.clear();
         self.distinct_words.clear();
         self.need_answers.clear();
@@ -308,6 +330,7 @@ impl WitnessEvalState {
     /// only buffers that grew past soft caps while preserving `tag_cache` across files.
     pub(crate) fn end_file_and_shrink(&mut self) {
         self.fact_index.clear_and_shrink();
+        self.fact_words.clear_and_shrink();
         self.literal_positions.clear_and_shrink();
         self.distinct_words.clear_and_shrink();
         self.domain_answers.clear();

@@ -11,12 +11,10 @@ use crate::screen::concepts::evaluate::types::{
     DomainMemoAnswer, FactColumnIndex, FactColumnKey, FactSlotStatus, IndexedWord, NeedMemoAnswer,
     PosLink, PreparedTagProbe, SlotVerdict, TagSlotTable, WitnessBitMask, WitnessEvalState,
 };
-use crate::screen::concepts::patterns::service::{match_bytes_direct, test_pattern};
+use crate::screen::concepts::patterns::service::test_pattern;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::interface::ScreenFile;
-use crate::screen::types::{
-    Facts, PositionWords, ProjectionCoverage, RowsKnown, ScreenWord, WordMatch, WordScan,
-};
+use crate::screen::types::{Facts, PositionWords, ProjectionCoverage, RowsKnown, WordMatch};
 use rustc_hash::FxHashMap;
 use ryo_operators::Comparator;
 use ryo_symbols::TextId;
@@ -28,7 +26,7 @@ use ryo_tree::Presence;
 use std::collections::hash_map::Entry;
 
 /// Scans up to `row_count` cells of `cursor`, invoking `visit` until it returns `ControlFlow::Break`.
-fn scan_column_cells<C, B>(
+pub(crate) fn scan_column_cells<C, B>(
     cursor: C,
     row_count: RowCount,
     mut visit: impl FnMut(CellWord) -> core::ops::ControlFlow<B>,
@@ -72,11 +70,11 @@ pub(crate) struct PatternCheck {
 
 /// Last tested `(word, hit)` cached in a register across tight word loops.
 #[derive(Clone, Copy)]
-struct LastWordHit {
+pub(crate) struct LastWordHit {
     /// Word identifier tested on the previous iteration.
-    word: TextId,
+    pub word: TextId,
     /// Match result for `word`.
-    hit: PatternMatch,
+    pub hit: PatternMatch,
 }
 
 /// Pre-fetched compiled pattern handle for tight word-matching loops.
@@ -164,7 +162,7 @@ where
 }
 
 /// Result of checking a relation via `rows_known` and lending its reader when non-empty.
-enum CachedFactReader<R> {
+pub(crate) enum CachedFactReader<R> {
     /// Relation has zero rows.
     Empty,
     /// Relation is non-empty; lent reader attached.
@@ -174,7 +172,10 @@ enum CachedFactReader<R> {
 }
 
 /// Inspects `relation` via `rows_known` first and lends `facts`, filling on first demand when needed.
-fn fact_reader<F>(file: &F, relation: ryo_relations::Relation) -> CachedFactReader<F::Reader<'_>>
+pub(crate) fn fact_reader<F>(
+    file: &F,
+    relation: ryo_relations::Relation,
+) -> CachedFactReader<F::Reader<'_>>
 where
     F: ScreenFile,
 {
@@ -605,105 +606,6 @@ where
         | ScreenDomain::Either { .. }
         | ScreenDomain::Parents(_)
         | ScreenDomain::Children(_) => DomainMemoAnswer::Unconstrained,
-    }
-}
-
-/// Evaluates `ScreenNeed::FactColumnMatches` via `any_word` first, falling back to `facts`.
-#[must_use = "Inspect NeedMemoAnswer to decide whether any fact column cell matches."]
-pub(crate) fn eval_fact_column_need<F>(
-    program: &WitnessProgram,
-    slot: FactSlot,
-    column: ColumnNumber,
-    pattern: PatternSlot,
-    polarity: Polarity,
-    file: &F,
-    eval: &mut WitnessEvalState,
-) -> NeedMemoAnswer
-where
-    F: ScreenFile,
-{
-    let Some(fact) = program.facts.get(slot.0) else {
-        return NeedMemoAnswer::MayHold;
-    };
-    if file.read_in_part().contains(&fact.relation) {
-        return NeedMemoAnswer::MayHold;
-    }
-    let Some(compiled_pat) = program.patterns.get(pattern.0) else {
-        return NeedMemoAnswer::MayHold;
-    };
-    if matches!(compiled_pat.outcome, CompiledOutcome::Refused) {
-        return NeedMemoAnswer::MayHold;
-    }
-    let matcher = CompiledWordMatcher {
-        prepared: eval
-            .tag_cache
-            .prepare(program.scope_tag, Count::from(pattern.0)),
-        polarity,
-        pattern: compiled_pat,
-    };
-    let mut last: Option<LastWordHit> = None;
-    let scan = file.any_word(fact.relation, column, |cell| {
-        let hit = match cell {
-            ScreenWord::Known(word_id) => match last {
-                Some(prev) if prev.word == word_id => prev.hit,
-                Some(_) | None => {
-                    let computed =
-                        match_compiled_word_in_cache(matcher, word_id, file, &mut eval.tag_cache);
-                    last = Some(LastWordHit {
-                        word: word_id,
-                        hit: computed,
-                    });
-                    computed
-                }
-            },
-            ScreenWord::Text(raw) => match_bytes_direct(program, pattern, raw, polarity),
-        };
-        match hit {
-            PatternMatch::Matches | PatternMatch::Unknown => WordMatch::Matches,
-            PatternMatch::Misses => WordMatch::Misses,
-        }
-    });
-    match scan {
-        WordScan::NoneMatched => NeedMemoAnswer::Empty,
-        WordScan::Matched => NeedMemoAnswer::MayHold,
-        WordScan::Unknown => match fact_reader(file, fact.relation) {
-            CachedFactReader::Empty => NeedMemoAnswer::Empty,
-            CachedFactReader::Unknown => NeedMemoAnswer::MayHold,
-            CachedFactReader::Rows(reader) => {
-                let hit = scan_column_cells(reader.column(column), reader.rows(), |cell| {
-                    let Ok(word_u32) = u32::try_from(u64::from(cell)) else {
-                        return core::ops::ControlFlow::Break(());
-                    };
-                    let word = TextId::from(word_u32);
-                    let res = match last {
-                        Some(prev) if prev.word == word => prev.hit,
-                        Some(_) | None => {
-                            let computed = match_compiled_word_in_cache(
-                                matcher,
-                                word,
-                                file,
-                                &mut eval.tag_cache,
-                            );
-                            last = Some(LastWordHit {
-                                word,
-                                hit: computed,
-                            });
-                            computed
-                        }
-                    };
-                    if matches!(res, PatternMatch::Matches | PatternMatch::Unknown) {
-                        core::ops::ControlFlow::Break(())
-                    } else {
-                        core::ops::ControlFlow::Continue(())
-                    }
-                });
-                if hit.is_break() {
-                    NeedMemoAnswer::MayHold
-                } else {
-                    NeedMemoAnswer::Empty
-                }
-            }
-        },
     }
 }
 

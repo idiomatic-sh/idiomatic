@@ -26,7 +26,11 @@ pub(crate) fn split_rule_steps(
     let all_inputs = &pack_steps.as_ref().inputs;
     let total = all_calls.len();
     let reached = reachable_steps(all_inputs, written.step);
-    let mut shared = SharedSteps::default();
+    let mut shared = SharedSteps {
+        steps: Vec::with_capacity(reached.len()),
+        numbers: hashbrown::HashTable::with_capacity(reached.len()),
+        hasher: hashbrown::DefaultHashBuilder::default(),
+    };
     let mut map = vec![StepNumber::from(0_usize); total];
     let mut shapes = Vec::with_capacity(reached.len());
     let mut step_bases = Vec::with_capacity(reached.len());
@@ -61,7 +65,8 @@ pub(crate) fn split_rule_steps(
             inputs.push(remapped_ins);
         }
     }
-    let new_calls = shared.steps;
+    let mut new_calls = shared.steps;
+    new_calls.shrink_to_fit();
     let new_len = new_calls.len();
     let mut readers = vec![Vec::new(); new_len];
     for (idx, ins) in inputs.iter().enumerate() {

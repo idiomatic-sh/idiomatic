@@ -1,8 +1,6 @@
 //! Tests for bitset position iteration and direct byte pattern matching.
 
-use super::service::{
-    eval_fact_column_need, eval_fact_domain, for_each_position, match_word_cached,
-};
+use super::service::{eval_fact_domain, for_each_position, match_word_cached};
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactColumnFilter, FactSlot, PatternSlot, Polarity,
     ScreenDomain, WitnessFact, WitnessProgram,
@@ -11,6 +9,7 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::evaluate::types::{
     DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
 };
+use crate::screen::concepts::fact_words::service::eval_fact_column_need;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::interface::ScreenFile;
