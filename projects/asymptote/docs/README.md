@@ -32,7 +32,7 @@ output = "bmf"
 ### Tool keys
 
 A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif`, `bmf`, or `junit`), `timeout-seconds`,
-an optional `target` Git glob for changed-path checks, and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
+an optional `target` Git glob for changed-path checks, and `tolerance-percent` and `higher-is-better` (each on a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
 `["grep", "-E", "^={7}$"]` passes the regular expression to grep. Each selected tool runs once on every check.
 
 ### JUnit test output
@@ -97,13 +97,15 @@ failed tool.
 
 A measure that moves a little between runs (a process's peak memory) is held with a tolerance, which belongs to the tool's
 definition and not to the measurer: `tolerance-percent` is a table of measure name to whole percent (`{ peak-megabytes = 5 }`), on a `bmf` tool only (any other
-tool refuses it); a measure it does not name has 0. A run fails when even the low end of its spread is above `best * (1 + tolerance-percent / 100)`: a run within
-the tolerance holds and leaves the best as it is; a run whose high end is under the best still lowers the best, so the
+tool refuses it); a measure it does not name has 0. By default every measure is lower-is-better: a run fails when even the low end of its spread is above `best * (1 + tolerance-percent / 100)`, a run within
+the tolerance holds and leaves the best as it is, and a run whose high end is under the best still lowers the best, so the
 lock only moves down. The writer prints plain values and decides nothing about how far a value may rise.
+
+Measures whose higher values are better (such as coverage or throughput) are named in `higher-is-better = ["line-percent", "branch-percent"]` on a `bmf` tool only (nonempty, unique measure names; any other tool refuses it, and any unlisted measure defaults to lower-is-better). For a `higher-is-better` measure, the ratchet mirrors lower-is-better: the floor is `max(0, best * (1 - tolerance-percent / 100))`, a run fails when even the high end of its spread (`upper_value`, or `value` when absent) is below the floor (printing `floor F`), a run within the floor holds, and a run whose low end (`lower_value`, or `value` when absent) is above `best` (and whose `value` is above `best`) rewrites `best` upward in the lock. The lockfile record schema `{ tool, benchmark, measure, best }` is unchanged.
 
 The lock keeps one record for each `(tool, benchmark, measure)` in the same operations as the findings, one more section
 of the operation file, written only when an operation has one. The fold is the lock's: a descendant wins, a concurrent
-removal wins, and concurrent settings keep the strictest, the lowest `best`.
+removal wins, and concurrent settings keep the strictest `best` (lowest for lower-is-better, highest for higher-is-better), so uncertainty fails closed.
 
 ```toml
 version = 1
@@ -126,15 +128,16 @@ judged by its spread: `lower_value` and `upper_value`, or its `value` alone wher
 
 | the run against the record | `check` |
 |---|---|
-| its low end is above `best` (raised by `tolerance-percent`) | fails (exit 1): `regressed: check-ryo/wall-ms 831 -> 920 (+10.7%, tolerance 5%, ceiling 872.55) (ryo-bench)` |
-| its high end is below `best`, and its `value` too | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700 (-15.8%), commit the lock (ryo-bench)`. This is the one place `check` writes the lock, only a plain `check` writes it, and only ever lower: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
+| lower-is-better: its low end is above `best` (raised by `tolerance-percent`) | fails (exit 1): `regressed: check-ryo/wall-ms 831 -> 920 (+10.7%, tolerance 5%, ceiling 872.55) (ryo-bench)` |
+| higher-is-better: its high end is below `floor = max(0, best * (1 - tolerance-percent / 100))` | fails (exit 1): `regressed: suite/line-percent 80 -> 72 (-10.0%, tolerance 5%, floor 76) (coverage)` |
+| strictly better (`high < best` and `value < best` for lower-is-better; `low > best` and `value > best` for higher-is-better) | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700 (-15.8%), commit the lock (ryo-bench)` (or `+X.X%` for higher-is-better). This is the one place `check` writes the lock, only a plain `check` writes it, and only in the improving direction: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
 | otherwise | passes |
 | no record | fails (exit 1): ``unseeded: check-ryo/wall-ms 831; seed with `asymptote up --reason <why> --tool ryo-bench` `` |
 | a recorded measure the tool no longer reports (its run completed) | resolved (exit 1): `asymptote down` drops the record |
 
-`asymptote up --reason <why> --tool <id>` seeds and raises: the last check's medians of the tool that have no record, or
-whose low end is above their `best`, are written as records with `best` the median, in one operation however many there
-are, together with any findings the other selectors choose. A record raised keeps its reasons and appends `--reason`.
+`asymptote up --reason <why> --tool <id>` seeds and accepts regressions: the last check's medians of the tool that have no record, or
+that regressed beyond their tolerance (`low > ceiling` for lower-is-better, or `high < floor` for higher-is-better), are written as records with `best` the median, in one operation however many there
+are, together with any findings the other selectors choose. A record updated keeps its reasons and appends `--reason`.
 `--rule`, `--path` and `--at` name findings and leave perf alone. `asymptote down` drops the records whose tool ran and
 no longer reports them.
 

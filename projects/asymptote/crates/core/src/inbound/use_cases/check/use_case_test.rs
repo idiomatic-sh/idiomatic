@@ -106,6 +106,10 @@ enum Scene {
     /// Two tools checked, then a file only `docs` reads is edited and `docs` prints no SARIF log: a check, `up`, and
     /// a second check.
     FailureBesideSuccess,
+    /// A `higher-is-better` measure regresses below its floor, `up --tool` accepts the new lower median, and the next check passes.
+    HigherIsBetterRegressedUp,
+    /// A `higher-is-better` measure improves above its best and rewrites the lock upward.
+    HigherIsBetterImproved,
 }
 
 /// `new/accepted/resolved verdict runs`, the tools' runs counted.
@@ -114,6 +118,22 @@ type Value = std::borrow::Cow<'static, str>;
 type Failure = CheckError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("higher_is_better_regression_is_accepted_by_up_and_then_passes"),
+        word: Word::Succeeds,
+        input: || Scene::HigherIsBetterRegressedUp,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Changed regressed 1 HigherIsBetter; up 1 best 72; then Pass",
+        )),
+    },
+    Case {
+        name: CaseName("higher_is_better_improvement_rewrites_best_upward"),
+        word: Word::Succeeds,
+        input: || Scene::HigherIsBetterImproved,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Pass improved 1 HigherIsBetter; best 85; operations 2",
+        )),
+    },
     Case {
         name: CaseName("stdout_only_failure_is_retained_and_never_reused"),
         word: Word::Succeeds,
@@ -506,6 +526,8 @@ fn initial(scene: Input) -> Scenario {
         Scene::RangeKept | Scene::RangeMoved => reading_a_range(),
         Scene::OneInputEdited | Scene::FailureBesideSuccess | Scene::SinceLockOnly => two_tools(),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
+        Scene::HigherIsBetterRegressedUp => higher_is_better_scenario(72.0),
+        Scene::HigherIsBetterImproved => higher_is_better_scenario(85.0),
         Scene::First
         | Scene::Warm
         | Scene::Edited
@@ -1103,6 +1125,8 @@ fn told(scene: Input) -> Result<String, Failure> {
             },
             &scenario,
         ),
+        Scene::HigherIsBetterRegressedUp => higher_is_better_regressed_up(&scenario),
+        Scene::HigherIsBetterImproved => higher_is_better_improved(&scenario),
         Scene::Warm => warm_as_cold(&scenario),
         Scene::RangeKept => {
             warm(&scenario)?;
@@ -1196,6 +1220,101 @@ fn told(scene: Input) -> Result<String, Failure> {
             },
         ),
     }
+}
+
+/// A product with a `higher-is-better` BMF tool `bench` (`tolerance-percent = { line-percent = 5 }`), seeded at 80.0.
+fn higher_is_better_scenario(measured_value: f64) -> Scenario {
+    use asymptote_values::domain::manifest::types::{
+        Argument, Argv, Direction, Fix, Group, Output, Percent, Seconds, Tool,
+    };
+    use asymptote_values::domain::operations::types::MeasureName;
+    use asymptote_values::domain::violations::types::ToolId;
+    use std::collections::BTreeMap;
+    let mut fake = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["lint"],
+    );
+    fake.manifest.tools.push(Tool {
+        target: Target::Always,
+        id: ToolId("bench".into()),
+        run: Argv(vec![Argument("bench".into())]),
+        fix: Fix::Absent,
+        output: Output::Bmf,
+        groups: vec![Group("perf".into())],
+        timeout: Seconds(60),
+        tolerance: BTreeMap::from([(MeasureName("line-percent".into()), Percent(5))]),
+        direction: BTreeMap::from([(
+            MeasureName("line-percent".into()),
+            Direction::HigherIsBetter,
+        )]),
+    });
+    let base = Scenario {
+        manifest: std::sync::Arc::new(fake),
+        tools: std::sync::Arc::new(
+            crate::outbound::tools::fixtures::fake::ToolsFake::default()
+                .answering("lint", 0, LOG)
+                .answering("bench", 0, "bench-log"),
+        ),
+        sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
+        bmf: std::sync::Arc::new(crate::outbound::bmf::fixtures::fake::reading(
+            "bench-log",
+            vec![crate::outbound::bmf::fixtures::fake::measurement(
+                "c",
+                "line-percent",
+                measured_value,
+            )],
+        )),
+        ..scenario()
+    };
+    base.lock
+        .append(&Operation {
+            parents: Vec::new(),
+            covers: Vec::new(),
+            accepted: Vec::new(),
+            removed: Vec::new(),
+            perf: vec![super::fixtures::perf_record("line-percent", 80.0)],
+            perf_removed: Vec::new(),
+        })
+        .expect("seed lock");
+    base
+}
+
+/// Verifies `check` fails on a `higher-is-better` regression, `up --tool bench` accepts the lower median, and the next `check` passes.
+fn higher_is_better_regressed_up(scenario: &Scenario) -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::ToolId;
+    let first = use_case(scenario).check(request())?;
+    let direction = first.perf.regressed[0].direction;
+    let accepted = up(scenario)
+        .up(up_request(Selectors {
+            tools: vec![ToolId("bench".into())],
+            ..Selectors::default()
+        }))
+        .expect("up accepts the regressed higher-is-better median");
+    let after = use_case(scenario).check(request())?;
+    Ok(format!(
+        "{:?} regressed {} {:?}; up {} best {}; then {:?}",
+        first.verdict,
+        first.perf.regressed.len(),
+        direction,
+        accepted.perf.len(),
+        accepted.perf[0].best.0,
+        after.verdict
+    ))
+}
+
+/// Verifies `check` passes on a `higher-is-better` improvement and rewrites the lock upward.
+fn higher_is_better_improved(scenario: &Scenario) -> Result<String, Failure> {
+    let report = use_case(scenario).check(request())?;
+    let direction = report.perf.improved[0].direction;
+    let folded = asymptote_values::domain::operations::service::fold(&scenario.lock.held())?;
+    Ok(format!(
+        "{:?} improved {} {:?}; best {}; operations {}",
+        report.verdict,
+        report.perf.improved.len(),
+        direction,
+        folded.perf[0].best.0,
+        scenario.lock.held().len()
+    ))
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {

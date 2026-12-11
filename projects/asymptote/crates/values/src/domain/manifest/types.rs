@@ -67,9 +67,19 @@ pub enum Groups {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Seconds(pub u64);
 
-/// How many whole percent over its best a measure may be before a run fails.
+/// How many whole percent from its best a measure may move before a run fails.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Percent(pub u32);
+
+/// Whether lower or higher values of a Bencher Metric Format measure are better.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Direction {
+    /// Lower values are better: the default.
+    #[default]
+    LowerIsBetter,
+    /// Higher values are better.
+    HigherIsBetter,
+}
 
 /// A git pathspec, relative to the product's root, naming files a tool reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -102,9 +112,12 @@ pub struct Tool {
     pub groups: Vec<Group>,
     /// How long it may run.
     pub timeout: Seconds,
-    /// How far over its best each measure of its Bencher Metric Format, named by its slug, may rise before the run fails: a
+    /// How far from its best each measure of its Bencher Metric Format, named by its slug, may move before the run fails: a
     /// measure the file does not name is held to its best.
     pub tolerance: BTreeMap<MeasureName, Percent>,
+    /// Whether lower or higher values are better for each named measure of its Bencher Metric Format: a measure the file does
+    /// not name defaults to [`Direction::LowerIsBetter`].
+    pub direction: BTreeMap<MeasureName, Direction>,
 }
 
 /// The name of a git hook as the command line gives it, before it is known to be one.

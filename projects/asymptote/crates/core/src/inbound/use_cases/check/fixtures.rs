@@ -505,6 +505,7 @@ pub fn improving() -> Scenario {
         groups: vec![Group("perf".into())],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
     });
     Scenario {
         manifest: Arc::new(fake),

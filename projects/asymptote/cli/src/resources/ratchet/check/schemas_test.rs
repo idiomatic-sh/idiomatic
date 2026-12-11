@@ -10,7 +10,7 @@ use asymptote_values::domain::judgement::types::{
     Code, Failure as RunFailure, Inventory, Run, Status, Tail, TestClass, TestFailure,
     TestLocation, TestName, TestOutcome, Verdict,
 };
-use asymptote_values::domain::manifest::types::{Group, Percent, ProductRoot};
+use asymptote_values::domain::manifest::types::{Direction, Group, Percent, ProductRoot};
 use asymptote_values::domain::operations::types::{
     BenchmarkName, Count, MeasureName, Number, PerfKey, PerfRecord, Reason,
 };
@@ -55,8 +55,10 @@ enum Question {
     SaidJunit,
     /// JSON representation of a failing `JUnit` tool with structured `test_failures`.
     JunitJson,
-    /// JSON representation of perf findings (`delta_percent` and `tolerance_percent` presence/omission).
+    /// JSON representation of perf findings (`delta_percent`, `tolerance_percent`, and `direction` presence/omission).
     PerfJson,
+    /// Markdown rendering of `higher-is-better` regression (`floor`) and improvement (`+X.X%`).
+    PerfMarkdownHigher,
     /// `--format github` rendering across SARIF (with/without col, workspace prefix), BMF, `JUnit`, and failed tools.
     GithubChannels,
     /// `--format github` escaping for `%`, `\r`, `\n`, `:`, `,` in property values and message body.
@@ -74,10 +76,18 @@ enum Outcomes {
     RegressedTolerance,
     /// A median over a zero best (no percentage delta).
     RegressedZeroBest,
+    /// Higher-is-better: a median below its floor with a configured tolerance.
+    HigherRegressed,
+    /// Higher-is-better: tolerance >= 100 clamps floor cleanly to 0.
+    HigherRegressedOverHundredTol,
     /// A median with no record.
     Unseeded,
     /// A median under its best.
     Improved,
+    /// Higher-is-better: a median above its best.
+    HigherImproved,
+    /// Higher-is-better: a median above a zero best (no percentage delta).
+    HigherImprovedZeroBest,
     /// A median very slightly under its best (avoids `-0.0%`).
     ImprovedTiny,
     /// A median under its best, in a run that leaves the lock as it is.
@@ -183,6 +193,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
+        name: CaseName("a_higher_is_better_regression_shows_negative_delta_and_floor"),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::HigherRegressed),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "regressed: check/wall-ms 80 -> 72 (-10.0%, tolerance 5%, floor 76) (bench)\n|; perf: 1 regressed, 0 unseeded, 0 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
+        name: CaseName(
+            "a_higher_is_better_regression_with_tolerance_over_100_clamps_floor_to_zero",
+        ),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::HigherRegressedOverHundredTol),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "regressed: check/wall-ms 80 -> 0 (-100.0%, tolerance 120%, floor 0) (bench)\n|; perf: 1 regressed, 0 unseeded, 0 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
         name: CaseName("an_unseeded_median_says_how_to_seed_it"),
         word: Word::Succeeds,
         input: || Question::Perf(Outcomes::Unseeded),
@@ -196,6 +224,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::Perf(Outcomes::Improved),
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "improved: check/wall-ms 100 -> 70 (-30.0%), commit the lock (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
+        name: CaseName("a_higher_is_better_improvement_shows_positive_delta"),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::HigherImproved),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "improved: check/wall-ms 80 -> 88 (+10.0%), commit the lock (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
+        name: CaseName("a_higher_is_better_improvement_from_zero_best_omits_percentage_delta"),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::HigherImprovedZeroBest),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "improved: check/wall-ms 0 -> 25, commit the lock (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
         )),
     },
     Case {
@@ -215,12 +259,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
-        name: CaseName("perf_json_exposes_finite_delta_and_tolerance_and_omits_when_inapplicable"),
+        name: CaseName("perf_json_exposes_finite_delta_tolerance_and_direction"),
         word: Word::Succeeds,
         input: || Question::PerfJson,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "regressed:20.0:5|regressed:none:5|unseeded:none:none|improved:-30.0:none|resolved:none:none",
+            "regressed:20.0:5:lower-is-better|regressed:none:5:lower-is-better|regressed:-10.0:5:higher-is-better|unseeded:none:none:none|improved:-30.0:none:lower-is-better|improved:10.0:none:higher-is-better|resolved:none:none:none",
         )),
+    },
+    Case {
+        name: CaseName("markdown_renders_higher_is_better_floor_and_positive_improvement"),
+        word: Word::Succeeds,
+        input: || Question::PerfMarkdownHigher,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "regressed: check/line-percent 80 -> 72 (-10.0%, tolerance 5%, floor 76) (cov)\n",
+            "improved: check/branch-percent 80 -> 88 (+10.0%), commit the lock (cov)\n",
+            "0 new, 0 resolved; perf: 1 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held\n",
+        ))),
     },
     Case {
         name: CaseName(
@@ -233,8 +287,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "::error file=crates/a/src/b.rs,line=3,title=lint/no-col::missing col\n",
             "::error file=crates/a/src/c.rs,title=lint/file-only::whole file\n",
             "::error title=bench regression%3A check/wall-ms::520 -> 560 (+7.7%25, tolerance 5%25, ceiling 546)\n",
+            "::error title=cov regression%3A check/line-percent::80 -> 72 (-10.0%25, tolerance 5%25, floor 76)\n",
             "::error title=bench unseeded%3A check/cpu-ms::42; seed with `asymptote up --reason <why> --tool bench`\n",
             "::notice title=bench improvement%3A check/mem-mb::100 -> 70 (-30.0%25), commit the lock\n",
+            "::notice title=cov improvement%3A check/branch-percent::80 -> 88 (+10.0%25), commit the lock\n",
             "::error file=crates/a/tests/auth.py,line=42,title=unit%3A auth.login%3A%3Atest_bad::expected 200%0Aassert 401 == 200\n",
             "::error title=unit%3A auth.token%3A%3Atest_crash::timeout\n",
             "::error title=ci-tests failed (exit 1)::line 1%0Aline 2\n",
@@ -458,55 +514,52 @@ fn record() -> PerfRecord {
     }
 }
 
+fn regression(best: f64, value: f64, tolerance: u32, direction: Direction) -> Regression {
+    Regression {
+        record: PerfRecord {
+            best: Number(best),
+            ..record()
+        },
+        value: Number(value),
+        tolerance: Percent(tolerance),
+        direction,
+    }
+}
+
+fn improvement(best: f64, value: f64, direction: Direction) -> Improvement {
+    Improvement {
+        record: PerfRecord {
+            best: Number(best),
+            ..record()
+        },
+        value: Number(value),
+        direction,
+    }
+}
+
 /// The perf lines of `outcome`, then `|` and its counts when it has any to say.
 fn perf(outcomes: Outcomes) -> String {
+    let low = Direction::LowerIsBetter;
+    let high = Direction::HigherIsBetter;
     let mut outcome = PerfOutcome::default();
     match outcomes {
-        Outcomes::Regressed => outcome.regressed.push(Regression {
-            record: record(),
-            value: Number(120.0),
-            tolerance: Percent(0),
-        }),
-        Outcomes::RegressedTolerance => outcome.regressed.push(Regression {
-            record: PerfRecord {
-                best: Number(520.0),
-                ..record()
-            },
-            value: Number(560.0),
-            tolerance: Percent(5),
-        }),
-        Outcomes::RegressedZeroBest => outcome.regressed.push(Regression {
-            record: PerfRecord {
-                best: Number(0.0),
-                ..record()
-            },
-            value: Number(12.0),
-            tolerance: Percent(5),
-        }),
+        Outcomes::Regressed => outcome.regressed.push(regression(100.0, 120.0, 0, low)),
+        Outcomes::RegressedTolerance => outcome.regressed.push(regression(520.0, 560.0, 5, low)),
+        Outcomes::RegressedZeroBest => outcome.regressed.push(regression(0.0, 12.0, 5, low)),
+        Outcomes::HigherRegressed => outcome.regressed.push(regression(80.0, 72.0, 5, high)),
+        Outcomes::HigherRegressedOverHundredTol => {
+            outcome.regressed.push(regression(80.0, 0.0, 120, high));
+        }
         Outcomes::Unseeded => outcome.unseeded.push(Unseeded {
-            key: PerfKey {
-                tool: ToolId("bench".into()),
-                benchmark: BenchmarkName("check".into()),
-                measure: MeasureName("wall-ms".into()),
-            },
+            key: record().key,
             value: Number(120.0),
         }),
-        Outcomes::Improved => outcome.improved.push(Improvement {
-            record: record(),
-            value: Number(70.0),
-        }),
-        Outcomes::ImprovedTiny => outcome.improved.push(Improvement {
-            record: PerfRecord {
-                best: Number(10_000.0),
-                ..record()
-            },
-            value: Number(9_996.0),
-        }),
+        Outcomes::Improved => outcome.improved.push(improvement(100.0, 70.0, low)),
+        Outcomes::HigherImproved => outcome.improved.push(improvement(80.0, 88.0, high)),
+        Outcomes::HigherImprovedZeroBest => outcome.improved.push(improvement(0.0, 25.0, high)),
+        Outcomes::ImprovedTiny => outcome.improved.push(improvement(10_000.0, 9_996.0, low)),
         Outcomes::ImprovedWithheld => {
-            outcome.improved.push(Improvement {
-                record: record(),
-                value: Number(70.0),
-            });
+            outcome.improved.push(improvement(100.0, 70.0, low));
             outcome.rewriting = Rewriting::Withheld;
         }
         Outcomes::Resolved => outcome.resolved.push(record()),
@@ -770,6 +823,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::SaidJunit => said_junit(),
         Question::JunitJson => junit_json()?,
         Question::PerfJson => perf_json()?,
+        Question::PerfMarkdownHigher => perf_markdown_higher()?,
         Question::GithubChannels => github_channels()?,
         Question::GithubEscaping => github_escaping()?,
         Question::GithubClean => github_clean()?,
@@ -856,13 +910,14 @@ fn junit_report() -> CheckReport {
     checked
 }
 
-/// Checks JSON serialization of `delta_percent` and `tolerance_percent` across all perf finding statuses.
+/// Checks JSON serialization of `delta_percent`, `tolerance_percent`, and `direction` across all perf finding statuses.
 fn perf_json() -> Result<String, Failure> {
     let mut outcome = PerfOutcome::default();
     outcome.regressed.push(Regression {
         record: record(),
         value: Number(120.0),
         tolerance: Percent(5),
+        direction: Direction::LowerIsBetter,
     });
     outcome.regressed.push(Regression {
         record: PerfRecord {
@@ -871,10 +926,29 @@ fn perf_json() -> Result<String, Failure> {
         },
         value: Number(12.0),
         tolerance: Percent(5),
+        direction: Direction::LowerIsBetter,
+    });
+    outcome.regressed.push(Regression {
+        record: PerfRecord {
+            best: Number(80.0),
+            ..record()
+        },
+        value: Number(72.0),
+        tolerance: Percent(5),
+        direction: Direction::HigherIsBetter,
     });
     outcome.improved.push(Improvement {
         record: record(),
         value: Number(70.0),
+        direction: Direction::LowerIsBetter,
+    });
+    outcome.improved.push(Improvement {
+        record: PerfRecord {
+            best: Number(80.0),
+            ..record()
+        },
+        value: Number(88.0),
+        direction: Direction::HigherIsBetter,
     });
     outcome.unseeded.push(Unseeded {
         key: record().key,
@@ -893,9 +967,53 @@ fn perf_json() -> Result<String, Failure> {
             .get("tolerance_percent")
             .and_then(serde_json::Value::as_u64)
             .map_or_else(|| "none".to_owned(), |val| val.to_string());
-        format!("{status}:{delta}:{tol}")
+        let dir = item
+            .get("direction")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("none");
+        format!("{status}:{delta}:{tol}:{dir}")
     };
     Ok(findings.iter().map(describe).collect::<Vec<_>>().join("|"))
+}
+
+/// Renders Markdown for a product with `higher-is-better` regression and improvement findings.
+fn perf_markdown_higher() -> Result<String, Failure> {
+    let mut checked = report(Verdict::Changed);
+    checked.perf.regressed.push(Regression {
+        record: PerfRecord {
+            key: PerfKey {
+                tool: ToolId("cov".into()),
+                benchmark: BenchmarkName("check".into()),
+                measure: MeasureName("line-percent".into()),
+            },
+            best: Number(80.0),
+            reasons: vec![Reason("seeded".into())],
+        },
+        value: Number(72.0),
+        tolerance: Percent(5),
+        direction: Direction::HigherIsBetter,
+    });
+    checked.perf.improved.push(Improvement {
+        record: PerfRecord {
+            key: PerfKey {
+                tool: ToolId("cov".into()),
+                benchmark: BenchmarkName("check".into()),
+                measure: MeasureName("branch-percent".into()),
+            },
+            best: Number(80.0),
+            reasons: vec![Reason("seeded".into())],
+        },
+        value: Number(88.0),
+        direction: Direction::HigherIsBetter,
+    });
+    let (printed, _) = answered(
+        Layout::Product,
+        crate::output::Format::Markdown,
+        vec![(".".to_owned(), Ok(checked))],
+        None,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
 }
 
 /// Serializes `failed_fixes` for a report with or without a failed fix command.
@@ -999,6 +1117,21 @@ fn push_sample_perf_and_failures(checked: &mut CheckReport) {
         },
         value: Number(560.0),
         tolerance: Percent(5),
+        direction: Direction::LowerIsBetter,
+    });
+    checked.perf.regressed.push(Regression {
+        record: PerfRecord {
+            key: PerfKey {
+                tool: ToolId("cov".into()),
+                benchmark: BenchmarkName("check".into()),
+                measure: MeasureName("line-percent".into()),
+            },
+            best: Number(80.0),
+            reasons: vec![Reason("seeded".into())],
+        },
+        value: Number(72.0),
+        tolerance: Percent(5),
+        direction: Direction::HigherIsBetter,
     });
     checked.perf.unseeded.push(Unseeded {
         key: PerfKey {
@@ -1019,6 +1152,20 @@ fn push_sample_perf_and_failures(checked: &mut CheckReport) {
             reasons: vec![Reason("seeded".into())],
         },
         value: Number(70.0),
+        direction: Direction::LowerIsBetter,
+    });
+    checked.perf.improved.push(Improvement {
+        record: PerfRecord {
+            key: PerfKey {
+                tool: ToolId("cov".into()),
+                benchmark: BenchmarkName("check".into()),
+                measure: MeasureName("branch-percent".into()),
+            },
+            best: Number(80.0),
+            reasons: vec![Reason("seeded".into())],
+        },
+        value: Number(88.0),
+        direction: Direction::HigherIsBetter,
     });
     for (tool, failure) in [
         (

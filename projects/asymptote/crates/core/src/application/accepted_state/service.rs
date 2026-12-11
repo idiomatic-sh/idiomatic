@@ -10,9 +10,9 @@ use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::manifest::types::Pathspec;
-use asymptote_values::domain::operations::service::{changed_tools, fold};
+use asymptote_values::domain::operations::service::{changed_tools, fold, fold_with};
 use asymptote_values::domain::operations::types::{
-    Folded, Operation, OperationId, Record, Revision,
+    Folded, MeasureKey, Operation, OperationId, Record, Revision,
 };
 use asymptote_values::domain::renames::service::{
     history_start, introduced_by, operation_of, project,
@@ -39,6 +39,14 @@ impl AcceptedState {
     /// The lock, folded: a fold is a few milliseconds, so none is kept between runs.
     pub(crate) fn folded(&self) -> Result<Arc<Folded>, AcceptedStateError> {
         Ok(Arc::new(fold(&self.lock.read()?.0)?))
+    }
+
+    /// The lock, folded with `higher_is_better` measure directions so concurrent perf settings fail closed.
+    pub(crate) fn folded_with(
+        &self,
+        higher_is_better: &BTreeSet<MeasureKey>,
+    ) -> Result<Arc<Folded>, AcceptedStateError> {
+        Ok(Arc::new(fold_with(&self.lock.read()?.0, higher_is_better)?))
     }
 
     /// `folded`'s records where they are, when every one is at a path the working tree holds: then no rename moved
@@ -135,10 +143,11 @@ impl AcceptedState {
     pub(crate) fn changed_tools_since(
         &self,
         base: &Head,
+        higher_is_better: &BTreeSet<MeasureKey>,
     ) -> Result<LockChanges, AcceptedStateError> {
-        let current = self.folded()?;
+        let current = self.folded_with(higher_is_better)?;
         let prior = match base {
-            Head::Commit(revision) => match self.folded_at(revision) {
+            Head::Commit(revision) => match self.folded_at(revision, higher_is_better) {
                 Ok(folded) => folded,
                 Err(_) => return Ok(LockChanges::All),
             },
@@ -153,7 +162,11 @@ impl AcceptedState {
     }
 
     /// The lock as `revision` held it, read from git's object store rather than the working tree.
-    fn folded_at(&self, revision: &Revision) -> Result<Folded, AcceptedStateError> {
+    fn folded_at(
+        &self,
+        revision: &Revision,
+        higher_is_better: &BTreeSet<MeasureKey>,
+    ) -> Result<Folded, AcceptedStateError> {
         let files = self
             .repository
             .read_all_at(revision, &self.lock.directory())?
@@ -166,7 +179,7 @@ impl AcceptedState {
                 Ok((id, operation))
             })
             .collect::<Result<BTreeMap<OperationId, Operation>, AcceptedStateError>>()?;
-        Ok(fold(&operations)?)
+        Ok(fold_with(&operations, higher_is_better)?)
     }
 }
 

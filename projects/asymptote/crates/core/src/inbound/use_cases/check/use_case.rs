@@ -25,7 +25,9 @@ use asymptote_values::domain::manifest::constants::MANIFEST;
 use asymptote_values::domain::manifest::types::{Fix, Output, Pathspec, ProductRoot, Tool};
 use asymptote_values::domain::operations::constants::LOCK_SEGMENT;
 use asymptote_values::domain::operations::types::Operation;
-use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
+use asymptote_values::domain::perf::service::{
+    allowances, directions, higher_is_better, judge, rewritten,
+};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
 use asymptote_values::domain::renames::types::Head;
 use asymptote_values::domain::reports::service::{completed, failed, measured, recorded, unread};
@@ -199,6 +201,7 @@ impl CheckUseCaseImpl {
         matched: &Targets,
         lock_glob: &Pathspec,
         head: &Head,
+        tools: &[Tool],
     ) -> Result<LockChanges, CheckError> {
         let mut touched = matched.0.contains(lock_glob);
         if !touched && matches!(diff, ChangedPaths::Commits { .. }) {
@@ -218,7 +221,8 @@ impl CheckUseCaseImpl {
                 head.clone()
             }
         };
-        let changes = self.ports.accepted.changed_tools_since(&base)?;
+        let higher = higher_is_better(tools);
+        let changes = self.ports.accepted.changed_tools_since(&base, &higher)?;
         if matches!(diff, ChangedPaths::Files(_)) && changes == LockChanges::None {
             return Ok(LockChanges::All);
         }
@@ -261,7 +265,7 @@ impl CheckUseCaseImpl {
         tools: &[Tool],
         request: &CheckRequest,
     ) -> Result<PerfOutcome, CheckError> {
-        let folded = self.ports.accepted.folded()?;
+        let folded = self.ports.accepted.folded_with(&higher_is_better(tools))?;
         let ran: Vec<ToolId> = runs
             .iter()
             .filter(|run| run.status == Status::Completed)
@@ -274,7 +278,8 @@ impl CheckUseCaseImpl {
             .cloned()
             .collect();
         let allowed = allowances(tools);
-        let mut perf = judge(&measured(scanned), &records, &ran, &allowed);
+        let oriented = directions(tools);
+        let mut perf = judge(&measured(scanned), &records, &ran, &allowed, &oriented);
         let improved = rewritten(&perf);
         if request.fixing == Fixing::Fix || request.against != Against::Lock {
             perf.rewriting = Rewriting::Withheld;
@@ -319,7 +324,8 @@ impl CheckUseCase for CheckUseCaseImpl {
             let mut targets = super::service::targets(&manifest.tools, &request.groups);
             let _inserted = targets.0.insert(lock_glob.clone());
             let matched = self.ports.repository.matching_targets(diff, &targets)?;
-            let lock_changed = self.lock_changes(diff, &matched, &lock_glob, &head)?;
+            let lock_changed =
+                self.lock_changes(diff, &matched, &lock_glob, &head, &manifest.tools)?;
             (matched, lock_changed)
         } else {
             (Targets::default(), LockChanges::None)
@@ -344,9 +350,9 @@ impl CheckUseCase for CheckUseCaseImpl {
             .collect();
         let violations: Vec<Violation> = scanned
             .iter()
-            .flat_map(|scanned| scanned.violations.iter().cloned())
+            .flat_map(|item| item.violations.iter().cloned())
             .collect();
-        let runs: Vec<Run> = scanned.iter().map(|scanned| scanned.run.clone()).collect();
+        let runs: Vec<Run> = scanned.iter().map(|item| item.run.clone()).collect();
         let answered = super::service::answered(&scanned);
         let mut accepted = self.ports.accepted.current(&head)?;
         accepted.retain(|record| !excluded.contains(&record.key.tool));
@@ -368,13 +374,10 @@ impl CheckUseCase for CheckUseCaseImpl {
             touched.push(RepoPath(MANIFEST.into()));
             touched.sort_unstable();
             touched.dedup();
-            let stats = self.ports.sources.stats(&touched);
-            let digested = self
-                .ports
-                .sources
-                .digests(&unread(&stored.recorded, &stats));
-            let judged = recorded(&stored.recorded, &stats, &digested.0);
-            stored.recorded = judged;
+            let sources = &self.ports.sources;
+            let stats = sources.stats(&touched);
+            let digested = sources.digests(&unread(&stored.recorded, &stats));
+            stored.recorded = recorded(&stored.recorded, &stats, &digested.0);
             // Current failures and completions determine which records a later up or down may change.
             let kept = super::service::keeping(&stored.report, &manifest.tools, &tools, scanned);
             stored.report = KeptReport::Kept(std::sync::Arc::new(Report {

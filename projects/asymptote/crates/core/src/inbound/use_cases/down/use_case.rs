@@ -20,9 +20,9 @@ use crate::outbound::repository::interface::RepositoryPort;
 use asymptote_values::domain::judgement::service::compare;
 use asymptote_values::domain::judgement::types::Status;
 use asymptote_values::domain::operations::constants::COMPACT_AT;
-use asymptote_values::domain::operations::service::{fold, settled, shape, snapshot};
-use asymptote_values::domain::operations::types::{Operation, Provenance, Shape};
-use asymptote_values::domain::perf::service::resolved;
+use asymptote_values::domain::operations::service::{fold_with, settled, shape, snapshot};
+use asymptote_values::domain::operations::types::{MeasureKey, Operation, Provenance, Shape};
+use asymptote_values::domain::perf::service::{higher_is_better, resolved};
 use asymptote_values::domain::renames::service::{relocate, split};
 use asymptote_values::domain::renames::types::{Carried, Head, Projection};
 use asymptote_values::domain::reports::service::{measured, observed};
@@ -66,12 +66,16 @@ impl DownUseCaseImpl {
     /// Replaces the lock's operations with a snapshot once it holds `COMPACT_AT` of them, when every rename
     /// projection is carried, so a snapshot loses none: the lock's files stay bounded, and a snapshot is written every
     /// `COMPACT_AT` operations, never with every write.
-    fn compact(&self, carried: &Carried) -> Result<Compaction, DownError> {
+    fn compact(
+        &self,
+        carried: &Carried,
+        higher: &BTreeSet<MeasureKey>,
+    ) -> Result<Compaction, DownError> {
         if !carried.unmatched.is_empty() || self.ports.lock.listing()?.files.len() < COMPACT_AT {
             return Ok(Compaction::Unchanged);
         }
         let operations = self.ports.lock.read()?.0;
-        let folded = fold(&operations)?;
+        let folded = fold_with(&operations, higher)?;
         if shape(&operations, &folded) == Shape::Compacted
             || settled(&operations) == Shape::Compacted
         {
@@ -90,7 +94,9 @@ impl DownUseCase for DownUseCaseImpl {
         let stored = self.ports.store.load();
         let head = self.ports.repository.head()?;
         let report = self.ports.report.current(&stored, &head)?;
-        let folded = self.ports.accepted.folded()?;
+        let tools = self.ports.manifest.read(&root)?.tools;
+        let higher = higher_is_better(&tools);
+        let folded = self.ports.accepted.folded_with(&higher)?;
         let Projection {
             records,
             migrations,
@@ -153,7 +159,7 @@ impl DownUseCase for DownUseCaseImpl {
                 perf_removed: perf.iter().map(|record| record.key.clone()).collect(),
             })?;
             // The projections the run cannot carry were just dropped, so a snapshot loses none.
-            compaction = self.compact(&Carried::default())?;
+            compaction = self.compact(&Carried::default(), &higher)?;
         }
         Ok(DownReport {
             root,
