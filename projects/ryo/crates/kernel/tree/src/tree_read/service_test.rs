@@ -233,3 +233,149 @@ fn an_inferred_position_never_owns_a_source_finding() {
         assert_eq!(read.implied_of(u32::MAX.into()), Implied::No);
     }
 }
+
+#[test]
+fn kind_csr_handles_empty_and_single_element_boundary_kinds() {
+    let default_tree = FileTree::<instrumentation::Off>::default();
+    for probe in [0_u16, 7_u16, u16::MAX] {
+        assert_eq!(default_tree.ids_of_kind(probe.into()), &[]);
+    }
+    assert_eq!(default_tree.columns.topology.by_kind.offsets.len(), 0_usize);
+    assert_eq!(
+        default_tree.columns.topology.by_kind.positions.len(),
+        0_usize
+    );
+
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut empty_writer = writer(&mut tree, 16.into());
+    let empty_read = finished(&mut empty_writer);
+    for probe in [0_u16, 7_u16, u16::MAX] {
+        assert_eq!(empty_read.ids_of_kind(probe.into()), &[]);
+    }
+    assert_eq!(empty_read.columns.topology.by_kind.offsets.len(), 0_usize);
+    assert_eq!(empty_read.columns.topology.by_kind.positions.len(), 0_usize);
+
+    for kind in [0_u16, 42_u16, u16::MAX] {
+        let mut sink = writer(&mut tree, 8.into());
+        sink.enter_node(kind.into(), 0.into(), 0.into());
+        sink.leave_node(1.into());
+        let read = finished(&mut sink);
+        assert_eq!(read.ids_of_kind(kind.into()), &[0.into()]);
+        assert_eq!(
+            read.columns.topology.by_kind.offsets.len(),
+            usize::from(kind) + 2_usize
+        );
+        assert_eq!(read.columns.topology.by_kind.positions.len(), 1_usize);
+        for probe in [
+            0_u16,
+            kind.saturating_sub(1_u16),
+            kind.saturating_add(1_u16),
+            u16::MAX,
+        ] {
+            if probe != kind {
+                assert_eq!(read.ids_of_kind(probe.into()), &[]);
+            }
+        }
+    }
+}
+
+#[test]
+fn kind_csr_matches_linear_scan_and_preserves_preorder_across_segments() {
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut sink = writer(&mut tree, 32.into());
+    sink.enter_node(3.into(), 0.into(), 0.into());
+    sink.token(15.into(), 1.into(), 0.into(), 1.into());
+    sink.enter_node(0.into(), 2.into(), 1.into());
+    sink.token(7.into(), 0.into(), 1.into(), 2.into());
+    sink.enter_implied_node(3.into(), 0.into());
+    sink.leave_node(2.into());
+    sink.enter_unlocated_node(199.into(), 0.into());
+    sink.leave_node(2.into());
+    sink.leave_node(3.into());
+    sink.token(15.into(), 0.into(), 3.into(), 4.into());
+    sink.leave_node(4.into());
+
+    let _first_embed = sink.embed(
+        1.into(),
+        EmbeddedText {
+            text: "ab".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    sink.enter_node(3.into(), 0.into(), 0.into());
+    sink.token(7.into(), 0.into(), 0.into(), 1.into());
+    sink.token(0.into(), 0.into(), 1.into(), 2.into());
+    sink.leave_node(2.into());
+
+    let _second_embed = sink.embed(
+        0.into(),
+        EmbeddedText {
+            text: "c".into(),
+            mapping: EmbeddedMapping::Exact(4.into()),
+        },
+    );
+    sink.enter_node(15.into(), 0.into(), 0.into());
+    sink.token(199.into(), 0.into(), 0.into(), 1.into());
+    sink.leave_node(1.into());
+
+    let read = finished(&mut sink);
+    let total = u32::try_from(usize::from(read.element_count())).expect("small test tree");
+    assert_eq!(
+        read.columns.topology.by_kind.positions.len(),
+        usize::from(read.element_count())
+    );
+    assert_eq!(read.columns.topology.by_kind.offsets.len(), 201_usize);
+
+    for kind in (0_u16..=205_u16).chain([u16::MAX]) {
+        let expected: Vec<ryo_table::Position> = (0_u32..total)
+            .map(ryo_table::Position::from)
+            .filter(|&pos| read.kind_of(pos) == kind.into())
+            .collect();
+        let actual = read.ids_of_kind(kind.into());
+        assert_eq!(actual, expected.as_slice());
+        assert!(
+            actual
+                .windows(2_usize)
+                .all(|pair| matches!(pair, [left, right] if left < right))
+        );
+    }
+}
+
+#[test]
+fn kind_csr_rebuilds_when_embedded_segment_follows_finished_or_classification() {
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut sink = writer(&mut tree, 8.into());
+    sink.enter_node(2.into(), 0.into(), 0.into());
+    sink.token(5.into(), 0.into(), 0.into(), 1.into());
+    sink.leave_node(1.into());
+
+    tree_write::service::classify_written_fields(&mut sink, |read, _| {
+        assert_eq!(read.ids_of_kind(2.into()), &[0.into()]);
+        assert_eq!(read.ids_of_kind(5.into()), &[1.into()]);
+        0.into()
+    });
+    let initial = finished(&mut sink);
+    assert_eq!(initial.ids_of_kind(2.into()), &[0.into()]);
+    assert_eq!(initial.ids_of_kind(5.into()), &[1.into()]);
+    assert_eq!(initial.ids_of_kind(9.into()), &[]);
+
+    let _root = sink.embed(
+        0.into(),
+        EmbeddedText {
+            text: "z".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    sink.enter_node(9.into(), 0.into(), 0.into());
+    sink.token(5.into(), 0.into(), 0.into(), 1.into());
+    sink.leave_node(1.into());
+
+    let updated = finished(&mut sink);
+    assert_eq!(updated.ids_of_kind(2.into()), &[0.into()]);
+    assert_eq!(updated.ids_of_kind(5.into()), &[1.into(), 3.into()]);
+    assert_eq!(updated.ids_of_kind(9.into()), &[2.into()]);
+    assert_eq!(
+        presence_of(updated.kinds_present(), 9.into()),
+        Presence::Present
+    );
+}

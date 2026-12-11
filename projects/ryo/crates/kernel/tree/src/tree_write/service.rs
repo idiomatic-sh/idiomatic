@@ -4,7 +4,7 @@ use super::constants::UNSPECIFIED;
 use super::interface::TreeWrite;
 use super::types::{Completion, FileTreeWriter, OpenNode, PendingToken, Segment, Structure};
 use crate::numbering::{interface::Numbering as _, service::list};
-use crate::tree_read::schema::{SegmentRange, Spelling, TextRecord};
+use crate::tree_read::schema::{KindPostings, PostingState, SegmentRange, Spelling, TextRecord};
 use crate::tree_read::service::{position, slot};
 use crate::tree_read::types::{
     ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, EmbeddedRoot, EmbeddedText, FieldCode,
@@ -27,6 +27,9 @@ fn close_segment<I>(writer_state: &mut FileTreeWriter<'_, I>) {
     }
     let mut pending = std::mem::take(&mut writer_state.pending);
     let columns = &mut writer_state.tree.columns;
+    if !pending.is_empty() && columns.topology.by_kind.state == PostingState::Ready {
+        invalidate_kind_postings(&mut columns.topology.by_kind);
+    }
     let after = first.saturating_add(pending.len());
     columns.kind.extend(pending.iter().map(|token| token.kind));
     columns
@@ -141,6 +144,70 @@ fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> std::ops::Range<Byt
     start..arena.len()
 }
 
+/// Clear the flat kind CSR while preserving its reusable heap buffers.
+fn invalidate_kind_postings(by_kind: &mut KindPostings) {
+    by_kind.offsets.clear();
+    by_kind.positions.clear();
+    by_kind.state = PostingState::Stale;
+}
+
+/// Build the flat per-kind CSR posting lists in two linear passes over `columns.kind`.
+fn build_kind_postings(columns: &mut FileColumns) {
+    let by_kind = &mut columns.topology.by_kind;
+    if by_kind.state == PostingState::Ready {
+        return;
+    }
+    by_kind.offsets.clear();
+    by_kind.positions.clear();
+    let count = columns.kind.len();
+    if count == 0_usize {
+        by_kind.state = PostingState::Ready;
+        return;
+    }
+    assert!(
+        u32::try_from(count).is_ok(),
+        "element count exceeds the kind posting offset range"
+    );
+    let max_kind = columns
+        .kind
+        .iter()
+        .copied()
+        .map(|kind| usize::from(u16::from(kind)))
+        .max()
+        .unwrap_or(0_usize);
+    let offset_len = max_kind + 2_usize;
+    by_kind.offsets.resize(offset_len, 0_u32);
+    let offsets = by_kind.offsets.as_mut_slice();
+    for &kind in &columns.kind {
+        let slot_index = usize::from(u16::from(kind)) + 1_usize;
+        if let Some(bucket) = offsets.get_mut(slot_index) {
+            *bucket += 1_u32;
+        }
+    }
+    let mut running = 0_u32;
+    for offset in offsets.iter_mut() {
+        running += *offset;
+        *offset = running;
+    }
+    by_kind.positions.resize(count, Position::from(0_u32));
+    let positions = by_kind.positions.as_mut_slice();
+    for (raw_position, &kind) in (0_u32..).zip(&columns.kind) {
+        let bucket_index = usize::from(u16::from(kind));
+        if let Some(cursor) = offsets.get_mut(bucket_index) {
+            let write_at = usize::try_from(*cursor).unwrap_or(usize::MAX);
+            if let Some(dest) = positions.get_mut(write_at) {
+                *dest = Position::from(raw_position);
+            }
+            *cursor += 1_u32;
+        }
+    }
+    offsets.rotate_right(1_usize);
+    if let Some(first) = offsets.first_mut() {
+        *first = 0_u32;
+    }
+    by_kind.state = PostingState::Ready;
+}
+
 /// Recycle any populated lookup and attached-tree indexes before writing.
 fn invalidate(columns: &mut FileColumns) {
     let spare = columns
@@ -182,6 +249,9 @@ fn attach_node<I>(
     let span = writer_state.map_span(start, start);
     {
         let columns = &mut writer_state.tree.columns;
+        if columns.topology.by_kind.state == PostingState::Ready {
+            invalidate_kind_postings(&mut columns.topology.by_kind);
+        }
         columns.kind.push(kind);
         columns.field.push(field);
         columns.topology.parent.push(parent);
@@ -225,14 +295,8 @@ pub fn writer<I>(tree: &mut FileTree<I>, kinds: Count) -> FileTreeWriter<'_, I> 
     columns.topology.child_range.clear();
     columns.topology.children.clear();
     columns.topology.nodes = Count::from(0);
-    columns.topology.by_kind.iter_mut().for_each(Vec::clear);
+    invalidate_kind_postings(&mut columns.topology.by_kind);
     columns.topology.by_field.iter_mut().for_each(Vec::clear);
-    if columns.topology.by_kind.len() < usize::from(kinds) {
-        columns
-            .topology
-            .by_kind
-            .resize_with(usize::from(kinds), Vec::new);
-    }
     columns.present.0.clear();
     let decoded = &mut columns.decoded;
     decoded.ready.clear();
@@ -333,26 +397,30 @@ pub fn finished<'w, I>(writer_state: &'w mut FileTreeWriter<'_, I>) -> &'w FileT
             close_segment(writer_state);
         }
         let columns = &mut writer_state.tree.columns;
+        build_kind_postings(columns);
         let width = usize::from(writer_state.kinds).max(
             columns
                 .topology
                 .by_kind
-                .iter()
-                .rposition(|ids| !ids.is_empty())
-                .map_or(0, |index| index + 1),
+                .offsets
+                .len()
+                .saturating_sub(1_usize),
         );
         let present = &mut columns.present.0;
         present.clear();
-        present.resize(width.div_ceil(64), MaskWord::default());
-        for (kind_code, _ids) in columns
+        present.resize(width.div_ceil(64_usize), MaskWord::default());
+        for (kind_code, bounds) in columns
             .topology
             .by_kind
-            .iter()
+            .offsets
+            .windows(2_usize)
             .enumerate()
-            .filter(|(_, ids)| !ids.is_empty())
         {
-            if let Some(mask) = present.get_mut(kind_code / 64) {
-                *mask = MaskWord::from(u64::from(*mask) | (1 << (kind_code % 64)));
+            if let &[start, end] = bounds
+                && end > start
+                && let Some(mask) = present.get_mut(kind_code / 64_usize)
+            {
+                *mask = MaskWord::from(u64::from(*mask) | (1_u64 << (kind_code % 64_usize)));
             }
         }
         writer_state.state = Completion::Finished;
@@ -380,6 +448,10 @@ pub fn classify_written_fields<I>(
         let cursor = writer_state.cursor;
         close_node(writer_state, cursor);
     }
+    if !writer_state.pending.is_empty() {
+        close_segment(writer_state);
+    }
+    build_kind_postings(&mut writer_state.tree.columns);
     let mut fields = std::mem::take(&mut writer_state.tree.columns.field);
     writer_state
         .tree

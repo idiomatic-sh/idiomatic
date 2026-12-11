@@ -3,6 +3,27 @@ use ryo_table::{ByteSpan, ColumnIndex, Count, IndexSpare, Position};
 use std::sync::{Mutex, OnceLock};
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
+/// Start offset into the flattened kind-posting array.
+type PostingOffset = u32;
+/// Whether the flat per-kind CSR index matches the current `kind` column.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum PostingState {
+    /// New elements were written since the last CSR build.
+    #[default]
+    Stale,
+    /// The CSR offsets and positions match every written element.
+    Ready,
+}
+/// Flat per-kind compressed sparse row posting index reused across files.
+#[derive(Default)]
+pub(crate) struct KindPostings {
+    /// Exclusive prefix sums per kind; bucket `k` spans `offsets[k]..offsets[k + 1]`.
+    pub offsets: Vec<PostingOffset>,
+    /// Element positions grouped by kind in ascending pre-order within each bucket.
+    pub positions: Vec<Position>,
+    /// Synchronization state between `offsets`/`positions` and the `kind` column.
+    pub state: PostingState,
+}
 /// Borrowed bytes of a written UTF-8 spelling.
 pub(crate) type Spelling<'a> = &'a str;
 /// One appended embedded tree in host/child order.
@@ -35,8 +56,8 @@ pub(crate) struct Topology {
     pub child_range: Vec<std::ops::Range<Position>>,
     /// Children of each node in source order.
     pub children: Vec<Position>,
-    /// Posting lists for each encountered grammar kind.
-    pub by_kind: Vec<Vec<Position>>,
+    /// Flat per-kind CSR posting lists for each encountered grammar kind.
+    pub by_kind: KindPostings,
     /// Posting lists for each encountered field.
     pub by_field: Vec<Vec<Position>>,
     /// Number of nodes before the file’s own token segment.
