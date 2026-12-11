@@ -1,0 +1,38 @@
+corpus_revision = "73aa4d410e000000000000000000000000000000"
+engine_revision = "73aa4d410e"
+operator = "axis"
+workload = "Transitive Descendant tree axis traversal from 16 start nodes across 156 parent-child edges filtered by a 53-node domain."
+producer = "Independent Python DFS tree-axis oracle."
+schema = "input.capture holds starts, edges, and domain tables; expected.capture holds ordered (id, file, related) descendant matches."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "b65e05cc90efc09ebfdba2e1ea8c38bb52f16bad4d94efa966d1420d7afec65d"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "6ac996205d7abd6c4132bb6a0d30b7c9aea460eafd540734dba9bd9c957326fa"
+
+[operations]
+axis = 1
+
+[[points]]
+operation = "axis"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 100 }
+
+[[points]]
+operation = "axis"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "axis"
+point = "operators.kernel.axis"
+calls = 1
+counts = { rows_in = 225, rows_out = 100 }

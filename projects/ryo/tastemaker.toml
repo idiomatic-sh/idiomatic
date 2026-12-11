@@ -90,3 +90,21 @@ params = { min-fail = 8, min-pass = 1 }
 spec = "idiomatic.ryo/compile-fail-suite"
 include = ["crates/kernel/relations"]
 params = { min-fail = 1, min-pass = 0 }
+
+[[rules]]
+rule = "idiomatic.ryo/hot-operator-replays"
+include = [
+  "crates/kernel/operators/Cargo.toml",
+  "crates/kernel/operators/benches/performance.rs",
+  "crates/kernel/operators/benches/suites/*.rs",
+  "crates/kernel/operators/tests/fixtures/*/*/case.toml",
+]
+params = { required = [
+  { operation = "project" },
+  { operation = "union" },
+  { operation = "select" },
+  { operation = "band" },
+  { operation = "axis" },
+  { operation = "antijoin" },
+  { operation = "capture" },
+] }

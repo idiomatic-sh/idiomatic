@@ -1,0 +1,38 @@
+corpus_revision = "73aa4d410e000000000000000000000000000000"
+engine_revision = "73aa4d410e"
+operator = "select"
+workload = "Two-step Select pipeline: 1-source literal filter (96 -> 32 rows) feeding a 2-source equality join dropping the join witness with 4x multiplicity and blind distinct projection."
+producer = "Independent Python relational oracle over captured node/call tables."
+schema = "input.capture holds kind_filter and nodes/calls tables; expected.capture holds distinct ordered (scope, file) output rows."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "7db74cd413e59264b42ce7f207b90b07b9fd7b0fa8a4891c5a4b86c482f36ed4"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "daf32b8a3e2536cd6184820158d075ad1d85950e8801d4f1b571268747a8c549"
+
+[operations]
+select = 1
+
+[[points]]
+operation = "select"
+point = "operators.run"
+calls = 2
+counts = { rows_out = 48 }
+
+[[points]]
+operation = "select"
+point = "operators.stop"
+calls = 2
+counts = {}
+outcomes = { Proceed = 2 }
+
+[[points]]
+operation = "select"
+point = "operators.kernel.select"
+calls = 2
+counts = { rows_in = 320, rows_out = 48 }

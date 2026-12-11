@@ -1,0 +1,38 @@
+corpus_revision = "73aa4d410e000000000000000000000000000000"
+engine_revision = "73aa4d410e"
+operator = "capture"
+workload = "1-to-many pattern capture ({*prefix}/{*middle}/{leaf} with separator '/') expanding 16 repository paths into 60 multi-split rows."
+producer = "Independent Python path-split oracle matching Capture slot enumeration."
+schema = "input.capture holds pattern, separator, captures, and input (id, path, file) rows; expected.capture holds ordered (id, path, file, prefix, middle, leaf) output rows."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "87224d5bbae1625278b940ac7e6cfd2139c9ea297c4b9f0e27cca9597989733c"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "6f5ab4acf3734da0e47637ebbd2d9843bc2ee6009934fb2ff4beef03027c7819"
+
+[operations]
+capture = 1
+
+[[points]]
+operation = "capture"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 60 }
+
+[[points]]
+operation = "capture"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "capture"
+point = "operators.kernel.capture"
+calls = 1
+counts = { rows_in = 16, rows_out = 60 }

@@ -132,7 +132,7 @@ fn a_screened_relation_is_read_in_place() {
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = crate::profile("screen/in-place");
 
     let service = screen_service(Off);
     let (programs, screens) = build_alloc_screens();

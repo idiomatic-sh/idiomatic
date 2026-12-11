@@ -1,0 +1,44 @@
+corpus_revision = "73aa4d410e000000000000000000000000000000"
+engine_revision = "73aa4d410e"
+operator = "antijoin"
+workload = "Multi-key antijoin on (bucket, slot) with heavily skewed col-0 (128 left x 120 right rows sharing bucket=7, exceeding BUCKET_SKEW_LIMIT=64) plus 32 spread rows."
+producer = "Independent Python multi-key set-difference oracle."
+schema = "input.capture holds left, right, left_on, right_on; expected.capture holds unmatched left rows in encounter order."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "b0b4303cdf630025c31f8a250513b9fe3992ab5eb027d0f64a447666bb972e6e"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "16eb2a17d5ac02dfd680ecf8126ca5691473f8dbba03a55d8e9c6c95c88010d6"
+
+[operations]
+antijoin = 1
+
+[[points]]
+operation = "antijoin"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 80 }
+
+[[points]]
+operation = "antijoin"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "antijoin"
+point = "operators.kernel.antijoin"
+calls = 1
+counts = { rows_in = 296, rows_out = 80 }
+
+[[points]]
+operation = "antijoin"
+point = "operators.kernel.antijoin.probe"
+calls = 1
+counts = {}

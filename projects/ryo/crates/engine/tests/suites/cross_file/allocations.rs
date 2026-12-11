@@ -91,7 +91,7 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = crate::profile("cross-file/repeat-memo");
 
     let port = DemoLanguagePort::healthy();
     let svc = cross_file_service(
@@ -389,7 +389,7 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = crate::profile("cross-file/carried-population");
 
     let programs = build_split_select_programs();
     let svc = cross_file_service(
@@ -574,7 +574,7 @@ fn cross_file_project_relation_hit_allocations_scale_sublinearly_across_n_and_4n
     )) {
         return;
     }
-    let _profiler = dhat::Profiler::builder().testing().build();
+    let _profiler = crate::profile("cross-file/project-relation");
 
     let eq_cond = PlanExpression::Compare(RowComparison {
         comparator: Comparator::Equal,

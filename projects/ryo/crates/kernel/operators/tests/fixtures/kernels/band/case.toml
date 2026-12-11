@@ -1,0 +1,44 @@
+corpus_revision = "73aa4d410e000000000000000000000000000000"
+engine_revision = "73aa4d410e"
+operator = "band"
+workload = "Multi-equality band semi-join (grp + scope equality with pos in [lo, hi] and positive tag filters) over 64 interval rows x 192 point rows."
+producer = "Independent Python brute-force band oracle."
+schema = "input.capture holds left interval table and right point table; expected.capture holds distinct ordered matching (grp, scope, lo, hi) rows."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "5875520fb4d2a279cb09b55406b72c188939655f9d80c40b24b5a2c78a4b7864"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
+
+[operations]
+band = 1
+
+[[points]]
+operation = "band"
+point = "operators.run"
+calls = 1
+counts = { rows_out = 58 }
+
+[[points]]
+operation = "band"
+point = "operators.stop"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.kernel.select"
+calls = 1
+counts = { rows_in = 256, rows_out = 58 }
+
+[[points]]
+operation = "band"
+point = "operators.kernel.select.band"
+calls = 1
+counts = {}

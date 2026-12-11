@@ -16,19 +16,31 @@ mod ordered_current;
 mod ordered_study;
 mod suites;
 
-/// Restore and check all six measured service boundaries across the standard four-corpus matrix.
+/// Restore and check all eleven measured service and hot-operator boundaries.
 fn replay() -> Result<(), Box<dyn std::error::Error>> {
-    let run_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/run");
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let run_dir = manifest_dir.join("tests/fixtures/run");
+    let kernels_dir = manifest_dir.join("tests/fixtures/kernels");
     let mut suite = ryo_replay::Suite::from_env(std::io::stdout())?;
-    let scalar_manifest = ryo_replay::Capture::manifest(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/compare/affix"),
-    );
+    let scalar_manifest =
+        ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     suite.run::<compare::CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;
     suite.run_corpus_matrix::<prepare::PrepareReplay>(&run_dir)?;
     suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;
     suite.run_corpus_matrix::<kernels::ProjectReplay>(&run_dir)?;
     suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
+    suite.run::<kernels::SelectReplay>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("select"),
+    ))?;
+    suite.run::<kernels::BandReplay>(&ryo_replay::Capture::manifest(&kernels_dir.join("band")))?;
+    suite.run::<kernels::AxisReplay>(&ryo_replay::Capture::manifest(&kernels_dir.join("axis")))?;
+    suite.run::<kernels::AntijoinReplay>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("antijoin"),
+    ))?;
+    suite.run::<kernels::CaptureReplay>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("capture"),
+    ))?;
     suite.finish()?;
     Ok(())
 }
