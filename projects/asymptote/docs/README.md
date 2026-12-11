@@ -126,8 +126,8 @@ judged by its spread: `lower_value` and `upper_value`, or its `value` alone wher
 
 | the run against the record | `check` |
 |---|---|
-| its low end is above `best` | fails (exit 1): `regressed: check-ryo/wall-ms 920 is over the best 831 (ryo-bench)` |
-| its high end is below `best`, and its `value` too | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700, commit the lock (ryo-bench)`. This is the one place `check` writes the lock, only a plain `check` writes it, and only ever lower: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
+| its low end is above `best` (raised by `tolerance-percent`) | fails (exit 1): `regressed: check-ryo/wall-ms 831 -> 920 (+10.7%, tolerance 5%, ceiling 872.55) (ryo-bench)` |
+| its high end is below `best`, and its `value` too | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700 (-15.8%), commit the lock (ryo-bench)`. This is the one place `check` writes the lock, only a plain `check` writes it, and only ever lower: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
 | otherwise | passes |
 | no record | fails (exit 1): ``unseeded: check-ryo/wall-ms 831; seed with `asymptote up --reason <why> --tool ryo-bench` `` |
 | a recorded measure the tool no longer reports (its run completed) | resolved (exit 1): `asymptote down` drops the record |
@@ -195,7 +195,10 @@ measured. A tool that failed is said on stderr, `<tool>: failed: <why>`, in ever
 `drained` with `why` and `reasons`. Each tool is `{id, reused, error?}`, its `error` how it ended (`ended`, and its
 `code`, `after_seconds` or what it `said`). `--format sarif` is one SARIF 2.1.0 log, one run per tool, each result's
 `baselineState` `new`, `unchanged` or `absent`, its fingerprint in `partialFingerprints`, a suppressed one's
-justification its ignore's reason.
+justification its ignore's reason. `--format github` prints GitHub Actions workflow commands (`::error ...` for new or
+resolved SARIF violations with workspace-relative `file`/`line`/`col`, BMF regressions/unseeded/resolved measures,
+failing `JUnit` test cases, and failed tool runs; `::notice ...` for BMF improvements) without inspecting any
+environment variables; commands other than `check` print their plain text.
 
 ## What did my branch introduce
 

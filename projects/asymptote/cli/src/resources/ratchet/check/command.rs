@@ -111,7 +111,7 @@ pub(super) fn answer(
         let log = super::composition::build_sarif().write(&report.root, &runs, &report.outcome);
         log.0.to_string()
     });
-    super::schemas::answered(workspace.layout, checked, sarif)
+    super::schemas::answered(workspace.layout, edge.format, checked, sarif)
 }
 
 /// Runs `check`: runs the tools, judges them against the lock, prints each finding and the summary in the format

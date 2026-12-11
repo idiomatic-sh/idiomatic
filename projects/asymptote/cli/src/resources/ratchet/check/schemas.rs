@@ -792,17 +792,23 @@ pub(super) enum PerfStatusSchema {
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub(super) struct PerfFindingSchema {
     /// How it stands.
-    pub status: PerfStatusSchema,
+    status: PerfStatusSchema,
     /// The tool.
-    pub tool: String,
+    tool: String,
     /// The benchmark.
-    pub benchmark: String,
+    benchmark: String,
     /// The measure.
-    pub measure: String,
+    measure: String,
     /// The median measured, when the tool reported one.
-    pub value: Option<f64>,
+    value: Option<f64>,
     /// The best the lock records, when it records one.
-    pub best: Option<f64>,
+    best: Option<f64>,
+    /// Percentage change from `best` to `value`, when `best` is positive and the delta is finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delta_percent: Option<f64>,
+    /// The measure's allowed tolerance in whole percent, for a regression.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tolerance_percent: Option<u32>,
 }
 
 /// The counts.
@@ -832,6 +838,69 @@ pub(super) struct PerfSchema {
     pub rewriting: Rewriting,
 }
 
+/// Percentage change from `best` to `value`, omitted when `best` is non-positive or the result is non-finite.
+fn delta_percent(best: f64, value: f64) -> Option<f64> {
+    if best <= 0.0_f64 || !best.is_finite() {
+        return None;
+    }
+    let delta = ((value - best) / best) * 100.0_f64;
+    delta.is_finite().then_some(delta)
+}
+
+/// The regression ceiling, `best * (1 + tolerance / 100)`, keeping exact integer scaling when possible.
+fn perf_ceiling(best: f64, tolerance: u32) -> f64 {
+    if tolerance == 0_u32 {
+        return best;
+    }
+    let scaled = (best * (100.0_f64 + f64::from(tolerance))) / 100.0_f64;
+    if scaled.is_finite() {
+        scaled
+    } else {
+        best * (1.0_f64 + f64::from(tolerance) / 100.0_f64)
+    }
+}
+
+/// Formats a signed percentage delta (`+5.9%`, `-30.0%`), normalizing `-0.0%` to `+0.0%`.
+fn format_delta(delta: f64) -> String {
+    let formatted = format!("{delta:+.1}%");
+    if formatted == "-0.0%" {
+        "+0.0%".to_owned()
+    } else {
+        formatted
+    }
+}
+
+/// Formats `<best> -> <value> (+X.X%, tolerance T%, ceiling C)` for a regression, omitting `%` when `best` is zero.
+fn regression_detail(each: &PerfFindingSchema) -> String {
+    let best = each.best.unwrap_or_default();
+    let value = each.value.unwrap_or_default();
+    let tolerance = each.tolerance_percent.unwrap_or_default();
+    let ceiling = perf_ceiling(best, tolerance);
+    match each.delta_percent {
+        Some(delta) => format!(
+            "{best} -> {value} ({}, tolerance {tolerance}%, ceiling {ceiling})",
+            format_delta(delta)
+        ),
+        None => format!("{best} -> {value} (tolerance {tolerance}%, ceiling {ceiling})"),
+    }
+}
+
+/// Formats `<best> -> <value> (-X.X%), <action>` for an improvement, omitting `%` when `best` is zero.
+fn improvement_detail(each: &PerfFindingSchema, rewriting: Rewriting) -> String {
+    let best = each.best.unwrap_or_default();
+    let value = each.value.unwrap_or_default();
+    let action = match rewriting {
+        Rewriting::Written => "commit the lock",
+        Rewriting::Withheld => {
+            "the lock is left as it is: a plain `asymptote check` rewrites the best"
+        }
+    };
+    match each.delta_percent {
+        Some(delta) => format!("{best} -> {value} ({}), {action}", format_delta(delta)),
+        None => format!("{best} -> {value}, {action}"),
+    }
+}
+
 /// A perf finding of `status` for one measure, with no value or best to show.
 fn finding(
     status: PerfStatusSchema,
@@ -846,6 +915,8 @@ fn finding(
         measure: measure.0.to_string(),
         value: None,
         best: None,
+        delta_percent: None,
+        tolerance_percent: None,
     }
 }
 
@@ -862,6 +933,8 @@ impl From<&PerfOutcome> for PerfSchema {
             PerfFindingSchema {
                 value: Some(each.value.0),
                 best: Some(each.record.best.0),
+                delta_percent: delta_percent(each.record.best.0, each.value.0),
+                tolerance_percent: Some(each.tolerance.0),
                 ..finding(
                     PerfStatusSchema::Regressed,
                     &key.tool,
@@ -884,6 +957,7 @@ impl From<&PerfOutcome> for PerfSchema {
             PerfFindingSchema {
                 value: Some(each.value.0),
                 best: Some(each.record.best.0),
+                delta_percent: delta_percent(each.record.best.0, each.value.0),
                 ..finding(
                     PerfStatusSchema::Improved,
                     &key.tool,
@@ -925,31 +999,23 @@ impl PerfSchema {
     pub(super) fn lines(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for each in &self.findings {
             let name = format!("{}/{}", each.benchmark, each.measure);
-            let number = |value: Option<f64>| value.unwrap_or_default();
             match each.status {
                 PerfStatusSchema::Regressed => writeln!(
                     formatter,
-                    "regressed: {name} {} is over the best {} ({})",
-                    number(each.value),
-                    number(each.best),
+                    "regressed: {name} {} ({})",
+                    regression_detail(each),
                     each.tool
                 )?,
                 PerfStatusSchema::Unseeded => writeln!(
                     formatter,
                     "unseeded: {name} {}; seed with `asymptote up --reason <why> --tool {}`",
-                    number(each.value),
+                    each.value.unwrap_or_default(),
                     each.tool
                 )?,
                 PerfStatusSchema::Improved => writeln!(
                     formatter,
-                    "improved: {name} {} -> {}, {} ({})",
-                    number(each.best),
-                    number(each.value),
-                    match self.rewriting {
-                        Rewriting::Written => "commit the lock",
-                        Rewriting::Withheld =>
-                            "the lock is left as it is: a plain `asymptote check` rewrites the best",
-                    },
+                    "improved: {name} {} ({})",
+                    improvement_detail(each, self.rewriting),
                     each.tool
                 )?,
                 PerfStatusSchema::Resolved => writeln!(
@@ -992,6 +1058,305 @@ pub(super) fn sarif_report(
     checked.first()?.1.as_ref().ok() // ignore: idiomatic.arch/no-ok-on-result - a product whose check failed has no SARIF log to render: its error is said in the answer (`answered`)
 }
 
+/// What `check` prints: the standard product/workspace answer, or GitHub Actions workflow commands (`--format github`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CheckAnswerSchema {
+    /// The structured product or workspace answer (for terminal, markdown, JSON, and SARIF).
+    answer: AnswerSchema<CheckReportSchema>,
+    /// GitHub Actions workflow commands, populated only under `--format github`.
+    github: Option<String>,
+}
+
+impl std::fmt::Display for CheckAnswerSchema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(github) = &self.github {
+            return f.write_str(github);
+        }
+        self.answer.fmt(f)
+    }
+}
+
+impl crate::output::Encoded for CheckAnswerSchema {
+    fn json(
+        &self,
+        to: &mut dyn std::io::Write,
+        spacing: crate::output::Spacing,
+    ) -> std::io::Result<()> {
+        self.answer.json(to, spacing)
+    }
+}
+
+/// Escapes a GitHub Actions workflow-command property value (`file`, `title`).
+fn escape_github_property(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '%' => escaped.push_str("%25"),
+            '\r' => escaped.push_str("%0D"),
+            '\n' => escaped.push_str("%0A"),
+            ':' => escaped.push_str("%3A"),
+            ',' => escaped.push_str("%2C"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// Escapes a GitHub Actions workflow-command message body.
+fn escape_github_data(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '%' => escaped.push_str("%25"),
+            '\r' => escaped.push_str("%0D"),
+            '\n' => escaped.push_str("%0A"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// Strips leading `./` segments while preserving an initially absolute `/` path.
+fn strip_leading_dot_slash(mut path: &str) -> &str {
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest.trim_start_matches('/');
+    }
+    path
+}
+
+/// Joins a workspace member's path with a product-relative file path so paths resolve from the workspace root.
+fn workspace_file_path(member_path: &str, file: &str) -> String {
+    let normalized_member = member_path.replace('\\', "/");
+    let base = strip_leading_dot_slash(&normalized_member).trim_end_matches('/');
+    let normalized_file = file.replace('\\', "/");
+    let rel = strip_leading_dot_slash(&normalized_file);
+    if rel.is_empty() || rel == "." {
+        return String::new();
+    }
+    let is_drive_abs = rel.as_bytes().get(1) == Some(&b':')
+        && rel.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && rel.as_bytes().get(2) == Some(&b'/');
+    if base.is_empty() || base == "." || rel.starts_with('/') || is_drive_abs {
+        rel.to_owned()
+    } else {
+        format!("{base}/{rel}")
+    }
+}
+
+/// Formats one GitHub Actions workflow command (`::<level> <props>::<message>`).
+fn github_command(
+    level: &str,
+    file: Option<&str>,
+    line: Option<u32>,
+    col: Option<u32>,
+    title: &str,
+    message: &str,
+) -> String {
+    let mut props = Vec::new();
+    if let Some(path) = file.filter(|path| !path.is_empty()) {
+        props.push(format!("file={}", escape_github_property(path)));
+        if let Some(number) = line {
+            props.push(format!("line={number}"));
+            if let Some(column) = col {
+                props.push(format!("col={column}"));
+            }
+        }
+    }
+    props.push(format!("title={}", escape_github_property(title)));
+    format!(
+        "::{level} {}::{}",
+        props.join(","),
+        escape_github_data(message)
+    )
+}
+
+/// Appends GitHub Actions workflow commands for a tool's failing `JUnit` test cases.
+fn push_github_junit_failures(
+    lines: &mut Vec<String>,
+    member_path: &str,
+    tool: &str,
+    failures: &[TestFailure],
+) {
+    if failures.is_empty() {
+        lines.push(github_command(
+            "error",
+            None,
+            None,
+            None,
+            &format!("{tool} failed"),
+            "tests failed",
+        ));
+        return;
+    }
+    for item in failures {
+        let ident = test_identifier(item);
+        let title = format!("{tool}: {ident}");
+        let summary = if item.message.0.is_empty() {
+            match item.outcome {
+                TestOutcome::Failure => "test failed",
+                TestOutcome::Error => "test errored",
+            }
+        } else {
+            &item.message.0
+        };
+        let body = if !item.detail.0.is_empty() && item.detail.0.trim() != item.message.0.trim() {
+            format!("{summary}\n{}", item.detail.0)
+        } else {
+            summary.to_owned()
+        };
+        let (file, line) = match &item.location {
+            TestLocation::Line(path, number) => (
+                Some(workspace_file_path(member_path, &path.0)),
+                Some(number.0),
+            ),
+            TestLocation::File(path) => (Some(workspace_file_path(member_path, &path.0)), None),
+            TestLocation::Unknown => (None, None),
+        };
+        lines.push(github_command(
+            "error",
+            file.as_deref(),
+            line,
+            None,
+            &title,
+            &body,
+        ));
+    }
+}
+
+/// Appends GitHub Actions workflow commands for one failed tool run.
+fn push_github_tool_failure(
+    lines: &mut Vec<String>,
+    member_path: &str,
+    tool: &str,
+    cause: &Failure,
+) {
+    match cause {
+        Failure::TestsFailed { failures } => {
+            push_github_junit_failures(lines, member_path, tool, failures);
+        }
+        Failure::Exited { code, stderr } => {
+            let title = format!("{tool} failed (exit {})", code.0);
+            let body = if stderr.0.trim().is_empty() {
+                format!("exited {}", code.0)
+            } else {
+                stderr.0.to_string()
+            };
+            lines.push(github_command("error", None, None, None, &title, &body));
+        }
+        Failure::Signalled { stderr } => {
+            let title = format!("{tool} failed (signal)");
+            let body = if stderr.0.trim().is_empty() {
+                "ended by signal".to_owned()
+            } else {
+                stderr.0.to_string()
+            };
+            lines.push(github_command("error", None, None, None, &title, &body));
+        }
+        Failure::TimedOut { after } => {
+            let title = format!("{tool} failed (timed out)");
+            let body = format!("ran past its timeout of {} s", after.0);
+            lines.push(github_command("error", None, None, None, &title, &body));
+        }
+        Failure::Unstartable(problem) => {
+            let title = format!("{tool} failed (unstartable)");
+            let body = format!("could not start: {}", problem.0);
+            lines.push(github_command("error", None, None, None, &title, &body));
+        }
+        Failure::Unreadable { problem, stderr } => {
+            let title = format!("{tool} failed (unreadable)");
+            let body = if stderr.0.trim().is_empty() {
+                problem.0.to_string()
+            } else {
+                format!("{}\n{}", problem.0, stderr.0)
+            };
+            lines.push(github_command("error", None, None, None, &title, &body));
+        }
+    }
+}
+
+/// Appends GitHub Actions workflow commands for one product's report across SARIF, BMF perf, `JUnit`, and tool exits.
+fn push_github_product(
+    lines: &mut Vec<String>,
+    member_path: &str,
+    report: &CheckReport,
+    schema: &CheckReportSchema,
+) {
+    let ignored = schema.suppressed.iter().map(|each| (&each.finding, true));
+    let shown = schema
+        .violations
+        .iter()
+        .map(|found| (found, false))
+        .chain(ignored);
+    for (found, suppressed) in shown.filter(|(found, _)| found.status != ACCEPTED) {
+        let full_path = workspace_file_path(member_path, &found.path);
+        let title = format!("{}/{}", found.tool, found.rule);
+        let message = match (found.status.as_str(), suppressed) {
+            (RESOLVED, _) => format!("{} (resolved; run `asymptote down`)", found.message),
+            (_, true) => format!("{} (an in-source ignore)", found.message),
+            _ => found.message.clone(),
+        };
+        lines.push(github_command(
+            "error",
+            Some(&full_path),
+            found.line,
+            found.column,
+            &title,
+            &message,
+        ));
+    }
+
+    for each in &schema.perf.findings {
+        let name = format!("{}/{}", each.benchmark, each.measure);
+        let (level, title, message) = match each.status {
+            PerfStatusSchema::Regressed => (
+                "error",
+                format!("{} regression: {name}", each.tool),
+                regression_detail(each),
+            ),
+            PerfStatusSchema::Unseeded => (
+                "error",
+                format!("{} unseeded: {name}", each.tool),
+                format!(
+                    "{}; seed with `asymptote up --reason <why> --tool {}`",
+                    each.value.unwrap_or_default(),
+                    each.tool
+                ),
+            ),
+            PerfStatusSchema::Improved => (
+                "notice",
+                format!("{} improvement: {name}", each.tool),
+                improvement_detail(each, schema.perf.rewriting),
+            ),
+            PerfStatusSchema::Resolved => (
+                "error",
+                format!("{} resolved: {name}", each.tool),
+                format!(
+                    "no longer reported by {}; `asymptote down` drops its record",
+                    each.tool
+                ),
+            ),
+        };
+        lines.push(github_command(level, None, None, None, &title, &message));
+    }
+
+    for ran in &report.runs {
+        if let Status::Failed(cause) = &ran.run.status {
+            push_github_tool_failure(lines, member_path, &ran.run.tool.0, cause);
+        }
+    }
+}
+
+/// Joins rendered GitHub Actions workflow-command lines with a trailing newline when non-empty.
+fn finish_github_lines(lines: &[String]) -> String {
+    if lines.is_empty() {
+        String::new()
+    } else {
+        let mut rendered = lines.join("\n");
+        rendered.push('\n');
+        rendered
+    }
+}
+
 /// The answer for what each product answered, and the outcome it ends the command as: for a workspace the worst
 /// among the products, an error when one could not answer or a tool failed, a failure when something is new or
 /// resolved. A product that could not answer says why on stderr, as does each fix that failed.
@@ -1001,9 +1366,10 @@ pub(super) fn sarif_report(
 /// The outcome the command ends as, when one product alone was checked and could not answer.
 pub(super) fn answered(
     layout: Layout,
+    format: Format,
     products: Vec<(String, Result<CheckReport, CheckError>)>,
     sarif: Option<String>,
-) -> Result<(AnswerSchema<CheckReportSchema>, Outcome), Outcome> {
+) -> Result<(CheckAnswerSchema, Outcome), Outcome> {
     let checked: Vec<CheckedSchema> = products
         .into_iter()
         .map(|(path, answer)| CheckedSchema { path, answer })
@@ -1011,20 +1377,34 @@ pub(super) fn answered(
     for line in said(layout, &checked) {
         crate::output::said(&line);
     }
+    let want_github = format == Format::Github;
+    let mut github_lines = Vec::new();
     if layout == Layout::Product {
-        return match checked.first().map(|each| &each.answer) {
-            Some(Ok(report)) => {
+        return match checked.first().map(|each| (&each.path, &each.answer)) {
+            Some((path, Ok(report))) => {
                 let (schema, outcome) = answer(report);
+                if want_github {
+                    push_github_product(&mut github_lines, path, report, &schema);
+                }
                 Ok((
-                    AnswerSchema::Product(Box::new(CheckReportSchema { sarif, ..schema })),
+                    CheckAnswerSchema {
+                        answer: AnswerSchema::Product(Box::new(CheckReportSchema {
+                            sarif,
+                            ..schema
+                        })),
+                        github: want_github.then(|| finish_github_lines(&github_lines)),
+                    },
                     outcome,
                 ))
             }
-            Some(Err(error)) => Err(crate::output::fail(error, Outcome::Error)),
+            Some((_, Err(error))) => Err(crate::output::fail(error, Outcome::Error)),
             None => Ok((
-                AnswerSchema::Workspace(WorkspaceSchema {
-                    members: Vec::new(),
-                }),
+                CheckAnswerSchema {
+                    answer: AnswerSchema::Workspace(WorkspaceSchema {
+                        members: Vec::new(),
+                    }),
+                    github: want_github.then(String::new),
+                },
                 Outcome::Success,
             )),
         };
@@ -1036,6 +1416,9 @@ pub(super) fn answered(
             Ok(report) => {
                 let (schema, ended) = answer(report);
                 outcome = worst(outcome, ended);
+                if want_github {
+                    push_github_product(&mut github_lines, &each.path, report, &schema);
+                }
                 members.push(MemberSchema {
                     path: each.path.clone(),
                     report: schema,
@@ -1043,11 +1426,24 @@ pub(super) fn answered(
             }
             Err(error) => {
                 outcome = worst(outcome, crate::output::fail(error, Outcome::Error));
+                if want_github {
+                    github_lines.push(github_command(
+                        "error",
+                        None,
+                        None,
+                        None,
+                        &format!("{} failed", each.path),
+                        &error.to_string(),
+                    ));
+                }
             }
         }
     }
     Ok((
-        AnswerSchema::Workspace(WorkspaceSchema { members }),
+        CheckAnswerSchema {
+            answer: AnswerSchema::Workspace(WorkspaceSchema { members }),
+            github: want_github.then(|| finish_github_lines(&github_lines)),
+        },
         outcome,
     ))
 }

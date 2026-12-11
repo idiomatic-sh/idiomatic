@@ -10,7 +10,7 @@ use asymptote_values::domain::judgement::types::{
     Code, Failure as RunFailure, Inventory, Run, Status, Tail, TestClass, TestFailure,
     TestLocation, TestName, TestOutcome, Verdict,
 };
-use asymptote_values::domain::manifest::types::{Group, ProductRoot};
+use asymptote_values::domain::manifest::types::{Group, Percent, ProductRoot};
 use asymptote_values::domain::operations::types::{
     BenchmarkName, Count, MeasureName, Number, PerfKey, PerfRecord, Reason,
 };
@@ -55,17 +55,31 @@ enum Question {
     SaidJunit,
     /// JSON representation of a failing `JUnit` tool with structured `test_failures`.
     JunitJson,
+    /// JSON representation of perf findings (`delta_percent` and `tolerance_percent` presence/omission).
+    PerfJson,
+    /// `--format github` rendering across SARIF (with/without col, workspace prefix), BMF, `JUnit`, and failed tools.
+    GithubChannels,
+    /// `--format github` escaping for `%`, `\r`, `\n`, `:`, `,` in property values and message body.
+    GithubEscaping,
+    /// `--format github` on a clean passing check emits no annotations.
+    GithubClean,
 }
 
 /// The perf outcomes a run comes to.
 #[derive(Clone, Copy, Debug)]
 enum Outcomes {
-    /// A median over its best.
+    /// A median over its best with zero tolerance.
     Regressed,
+    /// A median over its best with a configured tolerance.
+    RegressedTolerance,
+    /// A median over a zero best (no percentage delta).
+    RegressedZeroBest,
     /// A median with no record.
     Unseeded,
     /// A median under its best.
     Improved,
+    /// A median very slightly under its best (avoids `-0.0%`).
+    ImprovedTiny,
     /// A median under its best, in a run that leaves the lock as it is.
     ImprovedWithheld,
     /// A record the tool no longer reports.
@@ -149,7 +163,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Perf(Outcomes::Regressed),
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "regressed: check/wall-ms 120 is over the best 100 (bench)\n|; perf: 1 regressed, 0 unseeded, 0 improved, 0 resolved, 0 held",
+            "regressed: check/wall-ms 100 -> 120 (+20.0%, tolerance 0%, ceiling 100) (bench)\n|; perf: 1 regressed, 0 unseeded, 0 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
+        name: CaseName("a_regression_with_tolerance_shows_delta_tolerance_and_ceiling"),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::RegressedTolerance),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "regressed: check/wall-ms 520 -> 560 (+7.7%, tolerance 5%, ceiling 546) (bench)\n|; perf: 1 regressed, 0 unseeded, 0 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
+        name: CaseName("a_regression_against_zero_best_omits_percentage_delta"),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::RegressedZeroBest),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "regressed: check/wall-ms 0 -> 12 (tolerance 5%, ceiling 0) (bench)\n|; perf: 1 regressed, 0 unseeded, 0 improved, 0 resolved, 0 held",
         )),
     },
     Case {
@@ -165,7 +195,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Perf(Outcomes::Improved),
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "improved: check/wall-ms 100 -> 70, commit the lock (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
+            "improved: check/wall-ms 100 -> 70 (-30.0%), commit the lock (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
+        )),
+    },
+    Case {
+        name: CaseName("a_tiny_improvement_normalizes_negative_zero_delta"),
+        word: Word::Succeeds,
+        input: || Question::Perf(Outcomes::ImprovedTiny),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "improved: check/wall-ms 10000 -> 9996 (+0.0%), commit the lock (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
         )),
     },
     Case {
@@ -173,8 +211,53 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Perf(Outcomes::ImprovedWithheld),
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "improved: check/wall-ms 100 -> 70, the lock is left as it is: a plain `asymptote check` rewrites the best (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
+            "improved: check/wall-ms 100 -> 70 (-30.0%), the lock is left as it is: a plain `asymptote check` rewrites the best (bench)\n|; perf: 0 regressed, 0 unseeded, 1 improved, 0 resolved, 0 held",
         )),
+    },
+    Case {
+        name: CaseName("perf_json_exposes_finite_delta_and_tolerance_and_omits_when_inapplicable"),
+        word: Word::Succeeds,
+        input: || Question::PerfJson,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "regressed:20.0:5|regressed:none:5|unseeded:none:none|improved:-30.0:none|resolved:none:none",
+        )),
+    },
+    Case {
+        name: CaseName(
+            "github_format_covers_sarif_bmf_junit_and_failed_tools_with_workspace_paths",
+        ),
+        word: Word::Succeeds,
+        input: || Question::GithubChannels,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "::error file=crates/a/src/a.rs,line=12,col=5,title=clippy/clippy%3A%3Aunwrap_used::used unwrap\n",
+            "::error file=crates/a/src/b.rs,line=3,title=lint/no-col::missing col\n",
+            "::error file=crates/a/src/c.rs,title=lint/file-only::whole file\n",
+            "::error title=bench regression%3A check/wall-ms::520 -> 560 (+7.7%25, tolerance 5%25, ceiling 546)\n",
+            "::error title=bench unseeded%3A check/cpu-ms::42; seed with `asymptote up --reason <why> --tool bench`\n",
+            "::notice title=bench improvement%3A check/mem-mb::100 -> 70 (-30.0%25), commit the lock\n",
+            "::error file=crates/a/tests/auth.py,line=42,title=unit%3A auth.login%3A%3Atest_bad::expected 200%0Aassert 401 == 200\n",
+            "::error title=unit%3A auth.token%3A%3Atest_crash::timeout\n",
+            "::error title=ci-tests failed (exit 1)::line 1%0Aline 2\n",
+            "::error title=slow failed (timed out)::ran past its timeout of 30 s\n",
+            "::error title=sig failed (signal)::killed\n",
+            "::error title=bad-sarif failed (unreadable)::invalid json%0Anear EOF\n",
+        ))),
+    },
+    Case {
+        name: CaseName("github_format_escapes_properties_and_message_bodies"),
+        word: Word::Succeeds,
+        input: || Question::GithubEscaping,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(concat!(
+            "::error title=tool/empty-path::no file emitted\n",
+            "::error file=crates/a/src/a%2Cb%3Ac%25d.rs,line=7,title=tool%3A1/rule%2C2%253::100%25 fail: a,b%0D%0Anext\n",
+            "::error file=crates/a/tests/win.py,line=9,title=unit%3A suite%3A%3Atest_win::win path\n",
+        ))),
+    },
+    Case {
+        name: CaseName("github_format_emits_nothing_when_check_is_clean"),
+        word: Word::Succeeds,
+        input: || Question::GithubClean,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
     },
     Case {
         name: CaseName("a_record_no_longer_reported_is_resolved"),
@@ -382,6 +465,23 @@ fn perf(outcomes: Outcomes) -> String {
         Outcomes::Regressed => outcome.regressed.push(Regression {
             record: record(),
             value: Number(120.0),
+            tolerance: Percent(0),
+        }),
+        Outcomes::RegressedTolerance => outcome.regressed.push(Regression {
+            record: PerfRecord {
+                best: Number(520.0),
+                ..record()
+            },
+            value: Number(560.0),
+            tolerance: Percent(5),
+        }),
+        Outcomes::RegressedZeroBest => outcome.regressed.push(Regression {
+            record: PerfRecord {
+                best: Number(0.0),
+                ..record()
+            },
+            value: Number(12.0),
+            tolerance: Percent(5),
         }),
         Outcomes::Unseeded => outcome.unseeded.push(Unseeded {
             key: PerfKey {
@@ -394,6 +494,13 @@ fn perf(outcomes: Outcomes) -> String {
         Outcomes::Improved => outcome.improved.push(Improvement {
             record: record(),
             value: Number(70.0),
+        }),
+        Outcomes::ImprovedTiny => outcome.improved.push(Improvement {
+            record: PerfRecord {
+                best: Number(10_000.0),
+                ..record()
+            },
+            value: Number(9_996.0),
         }),
         Outcomes::ImprovedWithheld => {
             outcome.improved.push(Improvement {
@@ -638,7 +745,8 @@ fn subject(question: Input) -> Result<Value, Failure> {
                 .map(|(path, verdict)| (path.to_owned(), Ok(report(verdict))))
                 .collect();
             let (printed, outcome) =
-                answered(layout, products, None).map_err(|outcome| format!("{outcome:?}"))?;
+                answered(layout, crate::output::Format::Terminal, products, None)
+                    .map_err(|outcome| format!("{outcome:?}"))?;
             format!("{printed}|{outcome:?}")
         }
         Question::Refused(mapped) => super::CheckSchemaError::Hook {
@@ -647,22 +755,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         }
         .to_string(),
         Question::Judged => judged()?,
-        Question::FixJson(failed) => {
-            let mut checked = report(Verdict::Pass);
-            if failed {
-                checked.failed_fixes.push(FailedFix {
-                    tool: ToolId("lint".into()),
-                    failure: asymptote_values::domain::judgement::types::Failure::Exited {
-                        code: Code(2),
-                        stderr: Tail("cannot fix\nthe second line".into()),
-                    },
-                });
-            }
-            let json = serde_json::to_value(super::CheckReportSchema::from(&checked))
-                .map_err(|error| error.to_string())?;
-            json.get("failed_fixes")
-                .map_or_else(|| "absent".to_owned(), ToString::to_string)
-        }
+        Question::FixJson(failed) => fix_json(failed)?,
         Question::Known(line) => {
             let request = requested(line, asymptote_core::domain::ratchet::types::Writing::Write)?;
             let declared = [
@@ -676,37 +769,22 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::FailureJson => failure_json()?,
         Question::SaidJunit => said_junit(),
         Question::JunitJson => junit_json()?,
+        Question::PerfJson => perf_json()?,
+        Question::GithubChannels => github_channels()?,
+        Question::GithubEscaping => github_escaping()?,
+        Question::GithubClean => github_clean()?,
         Question::Said(layout) => said(layout),
-        Question::SaidTail(tail) => {
-            let mut checked = report(Verdict::Undetermined);
-            checked.runs.push(ToolRun {
-                failure_output:
-                    asymptote_values::domain::reports::types::FailureOutput::Unavailable,
-                run: Run {
-                    tool: ToolId("ci-tests".into()),
-                    status: Status::Failed(RunFailure::Exited {
-                        code: Code(1),
-                        stderr: Tail(tail.into()),
-                    }),
-                    inventory: Inventory::Undeclared,
-                    reported: std::collections::BTreeSet::new(),
-                },
-                reuse: Reuse::Ran,
-            });
-            super::said(
-                Layout::Product,
-                &[super::CheckedSchema {
-                    path: ".".to_owned(),
-                    answer: Ok(checked),
-                }],
-            )
-            .join("\n")
-        }
+        Question::SaidTail(tail) => said_tail(tail),
         Question::Unanswered => {
             let products = vec![(".".to_owned(), Err(CheckError::NoHead))];
-            return answered(Layout::Product, products, None)
-                .map(|_| Value::default())
-                .map_err(|outcome| format!("{outcome:?}"));
+            return answered(
+                Layout::Product,
+                crate::output::Format::Terminal,
+                products,
+                None,
+            )
+            .map(|_| Value::default())
+            .map_err(|outcome| format!("{outcome:?}"));
         }
     };
     Ok(std::borrow::Cow::Owned(text))
@@ -776,6 +854,289 @@ fn junit_report() -> CheckReport {
         reuse: Reuse::Ran,
     });
     checked
+}
+
+/// Checks JSON serialization of `delta_percent` and `tolerance_percent` across all perf finding statuses.
+fn perf_json() -> Result<String, Failure> {
+    let mut outcome = PerfOutcome::default();
+    outcome.regressed.push(Regression {
+        record: record(),
+        value: Number(120.0),
+        tolerance: Percent(5),
+    });
+    outcome.regressed.push(Regression {
+        record: PerfRecord {
+            best: Number(0.0),
+            ..record()
+        },
+        value: Number(12.0),
+        tolerance: Percent(5),
+    });
+    outcome.improved.push(Improvement {
+        record: record(),
+        value: Number(70.0),
+    });
+    outcome.unseeded.push(Unseeded {
+        key: record().key,
+        value: Number(50.0),
+    });
+    outcome.resolved.push(record());
+    let json = serde_json::to_value(PerfSchema::from(&outcome)).map_err(|err| err.to_string())?;
+    let findings = json["findings"].as_array().ok_or("findings array")?;
+    let describe = |item: &serde_json::Value| {
+        let status = item["status"].as_str().unwrap_or_default();
+        let delta = item
+            .get("delta_percent")
+            .and_then(serde_json::Value::as_f64)
+            .map_or_else(|| "none".to_owned(), |val| format!("{val:.1}"));
+        let tol = item
+            .get("tolerance_percent")
+            .and_then(serde_json::Value::as_u64)
+            .map_or_else(|| "none".to_owned(), |val| val.to_string());
+        format!("{status}:{delta}:{tol}")
+    };
+    Ok(findings.iter().map(describe).collect::<Vec<_>>().join("|"))
+}
+
+/// Serializes `failed_fixes` for a report with or without a failed fix command.
+fn fix_json(failed: bool) -> Result<String, Failure> {
+    let mut checked = report(Verdict::Pass);
+    if failed {
+        checked.failed_fixes.push(FailedFix {
+            tool: ToolId("lint".into()),
+            failure: asymptote_values::domain::judgement::types::Failure::Exited {
+                code: Code(2),
+                stderr: Tail("cannot fix\nthe second line".into()),
+            },
+        });
+    }
+    let json = serde_json::to_value(super::CheckReportSchema::from(&checked))
+        .map_err(|error| error.to_string())?;
+    Ok(json
+        .get("failed_fixes")
+        .map_or_else(|| "absent".to_owned(), ToString::to_string))
+}
+
+/// Formats stderr lines for a single failing exit tool with the given diagnostic tail.
+fn said_tail(tail: &str) -> String {
+    let mut checked = report(Verdict::Undetermined);
+    checked.runs.push(ToolRun {
+        failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+        run: Run {
+            tool: ToolId("ci-tests".into()),
+            status: Status::Failed(RunFailure::Exited {
+                code: Code(1),
+                stderr: Tail(tail.into()),
+            }),
+            inventory: Inventory::Undeclared,
+            reported: std::collections::BTreeSet::new(),
+        },
+        reuse: Reuse::Ran,
+    });
+    super::said(
+        Layout::Product,
+        &[super::CheckedSchema {
+            path: ".".to_owned(),
+            answer: Ok(checked),
+        }],
+    )
+    .join("\n")
+}
+
+/// Populates sample SARIF violations (with col, without col, file-only) for `--format github` testing.
+fn push_sample_violations(checked: &mut CheckReport) {
+    use asymptote_values::domain::violations::types::{
+        ColumnNumber, Fingerprinted, Level, LineNumber, MessageText, Place, RepoPath, RuleId,
+        Suppression, Violation,
+    };
+    for (path, place, tool, rule, level, message) in [
+        (
+            "src/a.rs",
+            Place::At(LineNumber(12), ColumnNumber(5)),
+            "clippy",
+            "clippy::unwrap_used",
+            Level::Error,
+            "used unwrap",
+        ),
+        (
+            "src/b.rs",
+            Place::Line(LineNumber(3)),
+            "lint",
+            "no-col",
+            Level::Warning,
+            "missing col",
+        ),
+        (
+            "src/c.rs",
+            Place::File,
+            "lint",
+            "file-only",
+            Level::Warning,
+            "whole file",
+        ),
+    ] {
+        checked.outcome.new.push(Violation {
+            path: RepoPath(path.into()),
+            place,
+            tool: ToolId(tool.into()),
+            rule: RuleId(rule.into()),
+            level,
+            suppression: Suppression::Unsuppressed,
+            message: MessageText(message.into()),
+            fingerprint: Fingerprinted::Unknown,
+        });
+    }
+}
+
+/// Populates sample BMF perf outcomes and non-`JUnit` tool failures for `--format github` testing.
+fn push_sample_perf_and_failures(checked: &mut CheckReport) {
+    use asymptote_values::domain::judgement::types::Problem;
+    use asymptote_values::domain::manifest::types::Seconds;
+    checked.perf.regressed.push(Regression {
+        record: PerfRecord {
+            best: Number(520.0),
+            ..record()
+        },
+        value: Number(560.0),
+        tolerance: Percent(5),
+    });
+    checked.perf.unseeded.push(Unseeded {
+        key: PerfKey {
+            tool: ToolId("bench".into()),
+            benchmark: BenchmarkName("check".into()),
+            measure: MeasureName("cpu-ms".into()),
+        },
+        value: Number(42.0),
+    });
+    checked.perf.improved.push(Improvement {
+        record: PerfRecord {
+            key: PerfKey {
+                tool: ToolId("bench".into()),
+                benchmark: BenchmarkName("check".into()),
+                measure: MeasureName("mem-mb".into()),
+            },
+            best: Number(100.0),
+            reasons: vec![Reason("seeded".into())],
+        },
+        value: Number(70.0),
+    });
+    for (tool, failure) in [
+        (
+            "ci-tests",
+            RunFailure::Exited {
+                code: Code(1),
+                stderr: Tail("line 1\nline 2".into()),
+            },
+        ),
+        ("slow", RunFailure::TimedOut { after: Seconds(30) }),
+        (
+            "sig",
+            RunFailure::Signalled {
+                stderr: Tail("killed".into()),
+            },
+        ),
+        (
+            "bad-sarif",
+            RunFailure::Unreadable {
+                problem: Problem("invalid json".into()),
+                stderr: Tail("near EOF".into()),
+            },
+        ),
+    ] {
+        checked.runs.push(ToolRun {
+            failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+            run: Run {
+                tool: ToolId(tool.into()),
+                status: Status::Failed(failure),
+                inventory: Inventory::Undeclared,
+                reported: std::collections::BTreeSet::new(),
+            },
+            reuse: Reuse::Ran,
+        });
+    }
+}
+
+/// Renders `--format github` across SARIF, BMF perf, `JUnit`, and failed tool runs inside a workspace member.
+fn github_channels() -> Result<String, Failure> {
+    let mut checked = junit_report();
+    push_sample_violations(&mut checked);
+    push_sample_perf_and_failures(&mut checked);
+    let (printed, _) = answered(
+        Layout::Workspace,
+        crate::output::Format::Github,
+        vec![("crates/a".to_owned(), Ok(checked))],
+        None,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
+}
+
+/// Verifies GitHub property/message escaping, empty-path omission, and Windows backslash normalization.
+fn github_escaping() -> Result<String, Failure> {
+    use asymptote_values::domain::violations::types::{
+        Fingerprinted, Level, LineNumber, MessageText, Place, RepoPath, RuleId, Suppression,
+        Violation,
+    };
+    let mut checked = report(Verdict::Changed);
+    checked.outcome.new.push(Violation {
+        path: RepoPath("src/a,b:c%d.rs".into()),
+        place: Place::Line(LineNumber(7)),
+        tool: ToolId("tool:1".into()),
+        rule: RuleId("rule,2%3".into()),
+        level: Level::Error,
+        suppression: Suppression::Unsuppressed,
+        message: MessageText("100% fail: a,b\r\nnext".into()),
+        fingerprint: Fingerprinted::Unknown,
+    });
+    checked.outcome.new.push(Violation {
+        path: RepoPath(String::new().into()),
+        place: Place::File,
+        tool: ToolId("tool".into()),
+        rule: RuleId("empty-path".into()),
+        level: Level::Error,
+        suppression: Suppression::Unsuppressed,
+        message: MessageText("no file emitted".into()),
+        fingerprint: Fingerprinted::Unknown,
+    });
+    checked.runs.push(ToolRun {
+        failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+        run: Run {
+            tool: ToolId("unit".into()),
+            status: Status::Failed(RunFailure::TestsFailed {
+                failures: vec![TestFailure {
+                    classname: TestClass("suite".into()),
+                    name: TestName("test_win".into()),
+                    location: TestLocation::Line(RepoPath(r".\tests\win.py".into()), LineNumber(9)),
+                    outcome: TestOutcome::Failure,
+                    message: MessageText("win path".into()),
+                    detail: Tail::default(),
+                }],
+            }),
+            inventory: Inventory::Undeclared,
+            reported: std::collections::BTreeSet::new(),
+        },
+        reuse: Reuse::Ran,
+    });
+    let (printed, _) = answered(
+        Layout::Workspace,
+        crate::output::Format::Github,
+        vec![("crates/a".to_owned(), Ok(checked))],
+        None,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
+}
+
+/// Verifies `--format github` emits nothing for a clean check.
+fn github_clean() -> Result<String, Failure> {
+    let (printed, _) = answered(
+        Layout::Product,
+        crate::output::Format::Github,
+        vec![(".".to_owned(), Ok(report(Verdict::Pass)))],
+        None,
+    )
+    .map_err(|outcome| format!("{outcome:?}"))?;
+    Ok(printed.to_string())
 }
 
 #[test]
