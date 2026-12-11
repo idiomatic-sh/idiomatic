@@ -15,7 +15,7 @@ Bounce between an **outer loop** (whole program) and an **inner loop** (captured
 
 ## Inner loop (hot crate cut)
 
-- Iterate in 1–3s inside the hot crate using `benches/` replay (`tools/perf/runners/replay`) and `dhat` `allocations` tests instead of full-repo runs on every edit.
+- Iterate in 1–3s inside the hot crate using `benches/` replay (`tools/perf/runners/replay`) and `dhat` `allocations` tests instead of full-repo runs on every edit. Prefer captured real-corpus replays over synthetic microbenches so inner-loop wins translate to the outer loop.
 - Emit **Asymptote BMF** (`output = "bmf"`) and ratchet floors down (`asymptote check` / `asymptote down`), separating deterministic allocation/count locks from noisy wall timers.
 
 ## When to bounce
