@@ -164,6 +164,7 @@ TOOLS = {
     "ec": {"package": "editorconfig-checker", "version": "3.11.1"},
     "typos": {"package": "typos", "version": "1.49.0"},
     "actionlint": {"package": "actionlint-py", "version": "1.7.12.24"},
+    "zizmor": {"package": "zizmor", "version": "1.33.1"},
     "shellcheck": {"package": "shellcheck-py", "version": "0.11.0.1"},
     "cz": {"package": "commitizen", "version": "4.17.0"},
     "pytest": {"package": "pytest", "version": "9.1.1", "python": "3.12", "with": ["pyyaml==6.0.3"]},
@@ -190,7 +191,7 @@ PROFILES: dict[str, Profile] = {
     "root": Profile(
         crates=frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"}),
         archives=frozenset({"taplo", "gitleaks"}),
-        python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "shellcheck", "pytest", "cz"}),
+        python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "zizmor", "shellcheck", "pytest", "cz"}),
         node_tools=False,
         gh_extensions=False,
         nightly=False,
