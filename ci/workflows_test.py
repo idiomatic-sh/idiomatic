@@ -470,7 +470,10 @@ def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
         "release-dylint",
         "release-hack",
         "release-resolution",
+        "nightly-32bit",
     } <= groups
+    ryo_linux = next(row for row in rows if row["label"] == "ryo-linux")
+    assert "nightly-32bit" in ryo_linux["group"].split(",")
     assert [step["run"] for step in workflow["jobs"]["check"]["steps"] if "asymptote check" in step.get("run", "")] == [
         "asymptote check --format github --root ${{ matrix.root }} --groups ${{ matrix.group }}"
     ]
@@ -668,6 +671,17 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         if "languages/adapters/" not in manifest.as_posix() and not manifest.as_posix().endswith("edges/cli/Cargo.toml")
     }
     assert sorted(packages - filtered) == []
+    check_32bit = by_id["check-32bit"]
+    assert check_32bit["groups"] == ["nightly-32bit"]
+    check_32bit_cmd = " ".join(check_32bit["run"])
+    for flag in ("set -euo pipefail", "--target wasm32-unknown-unknown", "--locked", "--all-features", "--lib"):
+        assert flag in check_32bit_cmd
+    checked_32bit_packages = set(re.findall(r"(?:^|\s)-p\s+([\w-]+)", check_32bit_cmd))
+    kernel_packages = {
+        tomllib.loads(read(manifest))["package"]["name"]
+        for manifest in sorted((ROOT / "projects/ryo/crates/kernel").glob("**/Cargo.toml"))
+    }
+    assert checked_32bit_packages == kernel_packages
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
     assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
@@ -702,6 +716,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     ]
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
+        assert {"lint", "pr"} <= set(product_tools["cargo-machete"]["groups"]), product
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         assert pr_main_tools == ["test-main"], (product, pr_main_tools)
         assert product_tools["test-main"]["run"] == expected_main_run, product
@@ -736,6 +751,9 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
         assert small_tools["test-core"]["groups"] == ["check"], small
         assert small_tools["test-cli"]["groups"] == ["check"], small
+    asymptote_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/asymptote/asymptote.toml"))["tools"]}["cargo-machete"]
+    tastemaker_machete = {t["id"]: t for t in tomllib.loads(read(ROOT / "projects/tastemaker/asymptote.toml"))["tools"]}["cargo-machete"]
+    assert tastemaker_machete["run"] == asymptote_machete["run"]
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:

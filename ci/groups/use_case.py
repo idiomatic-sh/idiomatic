@@ -49,7 +49,7 @@ RELEASE_ROWS: tuple[dict[str, str], ...] = (
 )
 
 # Nightly per-product rows beyond Linux combined check: cross-OS, release checks, benchmarks, and API.
-NIGHTLY_LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory")
+NIGHTLY_LINUX_GROUPS = ("lint", "clippy", "check", "release-tests", "release-coverage", "memory", "nightly-32bit")
 NIGHTLY_EXTRA_ROWS: tuple[tuple[str, str, str], ...] = (
     ("ubuntu-26.04-arm", "check,release-tests", "check-tests-arm"),
     ("macos-26", "check,release-tests", "check-tests-macos"),

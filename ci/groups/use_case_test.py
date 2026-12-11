@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ci.groups.manifest.interface import Manifest
-from ci.groups.use_case import RELEASE_ROWS, Refused, Request, UseCase
+from ci.groups.use_case import NIGHTLY_LINUX_GROUPS, RELEASE_ROWS, Refused, Request, UseCase
 
 
 class FakeManifest(Manifest):
@@ -71,9 +71,13 @@ def test_a_product_s_release_rows_filter_undeclared_groups_and_api_without_packa
 
 
 def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> None:
-    every = {row["group"] for row in RELEASE_ROWS if "root" not in row}
+    every = {row["group"] for row in RELEASE_ROWS if "root" not in row} | set(NIGHTLY_LINUX_GROUPS)
     manifest = FakeManifest(
-        {"ryo": every, "tastemaker": every - {"bench", "python-release"}, "asymptote": every - {"bench", "memory", "python-release"}},
+        {
+            "ryo": every,
+            "tastemaker": every - {"bench", "python-release", "nightly-32bit"},
+            "asymptote": every - {"bench", "memory", "python-release", "nightly-32bit"},
+        },
         api_products=set(),
     )
     nightly = UseCase(manifest).nightly_rows()
@@ -87,6 +91,8 @@ def test_nightly_rows_include_root_nightly_and_filter_api_to_sdk_products() -> N
     assert not any(row["group"] == "api" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "bench" for row in nightly)
     assert any(row["product"] == "ryo" and row["group"] == "python-release" for row in nightly)
+    assert any(row["label"] == "ryo-linux" and "nightly-32bit" in row["group"].split(",") for row in nightly)
+    assert not any(row["product"] in ("tastemaker", "asymptote") and "nightly-32bit" in row["group"].split(",") for row in nightly)
     assert not any(row["product"] == "asymptote" and "memory" in row["group"] for row in nightly)
 
     with_api = UseCase(FakeManifest({"ryo": every, "tastemaker": every, "asymptote": every}, api_products={"ryo"})).nightly_rows("ryo")
