@@ -471,11 +471,13 @@ where
         let share_start = self.instruments.enter(ScanPoint::Share.into());
         let snapshot = CatalogSnapshot::capture(&self.catalog);
         let mut groups: BTreeMap<GroupKey, PreparedGroup> = BTreeMap::new();
+        let mut target_languages: FxHashSet<FileLanguage> = FxHashSet::default();
         let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
         let mut total_bindings = 0_usize;
         let mut total_programs = 0_usize;
 
         for target in inputs.targets {
+            let _inserted = target_languages.insert(target.language);
             let mut by_load: BTreeMap<Count, Vec<BindingPlace>> = BTreeMap::new();
             for &place in target.bindings {
                 let idx = usize::from(place.0);
@@ -505,6 +507,7 @@ where
             hosted: inputs.hosted,
             catalog: snapshot,
             groups,
+            target_languages,
             cut_bindings,
             open_counters: OpenCounters {
                 requirement_bindings: Count::from(total_bindings),

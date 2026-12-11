@@ -146,6 +146,8 @@ pub struct FrozenScan<'p, H> {
     pub(crate) catalog: CatalogSnapshot,
     /// Prepared immutable groups keyed by `(load, target)`.
     pub(crate) groups: BTreeMap<GroupKey, PreparedGroup>,
+    /// Target languages declared in `ScanInputs::targets` (including zero-binding notes targets).
+    pub(crate) target_languages: FxHashSet<FileLanguage>,
     /// Canonical bindings known to have a cross-file `RuleCut::Split` in any prepared group.
     pub(crate) cut_bindings: FxHashSet<BindingPlace>,
     /// Total preparation counters charged once across workers.

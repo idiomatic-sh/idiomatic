@@ -1,8 +1,8 @@
 //! Pure domain helpers building language metadata, rule packs, slot plans, and weighted shards.
 
 use super::types::{
-    OwnedLanguageConfig, OwnedRulePack, PreparedLanguage, RouteFileLength, RoutedShards,
-    SelectedRuleFiles, SlotExecutionPlan,
+    NotesRequirement, OwnedLanguageConfig, OwnedRulePack, OwnedScanTarget, PreparedLanguage,
+    RouteFileLength, RoutedShards, SelectedRuleFiles, SlotExecutionPlan,
 };
 use crate::domain::admit::service::parameter_value_to_constant;
 use crate::domain::admit::types::{
@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use ryo_engine::{
     Availability, BindingLayout, BindingPlace, ClosedRule, EnabledRule, FileLanguage, HostSource,
     Numbering, Offered, ProjectReach, RelationOffer, RequestPlace, RowKeeping, ScanBinding,
-    ScanCounters, ScanTarget, ScreenLanguage, SelectionNumber, SyntaxGate,
+    ScanCounters, ScreenLanguage, SelectionNumber, SyntaxGate,
 };
 use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNaming, LanguageNumber, Recognition, SourcePath,
@@ -500,19 +500,56 @@ pub fn build_screen_languages<'a>(
         .collect()
 }
 
-/// Builds [`ScanTarget`] entries in deterministic order ONLY for [`FileLanguage`] targets
-/// actually present among the slot's routed files.
-#[must_use = "pass scan targets into ScanInputs"]
-pub fn build_scan_targets<'a>(
+/// Distinct `(language, selection)` pair used to deduplicate per-language binding unions.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct LanguageSelection {
+    /// File's recognized language.
+    language: FileLanguage,
+    /// File's interned enabled-rule selection ordinal.
+    selection: SelectionNumber,
+}
+
+/// Builds per-language [`OwnedScanTarget`] entries in deterministic order, binding ONLY the
+/// sorted, deduplicated union of [`BindingPlace`]s actually enabled on at least one file of each
+/// present [`FileLanguage`].
+///
+/// When `notes` is [`NotesRequirement::Wanted`], present languages with zero enabled rules are
+/// still emitted with an empty binding slice so project notes can be collected without binding
+/// unused rules.
+#[must_use = "pass borrowed ScanTarget slices into ScanInputs"]
+pub fn build_scan_targets(
     present_languages: &[FileLanguage],
-    all_places: &'a [BindingPlace],
-) -> Vec<ScanTarget<'a>> {
-    let distinct: BTreeSet<FileLanguage> = present_languages.iter().copied().collect();
-    distinct
-        .into_iter()
-        .map(|language| ScanTarget {
+    selection_per_file: &[SelectionNumber],
+    selections: &[Vec<EnabledRule>],
+    notes: NotesRequirement,
+) -> Vec<OwnedScanTarget> {
+    let mut seen: rustc_hash::FxHashSet<LanguageSelection> = rustc_hash::FxHashSet::default();
+    let mut by_lang: BTreeMap<FileLanguage, BTreeSet<BindingPlace>> = BTreeMap::new();
+    for (&language, &selection) in present_languages.iter().zip(selection_per_file.iter()) {
+        if notes == NotesRequirement::Wanted {
+            let _entry = by_lang.entry(language).or_default();
+        }
+        if !seen.insert(LanguageSelection {
             language,
-            bindings: all_places,
+            selection,
+        }) {
+            continue;
+        }
+        let sel_idx = usize::try_from(u32::from(selection)).unwrap_or(usize::MAX);
+        if let Some(enabled) = selections.get(sel_idx)
+            && !enabled.is_empty()
+        {
+            let places = by_lang.entry(language).or_default();
+            for rule in enabled {
+                let _inserted = places.insert(rule.binding);
+            }
+        }
+    }
+    by_lang
+        .into_iter()
+        .map(|(language, places)| OwnedScanTarget {
+            language,
+            bindings: places.into_iter().collect(),
         })
         .collect()
 }

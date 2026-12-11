@@ -49,7 +49,8 @@ use crate::domain::route::concepts::engine_plan::service::{
     prepare_languages, slice_candidate_ordinals,
 };
 use crate::domain::route::concepts::engine_plan::types::{
-    OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles, SlotExecutionPlan,
+    NotesRequirement, OwnedRuleGroup, PreparedLanguage, RouteFileLength, SelectedRuleFiles,
+    SlotExecutionPlan,
 };
 use crate::domain::route::service::merge_overlays;
 use crate::domain::route::types::{
@@ -2315,7 +2316,24 @@ impl<E: PipelineEnv> PipelineService<E> {
                 screen,
             })
             .collect();
-        let targets = build_scan_targets(ctx.file_languages, &ctx.plan.all_places);
+        let notes_req = if ctx.plan.closed_rules.is_empty() {
+            NotesRequirement::Unwanted
+        } else {
+            NotesRequirement::Wanted
+        };
+        let owned_targets = build_scan_targets(
+            ctx.file_languages,
+            ctx.selection_per_file,
+            ctx.selections,
+            notes_req,
+        );
+        let targets: Vec<ryo_engine::ScanTarget<'_>> = owned_targets
+            .iter()
+            .map(|target| ryo_engine::ScanTarget {
+                language: target.language,
+                bindings: target.bindings.as_slice(),
+            })
+            .collect();
         let source_paths: Vec<SourcePath<'_>> = ctx
             .slot
             .files

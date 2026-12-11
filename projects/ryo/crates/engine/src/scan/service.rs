@@ -267,9 +267,8 @@ where
             let lang_num = LanguageNumber::from(u32::try_from(lang_idx).unwrap_or(u32::MAX));
             let active = shared
                 .state()
-                .groups
-                .keys()
-                .any(|key| key.language == FileLanguage::Claimed(lang_num));
+                .target_languages
+                .contains(&FileLanguage::Claimed(lang_num));
             if active {
                 workers.push(Some(self.openers.open(lang_num, self)));
             } else {

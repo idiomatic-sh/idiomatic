@@ -1029,51 +1029,90 @@ impl Load for FullProgramsLoad {
 }
 
 #[test]
-fn build_scan_targets_only_binds_present_languages_in_deterministic_order() {
+fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
     use super::service::build_scan_targets;
-    use ryo_engine::FileLanguage;
+    use super::types::NotesRequirement;
+    use ryo_engine::{
+        EnabledRule, FileLanguage, RequestPlace, RowKeeping, SelectionNumber, SyntaxGate,
+    };
     use ryo_language::LanguageNumber;
 
-    let places = [BindingPlace(Count::from(0_usize))];
+    let enabled = |idx: usize| EnabledRule {
+        binding: BindingPlace(Count::from(idx)),
+        syntax: SyntaxGate::AcceptedOnly,
+        rows: RowKeeping::EveryRow,
+        request: RequestPlace::from(0_u32),
+    };
+    let selections = vec![
+        Vec::new(),
+        vec![enabled(0_usize), enabled(2_usize)],
+        vec![enabled(1_usize)],
+        vec![enabled(2_usize), enabled(3_usize)],
+    ];
 
-    let empty = build_scan_targets(&[], &places);
+    let empty = build_scan_targets(&[], &[], &selections, NotesRequirement::Unwanted);
     assert!(empty.is_empty(), "empty slot must bind zero scan targets");
 
-    let pure_lang_one = [
-        FileLanguage::Claimed(LanguageNumber::from(1_u32)),
-        FileLanguage::Claimed(LanguageNumber::from(1_u32)),
-        FileLanguage::Claimed(LanguageNumber::from(1_u32)),
-    ];
-    let single_targets = build_scan_targets(&pure_lang_one, &places);
-    let single_langs: Vec<FileLanguage> = single_targets
-        .iter()
-        .map(|target| target.language)
-        .collect();
-    assert_eq!(
-        single_langs,
-        vec![FileLanguage::Claimed(LanguageNumber::from(1_u32))],
-        "slot with only Claimed(1) files must NOT bind absent Claimed(0) or Unclaimed targets"
-    );
+    let lang0 = FileLanguage::Claimed(LanguageNumber::from(0_u32));
+    let lang1 = FileLanguage::Claimed(LanguageNumber::from(1_u32));
+    let lang2 = FileLanguage::Claimed(LanguageNumber::from(2_u32));
 
-    let mixed = [
+    let mixed_langs = [
         FileLanguage::Unclaimed,
-        FileLanguage::Claimed(LanguageNumber::from(2_u32)),
-        FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        lang2,
+        lang0,
         FileLanguage::Unclaimed,
-        FileLanguage::Claimed(LanguageNumber::from(2_u32)),
+        lang2,
+        lang1,
     ];
-    let mixed_targets = build_scan_targets(&mixed, &places);
-    let mixed_langs: Vec<FileLanguage> =
-        mixed_targets.iter().map(|target| target.language).collect();
-    assert_eq!(
-        mixed_langs,
-        vec![
-            FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-            FileLanguage::Claimed(LanguageNumber::from(2_u32)),
-            FileLanguage::Unclaimed,
-        ],
-        "present targets must be deduplicated in deterministic order without absent Claimed(1)"
+    let mixed_sels = [
+        SelectionNumber::from(2_u32),
+        SelectionNumber::from(1_u32),
+        SelectionNumber::from(3_u32),
+        SelectionNumber::from(2_u32),
+        SelectionNumber::from(3_u32),
+        SelectionNumber::from(0_u32),
+    ];
+
+    // Without cross-file notes, lang1 (selection 0 = empty) is omitted entirely, and each
+    // remaining language binds ONLY its own union of enabled bindings.
+    let pruned = build_scan_targets(
+        &mixed_langs,
+        &mixed_sels,
+        &selections,
+        NotesRequirement::Unwanted,
     );
+    assert_eq!(pruned.len(), 3_usize);
+    assert_eq!(pruned[0].language, lang0);
+    assert_eq!(
+        pruned[0].bindings,
+        vec![
+            BindingPlace(Count::from(2_usize)),
+            BindingPlace(Count::from(3_usize))
+        ]
+    );
+    assert_eq!(pruned[1].language, lang2);
+    assert_eq!(
+        pruned[1].bindings,
+        vec![
+            BindingPlace(Count::from(0_usize)),
+            BindingPlace(Count::from(2_usize)),
+            BindingPlace(Count::from(3_usize)),
+        ]
+    );
+    assert_eq!(pruned[2].language, FileLanguage::Unclaimed);
+    assert_eq!(pruned[2].bindings, vec![BindingPlace(Count::from(1_usize))]);
+
+    // With cross-file notes wanted, lang1 is preserved with an empty binding list.
+    let with_notes = build_scan_targets(
+        &mixed_langs,
+        &mixed_sels,
+        &selections,
+        NotesRequirement::Wanted,
+    );
+    assert_eq!(with_notes.len(), 4_usize);
+    assert_eq!(with_notes[1].language, lang1);
+    assert!(with_notes[1].bindings.is_empty());
 }
 
 #[test]
