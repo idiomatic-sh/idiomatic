@@ -7,8 +7,8 @@
 
 [defaults]
 workers = 10
-fast_targets = ["ripgrep", "fastapi"]
-full_targets = ["ripgrep", "fastapi", "django", "pandas", "dagster", "ruff-mixed", "tastemaker-on-ryo", "ryo-clippy"]
+fast_targets = ["fastapi", "ripgrep", "vite", "tastemaker-on-ryo"]
+full_targets = ["django", "dagster", "ruff", "polars", "vscode", "typescript", "tastemaker-on-ryo"]
 
 [targets.ripgrep]
 lang = "Rust (Clippy 70)"
@@ -142,19 +142,82 @@ max_warm_10w_rss_mb = 250.0
 max_cold_1w_wall_s = 33.00
 max_cold_1w_rss_mb = 2000.0
 
-[targets.ryo-clippy]
+[targets.vite]
+lang = "TypeScript (oxlint 96)"
+mode = "typescript"
+repo_rel = "corpora/vite"
+request_rel = "redo-ts/runs/vite.request.json"
+oracle_rel = "redo-ts/runs/session-rootfix-rebuilt-ts-vite.findings.jsonl"
+use_typescript_pack = true
+expected_rules = 96
+expected_findings = 134
+require_exact_oracle = true
+# Phase-4 baselines (1651 files): cold 10w = 0.397s / 314.0 MB, warm 10w = 0.035s / 28.4 MB, cold 1w = 1.825s / 120.1 MB
+max_cold_10w_wall_s = 0.65
+max_cold_10w_rss_mb = 420.0
+max_warm_10w_wall_s = 0.12
+max_warm_10w_rss_mb = 45.0
+max_cold_1w_wall_s = 2.40
+max_cold_1w_rss_mb = 160.0
+
+[targets.ruff]
 lang = "Rust (Clippy 70)"
 mode = "rust"
-repo_rel = "tastemaker-on-ryo/repo"
+repo_rel = "corpora/ruff"
 use_rust_pack = true
 expected_rules = 70
 require_exact_oracle = false
-# 112 intentionally-incomplete syntax test fixture .rs files * 70 rules = 7840 deterministic unknowns
-max_unknowns = 7840
-# Wave-C0 floors: cold 10w = ~1.27s / 310 MB, warm 10w = ~0.14s / 44 MB, cold 1w = ~7.10s / 129 MB
-max_cold_10w_wall_s = 2.00
-max_cold_10w_rss_mb = 450.0
+# Phase-4 baselines (2055 files, 0 unknowns): cold 10w = 1.621s / 763.8 MB, warm 10w = 0.187s / 27.7 MB, cold 1w = 8.786s / 211.7 MB
+max_cold_10w_wall_s = 2.15
+max_cold_10w_rss_mb = 980.0
 max_warm_10w_wall_s = 0.35
-max_warm_10w_rss_mb = 80.0
-max_cold_1w_wall_s = 9.50
-max_cold_1w_rss_mb = 200.0
+max_warm_10w_rss_mb = 45.0
+max_cold_1w_wall_s = 11.20
+max_cold_1w_rss_mb = 280.0
+
+[targets.polars]
+lang = "Rust (Clippy 70)"
+mode = "rust"
+repo_rel = "corpora/polars"
+use_rust_pack = true
+expected_rules = 70
+require_exact_oracle = false
+# Phase-4 baselines (2397 files, 0 unknowns): cold 10w = 1.445s / 544.2 MB, warm 10w = 0.143s / 27.5 MB, cold 1w = 8.538s / 165.1 MB
+max_cold_10w_wall_s = 1.95
+max_cold_10w_rss_mb = 700.0
+max_warm_10w_wall_s = 0.30
+max_warm_10w_rss_mb = 45.0
+max_cold_1w_wall_s = 10.90
+max_cold_1w_rss_mb = 220.0
+
+[targets.vscode]
+lang = "TypeScript (oxlint 96)"
+mode = "typescript"
+repo_rel = "corpora/vscode"
+subdir = "src"
+use_typescript_pack = true
+expected_rules = 96
+require_exact_oracle = false
+# Phase-4 baselines (12661 files under src/, 0 unknowns): cold 10w = 207.0s / 14130.8 MB, warm 10w = 1.280s / 35.9 MB, cold 1w = 341.9s / 13019.8 MB
+max_cold_10w_wall_s = 260.00
+max_cold_10w_rss_mb = 17700.0
+max_warm_10w_wall_s = 2.00
+max_warm_10w_rss_mb = 60.0
+max_cold_1w_wall_s = 430.00
+max_cold_1w_rss_mb = 16300.0
+
+[targets.typescript]
+lang = "TypeScript (oxlint 96)"
+mode = "typescript"
+repo_rel = "corpora/typescript"
+subdir = "src"
+use_typescript_pack = true
+expected_rules = 96
+require_exact_oracle = false
+# Phase-4 baselines (709 files under src/ incl. 3.1 MB checker.ts, 0 unknowns): cold 10w = 7.061s / 4034.1 MB, warm 10w = 0.122s / 27.8 MB, cold 1w = 14.095s / 3565.2 MB
+max_cold_10w_wall_s = 9.00
+max_cold_10w_rss_mb = 5050.0
+max_warm_10w_wall_s = 0.30
+max_warm_10w_rss_mb = 45.0
+max_cold_1w_wall_s = 18.00
+max_cold_1w_rss_mb = 4500.0

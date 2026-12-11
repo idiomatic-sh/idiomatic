@@ -207,10 +207,12 @@ struct PassSummary {
 struct Cli {
     mode: String,
     repo_root: PathBuf,
+    subdir: Option<PathBuf>,
     files_list: Option<PathBuf>,
     request_json: Option<PathBuf>,
     python_pack: Option<PathBuf>,
     rust_pack: Option<PathBuf>,
+    typescript_pack: Option<PathBuf>,
     tastemaker_pack: Option<PathBuf>,
     subset: String,
     workers: usize,
@@ -228,10 +230,12 @@ fn parse_cli() -> Result<Cli, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = String::new();
     let mut repo_root = PathBuf::new();
+    let mut subdir = None;
     let mut files_list = None;
     let mut request_json = None;
     let mut python_pack = None;
     let mut rust_pack = None;
+    let mut typescript_pack = None;
     let mut tastemaker_pack = None;
     let mut subset = String::from("placed");
     let mut workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
@@ -256,10 +260,12 @@ fn parse_cli() -> Result<Cli, String> {
         match arg {
             "--mode" => mode = next(&mut i)?,
             "--repo-root" => repo_root = PathBuf::from(next(&mut i)?),
+            "--subdir" => subdir = Some(PathBuf::from(next(&mut i)?)),
             "--files-list" => files_list = Some(PathBuf::from(next(&mut i)?)),
             "--request-json" => request_json = Some(PathBuf::from(next(&mut i)?)),
             "--python-pack" => python_pack = Some(PathBuf::from(next(&mut i)?)),
             "--rust-pack" => rust_pack = Some(PathBuf::from(next(&mut i)?)),
+            "--typescript-pack" => typescript_pack = Some(PathBuf::from(next(&mut i)?)),
             "--tastemaker-pack" => tastemaker_pack = Some(PathBuf::from(next(&mut i)?)),
             "--subset" => subset = next(&mut i)?,
             "--workers" => {
@@ -290,7 +296,9 @@ fn parse_cli() -> Result<Cli, String> {
         i += 1;
     }
     if mode.is_empty() {
-        return Err("missing --mode (python|rust|mixed-single|mixed-batch|tastemaker)".into());
+        return Err(
+            "missing --mode (python|rust|typescript|mixed-single|mixed-batch|tastemaker)".into(),
+        );
     }
     if repo_root.as_os_str().is_empty() {
         return Err("missing --repo-root".into());
@@ -298,10 +306,12 @@ fn parse_cli() -> Result<Cli, String> {
     Ok(Cli {
         mode,
         repo_root,
+        subdir,
         files_list,
         request_json,
         python_pack,
         rust_pack,
+        typescript_pack,
         tastemaker_pack,
         subset,
         workers,
@@ -589,9 +599,20 @@ fn load_files_list(root: &Path, list_path: &Path) -> Result<Vec<FilePath>, Strin
     Ok(out)
 }
 
-fn walk_matching_files(root: &Path, exts: &[&str]) -> Result<Vec<FilePath>, String> {
+fn walk_matching_files(
+    root: &Path,
+    subdir: Option<&Path>,
+    exts: &[&str],
+) -> Result<Vec<FilePath>, String> {
+    let walk_root = match subdir {
+        Some(rel) => root.join(rel),
+        None => root.to_path_buf(),
+    };
+    if !walk_root.is_dir() {
+        return Err(format!("walk root is not a directory: {}", walk_root.display()));
+    }
     let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
+    let mut stack = vec![walk_root];
     while let Some(dir) = stack.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -601,7 +622,12 @@ fn walk_matching_files(root: &Path, exts: &[&str]) -> Result<Vec<FilePath>, Stri
             let path = entry.path();
             let fname = entry.file_name();
             let fname_str = fname.to_string_lossy();
-            if fname_str == ".git" || fname_str == "target" || fname_str == ".ryo_cache" || fname_str == ".ruff_cache" {
+            if fname_str == ".git"
+                || fname_str == "target"
+                || fname_str == ".ryo_cache"
+                || fname_str == ".ruff_cache"
+                || fname_str == "node_modules"
+            {
                 continue;
             }
             let ft = match entry.file_type() {
@@ -972,7 +998,7 @@ fn build_python_request(
     } else if let Some(r) = &req_json && !r.files.is_empty() {
         r.files.iter().map(|f| FilePath::from(f.clone())).collect()
     } else {
-        walk_matching_files(&cli.repo_root, &["py", "pyi"])?
+        walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi"])?
     };
     let files_count = files.len();
 
@@ -1056,12 +1082,98 @@ fn build_rust_request(
     } else if let Some(r) = &req_json && !r.files.is_empty() {
         r.files.iter().map(|f| FilePath::from(f.clone())).collect()
     } else {
-        walk_matching_files(&cli.repo_root, &["rs"])?
+        walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["rs"])?
     };
     let files_count = files.len();
 
     let source_language = match cli.source_language.as_str() {
         "rust" => SourceLanguage::Named(LanguageName::from(String::from("rust"))),
+        _ => SourceLanguage::Recognized,
+    };
+
+    let request = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language,
+        root: cli.repo_root.clone(),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: Vec::new(),
+        corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(files))),
+        beside: Vec::new(),
+    };
+    Ok((request, rules_loaded, files_count))
+}
+
+fn build_typescript_request(
+    cli: &Cli,
+    include_globs: &[Glob],
+) -> Result<(QueryRequest, usize, usize), String> {
+    let pack = cli
+        .typescript_pack
+        .as_deref()
+        .ok_or("missing --typescript-pack")?;
+    let req_json: Option<BenchRequestJson> = match &cli.request_json {
+        Some(path) => {
+            let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            Some(serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", path.display()))?)
+        }
+        None => None,
+    };
+
+    let catalog = load_module_catalog(
+        pack,
+        req_json.as_ref().and_then(|r| r.query_modules.as_ref()),
+        Some("typescript/oxlint"),
+    )?;
+
+    let mut rule_names = match &req_json {
+        Some(r) if !r.selected_rules.is_empty() => r.selected_rules.clone(),
+        _ => discover_rule_names(pack)?,
+    };
+    if !cli.exclude_rules.is_empty() {
+        rule_names.retain(|r| !cli.exclude_rules.contains(r));
+    }
+
+    let applicability = req_json
+        .as_ref()
+        .map(|r| r.rule_applicability.clone())
+        .unwrap_or_default();
+
+    let mut rules = BTreeMap::new();
+    let rules_loaded = load_rules_into_map(
+        pack,
+        &catalog,
+        &rule_names,
+        &applicability,
+        &BTreeMap::new(),
+        QueryApplicability::AcceptedSyntax,
+        include_globs,
+        None,
+        &mut rules,
+    )?;
+
+    let files: Vec<FilePath> = if let Some(list_path) = &cli.files_list {
+        load_files_list(&cli.repo_root, list_path)?
+    } else if let Some(r) = &req_json
+        && !r.files.is_empty()
+    {
+        r.files.iter().map(|f| FilePath::from(f.clone())).collect()
+    } else {
+        walk_matching_files(
+            &cli.repo_root,
+            cli.subdir.as_deref(),
+            &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
+        )?
+    };
+    let files_count = files.len();
+
+    let source_language = match cli.source_language.as_str() {
+        "typescript" => SourceLanguage::Named(LanguageName::from(String::from("typescript"))),
         _ => SourceLanguage::Recognized,
     };
 
@@ -1136,7 +1248,7 @@ fn build_mixed_single_request(cli: &Cli) -> Result<(QueryRequest, usize, usize),
     )?;
 
     let hosted = build_hosted_tables(None, &py_rules)?;
-    let files = walk_matching_files(&cli.repo_root, &["py", "pyi", "rs"])?;
+    let files = walk_matching_files(&cli.repo_root, cli.subdir.as_deref(), &["py", "pyi", "rs"])?;
     let files_count = files.len();
 
     let request = QueryRequest {
@@ -1334,6 +1446,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         "rust" => {
             let (req, r, f) = build_rust_request(&cli, &[])?;
+            (vec![req], r, f, cli.py_target.clone())
+        }
+        "typescript" => {
+            let (req, r, f) = build_typescript_request(&cli, &[])?;
             (vec![req], r, f, cli.py_target.clone())
         }
         "mixed-single" => {
