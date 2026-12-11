@@ -37,6 +37,8 @@ pub enum Output {
     ExitStatus,
     /// Bencher Metric Format on stdout: the run completed when it exits 0 and its stdout parses.
     Bmf,
+    /// A `JUnit` report on stdout: passes when it exits 0 with no failed or errored test case; fails otherwise without lockfile records.
+    Junit,
 }
 
 /// A label a tool carries, which `check --groups` selects by: asymptote gives no group a meaning.

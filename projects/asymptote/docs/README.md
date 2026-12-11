@@ -15,7 +15,7 @@ asymptote down [-n]                         # drain every record the last check 
 ### Groups
 
 Every `[[tools]]` entry of `asymptote.toml` requires a `groups` array containing one or more nonempty labels of your choosing. Asymptote gives
-no group a meaning, and a tool's `output` (`sarif`, `bmf`, or its exit status when absent) is read the same in any group. A
+no group a meaning, and a tool's `output` (`sarif`, `bmf`, `junit`, or its exit status when absent) is read the same in any group. A
 plain `check` runs every tool; `check --groups lint,check` runs each tool labelled `lint` or `check` once, even when it belongs to both. A tool outside the
 groups is not run and not reported, and the lock's records of it are neither new nor resolved nor unjudged: they are not
 looked at. `--groups` is the one flag `check` takes for it; a group no tool of the products checked declares is an
@@ -31,9 +31,17 @@ output = "bmf"
 
 ### Tool keys
 
-A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
+A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif`, `bmf`, or `junit`), `timeout-seconds`,
 an optional `target` Git glob for changed-path checks, and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
 `["grep", "-E", "^={7}$"]` passes the regular expression to grep. Each selected tool runs once on every check.
+
+### JUnit test output
+
+A tool with `output = "junit"` writes a JUnit XML report (`<testsuite>` or `<testsuites>`) to stdout:
+
+- **Fail-on-any, zero lockfiling**: failing tests are never accepted in `.asymptote/operations/*.lock`. Any `<failure>` or `<error>` testcase (even if the process exits 0) fails the check with one structured diagnostic per failing test (`path:line: <tool>: <classname>::<name>: <message>` when `file` and `line` are reported, or `<tool>: <classname>::<name>: <message>` when `file` is absent), plus a compact tail of the failure body.
+- **Fallback diagnostics**: if the command exits non-zero without valid JUnit XML (for example, a build or import error before any report is written), asymptote falls back to the tail of stderr, or stdout when stderr is empty.
+- **Feeding stdout**: tools that write JUnit XML to a file (such as `pytest --junitxml=<path>`, `gotestsum --junitfile <path>`, or `cargo nextest` with `[profile.default.junit]`) can stream the report to stdout via a thin wrapper script that runs the suite into a temporary file, writes the XML to stdout on completion (redirecting runner logs to stderr), and forwards the original exit status. On Unix systems where the runner accepts a device path and emits no other stdout, `--junitxml=/dev/stdout` (with `-q`/`--no-header` or stdout redirected to stderr) can also feed stdout directly.
 
 `run` and `fix` name a bare command on the PATH: asymptote assumes nothing about how a tool is installed, and a
 version or a launcher in the line is the installer's business, not the configuration's.

@@ -21,6 +21,21 @@ use asymptote_values::domain::operations::types::{Day, Operation, Provenance, Re
 use asymptote_values::domain::reports::service::failures;
 use asymptote_values::domain::selection::types::Selectors;
 
+/// Which `JUnit` test-output scenario runs.
+#[derive(Clone, Copy, Debug)]
+enum JunitScene {
+    /// Exits 0 with zero failures: passes and records no lock entries.
+    Pass,
+    /// Exits 1 with failing test cases: reports normalized structured failures and blocks `up`.
+    Fail,
+    /// Exits 0 with a `<failure>` in its XML: fails closed.
+    ZeroExitWithFailure,
+    /// Exits non-zero with corrupt XML and empty stderr: falls back to stdout tail.
+    NonZeroCorruptFallbackStdout,
+    /// Exits 0 with corrupt XML: fails closed as unreadable.
+    ZeroExitCorruptUnreadable,
+}
+
 /// What happens before the check that is judged.
 #[derive(Clone, Copy, Debug)]
 enum Scene {
@@ -42,6 +57,8 @@ enum Scene {
     BmfExitDoesNotDumpStdout,
     /// A failing fix command with empty stderr falls back to stdout.
     FixEmptyStderrUsesStdout,
+    /// A `JUnit` tool scenario.
+    Junit(JunitScene),
     /// A check, then nothing moves.
     Warm,
     /// A check, then the file the tool reads is edited.
@@ -150,6 +167,40 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scene::FixEmptyStderrUsesStdout,
         expect: Expect::Value(std::borrow::Cow::Borrowed("cannot fix on stdout")),
+    },
+    Case {
+        name: CaseName("junit_passing_report_passes_without_lockfile_records"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::Pass),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Pass; lock 0")),
+    },
+    Case {
+        name: CaseName("junit_failing_report_normalizes_paths_and_refuses_lockfiling"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::Fail),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Undetermined; tests/a.py:12; up refused; lock 0",
+        )),
+    },
+    Case {
+        name: CaseName("junit_zero_exit_with_xml_failure_fails_closed"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::ZeroExitWithFailure),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Undetermined; 1 failure")),
+    },
+    Case {
+        name: CaseName("junit_nonzero_exit_with_corrupt_xml_falls_back_to_stdout"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::NonZeroCorruptFallbackStdout),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "Exited 2: syntax error on stdout",
+        )),
+    },
+    Case {
+        name: CaseName("junit_zero_exit_with_corrupt_xml_fails_closed_as_unreadable"),
+        word: Word::Succeeds,
+        input: || Scene::Junit(JunitScene::ZeroExitCorruptUnreadable),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Unreadable")),
     },
     Case {
         name: CaseName("worktree_failure_precedes_a_simultaneously_invalid_lock"),
@@ -438,6 +489,7 @@ fn initial(scene: Input) -> Scenario {
             built.tools = std::sync::Arc::new(tools);
             built
         }
+        Scene::Junit(kind) => junit_initial(kind),
         Scene::Unreadable => with_sarif(scenario(), SarifFake::default()),
         Scene::Detached => {
             let detached = scenario();
@@ -817,6 +869,148 @@ fn exit_tail_scenario(
     }
 }
 
+/// Builds the fixture for a [`JunitScene`].
+fn junit_initial(kind: JunitScene) -> Scenario {
+    match kind {
+        JunitScene::Pass => junit_scenario(0, "ok-xml", "", Some(Vec::new())),
+        JunitScene::Fail => junit_scenario(
+            1,
+            "fail-xml",
+            "",
+            Some(vec![
+                crate::outbound::junit::fixtures::fake::failure(
+                    "pkg.auth",
+                    "test_login",
+                    "/repo/p/./tests\\a.py",
+                    12,
+                    "expected 200",
+                ),
+                crate::outbound::junit::fixtures::fake::failure(
+                    "pkg.auth",
+                    "test_dot",
+                    ".",
+                    5,
+                    "dot path degrades to unknown",
+                ),
+            ]),
+        ),
+        JunitScene::ZeroExitWithFailure => junit_scenario(
+            0,
+            "fail-xml",
+            "",
+            Some(vec![crate::outbound::junit::fixtures::fake::failure(
+                "pkg.auth",
+                "test_login",
+                "tests/a.py",
+                12,
+                "expected 200",
+            )]),
+        ),
+        JunitScene::NonZeroCorruptFallbackStdout => {
+            junit_scenario(2, "syntax error on stdout\n", "", None)
+        }
+        JunitScene::ZeroExitCorruptUnreadable => junit_scenario(0, "not xml", "", None),
+    }
+}
+
+/// Builds a scenario with one `JUnit` tool returning `code`, `stdout`, `stderr`, and optional parsed failures.
+fn junit_scenario(
+    code: i32,
+    stdout: &str,
+    stderr: &str,
+    parsed: Option<Vec<asymptote_values::domain::judgement::types::TestFailure>>,
+) -> Scenario {
+    let mut manifest = crate::outbound::manifest::fixtures::fake::ManifestFake::of(
+        super::fixtures::ROOT,
+        &["unit"],
+    );
+    for tool in &mut manifest.manifest.tools {
+        tool.output = asymptote_values::domain::manifest::types::Output::Junit;
+    }
+    let mut tools = crate::outbound::tools::fixtures::fake::ToolsFake::default()
+        .answering("unit", code, stdout);
+    for answer in tools.answers.values_mut() {
+        answer.stderr = crate::outbound::tools::types::Captured(stderr.into());
+    }
+    let junit = parsed.map_or_else(
+        crate::outbound::junit::fixtures::fake::JunitFake::default,
+        |failures| crate::outbound::junit::fixtures::fake::reading(stdout, failures),
+    );
+    Scenario {
+        manifest: std::sync::Arc::new(manifest),
+        tools: std::sync::Arc::new(tools),
+        junit: std::sync::Arc::new(junit),
+        ..scenario()
+    }
+}
+
+/// Verifies `Output::Junit` semantics across pass, fail, fail-closed zero exit, and corrupt fallback cases.
+fn junit_check(scenario: &Scenario, scene: JunitScene) -> Result<String, Failure> {
+    use asymptote_values::domain::judgement::types::{Failure as RunFailure, TestLocation};
+    let report = use_case(scenario).check(request())?;
+    let Some(run) = report.runs.first() else {
+        panic!("one junit tool run");
+    };
+    let operations = || scenario.lock.read().map_or(usize::MAX, |ops| ops.0.len());
+    match scene {
+        JunitScene::Pass => {
+            let up_report = up(scenario)
+                .up(up_request(Selectors::default()))
+                .expect("up succeeds cleanly with nothing to write");
+            assert!(
+                up_report.recorded.is_empty() && up_report.perf.is_empty(),
+                "passing junit tool writes zero lock records"
+            );
+            Ok(format!("{:?}; lock {}", report.verdict, operations()))
+        }
+        JunitScene::Fail => {
+            let Status::Failed(RunFailure::TestsFailed { failures }) = &run.run.status else {
+                panic!("expected TestsFailed");
+            };
+            let place = match failures.first().map(|item| &item.location) {
+                Some(TestLocation::Line(path, line)) => format!("{}:{}", path.0, line.0),
+                other => format!("{other:?}"),
+            };
+            assert!(
+                matches!(
+                    failures.get(1).map(|item| &item.location),
+                    Some(TestLocation::Unknown)
+                ),
+                "empty normalized path degrades to TestLocation::Unknown"
+            );
+            let up_word = match up(scenario).up(up_request(Selectors::default())) {
+                Err(crate::inbound::use_cases::up::errors::UpError::ToolsFailed { .. }) => {
+                    "up refused"
+                }
+                other => panic!("expected ToolsFailed from up, got {other:?}"),
+            };
+            Ok(format!(
+                "{:?}; {place}; {up_word}; lock {}",
+                report.verdict,
+                operations()
+            ))
+        }
+        JunitScene::ZeroExitWithFailure => {
+            let Status::Failed(RunFailure::TestsFailed { failures }) = &run.run.status else {
+                panic!("expected fail-closed TestsFailed");
+            };
+            Ok(format!("{:?}; {} failure", report.verdict, failures.len()))
+        }
+        JunitScene::NonZeroCorruptFallbackStdout => {
+            let Status::Failed(RunFailure::Exited { code, stderr }) = &run.run.status else {
+                panic!("expected Exited fallback");
+            };
+            Ok(format!("Exited {}: {}", code.0, stderr.0))
+        }
+        JunitScene::ZeroExitCorruptUnreadable => {
+            let Status::Failed(RunFailure::Unreadable { .. }) = &run.run.status else {
+                panic!("expected Unreadable on zero exit with corrupt XML");
+            };
+            Ok("Unreadable".to_owned())
+        }
+    }
+}
+
 /// Checks the failure tail surfaced for exit-status and BMF non-zero exits, while verifying full streams stay intact.
 fn exit_tail_check(scenario: &Scenario, scene: Scene) -> Result<String, Failure> {
     let report = use_case(scenario).check(request())?;
@@ -894,6 +1088,7 @@ fn told(scene: Input) -> Result<String, Failure> {
             };
             Ok(stderr.0.to_string())
         }
+        Scene::Junit(kind) => junit_check(&scenario, kind),
         Scene::First | Scene::Unreadable => said(&scenario, request()),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improved(
             if matches!(scene, Scene::ImprovedFixing) {

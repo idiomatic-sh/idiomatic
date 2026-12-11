@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::constants::{BMF, HEADER, SARIF, TIMEOUT};
+use super::constants::{BMF, HEADER, JUNIT, SARIF, TIMEOUT};
 use asymptote_values::domain::manifest::service::{hook, known_hooks};
 use asymptote_values::domain::manifest::types::{
     Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec, Percent, Pin,
@@ -46,7 +46,7 @@ struct ToolSchema {
     /// The memberships of the tool. Each label must be nonempty.
     #[serde(default)]
     groups: Vec<String>,
-    /// What the tool writes for asymptote to read: `sarif`, `bmf`, or nothing beyond its exit code.
+    /// What the tool writes for asymptote to read: `sarif`, `bmf`, `junit`, or nothing beyond its exit code.
     #[serde(default)]
     output: Option<String>,
     /// How long the tool may run before it is stopped.
@@ -79,7 +79,7 @@ pub(super) enum ManifestSchemaError {
     #[error("tool `{0}`: `target` must be a nonempty relative Git glob")]
     InvalidTarget(String),
     /// A tool's output is not one asymptote reads.
-    #[error("tool `{0}`: `output` is `sarif`, `bmf` or absent, not `{1}`")]
+    #[error("tool `{0}`: `output` is `sarif`, `bmf`, `junit` or absent, not `{1}`")]
     Output(String, String),
     /// A `[hooks]` entry names a hook git does not run.
     #[error("hook `{}` is not a git hook: use one of {}", .0, known_hooks().0)]
@@ -124,6 +124,7 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
         None => Output::ExitStatus,
         Some(SARIF) => Output::Sarif,
         Some(BMF) => Output::Bmf,
+        Some(JUNIT) => Output::Junit,
         Some(other) => {
             return Err(ManifestSchemaError::Output(
                 tool.id.clone(),
@@ -328,6 +329,7 @@ impl From<&Manifest> for WrittenSchema {
                     output: match tool.output {
                         Output::Sarif => Some(SARIF.to_owned()),
                         Output::Bmf => Some(BMF.to_owned()),
+                        Output::Junit => Some(JUNIT.to_owned()),
                         Output::ExitStatus => None,
                     },
                     timeout: tool.timeout.0,

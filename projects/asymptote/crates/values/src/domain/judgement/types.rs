@@ -5,11 +5,22 @@ use std::collections::BTreeSet;
 
 use crate::domain::manifest::types::Seconds;
 use crate::domain::operations::types::{Count, Record};
-use crate::domain::violations::types::{Key, RuleId, ToolId, Violation};
+use crate::domain::violations::types::{
+    Key, LineNumber, MessageText, RepoPath, RuleId, ToolId, Violation,
+};
 
 /// What a reader of the tool, its parser or the system, said went wrong.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Problem(pub Box<str>);
+
+/// Which line and byte budget a failure tail applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TailLimit {
+    /// A failing tool's stderr or stdout diagnostic tail.
+    Tool,
+    /// One failing test case's compact failure body tail.
+    TestDetail,
+}
 
 /// The last lines a tool wrote to stderr, or to stdout when an exit-status tool wrote no stderr.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -18,6 +29,51 @@ pub struct Tail(pub Box<str>);
 /// A process's exit code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Code(pub i32);
+
+/// A failing test case's class or suite name, when reported.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TestClass(pub Box<str>);
+
+/// A failing test case's name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TestName(pub Box<str>);
+
+/// Where a failing test case lives, when the test report names its source file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TestLocation {
+    /// No source file was reported.
+    Unknown,
+    /// A source file without a line number.
+    File(RepoPath),
+    /// A source file and a one-based line number.
+    Line(RepoPath, LineNumber),
+}
+
+/// Whether a failing test case was reported as a failure or an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TestOutcome {
+    /// A test failure.
+    Failure,
+    /// A test error.
+    Error,
+}
+
+/// One failing or erroring test case reported by a test run.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TestFailure {
+    /// The test case's classname, empty when absent.
+    pub classname: TestClass,
+    /// The test case's name.
+    pub name: TestName,
+    /// Where the test case lives, when the report gives its source path.
+    pub location: TestLocation,
+    /// Whether it failed or errored.
+    pub outcome: TestOutcome,
+    /// Its summary message, empty when absent.
+    pub message: MessageText,
+    /// A bounded tail of the failure body, empty when absent.
+    pub detail: Tail,
+}
 
 /// How a tool's run failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,12 +97,17 @@ pub enum Failure {
     },
     /// It could not start.
     Unstartable(Problem),
-    /// Its output is no SARIF log: no output at all included.
+    /// Its output could not be read as its declared format: no output at all included.
     Unreadable {
         /// What the parser said.
         problem: Problem,
         /// What it last said.
         stderr: Tail,
+    },
+    /// One or more test cases in its `JUnit` report failed or errored.
+    TestsFailed {
+        /// The failing and erroring test cases.
+        failures: Vec<TestFailure>,
     },
 }
 

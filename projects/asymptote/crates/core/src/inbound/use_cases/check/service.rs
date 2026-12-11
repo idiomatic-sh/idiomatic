@@ -3,15 +3,22 @@
 use super::types::{Reuse, SelectedTools, ToolRun};
 use crate::application::accepted_state::types::LockChanges;
 use crate::outbound::check_store::types::KeptReport;
+use crate::outbound::junit::errors::JunitError;
+use crate::outbound::junit::types::TestFailures;
 use crate::outbound::repository::types::{ChangedPaths, Targets};
 use crate::outbound::tools::types::{Captured, Completion, Ending};
 use asymptote_values::domain::judgement::service::{tail, tail_or_stdout};
-use asymptote_values::domain::judgement::types::{Code, Failure, Problem, Tail};
+use asymptote_values::domain::judgement::types::{
+    Code, Failure, Problem, Tail, TestFailure, TestLocation,
+};
 use asymptote_values::domain::manifest::service::selects;
-use asymptote_values::domain::manifest::types::{Groups, Output, Running, Seconds, Target, Tool};
+use asymptote_values::domain::manifest::types::{
+    Groups, Output, ProductRoot, Running, Seconds, Target, Tool,
+};
 use asymptote_values::domain::reports::service::retained;
 use asymptote_values::domain::reports::types::Scanned;
-use asymptote_values::domain::violations::types::ToolId;
+use asymptote_values::domain::violations::service::{normalize, relative};
+use asymptote_values::domain::violations::types::{RepoPath, ToolId};
 
 /// The runs the next report keeps: `scanned`, the completed runs of the configured tools not among `selected` that the
 /// report before it held, so a check of some groups forgets nothing of the others.
@@ -98,12 +105,64 @@ pub(super) fn select(
     SelectedTools { tools, excluded }
 }
 
-/// The failure tail kept for `output`: `stderr` first, falling back to `stdout` for exit-status tools whose `stderr`
-/// says nothing. Structured outputs keep `stderr` alone so machine payloads are not dumped as text.
+/// The failure tail kept for `output`: `stderr` first, falling back to `stdout` for exit-status and `JUnit` tools
+/// whose `stderr` says nothing. SARIF and BMF outputs keep `stderr` alone so machine payloads are not dumped as text.
 pub(super) fn diagnostic_tail(output: Output, stderr: &Captured, stdout: &Captured) -> Tail {
     match output {
-        Output::ExitStatus => tail_or_stdout(&Tail(stderr.0.clone()), &Tail(stdout.0.clone())),
+        Output::ExitStatus | Output::Junit => {
+            tail_or_stdout(&Tail(stderr.0.clone()), &Tail(stdout.0.clone()))
+        }
         Output::Sarif | Output::Bmf => tail(&Tail(stderr.0.clone())),
+    }
+}
+
+/// Normalizes a failing test case's reported source path relative to `root`, degrading empty paths to `Unknown`.
+fn normalize_test_failure(root: &ProductRoot, failure: TestFailure) -> TestFailure {
+    let base = normalize(&RepoPath(root.0.clone()));
+    let clean = |path: RepoPath| {
+        let rel = relative(&normalize(&path), &base);
+        (!rel.0.is_empty()).then_some(rel)
+    };
+    let location = match failure.location {
+        TestLocation::Unknown => TestLocation::Unknown,
+        TestLocation::File(path) => clean(path).map_or(TestLocation::Unknown, TestLocation::File),
+        TestLocation::Line(path, line) => {
+            clean(path).map_or(TestLocation::Unknown, |rel| TestLocation::Line(rel, line))
+        }
+    };
+    TestFailure {
+        location,
+        ..failure
+    }
+}
+
+/// Interprets a `JUnit` tool's parsed output and exit code: returns `None` only when exit is 0 and the report has no
+/// failures or errors; returns `Some(failure)` otherwise (fail-closed, never lockfiled).
+pub(super) fn junit_failure(
+    root: &ProductRoot,
+    code: Code,
+    stderr: &Captured,
+    stdout: &Captured,
+    parsed: Result<TestFailures, JunitError>,
+) -> Option<Failure> {
+    match parsed {
+        Ok(found) if !found.0.is_empty() => Some(Failure::TestsFailed {
+            failures: found
+                .0
+                .into_iter()
+                .map(|item| normalize_test_failure(root, item))
+                .collect(),
+        }),
+        Ok(_) if code.0 == 0_i32 => None,
+        Ok(_) | Err(_) if code.0 != 0_i32 => Some(Failure::Exited {
+            code,
+            stderr: diagnostic_tail(Output::Junit, stderr, stdout),
+        }),
+        Ok(_) => None,
+        Err(error) => Some(Failure::Unreadable {
+            problem: Problem(error.to_string().into()),
+            stderr: diagnostic_tail(Output::Junit, stderr, stdout),
+        }),
     }
 }
 

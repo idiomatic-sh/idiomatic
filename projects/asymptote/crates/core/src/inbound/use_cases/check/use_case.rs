@@ -11,6 +11,7 @@ use super::types::{
 use crate::application::accepted_state::types::LockChanges;
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
+use crate::outbound::junit::types::JunitText;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::types::{ChangedPaths, Targets};
 use crate::outbound::sarif::types::{Reported, SarifText};
@@ -171,6 +172,15 @@ impl CheckUseCaseImpl {
                         });
                     }
                 }
+            }
+            Output::Junit => {
+                let parsed = self.ports.junit.read(&JunitText(stdout.0.clone()));
+                if let Some(cause) =
+                    super::service::junit_failure(root, Code(code), &stderr, &stdout, parsed)
+                {
+                    return failed(cause);
+                }
+                (Vec::new(), Inventory::Undeclared)
             }
             Output::ExitStatus | Output::Sarif | Output::Bmf => {
                 return failed(Failure::Exited {

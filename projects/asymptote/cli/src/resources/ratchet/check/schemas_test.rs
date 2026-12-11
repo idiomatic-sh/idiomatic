@@ -7,7 +7,8 @@ use asymptote_core::inbound::use_cases::check::types::{
     Against, CheckReport, CheckRequest, FailedFix, Reuse, ToolRun,
 };
 use asymptote_values::domain::judgement::types::{
-    Code, Failure as RunFailure, Inventory, Run, Status, Tail, Verdict,
+    Code, Failure as RunFailure, Inventory, Run, Status, Tail, TestClass, TestFailure,
+    TestLocation, TestName, TestOutcome, Verdict,
 };
 use asymptote_values::domain::manifest::types::{Group, ProductRoot};
 use asymptote_values::domain::operations::types::{
@@ -50,6 +51,10 @@ enum Question {
     Judged,
     /// Full failure stdout is exposed without treating unavailable as empty.
     FailureJson,
+    /// Structured `JUnit` test failure lines rendered for stderr (with and without `file:line` and body detail).
+    SaidJunit,
+    /// JSON representation of a failing `JUnit` tool with structured `test_failures`.
+    JunitJson,
 }
 
 /// The perf outcomes a run comes to.
@@ -84,6 +89,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::FailureJson,
         expect: Expect::Value(std::borrow::Cow::Borrowed("captured")),
+    },
+    Case {
+        name: CaseName("junit_test_failures_format_actionable_lines_with_and_without_location"),
+        word: Word::Succeeds,
+        input: || Question::SaidJunit,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "tests/auth.py:42: unit: auth.login::test_bad: expected 200\n  assert 401 == 200\nunit: auth.token::test_crash: timeout",
+        )),
+    },
+    Case {
+        name: CaseName("junit_json_exposes_tests_failed_and_structured_test_failures"),
+        word: Word::Succeeds,
+        input: || Question::JunitJson,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "tests-failed|2|tests/auth.py:42",
+        )),
     },
     Case {
         name: CaseName(
@@ -653,6 +674,8 @@ fn subject(question: Input) -> Result<Value, Failure> {
             "known".to_owned()
         }
         Question::FailureJson => failure_json()?,
+        Question::SaidJunit => said_junit(),
+        Question::JunitJson => junit_json()?,
         Question::Said(layout) => said(layout),
         Question::SaidTail(tail) => {
             let mut checked = report(Verdict::Undetermined);
@@ -687,6 +710,72 @@ fn subject(question: Input) -> Result<Value, Failure> {
         }
     };
     Ok(std::borrow::Cow::Owned(text))
+}
+
+/// Formats stderr lines for [`junit_report`].
+fn said_junit() -> String {
+    super::said(
+        Layout::Product,
+        &[super::CheckedSchema {
+            path: ".".to_owned(),
+            answer: Ok(junit_report()),
+        }],
+    )
+    .join("\n")
+}
+
+/// Extracts the structured JSON fields for [`junit_report`].
+fn junit_json() -> Result<String, Failure> {
+    let checked = junit_report();
+    let json = serde_json::to_value(super::CheckReportSchema::from(&checked))
+        .map_err(|error| error.to_string())?;
+    let tool = &json["tools"][0];
+    let ended = tool["error"]["ended"].as_str().unwrap_or_default();
+    let count = tool["test_failures"].as_array().map_or(0_usize, Vec::len);
+    let file = tool["test_failures"][0]["file"]
+        .as_str()
+        .unwrap_or_default();
+    let line = tool["test_failures"][0]["line"].as_u64().unwrap_or(0_u64);
+    Ok(format!("{ended}|{count}|{file}:{line}"))
+}
+
+/// A report with one `JUnit` tool that reported two failing test cases (one located, one unlocated).
+fn junit_report() -> CheckReport {
+    use asymptote_values::domain::violations::types::{LineNumber, MessageText, RepoPath};
+    let mut checked = report(Verdict::Undetermined);
+    checked.runs.push(ToolRun {
+        failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+        run: Run {
+            tool: ToolId("unit".into()),
+            status: Status::Failed(RunFailure::TestsFailed {
+                failures: vec![
+                    TestFailure {
+                        classname: TestClass("auth.login".into()),
+                        name: TestName("test_bad".into()),
+                        location: TestLocation::Line(
+                            RepoPath("tests/auth.py".into()),
+                            LineNumber(42),
+                        ),
+                        outcome: TestOutcome::Failure,
+                        message: MessageText("expected 200".into()),
+                        detail: Tail("assert 401 == 200".into()),
+                    },
+                    TestFailure {
+                        classname: TestClass("auth.token".into()),
+                        name: TestName("test_crash".into()),
+                        location: TestLocation::Unknown,
+                        outcome: TestOutcome::Error,
+                        message: MessageText("timeout".into()),
+                        detail: Tail::default(),
+                    },
+                ],
+            }),
+            inventory: Inventory::Undeclared,
+            reported: std::collections::BTreeSet::new(),
+        },
+        reuse: Reuse::Ran,
+    });
+    checked
 }
 
 #[test]
