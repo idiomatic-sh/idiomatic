@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.1](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.0...idiomatic-sh-asymptote-v0.2.1) - 2026-12-11
+
+### Bug fixes
+
+- *(asymptote)* harden --diff lock change detection and clean up hexagonal boundaries ([#137](https://github.com/idiomatic-sh/idiomatic/pull/137))
+- *(asymptote)* judge --diff checks against working-tree lockfiles and trigger on lock changes ([#125](https://github.com/idiomatic-sh/idiomatic/pull/125))
+
+### Refactoring
+
+- move public product workspaces under projects ([#97](https://github.com/idiomatic-sh/idiomatic/pull/97))
+
 ## [0.2.0] - 2026-12-06
 
 ### Breaking changes
