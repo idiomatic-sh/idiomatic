@@ -1,14 +1,19 @@
 //! Translate package bench arguments to typed replay options.
 use crate::{artifacts::RecordedOperation, error::ReplayError};
-use std::{ffi::OsString, num::NonZeroUsize};
+use std::{
+    ffi::{OsStr, OsString},
+    num::NonZeroUsize,
+};
 
-#[derive(Debug)]
-/// Whether to list cases or measure their execution.
+#[derive(Clone, Copy, Debug)]
+/// Whether to list cases, report text output, or emit Asymptote BMF JSON.
 pub(crate) enum OutputMode {
     /// Print selected case names.
     List,
-    /// Execute and verify selected cases.
+    /// Execute and verify selected cases in the default human-readable format.
     Sample,
+    /// Execute and verify selected cases and emit Asymptote BMF JSON.
+    Bmf,
 }
 
 /// Operations requested by the user.
@@ -27,7 +32,7 @@ pub(crate) struct ReplayOptions {
     pub selected: CaseSelection,
     /// Number of preparations per operation.
     pub samples: NonZeroUsize,
-    /// List or execute the selected operations.
+    /// List, execute in text mode, or execute in BMF JSON mode.
     pub mode: OutputMode,
 }
 
@@ -49,6 +54,34 @@ pub(crate) fn parse_os(
     parse(text)
 }
 
+/// Apply an optional `RYO_REPLAY_FORMAT` environment override without displacing `--list`.
+pub(crate) fn apply_env_format(
+    options: &mut ReplayOptions,
+    format: Option<&OsStr>,
+) -> Result<(), ReplayError> {
+    let Some(raw) = format else {
+        return Ok(());
+    };
+    let text = raw.to_str().ok_or_else(|| {
+        ReplayError::new(format!(
+            "RYO_REPLAY_FORMAT must be valid UTF-8: {}",
+            raw.to_string_lossy()
+        ))
+    })?;
+    match text.trim() {
+        "" | "text" => Ok(()),
+        "bmf" => {
+            if matches!(options.mode, OutputMode::Sample) {
+                options.mode = OutputMode::Bmf;
+            }
+            Ok(())
+        }
+        other => Err(ReplayError::new(format!(
+            "unknown RYO_REPLAY_FORMAT {other}; expected text or bmf"
+        ))),
+    }
+}
+
 /// Decode the arguments passed to the Cargo bench binary.
 pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {
     let mut args = args.into_iter().filter(|argument| argument != "--bench");
@@ -60,6 +93,11 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOpti
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--list" => options.mode = OutputMode::List,
+            "--bmf" => {
+                if !matches!(options.mode, OutputMode::List) {
+                    options.mode = OutputMode::Bmf;
+                }
+            }
             "--case" => {
                 options.selected = CaseSelection::Named(RecordedOperation(
                     args.next()
