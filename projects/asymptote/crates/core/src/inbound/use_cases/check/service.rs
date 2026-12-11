@@ -335,9 +335,10 @@ pub(super) fn line_fingerprint(
     supplied: Fingerprinted,
 ) -> Fingerprinted {
     file.and_then(|read| {
-        let index = usize::try_from(anchor(place).0)
-            .ok()? // ignore: idiomatic.arch/no-ok-on-result - a line number past what usize holds is no line of the file, so the finding has no line to fingerprint
-            .checked_sub(1)?;
+        let Ok(line) = usize::try_from(anchor(place).0) else {
+            return None;
+        };
+        let index = line.checked_sub(1)?;
         read.lines.0.get(index).copied()
     })
     .map_or(supplied, Fingerprinted::Known)
