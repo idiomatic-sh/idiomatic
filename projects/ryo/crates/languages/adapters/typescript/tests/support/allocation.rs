@@ -637,12 +637,10 @@ fn assert_leak_free_and_linear(
     );
 }
 
-/// Maximum permitted syntax-only peak heap multiplier over a ~270 KB TypeScript module
-/// (measured ~287.4x; pinned with ~20% headroom).
-///
-/// NOTE: Wave C2b-1 will ratchet this ceiling down once `oxc_semantic` construction is moved
-/// lazily out of `parse()` when no semantic fills are requested.
-const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 350;
+/// Maximum permitted syntax-only peak heap multiplier over a ~276 KB TypeScript module
+/// (measured ~80.83x after Wave C2b-1 diagnostics-only `oxc_semantic`, compact flat arena,
+/// and drop-before-write; pinned at 100x with ~24% headroom, down from 350x).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 100;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~250 KB TypeScript file.
 fn check_parse_memory_budget() -> Result<(), String> {

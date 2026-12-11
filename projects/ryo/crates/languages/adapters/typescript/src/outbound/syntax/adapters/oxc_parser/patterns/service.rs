@@ -1,10 +1,12 @@
 //! The patterns of the adapter: which elements carry a regular-expression pattern, and the trees `oxc_regular_expression` parses of
 //! them, written under each carrier with the properties the domain reads.
 
+use super::super::arena::service::{intern_text, pooled_text};
 use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_CONSTRUCTOR, UNKNOWN_FLAGS};
 use super::super::projection::service::declaration_start;
 use super::super::types::{
-    Carrier, CarrierIndex, Carries, Hosting, PatternFlags, PatternForm, PatternReach, VisitorStack,
+    Carrier, CarrierIndex, Carries, Hosting, PatternFlags, PatternForm, PatternOrigin,
+    PatternReach, TextPool, VisitorStack,
 };
 use crate::domain::file_view::types::{
     CarrierFacts, PatternFlagStatus, PatternFlagText, PatternRefusal,
@@ -12,6 +14,7 @@ use crate::domain::file_view::types::{
 use crate::domain::syntax::constants::PATTERN_VALUE;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
+use crate::outbound::syntax::types::PatternWant;
 use oxc_allocator::Allocator;
 use oxc_ast::{
     AstKind,
@@ -21,7 +24,6 @@ use oxc_regular_expression::{
     ConstructorParser, LiteralParser, Options,
     visit::{RegExpAstKind, Visit},
 };
-use oxc_semantic::Scoping;
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
     ByteSpan, EmbeddedMapping, EmbeddedText, FieldCode, FileTreeWriter, NameText, Offset,
@@ -54,7 +56,10 @@ fn pattern_node(kind: RegExpAstKind<'_>) -> Option<PatternNode> {
 }
 
 /// Notes the string a call of `RegExp` takes first as a possible carrier, with the flags its second argument gives.
-pub(in super::super) fn constructed<'a>(projection: &mut VisitorStack<'a>, kind: AstKind<'a>) {
+pub(in super::super) fn constructed(projection: &mut VisitorStack<'_>, kind: AstKind<'_>) {
+    if projection.patterns == PatternWant::Omitted {
+        return;
+    }
     let (callee, arguments) = if let AstKind::CallExpression(call) = kind {
         (&call.callee, &call.arguments)
     } else if let AstKind::NewExpression(call) = kind {
@@ -71,18 +76,30 @@ pub(in super::super) fn constructed<'a>(projection: &mut VisitorStack<'a>, kind:
     let flags = match arguments.get(1) {
         None => PatternFlags::Absent,
         Some(Argument::StringLiteral(flags)) => {
-            PatternFlags::Quoted(flags.span, NameText::from(flags.value.as_str()))
+            let range = intern_text(&mut projection.arena, NameText::from(flags.value.as_str()));
+            PatternFlags::Quoted(flags.span, range)
         }
         Some(_) => PatternFlags::Unknown,
     };
     let (span, form) = match (arguments.first(), &flags) {
         (Some(Argument::StringLiteral(pattern)), _) => {
-            (pattern.span, PatternForm::Constructor(name))
+            let global = name.reference_id.get().is_some_and(|reference| {
+                projection
+                    .scoping
+                    .as_ref()
+                    .is_some_and(|scoping| declaration_start(scoping, reference).is_none())
+            });
+            let origin = if global {
+                PatternOrigin::Global
+            } else {
+                PatternOrigin::Local
+            };
+            (pattern.span, PatternForm::Constructor(origin))
         }
         (Some(_), PatternFlags::Quoted(span, _)) => (*span, PatternForm::Flags),
         _ => return,
     };
-    projection.carriers.push(Carrier {
+    projection.arena.carriers.push(Carrier {
         span,
         form,
         flags,
@@ -90,25 +107,29 @@ pub(in super::super) fn constructed<'a>(projection: &mut VisitorStack<'a>, kind:
     });
     projection
         .pending
-        .push(CarrierIndex(projection.carriers.len() - 1));
+        .push(CarrierIndex(projection.arena.carriers.len() - 1_usize));
 }
 
 /// Whether the node the walk enters carries a pattern.
 pub(in super::super) fn carried(projection: &mut VisitorStack<'_>, kind: AstKind<'_>) -> Carries {
+    if projection.patterns == PatternWant::Omitted {
+        return Carries::Nothing;
+    }
     if let AstKind::RegExpLiteral(literal) = kind {
-        let start = literal.span.start.saturating_add(1);
+        let start = literal.span.start.saturating_add(1_u32);
         let end =
-            start.saturating_add(u32::try_from(literal.regex.pattern.text.len()).unwrap_or(0));
-        projection.carriers.push(Carrier {
+            start.saturating_add(u32::try_from(literal.regex.pattern.text.len()).unwrap_or(0_u32));
+        projection.arena.carriers.push(Carrier {
             span: literal.span,
             form: PatternForm::Literal(Span::new(start, end)),
-            flags: PatternFlags::Bare(Span::new(end.saturating_add(1), literal.span.end)),
+            flags: PatternFlags::Bare(Span::new(end.saturating_add(1_u32), literal.span.end)),
             host: Hosting::Unwritten,
         });
-        Carries::Pattern(CarrierIndex(projection.carriers.len() - 1))
+        Carries::Pattern(CarrierIndex(projection.arena.carriers.len() - 1_usize))
     } else if let AstKind::StringLiteral(literal) = kind
         && projection.pending.last().is_some_and(|index| {
             projection
+                .arena
                 .carriers
                 .get(index.0)
                 .is_some_and(|carrier| carrier.span == literal.span)
@@ -150,12 +171,12 @@ pub(in super::super) struct ParsedPattern<'a> {
 pub(in super::super) fn parsed<'a>(
     allocator: &'a Allocator,
     source: NameText<'a>,
-    carrier: &'a Carrier<'_>,
-    scoping: &Scoping,
+    carrier: &Carrier,
+    text_pool: &'a TextPool,
 ) -> Option<ParsedPattern<'a>> {
-    let (flags, flags_span) = match &carrier.flags {
-        PatternFlags::Bare(span) => (slice(source, *span), Some(*span)),
-        PatternFlags::Quoted(span, text) => (*text, Some(*span)),
+    let (flags, flags_span) = match carrier.flags {
+        PatternFlags::Bare(span) => (slice(source, span), Some(span)),
+        PatternFlags::Quoted(span, range) => (pooled_text(text_pool, range), Some(span)),
         PatternFlags::Absent => (NameText::from(NO_FLAGS), None),
         PatternFlags::Unknown => (NameText::from(UNKNOWN_FLAGS), None),
     };
@@ -176,15 +197,10 @@ pub(in super::super) fn parsed<'a>(
             .parse();
             (PatternReach::Read, parsed)
         }
-        PatternForm::Constructor(name) => {
-            let global = name
-                .reference_id
-                .get()
-                .is_some_and(|reference| declaration_start(scoping, reference).is_none());
-            let reach = if global {
-                PatternReach::Read
-            } else {
-                PatternReach::Checked
+        PatternForm::Constructor(origin) => {
+            let reach = match origin {
+                PatternOrigin::Global => PatternReach::Read,
+                PatternOrigin::Local => PatternReach::Checked,
             };
             let parser = constructor_parser(allocator, source, Some(carrier.span), &carrier.flags);
             (reach, parser.parse())
@@ -253,8 +269,8 @@ impl<'a> Visit<'a> for PatternTreeWriter<'_, '_> {
 pub(in super::super) fn written_numbered_patterns(
     allocator: &Allocator,
     source: NameText<'_>,
-    carriers: &[Carrier<'_>],
-    scoping: &Scoping,
+    carriers: &[Carrier],
+    text_pool: &TextPool,
     builder: &mut FileTreeWriter<'_>,
     out: &mut Vec<CarrierFacts>,
 ) {
@@ -262,7 +278,7 @@ pub(in super::super) fn written_numbered_patterns(
         let Hosting::At(host) = carrier.host else {
             continue;
         };
-        let Some(read) = parsed(allocator, source, carrier, scoping) else {
+        let Some(read) = parsed(allocator, source, carrier, text_pool) else {
             continue;
         };
         if read.reach == PatternReach::Checked && matches!(read.outcome, PatternOutcome::Parsed(_))
@@ -310,13 +326,13 @@ fn constructor_parser<'a>(
     allocator: &'a Allocator,
     source: NameText<'a>,
     pattern: Option<Span>,
-    flags: &PatternFlags<'_>,
+    flags: &PatternFlags,
 ) -> ConstructorParser<'a> {
     let (flags_text, flags_start) = match flags {
         PatternFlags::Quoted(span, _) => (Some(<&str>::from(slice(source, *span))), span.start),
-        PatternFlags::Bare(_) | PatternFlags::Absent | PatternFlags::Unknown => (None, 0),
+        PatternFlags::Bare(_) | PatternFlags::Absent | PatternFlags::Unknown => (None, 0_u32),
     };
-    let (pattern_text, pattern_start) = pattern.map_or((EMPTY_PATTERN, 0), |span| {
+    let (pattern_text, pattern_start) = pattern.map_or((EMPTY_PATTERN, 0_u32), |span| {
         (<&str>::from(slice(source, span)), span.start)
     });
     ConstructorParser::new(

@@ -2,9 +2,19 @@
 
 use super::adapter::SyntaxOxcParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
+use crate::domain::syntax::types::{Dialect, PatternNode};
+use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::{
+    FlowWant, PatternWant, SemanticWant, SyntaxSource, WalkBuffers, Wants,
+};
+use ryo_language::{Count, FileTree, TreeText as _, finished, writer};
 use std::path::Path;
+use strum::EnumCount as _;
 
 /// Adapter test question.
 #[derive(Clone, Copy, Debug)]
@@ -15,6 +25,8 @@ enum Ask {
     PinnedStandard,
     /// Negative control: comparing a mismatched root reports a difference.
     WrongTreeIsADifference,
+    /// Pure syntax-only walk (`SemanticWant::Omitted`) still reports `oxc_semantic` early errors.
+    SemanticEarlyErrorRejectedOnSyntaxOnly,
 }
 
 /// Adapter test input.
@@ -42,6 +54,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("wrong_tree_is_a_difference"),
         word: Word::Succeeds,
         input: || Ask::WrongTreeIsADifference,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("semantic_early_error_rejected_on_syntax_only_walk"),
+        word: Word::Succeeds,
+        input: || Ask::SemanticEarlyErrorRejectedOnSyntaxOnly,
         expect: Expect::Value(String::new()),
     },
 ];
@@ -108,6 +126,35 @@ fn subject(ask: Input) -> Value {
                 String::new()
             } else {
                 "negative control failed to report difference".to_owned()
+            }
+        }
+        Ask::SemanticEarlyErrorRejectedOnSyntaxOnly => {
+            let mut tree = FileTree::default();
+            let kind_count =
+                Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+            let mut file_writer = writer(&mut tree, kind_count);
+            let mut buffers = WalkBuffers::default();
+            let source = "let dup = 1;\nlet dup = 2;\n";
+            let walked = adapter.read(
+                SyntaxSource(source.as_bytes()),
+                Dialect::TypeScript,
+                &mut file_writer,
+                Wants {
+                    flow: FlowWant::Omitted,
+                    patterns: PatternWant::Omitted,
+                    semantics: SemanticWant::Omitted,
+                },
+                &mut buffers,
+            );
+            if let Err(err) = walked {
+                return format!("walk failed unexpectedly: {err:?}");
+            }
+            let finalized = finished(&mut file_writer);
+            let errors = usize::from(finalized.syntax_error_count());
+            if errors == 0_usize {
+                "syntax-only walk missed oxc_semantic duplicate-let early error".to_owned()
+            } else {
+                String::new()
             }
         }
     }

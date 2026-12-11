@@ -1,7 +1,7 @@
 //! Shared contract rows every `SyntaxPort` implementation (real adapter and fake) must pass.
 
 use super::super::interface::SyntaxPort;
-use super::super::types::{FlowWant, PatternWant, SyntaxSource, WalkBuffers, Wants};
+use super::super::types::{FlowWant, PatternWant, SemanticWant, SyntaxSource, WalkBuffers, Wants};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -50,6 +50,7 @@ pub(crate) fn elements_of(adapter: &impl SyntaxPort, source: &str) -> Vec<(Kind,
         Wants {
             flow: FlowWant::Omitted,
             patterns: PatternWant::Omitted,
+            semantics: SemanticWant::Omitted,
         },
         &mut buffers,
     );

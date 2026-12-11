@@ -37,5 +37,9 @@ pub(super) const UNKNOWN_FLAGS: &str = "unknown";
 pub(super) const NO_FLAGS: &str = "";
 /// The pattern the library reads flags with when the call gives no pattern string: an empty string literal, which it always parses.
 pub(super) const EMPTY_PATTERN: &str = "\"\"";
-/// Decimal zero fallback text when formatting an offset.
-pub(super) const ZERO_TEXT: &str = "0";
+/// Sentinel index representing an absent handle or offset in the flat projection arena.
+pub(super) const NO_INDEX: u32 = u32::MAX;
+/// High-bit tag distinguishing a leaf handle from an AST node handle inside `PieceHandle`.
+pub(super) const LEAF_TAG: u32 = 1_u32 << 31_u32;
+/// Maximum retained element capacity in the reusable sibling scratch buffer before releasing giant-file storage.
+pub(super) const SCRATCH_RETAIN_LIMIT: usize = 32_768_usize;
