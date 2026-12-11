@@ -98,7 +98,13 @@ impl<I: Instruments> StopsService<I> {
                 absent_kind(program, buffers, bound, inputs, source, column, word)
             }) == StopAnswer::Empty
         }) || select.is_some_and(|test| {
-            crate::compare::service::file_rejection(test, file, resources).is_some()
+            crate::compare::service::file_rejection(
+                test,
+                file,
+                bound.profile.file_domain,
+                resources,
+            )
+            .is_some()
         }) || Self::needs_known(program, bound, file, buffers, inputs, resources)
             == StopAnswer::Empty
             || Self::empty_from_facts(program, bound, select, buffers, inputs, resources)

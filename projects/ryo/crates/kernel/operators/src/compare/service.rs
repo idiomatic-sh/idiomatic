@@ -910,19 +910,20 @@ fn evaluate_file(
     })
 }
 
-/// File-constant conjuncts use the file's path word in every file column position.
-/// The ordinary scalar evaluator preserves the same comparison and text semantics as a row.
+/// File-constant conjuncts use the file's path word in every file column position when the
+/// step's `file_domain` guarantees every `CellKind::File` cell equals `file` (`SingleFileClean`).
+/// Under `General`, only column-free constant conjuncts may reject without reading rows.
 pub(crate) fn file_rejection<'a>(
     predicate: &'a Scalar,
     file: CellWord,
+    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
     words: &mut impl ScalarWords,
 ) -> Option<&'a Scalar> {
     match predicate {
-        Scalar::And(left, right) => {
-            file_rejection(left, file, words).or_else(|| file_rejection(right, file, words))
-        }
+        Scalar::And(left, right) => file_rejection(left, file, file_domain, words)
+            .or_else(|| file_rejection(right, file, file_domain, words)),
         Scalar::Value(..) => None,
-        term if row_column(term).is_none() => {
+        term if row_column(term, file_domain).is_none() => {
             let value = evaluate_file(term, file, words);
             match value {
                 Ok(value) if verdict(value) == PredicateOutcome::Fails => Some(term),
@@ -942,21 +943,26 @@ pub(crate) fn file_rejection<'a>(
 }
 
 /// Return the first column that needs an actual row instead of the open file's path.
-fn row_column(term: &Scalar) -> Option<ColumnNumber> {
+fn row_column(
+    term: &Scalar,
+    file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+) -> Option<ColumnNumber> {
+    use crate::operator_catalog::concepts::arguments::types::FileDomain;
     match term {
-        Scalar::Column(_, column, kind) => (*kind != CellKind::File).then_some(*column),
+        Scalar::Column(_, column, kind) => (file_domain != FileDomain::SingleFileClean
+            || *kind != CellKind::File)
+            .then_some(*column),
         Scalar::Value(..) => None,
         Scalar::Compare(_, left, right) | Scalar::And(left, right) | Scalar::Or(left, right) => {
-            row_column(left).or_else(|| row_column(right))
+            row_column(left, file_domain).or_else(|| row_column(right, file_domain))
         }
         Scalar::Not(inner) | Scalar::Test(_, inner, _) | Scalar::MemberSet(inner, ..) => {
-            row_column(inner)
+            row_column(inner, file_domain)
         }
-        Scalar::Member(inner, items, _) => {
-            row_column(inner).or_else(|| items.iter().find_map(row_column))
-        }
+        Scalar::Member(inner, items, _) => row_column(inner, file_domain)
+            .or_else(|| items.iter().find_map(|item| row_column(item, file_domain))),
         Scalar::Call(_, items) | Scalar::RejectedPattern(_, _, items) => {
-            items.iter().find_map(row_column)
+            items.iter().find_map(|item| row_column(item, file_domain))
         }
     }
 }

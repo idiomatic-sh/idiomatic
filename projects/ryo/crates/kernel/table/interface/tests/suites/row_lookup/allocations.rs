@@ -73,3 +73,222 @@ fn a_warm_index_build_allocates_nothing() {
         }
     }
 }
+
+/// Heap allocation metrics captured over one isolated cold index build.
+struct PostingsDelta {
+    /// Peak live heap bytes allocated during the build window.
+    max_bytes: usize,
+    /// Total heap bytes allocated during the build window.
+    total_bytes: u64,
+    /// Total heap blocks allocated during the build window.
+    total_blocks: u64,
+}
+
+/// Measure one cold `IndexBuilder::build` + lookup + `give_back` + drop for `keys`, proving zero leak.
+fn measure_postings_build(
+    keys: &[IndexKey],
+    probe_key: IndexKey,
+    expected_hits: usize,
+) -> PostingsDelta {
+    let indexes = ryo_table::IndexBuilder::new(instrumentation::Off);
+    let _profile = dhat::Profiler::builder().testing().build();
+    let before = dhat::HeapStats::get();
+    let (mid_max, mid_bytes, mid_blocks) = {
+        let mut spare = IndexSpare::default();
+        let index = indexes.build(black_box(keys).iter().copied(), &mut spare);
+        let built = dhat::HeapStats::get();
+        assert_eq!(
+            get(&index, probe_key).0.len(),
+            expected_hits,
+            "postings lookup must return exact hit count for probe key"
+        );
+        give_back(index, &mut spare);
+        (
+            built.max_bytes,
+            built.total_bytes - before.total_bytes,
+            built.total_blocks - before.total_blocks,
+        )
+    };
+    let after_drop = dhat::HeapStats::get();
+    assert_eq!(
+        after_drop.curr_bytes, before.curr_bytes,
+        "dropping IndexSpare after give_back must leak zero bytes: before={} after={}",
+        before.curr_bytes, after_drop.curr_bytes
+    );
+    PostingsDelta {
+        max_bytes: mid_max,
+        total_bytes: mid_bytes,
+        total_blocks: mid_blocks,
+    }
+}
+
+/// Verify warm rebuild on a reused `IndexSpare` retains zero leaked bytes and allocates nothing for dense keys.
+fn assert_warm_no_leak(keys: &[IndexKey], expect_zero_warm_blocks: bool) {
+    let indexes = ryo_table::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+    give_back(indexes.build(keys.iter().copied(), &mut spare), &mut spare);
+    let _profile = dhat::Profiler::builder().testing().build();
+    let before = dhat::HeapStats::get();
+    let rebuilt = indexes.build(black_box(keys).iter().copied(), &mut spare);
+    let during = dhat::HeapStats::get();
+    give_back(rebuilt, &mut spare);
+    let after = dhat::HeapStats::get();
+    if expect_zero_warm_blocks {
+        assert_eq!(
+            during.total_blocks, before.total_blocks,
+            "warm dense postings rebuild must allocate zero blocks"
+        );
+    }
+    assert_eq!(
+        after.curr_bytes, before.curr_bytes,
+        "warm postings rebuild + give_back must leak zero bytes: before={} after={}",
+        before.curr_bytes, after.curr_bytes
+    );
+}
+
+/// One adversarial key distribution (`keys`, `probe_key`, `expected_hits`).
+type PostingsCase = (Vec<IndexKey>, IndexKey, usize);
+
+/// Offset-dense clustered keys with periodic NULL (`u64::MAX`) sentinels.
+fn build_clustered_nullable(count: usize) -> PostingsCase {
+    let base = 1_u64 << 40_u32;
+    let mut keys = Vec::with_capacity(count);
+    let mut null_hits = 0_usize;
+    for idx in 0..count {
+        if idx % 17 == 0 {
+            keys.push(IndexKey::from(u64::MAX));
+            null_hits += 1;
+        } else {
+            let offset = u64::try_from(idx % 4096).expect("offset fits");
+            keys.push(IndexKey::from(base + offset));
+        }
+    }
+    (keys, IndexKey::from(u64::MAX), null_hits)
+}
+
+/// Dense heavily skewed keys (90% constant key 42, 10% spread across `0..count`).
+fn build_dense_skewed(count: usize) -> PostingsCase {
+    let mut keys = Vec::with_capacity(count);
+    let mut hot_hits = 0_usize;
+    for idx in 0..count {
+        let val = if idx % 10 == 0 {
+            u64::try_from(idx).expect("idx fits")
+        } else {
+            42_u64
+        };
+        if val == 42_u64 {
+            hot_hits += 1;
+        }
+        keys.push(IndexKey::from(val));
+    }
+    (keys, IndexKey::from(42_u64), hot_hits)
+}
+
+/// Sparse high-bit skewed keys (50% constant high-bit key, 50% distinct upper-32-bit keys).
+fn build_sparse_skewed(count: usize) -> PostingsCase {
+    let hot = (1_u64 << 50_u32) | 7_u64;
+    let mut keys = Vec::with_capacity(count);
+    let mut hot_hits = 0_usize;
+    for idx in 0..count {
+        let val = if idx % 2 == 0 {
+            hot_hits += 1;
+            hot
+        } else {
+            (u64::try_from(idx).expect("idx fits") << 33_u32) | 7_u64
+        };
+        keys.push(IndexKey::from(val));
+    }
+    (keys, IndexKey::from(hot), hot_hits)
+}
+
+/// One named scaling benchmark entry for `row_lookup::postings`.
+type CaseEntry = (&'static str, fn(usize) -> PostingsCase, bool);
+
+/// Proves bounded O(N) peak/total heap allocation scaling, exact flat-CSR block count stability
+/// for dense keys, and zero scratch leak across dense-clustered, dense-skewed, and sparse-high-bit
+/// `row_lookup::postings` builds (`N = 5_000` vs `4N = 20_000`).
+#[test]
+fn dense_and_sparse_postings_scale_linearly_n_vs_4n() {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::dense_and_sparse_postings_scale_linearly_n_vs_4n"
+    )) {
+        return;
+    }
+    let small_n = 5_000_usize;
+    let quad_n = 20_000_usize;
+    let cases: [CaseEntry; 3] = [
+        ("dense_clustered_nullable", build_clustered_nullable, true),
+        ("dense_skewed", build_dense_skewed, true),
+        ("sparse_skewed_high_bits", build_sparse_skewed, false),
+    ];
+
+    for (label, generator, is_dense) in cases {
+        let (small_keys, small_probe, small_hits) = generator(small_n);
+        let (quad_keys, quad_probe, quad_hits) = generator(quad_n);
+
+        let small = measure_postings_build(&small_keys, small_probe, small_hits);
+        let quad = measure_postings_build(&quad_keys, quad_probe, quad_hits);
+
+        assert!(
+            small.max_bytes > 0 && small.total_bytes > 0 && small.total_blocks > 0,
+            "{label}: expected measurable cold allocations at N={small_n}"
+        );
+        if is_dense {
+            assert_eq!(
+                small.total_blocks, quad.total_blocks,
+                "{label}: flat CSR dense path must keep a constant block count from N={small_n} ({}) to 4N={quad_n} ({})",
+                small.total_blocks, quad.total_blocks
+            );
+            assert!(
+                quad.total_blocks <= 6,
+                "{label}: flat CSR dense path must not spill to a resizing hash map (blocks={})",
+                quad.total_blocks
+            );
+        }
+        assert!(
+            quad.max_bytes <= small.max_bytes * 6,
+            "{label}: max_bytes grew super-linearly from N={small_n} ({}) to 4N={quad_n} ({})",
+            small.max_bytes,
+            quad.max_bytes
+        );
+        assert!(
+            quad.total_bytes <= small.total_bytes * 6,
+            "{label}: total_bytes grew super-linearly from N={small_n} ({}) to 4N={quad_n} ({})",
+            small.total_bytes,
+            quad.total_bytes
+        );
+        assert!(
+            quad.total_blocks <= small.total_blocks * 6,
+            "{label}: total_blocks grew super-linearly from N={small_n} ({}) to 4N={quad_n} ({})",
+            small.total_blocks,
+            quad.total_blocks
+        );
+
+        assert_warm_no_leak(&small_keys, is_dense);
+        assert_warm_no_leak(&quad_keys, is_dense);
+
+        let max_pct = quad.max_bytes.saturating_mul(100) / small.max_bytes;
+        let bytes_pct = quad.total_bytes.saturating_mul(100) / small.total_bytes;
+        let blocks_pct = quad.total_blocks.saturating_mul(100) / small.total_blocks;
+        std::io::Write::write_fmt(
+            &mut std::io::stderr().lock(),
+            format_args!(
+                "row_lookup {label} N={small_n}->4N={quad_n}: max_bytes {} -> {} ({}.{:02}x), total_bytes {} -> {} ({}.{:02}x), blocks {} -> {} ({}.{:02}x)\n",
+                small.max_bytes,
+                quad.max_bytes,
+                max_pct / 100,
+                max_pct % 100,
+                small.total_bytes,
+                quad.total_bytes,
+                bytes_pct / 100,
+                bytes_pct % 100,
+                small.total_blocks,
+                quad.total_blocks,
+                blocks_pct / 100,
+                blocks_pct % 100,
+            ),
+        )
+        .expect("write scaling report");
+    }
+}
