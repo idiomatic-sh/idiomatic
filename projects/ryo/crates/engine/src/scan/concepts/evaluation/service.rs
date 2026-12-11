@@ -896,6 +896,19 @@ where
             loop_ctx.file.language,
             state.shared,
         );
+        for (key, worker_group) in state.groups.iter_mut() {
+            if key.language != loop_ctx.file.language {
+                continue;
+            }
+            let coloring = if canonical_order == BindingOrder::Canonical
+                && let Some(group) = state.shared.state().groups.get(key)
+            {
+                group.release_schedule.coloring.clone()
+            } else {
+                ryo_operators::FrameColoring::Identity
+            };
+            ryo_operators::run::service::set_coloring(&mut worker_group.buffers, coloring);
+        }
         let mut next_unreleased: Vec<GroupTurnCursor> = Vec::new();
         let mut locate = |span, source: FileBytes<'_>| locator.place_span(span, source);
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
@@ -911,6 +924,34 @@ where
                     language: loop_ctx.file.language,
                 };
                 sync_group_fact_cache(key, state.shared, state.reader_store, state.groups);
+            }
+            if canonical_order == BindingOrder::Canonical
+                && let Some(spec) = state
+                    .shared
+                    .state()
+                    .bindings
+                    .get(usize::from(enabled.binding.0))
+            {
+                let key = GroupKey {
+                    load: spec.load,
+                    language: loop_ctx.file.language,
+                };
+                if let (Some(group), Some(worker_group)) = (
+                    state.shared.state().groups.get(&key),
+                    state.groups.get_mut(&key),
+                ) && let Some(&binding_num) = group.place_to_binding.get(&enabled.binding)
+                    && usize::from(binding_num.0) > 0_usize
+                {
+                    release_turns_through(
+                        &group.release_schedule,
+                        &mut worker_group.buffers,
+                        key,
+                        crate::scan::concepts::file_visit::types::ReleaseTurn(
+                            usize::from(binding_num.0) - 1_usize,
+                        ),
+                        &mut next_unreleased,
+                    );
+                }
             }
             let before_certified = state.counters.certified;
             self.dispatch.evaluate_enabled_rule(

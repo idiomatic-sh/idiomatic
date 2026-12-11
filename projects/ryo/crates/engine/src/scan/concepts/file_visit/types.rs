@@ -13,7 +13,7 @@ use crate::screen::types::{ScreenScratch, Screens};
 use core::fmt;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FileRelation, SourcePath, Symbols};
-use ryo_operators::{FileBuffers, PlanNodeId, TextCarriage};
+use ryo_operators::{FileBuffers, FrameColoring, PlanNodeId, TextCarriage};
 use ryo_plan::BindingNumber;
 use ryo_programs::BoundPrograms;
 use ryo_relations::Relation;
@@ -83,14 +83,17 @@ pub(crate) struct ReleaseOffset(pub usize);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReleaseTurn(pub usize);
 
-/// Precomputed static last-rule-turn node release schedule for one [`PreparedGroup`].
-/// Maps each dense `BindingNumber` turn to the per-file `PlanNodeId`s whose final consumer is that turn.
+/// Precomputed static last-rule-turn node release schedule and liveness slot coloring for one
+/// [`PreparedGroup`]. Maps each dense `BindingNumber` turn to the per-file `PlanNodeId`s whose
+/// final consumer is that turn, and maps each active per-file node to a reusable physical slot.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ReleaseSchedule {
     /// Flat list of per-file `PlanNodeId`s grouped by final consumer turn.
     pub nodes: Box<[PlanNodeId]>,
     /// CSR offsets of length `binding_count + 1` slicing `nodes` for each dense binding turn.
     pub offsets: Box<[ReleaseOffset]>,
+    /// Deterministic O(N log N) linear-scan slot coloring for canonical binding order.
+    pub coloring: FrameColoring,
 }
 
 /// Immutable prepared state for one `(load, target)` group shared across all workers.

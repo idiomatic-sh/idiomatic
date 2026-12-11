@@ -184,16 +184,24 @@ fn release_single_consumers<S>(
         };
         if producer.consumers != crate::prepare::types::Consumers::Single
             || producer.lifetime != StepScope::PerFile
-            || state.protected.get(ordinal) == Some(&crate::run::types::Retention::Complete)
+            || state.protected.contains(&input)
         {
             continue;
         }
-        if let Some(slot) = state.frame.get_mut(ordinal)
-            && matches!(slot, NodeTable::Materialized(_))
-            && let NodeTable::Materialized(handle) = std::mem::replace(slot, NodeTable::Absent)
-            && let TableHandle::Owned(table) = handle
+        let slot_idx = usize::try_from(
+            crate::run::concepts::inputs::service::frame_slot_of(&state.coloring, input).0,
+        )
+        .unwrap_or(usize::MAX);
+        if let Some(entry) = state.frame.get_mut(slot_idx)
+            && entry.owner == input
+            && matches!(entry.value, NodeTable::Materialized(_))
+            && let NodeTable::Materialized(handle) =
+                std::mem::replace(&mut entry.value, NodeTable::Absent)
         {
-            state.store.release(table);
+            entry.owner = PlanNodeId::from(u32::MAX);
+            if let TableHandle::Owned(table) = handle {
+                state.store.release(table);
+            }
         }
     }
 }

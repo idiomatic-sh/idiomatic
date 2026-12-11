@@ -255,7 +255,7 @@ where
         (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id))) if base_id == prod_id => {
             let base_idx = crate::prepare::concepts::demands::service::plan_index(*base_id).0;
             if matches!(
-                buffers.as_ref().constants.get(base_idx),
+                buffers.as_ref().constants.get(base_id),
                 Some(
                     crate::run::types::NodeTable::Materialized(_)
                         | crate::run::types::NodeTable::Empty
@@ -263,14 +263,25 @@ where
             ) {
                 return None;
             }
-            let materialized_rows = match buffers.as_ref().frame.get(base_idx) {
-                None | Some(crate::run::types::NodeTable::Absent) => None,
-                Some(crate::run::types::NodeTable::Empty) => return None,
-                Some(crate::run::types::NodeTable::Materialized(handle)) => {
-                    Some(ryo_table::Count::from(usize::from(
-                        buffers.as_ref().store.read(handle.as_ref()).rows(),
-                    )))
-                }
+            let slot_idx = usize::try_from(
+                crate::run::concepts::inputs::service::frame_slot_of(
+                    &buffers.as_ref().coloring,
+                    *base_id,
+                )
+                .0,
+            )
+            .unwrap_or(usize::MAX);
+            let materialized_rows = match buffers.as_ref().frame.get(slot_idx) {
+                Some(entry) if entry.owner == *base_id => match &entry.value {
+                    crate::run::types::NodeTable::Absent => None,
+                    crate::run::types::NodeTable::Empty => return None,
+                    crate::run::types::NodeTable::Materialized(handle) => {
+                        Some(ryo_table::Count::from(usize::from(
+                            buffers.as_ref().store.read(handle.as_ref()).rows(),
+                        )))
+                    }
+                },
+                _ => None,
             };
             let base_node = program.as_ref().nodes.get(base_idx)?;
             if !matches!(

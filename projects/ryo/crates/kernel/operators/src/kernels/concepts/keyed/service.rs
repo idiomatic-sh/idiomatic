@@ -78,11 +78,7 @@ where
     if producer.consumers != crate::prepare::types::Consumers::Single
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
-        || buffers
-            .as_ref()
-            .protected
-            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-            == Some(&crate::run::types::Retention::Complete)
+        || buffers.as_ref().protected.contains(id)
         || !matches!(crate::run::service::rows(buffers, *id), NodeRows::Absent)
     {
         return Ok(None);

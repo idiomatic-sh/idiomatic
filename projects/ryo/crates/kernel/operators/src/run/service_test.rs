@@ -398,3 +398,88 @@ mod ordered_existence;
 
 #[cfg(test)]
 mod worker_contract;
+
+#[test]
+fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
+    use crate::prepare::types::{PlanNodeId, StepScope};
+    use crate::run::service::{ended, install, release_frame_nodes, rows, set_coloring};
+    use crate::run::types::{
+        ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
+    };
+    use std::sync::Arc;
+
+    let mut work = projections(&[]);
+    let buffers = &mut work.worker;
+    let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
+        fingerprint: ColoringFingerprint(1_u64),
+        node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
+        slot_count: ryo_table::Count::from(2_usize),
+    }));
+    set_coloring(buffers, coloring.clone());
+    assert_eq!(buffers.as_ref().frame.len(), 2_usize);
+
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("id").into(),
+        kind: CellKind::Node,
+    }]);
+    let table_a = TestTable::from_rows(&shape, &[&[1]]);
+    let table_b = TestTable::from_rows(&shape, &[&[2]]);
+
+    // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
+    install(
+        buffers,
+        PlanNodeId::from(0_u32),
+        NodeTable::Empty,
+        StepScope::PerFile,
+    );
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(0_u32)),
+        NodeRows::Empty
+    ));
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Absent
+    ));
+
+    // Releasing node 0 clears Empty from FrameSlot(0); node 1 then populates FrameSlot(0).
+    release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(0_u32)),
+        NodeRows::Absent
+    ));
+    install(
+        buffers,
+        PlanNodeId::from(1_u32),
+        NodeTable::Materialized(TableHandle::Owned(table_b)),
+        StepScope::PerFile,
+    );
+    install(
+        buffers,
+        PlanNodeId::from(2_u32),
+        NodeTable::Materialized(TableHandle::Owned(table_a)),
+        StepScope::PerFile,
+    );
+    assert_eq!(buffers.as_ref().frame.len(), 2_usize);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Materialized(_)
+    ));
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(2_u32)),
+        NodeRows::Materialized(_)
+    ));
+
+    // Reinstalling the identical Arc coloring is a no-op; switching to Identity clears frame.
+    set_coloring(buffers, coloring);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Materialized(_)
+    ));
+    ended(buffers);
+    assert!(matches!(
+        rows(buffers, PlanNodeId::from(1_u32)),
+        NodeRows::Absent
+    ));
+    set_coloring(buffers, FrameColoring::Identity);
+    assert_eq!(buffers.as_ref().frame.len(), 0_usize);
+}
