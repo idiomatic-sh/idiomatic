@@ -105,6 +105,7 @@ impl CompileState {
         Self {
             program,
             fact_by_relation: FxHashMap::default(),
+            pattern_by_key: FxHashMap::default(),
             nodes: FxHashMap::default(),
         }
     }
@@ -567,12 +568,16 @@ where
         }
     }
 
-    /// Compiles and records a pattern in `state.program`.
+    /// Compiles and deduplicates a pattern in `state.program`.
     fn add_pattern(&self, state: &mut CompileState, key: &PatternKey) -> PatternSlot {
+        if let Some(&existing) = state.pattern_by_key.get(key) {
+            return existing;
+        }
         let compiled = self.patterns.compile(key);
         let prog = &mut state.program;
         let slot = PatternSlot(prog.patterns.len());
         prog.patterns.push(compiled);
+        let _old = state.pattern_by_key.insert(key.clone(), slot);
         slot
     }
 
@@ -1123,7 +1128,8 @@ where
         select_output_join_domain(cx, join_state.input_domains, join_state.edge_parent_dom)
     }
 
-    /// Applies all static `summary.tests` onto `input_domains` and `gate_need`.
+    /// Applies all static `summary.tests` onto `input_domains` and `gate_need`, running exact-literal
+    /// tree tests before pattern tests so `TextMatching` intersects narrowed `Kind`/`Field` domains.
     fn apply_node_step_tests(
         &self,
         state: &mut CompileState,
@@ -1135,46 +1141,57 @@ where
     ) -> PatternValidity {
         let sources = ryo_operators::prepare::service::sources(input.plan, node);
         let summary = ryo_operators::prepare::service::summary(input.plan, node);
+        let symbols = ryo_programs::symbols(input.loaded);
         let mut exact_valid = PatternValidity::Valid;
-        for test in &summary.tests {
-            let inp_idx = usize::from(test.input);
-            if let (Some(src), Some(input_w), Some(&cur_dom)) = (
-                sources.get(inp_idx),
-                compiled_inputs.get(inp_idx),
-                input_domains.get(inp_idx),
-            ) {
-                let target_test = StepTestTarget {
-                    node,
-                    test,
-                    source: src,
-                    witness: input_w,
+        for pass in [Presence::Present, Presence::Absent] {
+            for test in &summary.tests {
+                let is_exact_lit = if exact_literal_globs(test, symbols).is_some() {
+                    Presence::Present
+                } else {
+                    Presence::Absent
                 };
-                let mut local_gate = GateWitness {
-                    domain: cur_dom,
-                    need: *gate_need,
-                };
-                if self.apply_step_test(state, input, target_test, &mut local_gate)
-                    == PatternValidity::Refused
-                {
+                if is_exact_lit != pass {
+                    continue;
+                }
+                let inp_idx = usize::from(test.input);
+                if let (Some(src), Some(input_w), Some(&cur_dom)) = (
+                    sources.get(inp_idx),
+                    compiled_inputs.get(inp_idx),
+                    input_domains.get(inp_idx),
+                ) {
+                    let target_test = StepTestTarget {
+                        node,
+                        test,
+                        source: src,
+                        witness: input_w,
+                    };
+                    let mut local_gate = GateWitness {
+                        domain: cur_dom,
+                        need: *gate_need,
+                    };
+                    if self.apply_step_test(state, input, target_test, &mut local_gate)
+                        == PatternValidity::Refused
+                    {
+                        exact_valid = PatternValidity::Refused;
+                    }
+                    if let Some(slot) = input_domains.get_mut(inp_idx) {
+                        *slot = local_gate.domain;
+                    }
+                    *gate_need = local_gate.need;
+                    if local_gate.domain != DOMAIN_ANY {
+                        let some_dom =
+                            add_need_inst(&mut state.program, ScreenNeed::Some(local_gate.domain));
+                        *gate_need = add_need_inst(
+                            &mut state.program,
+                            ScreenNeed::Both {
+                                left: *gate_need,
+                                right: some_dom,
+                            },
+                        );
+                    }
+                } else {
                     exact_valid = PatternValidity::Refused;
                 }
-                if let Some(slot) = input_domains.get_mut(inp_idx) {
-                    *slot = local_gate.domain;
-                }
-                *gate_need = local_gate.need;
-                if local_gate.domain != DOMAIN_ANY {
-                    let some_dom =
-                        add_need_inst(&mut state.program, ScreenNeed::Some(local_gate.domain));
-                    *gate_need = add_need_inst(
-                        &mut state.program,
-                        ScreenNeed::Both {
-                            left: *gate_need,
-                            right: some_dom,
-                        },
-                    );
-                }
-            } else {
-                exact_valid = PatternValidity::Refused;
             }
         }
         exact_valid
@@ -2201,6 +2218,38 @@ fn apply_exact_literal_test(
     }
 }
 
+/// Reports whether `id` depends solely on syntax-tree properties (never reads filled facts).
+fn is_syntax_only_domain(program: &WitnessProgram, id: DomainId) -> Presence {
+    let mut stack = vec![id];
+    while let Some(current) = stack.pop() {
+        match program.domains.get(current.0) {
+            Some(
+                ScreenDomain::Fact { .. }
+                | ScreenDomain::FactMatching { .. }
+                | ScreenDomain::FactScalar { .. },
+            ) => return Presence::Absent,
+            Some(ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right }) => {
+                stack.push(*left);
+                stack.push(*right);
+            }
+            Some(ScreenDomain::Parents(inner) | ScreenDomain::Children(inner)) => {
+                stack.push(*inner);
+            }
+            Some(
+                ScreenDomain::Any
+                | ScreenDomain::Empty
+                | ScreenDomain::HasParent
+                | ScreenDomain::Kind(_)
+                | ScreenDomain::Field(_)
+                | ScreenDomain::Text(_)
+                | ScreenDomain::TextMatching { .. },
+            )
+            | None => {}
+        }
+    }
+    Presence::Present
+}
+
 /// Attaches a compiled non-path pattern onto `(domain, need)` according to column provenance.
 fn attach_pattern(
     program: &mut WitnessProgram,
@@ -2245,20 +2294,25 @@ fn attach_pattern(
             },
         );
     } else if meta.provenance == ColumnProvenance::SourceText {
-        let m_need = add_need_inst(
-            program,
-            ScreenNeed::SyntaxMatches {
-                pattern: pat_slot,
-                polarity: Polarity::Positive,
-            },
-        );
-        gate.need = add_need_inst(
-            program,
-            ScreenNeed::Both {
-                left: gate.need,
-                right: m_need,
-            },
-        );
+        let narrowed_syntax_domain = meta.alignment == DomainColumnAlignment::SameNode
+            && gate.domain != DOMAIN_ANY
+            && is_syntax_only_domain(program, gate.domain) == Presence::Present;
+        if !narrowed_syntax_domain {
+            let m_need = add_need_inst(
+                program,
+                ScreenNeed::SyntaxMatches {
+                    pattern: pat_slot,
+                    polarity: Polarity::Positive,
+                },
+            );
+            gate.need = add_need_inst(
+                program,
+                ScreenNeed::Both {
+                    left: gate.need,
+                    right: m_need,
+                },
+            );
+        }
         if meta.alignment == DomainColumnAlignment::SameNode {
             let m_dom = add_domain_inst(
                 program,

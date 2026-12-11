@@ -63,6 +63,17 @@ impl Default for TaggedSlot {
     }
 }
 
+/// Precomputed `(scope, predicate, base_hash)` state hoisted outside tight word-matching loops.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PreparedTagProbe {
+    /// Owning program scope tag.
+    pub scope: ScopeTag,
+    /// Validated 32-bit predicate tag, or `None` when out of range / unsupported scope.
+    pub predicate: Option<PredicateTag>,
+    /// Pre-mixed `predicate * PREDICATE_HASH_MUL ^ scope_mix * SCOPE_HASH_MUL`.
+    pub base_hash: Count,
+}
+
 /// Per-worker 4096-slot tagged pattern answer cache preserved across files.
 #[derive(Debug, Default)]
 pub(crate) struct TagSlotTable {
@@ -83,11 +94,22 @@ pub(crate) struct FactColumnKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct IndexedWord(pub u64);
 
+/// Flat intrusive value-to-position index for one fact column, eliminating per-key `Vec` allocations.
+#[derive(Debug, Default)]
+pub(crate) struct FactColumnIndex {
+    /// Head row index into `positions`/`previous` per distinct column value.
+    pub heads: FxHashMap<IndexedWord, PosLink>,
+    /// Previous row link per indexed row, or `LITERAL_LIST_END`.
+    pub previous: Vec<PosLink>,
+    /// Stored node position per indexed row (clamped at `MAX_FACT_BITMASK_KEY`).
+    pub positions: Vec<Position>,
+}
+
 /// Lazy per-file map from column value to matching node positions.
 #[derive(Debug, Default)]
 pub(crate) struct LazyFactIndex {
     /// Built column indexes for the current file, cleared on every file boundary.
-    pub columns: FxHashMap<FactColumnKey, FxHashMap<IndexedWord, Vec<Position>>>,
+    pub columns: FxHashMap<FactColumnKey, FactColumnIndex>,
 }
 
 /// Linked-list node pointer inside [`LiteralPosIndex`].

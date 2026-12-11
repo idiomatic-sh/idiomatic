@@ -140,7 +140,11 @@ impl ScreenFile for HugeKeyFile {
         std::borrow::Cow::Borrowed(&[])
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
-        RowsKnown::Unknown
+        if self.keys.is_empty() {
+            RowsKnown::NoRows
+        } else {
+            RowsKnown::Rows
+        }
     }
     fn facts(&self, _relation: Relation) -> Facts<Self::Reader<'_>> {
         Facts::Rows(HugeKeyReader {
@@ -253,5 +257,60 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
             &mut eval
         ),
         NeedMemoAnswer::MayHold
+    );
+}
+
+#[test]
+fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
+    let mut program = WitnessProgram::empty();
+    let rel = CatalogService
+        .all()
+        .first()
+        .copied()
+        .expect("catalog relation");
+    program.facts.push(WitnessFact {
+        relation: rel,
+        family: WitnessFamily::Fact,
+        key_column: Some(ColumnNumber::from(0_u32)),
+        available: FactAvailability::Available,
+        absent: Presence::Present,
+        exact: ExactEligibility::Eligible,
+    });
+    let file = HugeKeyFile {
+        tree: FileTree::default(),
+        keys: vec![2_u64, 5_u64, 9_u64, 12_u64],
+        vals: vec![7_u64, 8_u64, 7_u64, 99_u64],
+    };
+    let mut eval = WitnessEvalState::default();
+    eval.reset_file(
+        Count::from(2_usize),
+        Count::from(2_usize),
+        Count::from(1_usize),
+    );
+    let answer = eval_fact_domain(
+        &program,
+        &ScreenDomain::Fact {
+            slot: FactSlot(0_usize),
+            filter: Some(FactColumnFilter {
+                column: ColumnNumber::from(1_u32),
+                literals: vec![TextId::from(7_u32), TextId::from(8_u32)].into_boxed_slice(),
+            }),
+        },
+        &file,
+        &mut eval,
+    );
+    let DomainMemoAnswer::Nodes { mask, .. } = answer else {
+        panic!("expected exact node mask for filtered fact domain");
+    };
+    let present: Vec<u32> = (0_u32..16_u32)
+        .filter(|&raw| {
+            mask.contains_position(Position::from(raw))
+                == crate::screen::concepts::evaluate::types::BitHit::Present
+        })
+        .collect();
+    assert_eq!(
+        present,
+        vec![2_u32, 5_u32, 9_u32],
+        "flat FactColumnIndex must collect all duplicate and multi-literal matches"
     );
 }

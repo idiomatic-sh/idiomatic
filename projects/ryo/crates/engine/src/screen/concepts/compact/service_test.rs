@@ -91,3 +91,34 @@ fn compute_syntax_only_propagates_fact_reads_through_combinators() {
         "HasParent must remain SyntaxOnly"
     );
 }
+
+#[test]
+fn compact_hash_conses_identical_domains_and_needs() {
+    let mut program = WitnessProgram::empty();
+    let kind_a = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(ryo_tree::KindBits::from(7_u16)));
+    let kind_b = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(ryo_tree::KindBits::from(7_u16)));
+    let need_a = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind_a));
+    let need_b = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind_b));
+    program.roots.push(need_a);
+    program.roots.push(need_b);
+
+    compact_and_optimize(&mut program, &[]);
+    assert_eq!(
+        program.roots.first().copied(),
+        program.roots.get(1_usize).copied(),
+        "identical reachable ScreenNeed trees must hash-cons to a single NeedId"
+    );
+    assert_eq!(
+        program.domains.len(),
+        3_usize,
+        "Any, Empty, and one deduplicated Kind domain should remain"
+    );
+}

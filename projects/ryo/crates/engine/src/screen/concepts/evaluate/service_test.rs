@@ -106,7 +106,11 @@ impl ScreenFile for MockWitnessFile {
         std::borrow::Cow::Borrowed(&self.partials)
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
-        RowsKnown::Unknown
+        if self.fact_rows_unknown {
+            RowsKnown::Unknown
+        } else {
+            RowsKnown::NoRows
+        }
     }
     fn facts(&self, _relation: Relation) -> Facts<Self::Reader<'_>> {
         if self.fact_rows_unknown {
@@ -233,7 +237,13 @@ impl ScreenFile for FactFile {
         std::borrow::Cow::Borrowed(&[])
     }
     fn rows_known(&self, _relation: Relation) -> RowsKnown {
-        RowsKnown::Unknown
+        if self.unknown_facts {
+            RowsKnown::Unknown
+        } else if self.keys.is_empty() {
+            RowsKnown::NoRows
+        } else {
+            RowsKnown::Rows
+        }
     }
     fn facts(&self, _relation: Relation) -> Facts<Self::Reader<'_>> {
         let _prev = self.fact_calls.fetch_add(1_usize, Ordering::SeqCst);
@@ -745,4 +755,59 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
         ),
         "Unknown fact in Both must downgrade precision to Approximate so exact certification falls back to Run"
     );
+}
+
+#[test]
+fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
+    let (mut program, _, _, _, _) = build_coverage_and_unknown_program();
+    let absent_kind = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(99_u16)));
+    let fact_dom = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Fact {
+        slot: FactSlot(0_usize),
+        filter: None,
+    });
+    let both_dom = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Both {
+        left: fact_dom,
+        right: absent_kind,
+    });
+    program.syntax_only =
+        crate::screen::concepts::compact::service::compute_syntax_only(&program.domains);
+    program.edges = vec![None; program.domains.len()];
+    let mut tree = FileTree::default();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    writer.leave_node(Offset::from(4_u32));
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    let file = FactFile {
+        tree,
+        keys: vec![0_u64],
+        vals: vec![1_u64],
+        fact_calls: AtomicUsize::new(0_usize),
+        complete: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        words: Some(vec![TextId::from(1_u32)]),
+        unknown_facts: false,
+    };
+    let mut eval = WitnessEvalState::default();
+    eval.reset_file(
+        Count::from(program.needs.len()),
+        Count::from(program.domains.len()),
+        Count::from(program.facts.len()),
+    );
+    let answer = eval_domain(&program, both_dom, &file, &mut eval);
+    assert!(
+        matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if mask.has_any() == BitHit::Absent)
+    );
+    assert_eq!(file.fact_calls.load(Ordering::Relaxed), 0_usize);
 }

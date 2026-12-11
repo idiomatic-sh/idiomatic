@@ -62,11 +62,11 @@ pub(crate) fn default_family_cost(family: WitnessFamily) -> Count {
         WitnessFamily::Project => 3_usize,
         WitnessFamily::Text => 4_usize,
         WitnessFamily::Parent | WitnessFamily::Child => 5_usize,
-        WitnessFamily::Exclusion => 6_usize,
-        WitnessFamily::Sets => 7_usize,
-        WitnessFamily::Count => 8_usize,
-        WitnessFamily::Fact => 9_usize,
-        WitnessFamily::Row => 10_usize,
+        WitnessFamily::Row => 6_usize,
+        WitnessFamily::Exclusion => 7_usize,
+        WitnessFamily::Sets => 8_usize,
+        WitnessFamily::Count => 9_usize,
+        WitnessFamily::Fact => 10_usize,
         WitnessFamily::Schedule => 11_usize,
     };
     Count::from(rank)
