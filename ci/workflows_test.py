@@ -419,8 +419,8 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         runs = [step.get("run", "") for step in jobs[light]["steps"]]
         assert not any(u.startswith(("rui314/setup-mold@", "actions/setup-node@", "actions/setup-go@")) for u in uses), light
         assert not any("rustup" in r for r in runs), light
-    # changes and check-linux fetch full history so origin/${{ github.base_ref }} (including stacked PR base branches) is available.
-    for diffing in ("changes", "check-linux"):
+    # changes, pull-request, and check-linux fetch full history so origin/${{ github.base_ref }} and push before..after ranges exist.
+    for diffing in ("changes", "pull-request", "check-linux"):
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
     # No raw `${{ github.base_ref }}` or `${{ inputs.product }}` interpolation inside any `run:` step of check.yml.
