@@ -230,7 +230,7 @@ where
             || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
                 && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
     let first_much_heavier =
-        p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(2).max(2);
+        p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(2).max(32);
     if (p_first.heavy_traversal == TraversalCost::Heavy
         || first_raw_tree
         || first_unfilled_rel

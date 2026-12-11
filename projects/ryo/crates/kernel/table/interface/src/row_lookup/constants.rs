@@ -9,7 +9,7 @@ pub(super) const MAP_COUNT: usize = 64;
 /// Upper bound on scratch key and order capacities, and initial sparse reservation.
 pub(super) const SCRATCH_CAPACITY: usize = 1 << 16;
 /// Small key spans below this bound always qualify for the dense CSR layout.
-pub(super) const DENSE_MIN: u64 = 1024;
+pub(super) const DENSE_MIN: u64 = 64;
 /// Dense key span may reach four times the row count.
 pub(super) const DENSE_FACTOR: u64 = 4;
 /// Hard ceiling on dense CSR offset-array span (4M entries = 16 MiB max).

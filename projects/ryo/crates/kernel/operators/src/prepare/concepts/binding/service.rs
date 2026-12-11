@@ -461,26 +461,43 @@ fn consumer_multiplicity_view(
     match &consumer.call {
         OperatorCall::Antijoin(_) if ord == 1 => MultiplicityBlindness::Blind,
         OperatorCall::Union(_) | OperatorCall::Project(_) | OperatorCall::GroupOrdinal(_) => {
-            MultiplicityBlindness::Blind
+            MultiplicityBlindness::BlindDirectDedup
         }
         OperatorCall::GroupCount(args) if matches!(&args.distinct, CountedRows::Distinct(col) if !col.as_ref().is_empty()) => {
-            MultiplicityBlindness::Blind
+            MultiplicityBlindness::BlindDirectDedup
         }
         OperatorCall::Select(args) if args.count != CountMark::Counted => {
-            consumer.profile.multiplicity_blind
+            match consumer.profile.multiplicity_blind {
+                MultiplicityBlindness::Observing => MultiplicityBlindness::Observing,
+                MultiplicityBlindness::BlindDirectDedup if consumer.producers.len() <= 1 => {
+                    MultiplicityBlindness::BlindDirectDedup
+                }
+                MultiplicityBlindness::BlindDirectDedup | MultiplicityBlindness::Blind => {
+                    MultiplicityBlindness::Blind
+                }
+            }
         }
-        OperatorCall::Antijoin(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
+        OperatorCall::Axis(_)
         | OperatorCall::SourceMatches(_)
         | OperatorCall::Replace(_)
         | OperatorCall::Capture(_)
         | OperatorCall::RenderSyntax(_)
         | OperatorCall::FitsRendered(_)
+            if ord == 0 =>
+        {
+            match consumer.profile.multiplicity_blind {
+                MultiplicityBlindness::Observing => MultiplicityBlindness::Observing,
+                MultiplicityBlindness::BlindDirectDedup | MultiplicityBlindness::Blind => {
+                    MultiplicityBlindness::Blind
+                }
+            }
+        }
+        OperatorCall::Antijoin(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::Extend(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
             if ord == 0 =>
         {
             consumer.profile.multiplicity_blind
@@ -519,7 +536,7 @@ fn consumer_multiplicity_view(
     }
 }
 
-/// Propagate `MultiplicityBlindness::Blind` backwards across declared-emission graphs.
+/// Propagate `MultiplicityBlindness` backwards across declared-emission graphs.
 fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &LogicalProgram<'_>) {
     use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
     use crate::prepare::types::{EmissionMode, MultiplicityBlindness};
@@ -561,16 +578,28 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
         if readers.is_empty() {
             continue;
         }
-        let all_blind = readers.iter().all(|edge| {
-            nodes
+        let mut combined = MultiplicityBlindness::BlindDirectDedup;
+        for edge in readers {
+            let view = nodes
                 .get(plan_index(edge.consumer).0)
-                .is_some_and(|consumer| {
+                .map_or(MultiplicityBlindness::Observing, |consumer| {
                     consumer_multiplicity_view(consumer, edge.ordinal)
-                        == MultiplicityBlindness::Blind
-                })
-        });
-        if all_blind && let Some(node) = nodes.get_mut(index) {
-            node.profile.multiplicity_blind = MultiplicityBlindness::Blind;
+                });
+            match view {
+                MultiplicityBlindness::Observing => {
+                    combined = MultiplicityBlindness::Observing;
+                    break;
+                }
+                MultiplicityBlindness::Blind => {
+                    combined = MultiplicityBlindness::Blind;
+                }
+                MultiplicityBlindness::BlindDirectDedup => {}
+            }
+        }
+        if combined != MultiplicityBlindness::Observing
+            && let Some(node) = nodes.get_mut(index)
+        {
+            node.profile.multiplicity_blind = combined;
         }
     }
 }

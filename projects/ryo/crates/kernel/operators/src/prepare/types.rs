@@ -381,7 +381,9 @@ pub(crate) enum MultiplicityBlindness {
     /// At least one consumer or rule output may observe duplicate rows.
     #[default]
     Observing,
-    /// Every downstream consumer is provably blind to duplicate rows.
+    /// Every direct consumer deduplicates immediately (`Project`, `Union`, `GroupOrdinal`, distinct count).
+    BlindDirectDedup,
+    /// Every downstream consumer ignores duplicates, and at least one expands/indexes rows before dedup.
     Blind,
 }
 

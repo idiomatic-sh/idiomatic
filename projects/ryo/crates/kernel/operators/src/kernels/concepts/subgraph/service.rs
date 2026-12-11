@@ -377,7 +377,8 @@ where
     Some(CandidateSubgraph { cols, steps })
 }
 
-/// Fixed-point prune nodes from `candidate` that have any consumer outside `candidate`.
+/// Fixed-point prune nodes from `candidate` that have any consumer outside `candidate`,
+/// or any unpartitioned consumer edge inside `candidate`.
 fn prune_non_closed(
     program: &PreparedProgram,
     target_id: PlanNodeId,
@@ -386,12 +387,12 @@ fn prune_non_closed(
     let nodes = &program.as_ref().nodes;
     let mut internal_refs: rustc_hash::FxHashMap<PlanNodeId, usize> =
         rustc_hash::FxHashMap::default();
-    for &id in candidate.cols.keys() {
+    for (&id, &step) in &candidate.steps {
         let Some(node) = nodes.get(plan_index(id).0) else {
             continue;
         };
-        for producer in &node.producers {
-            if let Producer::Node(up_id) = producer
+        for edge in step.edges.into_iter().flatten() {
+            if let Some(Producer::Node(up_id)) = node.producers.get(usize::from(edge.ordinal))
                 && candidate.cols.contains_key(up_id)
             {
                 *internal_refs.entry(*up_id).or_insert(0) += 1;
@@ -418,10 +419,11 @@ fn prune_non_closed(
         }
         for id in to_remove {
             let _removed_col = candidate.cols.remove(&id);
-            let _removed_step = candidate.steps.remove(&id);
-            if let Some(node) = nodes.get(plan_index(id).0) {
-                for producer in &node.producers {
-                    if let Producer::Node(up_id) = producer
+            let removed_step = candidate.steps.remove(&id);
+            if let (Some(node), Some(step)) = (nodes.get(plan_index(id).0), removed_step) {
+                for edge in step.edges.into_iter().flatten() {
+                    if let Some(Producer::Node(up_id)) =
+                        node.producers.get(usize::from(edge.ordinal))
                         && let Some(count) = internal_refs.get_mut(up_id)
                     {
                         *count = count.saturating_sub(1);
