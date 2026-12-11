@@ -721,7 +721,13 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let owner = run.node;
         let condition = operators::select::item::condition(select);
-        let partner = select_kernel::choose_pair_partner(run.program, node, condition, &args.probe);
+        let partner = select_kernel::choose_pair_partner(
+            run.program,
+            node,
+            run.buffers,
+            condition,
+            &args.probe,
+        );
         let kept_ord = select_kernel::kept_ordinal(partner);
         if run.primary_reader.is_none()
             && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
@@ -1146,7 +1152,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let first = select_kernel::choose_paired_first(run.program, node);
+                let first = select_kernel::choose_paired_first(run.program, node, run.buffers);
                 let second = select_kernel::kept_ordinal(first);
                 if let Some(done) = self.ensure_nonempty_primary(run, owner, first, state)? {
                     return Ok(done);

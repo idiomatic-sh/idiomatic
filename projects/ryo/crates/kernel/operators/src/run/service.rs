@@ -395,6 +395,15 @@ where
 }
 
 /// Advance the `known` epoch in O(1), zeroing stored epochs only on 32-bit wraparound.
+/// Advance the stop-memo epoch so non-filling `StopsService::known` re-observes newly filled relations.
+pub(crate) fn invalidate_known<S>(buffers: &mut FileBuffers<S>)
+where
+    S: Tables,
+{
+    let state = buffers.as_mut();
+    clear_known(&mut state.known, &mut state.known_epoch);
+}
+
 fn clear_known(known: &mut [super::types::KnownStop], epoch: &mut super::types::StopEpoch) {
     let next = epoch.0.wrapping_add(1);
     if next == 0 {

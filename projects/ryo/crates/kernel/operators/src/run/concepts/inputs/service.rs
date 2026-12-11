@@ -127,8 +127,12 @@ where
         .find(|entry| entry.input == source.relation)
         .map_or(&Demand::Exists, |entry| &entry.demand);
     inputs.fill(source.relation, demand, buffers, resources.symbols())?;
-    let _first_fill = buffers.as_mut().fills.insert(source.relation);
-    read_filled_fact(buffers, inputs, source, slot)
+    let newly_filled = buffers.as_mut().fills.insert(source.relation);
+    let reader = read_filled_fact(buffers, inputs, source, slot)?;
+    if newly_filled && usize::from(reader.rows()) == 0 {
+        crate::run::service::invalidate_known(buffers);
+    }
+    Ok(reader)
 }
 
 /// Borrow a populated relation or propagate its provider refusal.
