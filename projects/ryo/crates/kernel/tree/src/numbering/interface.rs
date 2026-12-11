@@ -15,6 +15,6 @@ pub(crate) trait Numbering {
     fn assign_child(&mut self, id: Position) -> ChildPlace;
     /// Map a logical byte range onto the current file.
     fn map_span(&self, start: Offset, end: Offset) -> ByteSpan;
-    /// Publish one element into kind, field and requested structural indexes.
+    /// Publish one element into field and requested structural indexes.
     fn record_element(&mut self, id: Position, parent: Position, kind: KindBits, field: FieldCode);
 }

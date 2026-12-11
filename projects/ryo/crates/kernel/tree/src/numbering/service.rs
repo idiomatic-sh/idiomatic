@@ -79,11 +79,6 @@ impl<I> Numbering for FileTreeWriter<'_, I> {
     fn record_element(&mut self, id: Position, parent: Position, kind: KindBits, field: FieldCode) {
         let columns = &mut self.tree.columns;
         list(
-            &mut columns.topology.by_kind,
-            usize::from(u16::from(kind)),
-            id,
-        );
-        list(
             &mut columns.topology.by_field,
             usize::from(u16::from(field)),
             id,

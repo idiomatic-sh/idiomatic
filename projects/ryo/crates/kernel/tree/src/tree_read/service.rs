@@ -259,12 +259,14 @@ impl<I: Instruments> TreeRead for FileTree<I> {
         })
     }
     fn ids_of_kind(&self, kind: KindBits) -> &[Position] {
-        self.columns
-            .topology
-            .by_kind
-            .get(usize::from(u16::from(kind)))
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+        let by_kind = &self.columns.topology.by_kind;
+        let code = usize::from(u16::from(kind));
+        let Some(&[start, end]) = by_kind.offsets.get(code..code + 2_usize) else {
+            return &[];
+        };
+        let from = usize::try_from(start).unwrap_or(usize::MAX);
+        let to = usize::try_from(end).unwrap_or(usize::MAX);
+        by_kind.positions.get(from..to).unwrap_or_default()
     }
     fn ids_of_field(&self, field: FieldCode) -> &[Position] {
         self.columns
