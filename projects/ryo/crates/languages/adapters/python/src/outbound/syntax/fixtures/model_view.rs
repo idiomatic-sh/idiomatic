@@ -78,7 +78,6 @@ pub(crate) fn viewed(
             } else {
                 BindingAnnotationTiming::Immediate
             };
-            let named = crate::fixtures::syntax_files::names_of(nodes, &parents, &ends);
             let declarations = if matches!(table.property_of(MODULE, crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS), PropertyText::Recorded(value) if <&str>::from(value) == crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED)
             {
                 crate::domain::model::types::AnnotatedDeclarations::Declared
@@ -92,7 +91,6 @@ pub(crate) fn viewed(
                 nodes,
                 annotations,
                 declarations,
-                named: &named,
             };
             visit(&mut FixtureView {
                 table,

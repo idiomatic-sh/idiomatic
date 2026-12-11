@@ -88,7 +88,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
-            for at in (0..tree.nodes.len()).map(Index) {
+            for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
                 let kind = GrammarService.form(tree, at);
                 if matches!(kind, GrammarForm::Function | GrammarForm::Method) {
                     DeclarationsService.function(tree, pieces, at);

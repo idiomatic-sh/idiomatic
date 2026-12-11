@@ -2,7 +2,7 @@
 
 use crate::domain::node::types::WalkBuffers;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use ryo_language::{FileTreeWriter, Position};
 
@@ -20,8 +20,7 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        source_kind: PythonSourceKind,
-        reported: ReportedSyntax,
+        options: WalkOptions,
         builder: &mut FileTreeWriter<'_>,
         buffers: WalkBuffers,
         on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>, &mut Vec<Position>),
@@ -30,14 +29,14 @@ impl SyntaxPort for SyntaxRuffPythonParserAdapter {
         let _previous = self
             .file_parses
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        super::walk::service::walked(
-            self.settings,
+        let input = super::walk::service::WalkInput {
+            settings: self.settings,
             text,
-            source_kind,
-            reported,
-            builder,
-            buffers,
-            on_walked,
-        )
+            source_kind: options.source_kind,
+            reported: options.reported,
+            emit_fields: options.emit_fields,
+            retention: options.retention,
+        };
+        super::walk::service::walked(&input, builder, buffers, on_walked)
     }
 }

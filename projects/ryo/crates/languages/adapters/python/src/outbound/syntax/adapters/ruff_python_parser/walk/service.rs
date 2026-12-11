@@ -2,22 +2,26 @@
 //! language said of the file, and lend the walked tree while the parse lives.
 use super::super::constants::{INVALID_UTF8, NOT_UTF8, PARSER_ERROR, UNSUPPORTED_SYNTAX};
 use super::super::declaration::service::semantic_syntax_errors;
-use super::super::embedded::service::embedded;
+use super::super::embedded::service::{
+    embedded, embedded_with_hosts, plan_deferred_embeds, write_deferred_embeds,
+};
 use super::super::future::service::module_future_annotations;
 use super::super::lexical::service::{complete, offset, readable};
 use super::super::options::service::options;
 use super::super::types::{ByteIndex, Depth, FutureAnnotations, Readable, TokenIndex, Walker};
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree, Wholeness};
-use crate::outbound::syntax::types::{PythonSourceKind, ReportedSyntax, SyntaxSource};
+use crate::outbound::syntax::types::{
+    PythonSourceKind, ReportedSyntax, SyntaxRetention, SyntaxSource,
+};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use ruff_python_ast::Mod;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
 use ruff_python_parser::parse_unchecked;
 use ruff_text_size::TextRange;
 use ryo_language::{
-    ByteSlice, Count, DiagnosticMetadata, DiagnosticPhase, FileTreeWriter, NameText, Offset,
-    Position, SyntaxAcceptance, SyntaxCompleteness, TreeImpact, TreeWrite as _,
+    ByteSlice, Count, DiagnosticMetadata, DiagnosticPhase, FieldRequest, FileTreeWriter, NameText,
+    Offset, Position, SyntaxAcceptance, SyntaxCompleteness, TreeImpact, TreeWrite as _,
 };
 use std::borrow::Cow;
 
@@ -69,6 +73,11 @@ const fn parse_impact(lexical: SyntaxCompleteness) -> TreeImpact {
     }
 }
 
+/// Maximum per-node scratch vector capacity retained across files in `WalkBuffers` during
+/// syntax-only walks (~64 KB per column) so giant files release temporary buffers before
+/// `FileTree` finalization.
+const RETAINED_WALK_NODE_CAP: usize = 16_384;
+
 /// Immutable per-file inputs passed into `visit_parsed`.
 pub(crate) struct WalkInput<'a> {
     /// Parser target settings.
@@ -79,17 +88,42 @@ pub(crate) struct WalkInput<'a> {
     pub(crate) source_kind: PythonSourceKind,
     /// Diagnostic reporting level.
     pub(crate) reported: ReportedSyntax,
+    /// Whether the caller requested grammar field codes on emitted tree elements.
+    pub(crate) emit_fields: FieldRequest,
+    /// Whether the caller needs the typed Ruff AST kept alive through `Walked::Whole`.
+    pub(crate) retention: SyntaxRetention,
 }
 
-/// Walks `text` into `builder`'s table, reports what was said of it in the order the language's reader reports it (bytes that are
-/// no text, the library's errors, the language's own validation when `reported` asks for every report, then what `CPython`
+/// Result of a syntax-only main-module pass when all string annotations can be embedded after the
+/// module AST is dropped.
+struct DeferredPass {
+    /// Planned simple string-annotation embeds to execute after dropping `Parsed<Mod>`.
+    deferred: Vec<super::super::types::DeferredEmbed>,
+    /// Computed syntax and lexical completeness.
+    completeness: Wholeness,
+    /// Module annotation timing.
+    annotations: BindingAnnotationTiming,
+    /// Module bare-declaration binding rule.
+    declarations: crate::domain::model::types::AnnotatedDeclarations,
+    /// Returned reusable walk buffers with oversized columns bounded.
+    buffers: WalkBuffers,
+}
+
+/// Outcome of `visit_parsed_deferred`: either the caller's `Walked::Whole` was already invoked
+/// (fallback or `KeepAst`), or the module AST can be dropped before executing `DeferredPass`.
+enum PassOutcome {
+    /// `Walked::Whole` has already run; return these reusable buffers.
+    Finished(WalkBuffers),
+    /// Drop the module AST, then run deferred embeds and invoke `Walked::Whole`.
+    Deferred(DeferredPass),
+}
+
+/// Walks `input.text` into `builder`'s table, reports what was said of it in the order the language's reader reports it (bytes that are
+/// no text, the library's errors, the language's own validation when `input.reported` asks for every report, then what `CPython`
 /// refuses), embeds the expressions of the strings `read` says are type expressions, and hands `read` the walked tree while the parses
-/// live.
+/// live (or drops the module AST before finalization when `input.retention` is `DropAstBeforeFinish`).
 pub(crate) fn walked<F>(
-    settings: PythonParserSettings,
-    text: SyntaxSource<'_>,
-    source_kind: PythonSourceKind,
-    reported: ReportedSyntax,
+    input: &WalkInput<'_>,
     builder: &mut FileTreeWriter<'_>,
     buffers: WalkBuffers,
     read: &mut F,
@@ -97,16 +131,44 @@ pub(crate) fn walked<F>(
 where
     F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {
-    let Readable(source) = readable(text);
-    let parsed = parse_unchecked(&source, options(source_kind, settings));
-    let input = WalkInput {
-        settings,
-        text,
-        source_kind,
-        reported,
-    };
+    let Readable(source) = readable(input.text);
     let decoded = super::super::types::DecodedSource(source);
-    visit_parsed(&input, builder, buffers, read, &decoded, &parsed)
+    let outcome = {
+        let parsed = parse_unchecked(&decoded.0, options(input.source_kind, input.settings));
+        visit_parsed_with_retention(input, builder, buffers, read, &decoded, &parsed)
+    };
+    match outcome {
+        PassOutcome::Finished(returned) => returned,
+        PassOutcome::Deferred(mut pass) => {
+            if !pass.deferred.is_empty() {
+                write_deferred_embeds(
+                    builder,
+                    NameText::from(decoded.0.as_ref()),
+                    &pass.deferred,
+                    &mut pass.buffers.open_ends,
+                    input.emit_fields,
+                );
+            }
+            drop(pass.deferred);
+            let mut walked_tree = WalkedTree {
+                nodes: Vec::new(),
+                parents: Vec::new(),
+                ends: Vec::new(),
+                annotations: pass.annotations,
+                declarations: pass.declarations,
+                strings: Vec::new(),
+                imports: Vec::new(),
+                segments: Vec::new(),
+                text: NameText::from(decoded.0.as_ref()),
+                completeness: pass.completeness,
+            };
+            read(
+                Walked::Whole(builder, &mut walked_tree),
+                &mut pass.buffers.hosts,
+            );
+            pass.buffers
+        }
+    }
 }
 
 /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into `builder`.
@@ -217,7 +279,6 @@ fn module_walker<'b, 'w, 't>(
     input: &WalkInput<'_>,
     future_annotations: FutureAnnotations,
     mut buffers: WalkBuffers,
-    text: NameText<'t>,
 ) -> ModuleWalkSetup<'b, 'w, 't> {
     buffers.parents.clear();
     buffers.ends.clear();
@@ -226,7 +287,12 @@ fn module_walker<'b, 'w, 't>(
     buffers.segments.clear();
     buffers.open_ends.clear();
     buffers.hosts.clear();
-    let initial_nodes = parsed.tokens().len().saturating_add(16);
+    let initial_nodes = (parsed.tokens().len() * 3_usize / 4_usize).saturating_add(16_usize);
+    let fields_capacity = if input.emit_fields == FieldRequest::Wanted {
+        64_usize
+    } else {
+        0_usize
+    };
     let walker = Walker {
         builder,
         tokens: parsed.tokens(),
@@ -247,14 +313,13 @@ fn module_walker<'b, 'w, 't>(
         parents: buffers.parents,
         subtree_ends: buffers.ends,
         open: Vec::with_capacity(32),
-        fields: Vec::with_capacity(64),
+        fields: Vec::with_capacity(fields_capacity),
         origin: Offset::from(0),
         host: None,
         annotating: Depth(0),
         literals: buffers.strings,
         imports: buffers.imports,
-        names: buffers.names,
-        text,
+        emit_fields: input.emit_fields,
     };
     ModuleWalkSetup {
         walker,
@@ -294,15 +359,97 @@ fn wholeness_of(
     Wholeness { syntax, lexical }
 }
 
-/// Walk an already parsed module. Nested annotation sources retain their own node namespace.
-pub(crate) fn visit_parsed<F>(
+/// Bounds a reusable position buffer to `RETAINED_WALK_NODE_CAP` so giant files release temporary
+/// columns before `FileTree` finalization.
+fn bound_positions(mut buf: Vec<Position>) -> Vec<Position> {
+    if buf.capacity() > RETAINED_WALK_NODE_CAP {
+        Vec::new()
+    } else {
+        buf.clear();
+        buf
+    }
+}
+
+/// Packages planned deferred embeds with bounded reusable buffers for execution after dropping the
+/// module AST.
+fn build_deferred_pass(
+    mut tree: WalkedTree<'_>,
+    deferred: Vec<super::super::types::DeferredEmbed>,
+    open_ends: Vec<Offset>,
+    hosts: Vec<Position>,
+) -> DeferredPass {
+    let returned_buffers = WalkBuffers {
+        parents: bound_positions(tree.parents),
+        ends: bound_positions(tree.ends),
+        strings: if tree.strings.capacity() > RETAINED_WALK_NODE_CAP {
+            Vec::new()
+        } else {
+            tree.strings.clear();
+            tree.strings
+        },
+        imports: bound_positions(tree.imports),
+        segments: tree.segments,
+        open_ends,
+        hosts: bound_positions(hosts),
+    };
+    DeferredPass {
+        deferred,
+        completeness: tree.completeness,
+        annotations: tree.annotations,
+        declarations: tree.declarations,
+        buffers: returned_buffers,
+    }
+}
+
+/// Finishes a syntax-only or full-AST walk after main-module traversal and diagnostics.
+fn finish_walked_tree<F>(
+    input: &WalkInput<'_>,
+    walked_builder: &mut FileTreeWriter<'_>,
+    tree: WalkedTree<'_>,
+    open_ends: Vec<Offset>,
+    mut hosts: Vec<Position>,
+    read: &mut F,
+) -> PassOutcome
+where
+    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
+{
+    if input.retention == SyntaxRetention::DropAstBeforeFinish {
+        hosts.clear();
+        read(Walked::Strings(&tree), &mut hosts);
+        if let Some(deferred) = plan_deferred_embeds(&tree, &hosts) {
+            return PassOutcome::Deferred(build_deferred_pass(tree, deferred, open_ends, hosts));
+        }
+        return PassOutcome::Finished(embedded_with_hosts(
+            walked_builder,
+            tree,
+            open_ends,
+            hosts,
+            Vec::new(),
+            input.emit_fields,
+            read,
+        ));
+    }
+    PassOutcome::Finished(embedded(
+        walked_builder,
+        tree,
+        open_ends,
+        hosts,
+        Vec::new(),
+        input.emit_fields,
+        read,
+    ))
+}
+
+/// Walk an already parsed module, optionally deferring simple string-annotation embeds and
+/// `Walked::Whole` until after the caller drops `parsed`.
+fn visit_parsed_with_retention<F>(
     input: &WalkInput<'_>,
     builder: &mut FileTreeWriter<'_>,
     buffers: WalkBuffers,
     read: &mut F,
     source: &super::super::types::DecodedSource<'_>,
     parsed: &ruff_python_parser::Parsed<Mod>,
-) -> WalkBuffers
+) -> PassOutcome
 where
     F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
 {
@@ -324,23 +471,11 @@ where
     } else {
         FutureAnnotations(false)
     };
-    let walker_text = NameText::from(if utf8 {
-        source.as_ref()
-    } else {
-        crate::domain::language::constants::EMPTY
-    });
     let ModuleWalkSetup {
         mut walker,
         segments,
         hosts,
-    } = module_walker(
-        builder,
-        parsed,
-        input,
-        future_annotations,
-        buffers,
-        walker_text,
-    );
+    } = module_walker(builder, parsed, input, future_annotations, buffers);
     walker.visit_mod(parsed.syntax());
     let Walker {
         builder: walked_builder,
@@ -351,7 +486,6 @@ where
         refused,
         literals,
         imports,
-        names: walked_names,
         ..
     } = walker;
     let unreadable = if source.len() == text.0.len() && !utf8 {
@@ -380,26 +514,25 @@ where
         &refused,
         completeness.lexical,
     );
-    let tree = WalkedTree {
-        nodes,
-        parents,
-        ends: subtree_ends,
-        annotations: if super::super::future::service::annotations_deferred(
-            future_annotations,
-            source_kind,
-        ) == ryo_language::Flag::Raised
+    let annotations =
+        if super::super::future::service::annotations_deferred(future_annotations, source_kind)
+            == ryo_language::Flag::Raised
         {
             BindingAnnotationTiming::Deferred
         } else {
             BindingAnnotationTiming::Immediate
-        },
+        };
+    let tree = WalkedTree {
+        nodes,
+        parents,
+        ends: subtree_ends,
+        annotations,
         declarations: super::super::future::service::annotated_declarations(source_kind),
         strings: literals,
         imports,
         segments,
         text: NameText::from(source.as_ref()),
         completeness,
-        names: walked_names,
     };
-    embedded(walked_builder, tree, open_ends, hosts, Vec::new(), read)
+    finish_walked_tree(input, walked_builder, tree, open_ends, hosts, read)
 }

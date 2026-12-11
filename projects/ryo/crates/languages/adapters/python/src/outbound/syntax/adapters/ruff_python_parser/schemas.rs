@@ -4,8 +4,6 @@
 
 use super::types::Strings;
 use crate::domain::extras::types::Extra;
-use crate::domain::model_names::constants::FIXED_TEXT;
-use crate::domain::model_names::types::NameCode;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -358,50 +356,4 @@ pub(super) fn concrete_node_kind(node: AnyNodeRef<'_>, strings: Strings) -> Kind
 #[must_use = "caller maps Ruff token kinds onto Python Token kinds"]
 pub(super) fn token_kind(kind: TokenKind) -> Kind {
     Kind::from(TokenSchema(kind))
-}
-
-/// Returns a fixed name code when `kind` is a non-soft Python keyword.
-#[must_use = "caller uses keyword codes to avoid interning fixed keyword spellings"]
-pub(super) fn keyword_code(kind: TokenKind) -> Option<NameCode> {
-    const NON_SOFT_KEYWORDS: &[TokenKind] = &[
-        TokenKind::And,
-        TokenKind::As,
-        TokenKind::Assert,
-        TokenKind::Async,
-        TokenKind::Await,
-        TokenKind::Break,
-        TokenKind::Class,
-        TokenKind::Continue,
-        TokenKind::Def,
-        TokenKind::Del,
-        TokenKind::Elif,
-        TokenKind::Else,
-        TokenKind::Except,
-        TokenKind::False,
-        TokenKind::Finally,
-        TokenKind::For,
-        TokenKind::From,
-        TokenKind::Global,
-        TokenKind::If,
-        TokenKind::Import,
-        TokenKind::In,
-        TokenKind::Is,
-        TokenKind::Lambda,
-        TokenKind::None,
-        TokenKind::Nonlocal,
-        TokenKind::Not,
-        TokenKind::Or,
-        TokenKind::Pass,
-        TokenKind::Raise,
-        TokenKind::Return,
-        TokenKind::True,
-        TokenKind::Try,
-        TokenKind::While,
-        TokenKind::With,
-        TokenKind::Yield,
-    ];
-    NON_SOFT_KEYWORDS
-        .iter()
-        .position(|&entry| entry == kind)
-        .map(|index| NameCode(FIXED_TEXT | u32::try_from(index).unwrap_or(0)))
 }

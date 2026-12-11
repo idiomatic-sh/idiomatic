@@ -7,12 +7,12 @@
 //! What the library says of the file is the text it could not read, the text it expected, and what it reads where Go does not allow
 //! it: each a diagnostic. The library's names stop here; what leaves is the language's own `Kind`.
 
-use ryo_language::{ByteSlice, FileTreeWriter, NameText, Offset, Trees as _, TreesService};
+use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, Trees as _, TreesService};
 use tree_sitter::{Node as Library, Parser, TreeCursor};
 
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodePresence, Raw,
+    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
@@ -40,7 +40,22 @@ pub(crate) struct SyntaxTreeSitterGoAdapter;
 
 /// The offset of a byte index of the file.
 fn offset(index: ByteIndex) -> Offset {
-    Offset::from(u32::try_from(index.0).unwrap_or(u32::MAX))
+    Offset::from(index.0)
+}
+
+/// Converts a `Count` byte position to a compact `ByteIndex`.
+fn byte_index(at: Count) -> ByteIndex {
+    ByteIndex(u32::try_from(usize::from(at)).unwrap_or(u32::MAX))
+}
+
+/// Encodes a 0-based `Index` as a compact 1-based `NodeLink`.
+fn link_of(at: Index) -> Option<NodeLink> {
+    std::num::NonZeroU32::new(at.0.saturating_add(1_u32)).map(NodeLink)
+}
+
+/// Decodes a compact 1-based `NodeLink` into a slice position.
+fn link_pos(link: NodeLink) -> Count {
+    Count::from(usize::try_from(link.0.get().saturating_sub(1_u32)).unwrap_or(usize::MAX))
 }
 
 /// A parser for Go.
@@ -56,7 +71,10 @@ pub(super) fn parser() -> Result<Parser, tree_sitter::LanguageError> {
 
 /// What the library says of the node `node`, besides what it is.
 fn report(node: &Library<'_>, form: GrammarForm) -> Option<Report> {
-    let (start, end) = (ByteIndex(node.start_byte()), ByteIndex(node.end_byte()));
+    let (start, end) = (
+        byte_index(Count::from(node.start_byte())),
+        byte_index(Count::from(node.end_byte())),
+    );
     let said = if node.is_missing() {
         Said::Missing
     } else if node.is_error() {
@@ -73,8 +91,8 @@ fn report(node: &Library<'_>, form: GrammarForm) -> Option<Report> {
             Misreading::Comma => {
                 let last = closing(node).unwrap_or(*node);
                 Some(Report {
-                    start: ByteIndex(last.start_byte()),
-                    end: ByteIndex(last.end_byte()),
+                    start: byte_index(Count::from(last.start_byte())),
+                    end: byte_index(Count::from(last.end_byte())),
                     said: Said::NeedsComma,
                 })
             }
@@ -92,9 +110,11 @@ fn push(
     form: GrammarForm,
 ) -> Index {
     let node = cursor.node();
-    let at = Index(nodes.len());
+    let at = Index(u32::try_from(nodes.len()).unwrap_or(u32::MAX));
+    let at_link = link_of(at);
+    let parent_link = parent.and_then(link_of);
     let previous = parent.and_then(|each| {
-        let up = nodes.get(each.0)?;
+        let up = nodes.get(usize::try_from(each.0).unwrap_or(usize::MAX))?;
         up.last
     });
     nodes.push(Raw {
@@ -110,22 +130,24 @@ fn push(
         } else {
             NodePresence::Read
         },
-        start: ByteIndex(node.start_byte()),
-        end: ByteIndex(node.end_byte()),
-        parent,
+        start: byte_index(Count::from(node.start_byte())),
+        end: byte_index(Count::from(node.end_byte())),
+        parent: parent_link,
         first: None,
         last: None,
         next: None,
         previous,
     });
-    if let Some(up) = parent.and_then(|each| nodes.get_mut(each.0)) {
-        up.last = Some(at);
+    if let Some(up) =
+        parent.and_then(|each| nodes.get_mut(usize::try_from(each.0).unwrap_or(usize::MAX)))
+    {
+        up.last = at_link;
         if previous.is_none() {
-            up.first = Some(at);
+            up.first = at_link;
         }
     }
-    if let Some(before) = previous.and_then(|each| nodes.get_mut(each.0)) {
-        before.next = Some(at);
+    if let Some(before) = previous.and_then(|each| nodes.get_mut(usize::from(link_pos(each)))) {
+        before.next = at_link;
     }
     at
 }
@@ -196,18 +218,15 @@ where
         out.token(
             Kind::Extra(Extra::Whitespace),
             Offset::from(0_u32),
-            offset(ByteIndex(mark)),
+            offset(byte_index(Count::from(mark))),
             None,
         );
         at = mark;
     }
+    let readable_usize = usize::try_from(cursor.readable.0).unwrap_or(usize::MAX);
     while at < stop {
-        let read = at < cursor.readable.0;
-        let limit = if read {
-            stop.min(cursor.readable.0)
-        } else {
-            stop
-        };
+        let read = at < readable_usize;
+        let limit = if read { stop.min(readable_usize) } else { stop };
         let space = |byte: &_| WHITE_SPACE.contains(byte);
         let first = bytes.0.get(at).copied().unwrap_or(b' ');
         let kind = if !read {
@@ -225,7 +244,12 @@ where
         } else {
             next = limit;
         }
-        out.token(kind, offset(ByteIndex(at)), offset(ByteIndex(next)), None);
+        out.token(
+            kind,
+            offset(byte_index(Count::from(at))),
+            offset(byte_index(Count::from(next))),
+            None,
+        );
         at = next;
     }
 }
@@ -303,9 +327,9 @@ fn write_tree<O>(
 ) where
     O: Output,
 {
-    let length = offset(ByteIndex(bytes.0.len()));
-    let base = base.0;
-    let shifted = |index: ByteIndex| offset(ByteIndex(index.0 + base));
+    let length = offset(byte_index(Count::from(bytes.0.len())));
+    let base = u32::try_from(base.0).unwrap_or(u32::MAX);
+    let shifted = |index: ByteIndex| offset(ByteIndex(index.0.saturating_add(base)));
     let mut cursor = WriteCursor {
         end: Offset::from(0_u32),
         readable,
@@ -377,13 +401,22 @@ where
             Said::NeedsComma => NEEDS_COMMA,
             Said::Unterminated => UNTERMINATED,
         };
+        let base_u32 = u32::try_from(base.0).unwrap_or(u32::MAX);
         out.diagnose(
             NameText::from(message),
-            offset(ByteIndex(each.start.0 + base.0)),
-            offset(ByteIndex(each.end.0 + base.0)),
+            offset(ByteIndex(each.start.0.saturating_add(base_u32))),
+            offset(ByteIndex(each.end.0.saturating_add(base_u32))),
         );
     }
 }
+
+/// Maximum concrete CST node count retained across files in per-worker scratch (~288 KB cap) so
+/// giant generated files release intermediate concrete buffers before `FileTreeWriter` allocation.
+const RETAINED_CONCRETE_CAP: usize = 8_192;
+
+/// Maximum AST piece count retained across files in per-worker scratch (~400 KB cap) so giant
+/// files release `AstPieces` before `FileTree` finalization (`by_kind` CSR build).
+const RETAINED_PIECE_CAP: usize = 16_384;
 
 /// Clears all reusable piece vectors while preserving heap capacity across files.
 fn clear_pieces(pieces: &mut AstPieces) {
@@ -423,11 +456,16 @@ where
             &mut scratch.open_concrete,
             &mut scratch.reports,
         );
+        drop(tree);
         TreeShapesService.find_into(&concrete, &mut scratch.pieces, &mut scratch.pending);
+        if concrete.nodes.capacity() <= RETAINED_CONCRETE_CAP {
+            scratch.nodes = concrete.nodes;
+        } else {
+            drop(concrete);
+        }
         PiecesService.arrange(&mut scratch.pieces);
-        scratch.nodes = concrete.nodes;
     }
-    let readable_len = ByteIndex(readable.len());
+    let readable_len = byte_index(Count::from(readable.len()));
     write_tree(
         &scratch.pieces,
         base,
@@ -436,6 +474,11 @@ where
         &mut scratch.open_write,
         out,
     );
+    if scratch.pieces.nodes.capacity() > RETAINED_PIECE_CAP
+        || scratch.pieces.lexemes.capacity() > RETAINED_PIECE_CAP
+    {
+        scratch.pieces = AstPieces::default();
+    }
     if let Some(reason) = &refused {
         out.diagnose(
             NameText::from(reason.as_str()),
@@ -443,11 +486,11 @@ where
             offset(readable_len),
         );
     }
-    if readable_len.0 < text.0.len() {
+    if readable.len() < text.0.len() {
         out.diagnose(
             NameText::from(NOT_UTF8),
             offset(readable_len),
-            offset(ByteIndex(text.0.len())),
+            offset(byte_index(Count::from(text.0.len()))),
         );
     }
     say(out, base, &scratch.reports);

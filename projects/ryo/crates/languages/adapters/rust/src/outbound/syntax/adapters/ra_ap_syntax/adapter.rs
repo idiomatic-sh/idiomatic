@@ -54,17 +54,6 @@ impl SyntaxRaApSyntaxAdapter {
             .0
             .strip_prefix('\u{FEFF}')
             .map_or((0_usize, whole.0), |rest| ('\u{FEFF}'.len_utf8(), rest));
-        let lexed = LexedStr::new(Edition::CURRENT, lex_source);
-        let input = lexed.to_input(Edition::CURRENT);
-        let output = TopEntryPoint::SourceFile.parse(&input);
-        for (error, message) in lexed.errors() {
-            let range = lexed.text_range(error);
-            builder.diagnostic(
-                ReportText::from(message),
-                offset(Count::from(range.start.saturating_add(bom_len))),
-                offset(Count::from(range.end.saturating_add(bom_len))),
-            );
-        }
         let mut cursor = Cursor {
             position: Offset::from(0_u32),
             next: Position::from(0_u32),
@@ -80,24 +69,42 @@ impl SyntaxRaApSyntaxAdapter {
             found: Vec::new(),
             buffer: ArgumentList::default(),
         };
-        let mut pending_bom = bom_len;
-        let _: bool = lexed.intersperse_trivia(&output, &mut |step| {
-            let shifted = match step_of(step) {
-                Step::Error(msg, pos) if bom_len > 0 => Step::Error(
-                    msg,
-                    Offset::from(
-                        u32::from(pos).saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
-                    ),
-                ),
-                other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => other,
+        {
+            let lexed = LexedStr::new(Edition::CURRENT, lex_source);
+            let output = {
+                let input = lexed.to_input(Edition::CURRENT);
+                TopEntryPoint::SourceFile.parse(&input)
             };
-            feed(&mut walker, builder, whole, &shifted, &mut cursor);
-            if pending_bom > 0 && matches!(shifted, Step::Enter(SyntaxKind::SOURCE_FILE)) {
-                let bom_step = Step::Token(SyntaxKind::WHITESPACE, Count::from(pending_bom));
-                pending_bom = 0;
-                feed(&mut walker, builder, whole, &bom_step, &mut cursor);
+            for (error, message) in lexed.errors() {
+                let range = lexed.text_range(error);
+                builder.diagnostic(
+                    ReportText::from(message),
+                    offset(Count::from(range.start.saturating_add(bom_len))),
+                    offset(Count::from(range.end.saturating_add(bom_len))),
+                );
             }
-        });
+            let mut pending_bom = bom_len;
+            let _: bool = lexed.intersperse_trivia(&output, &mut |step| {
+                let shifted = match step_of(step) {
+                    Step::Error(msg, pos) if bom_len > 0 => Step::Error(
+                        msg,
+                        Offset::from(
+                            u32::from(pos)
+                                .saturating_add(u32::try_from(bom_len).unwrap_or(u32::MAX)),
+                        ),
+                    ),
+                    other @ (Step::Enter(_) | Step::Token(..) | Step::Exit | Step::Error(..)) => {
+                        other
+                    }
+                };
+                feed(&mut walker, builder, whole, &shifted, &mut cursor);
+                if pending_bom > 0 && matches!(shifted, Step::Enter(SyntaxKind::SOURCE_FILE)) {
+                    let bom_step = Step::Token(SyntaxKind::WHITESPACE, Count::from(pending_bom));
+                    pending_bom = 0;
+                    feed(&mut walker, builder, whole, &bom_step, &mut cursor);
+                }
+            });
+        }
         let mut pending = std::collections::VecDeque::from(std::mem::take(&mut walker.found));
         let mut number = 0_u32;
         while let Some(expansion) = pending.pop_front() {

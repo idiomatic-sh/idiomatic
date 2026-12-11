@@ -713,8 +713,9 @@ fn assert_leak_free_and_linear(
 }
 
 /// Maximum permitted syntax-only peak heap multiplier over a ~256 KB Rust source file
-/// (measured ~152.8x; pinned with ~25% headroom).
-const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 192;
+/// (measured ~48.41x after Wave C2b-1b direct `FileTreeWriter` streaming, parser drop-before-expand,
+/// and lazy `Elements` hydration; pinned at 60x with ~24% headroom, down from 192x).
+const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 60;
 
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~256 KB Rust module.
 fn check_parse_memory_budget() -> Result<(), String> {

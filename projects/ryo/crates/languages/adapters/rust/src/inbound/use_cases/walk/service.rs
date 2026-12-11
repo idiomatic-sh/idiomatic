@@ -3,7 +3,7 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{WalkFile, WalkPorts};
+use super::use_case::{WalkFile, WalkPorts, ensure_elements};
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::interface::Fields as _;
@@ -30,11 +30,11 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, Demand, Dictionary, ElementReads as _,
-    ElementReadsService, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, KindBits, NameText, NamedRequest, Relation, RelationsItem,
-    RenderOutcome, RenderReason, RenderRequest, Rows, SyntaxCompleteness, TableFill, TextCarriage,
-    WalkError, WalkKinds, WalkVocabulary,
+    AbsenceCause, ByteSlice, Bytes, Coverage, Demand, Dictionary, FieldNames, FileCompleteness,
+    FileRows, FileTree, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, KindBits,
+    NameText, NamedRequest, Relation, RelationsItem, RenderOutcome, RenderReason, RenderRequest,
+    Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds,
+    WalkVocabulary,
 };
 
 /// Unprovable render reason code preserved from build 139.
@@ -50,6 +50,7 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                ensure_elements(file);
                 FileViewService.fill_relation::<$item>(&mut file.view, words, rows);
                 Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
@@ -172,7 +173,7 @@ where
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {
-        let whole = if usize::from(ElementReadsService.diagnostic_count(file.view.elements)) == 0 {
+        let whole = if usize::from(file.tree.syntax_error_count()) == 0 {
             SyntaxCompleteness::Complete
         } else {
             SyntaxCompleteness::Incomplete
@@ -296,6 +297,7 @@ where
                     return Err(WalkError::Unsupported);
                 };
                 if relation.name == MENTION.name && relation.columns == MENTION.columns {
+                    ensure_elements(file);
                     Ok(MentionService.fill(&mut file.view, request.words, *sink))
                 } else {
                     Err(WalkError::Unsupported)
@@ -305,6 +307,7 @@ where
     }
 
     fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
+        ensure_elements(file);
         let notes = file.notes;
         let FileParts { tree, .. } = FileViewService.split(&mut file.view);
         notes.write(&FactExtractionService.note_of(&tree), out);

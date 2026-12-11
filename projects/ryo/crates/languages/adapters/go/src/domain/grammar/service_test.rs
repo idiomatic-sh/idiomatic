@@ -3,7 +3,7 @@
 use super::interface::Grammar as _;
 use super::service::GrammarService;
 use super::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodePresence, Raw, Role,
+    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
@@ -97,14 +97,18 @@ fn raw(
     span: (usize, usize),
     links: Links,
 ) -> Raw {
-    let place = |each: Option<usize>| each.map(Index);
+    let place = |each: Option<usize>| {
+        let val = each?;
+        let num = u32::try_from(val).ok()?;
+        std::num::NonZeroU32::new(num.saturating_add(1_u32)).map(NodeLink)
+    };
     Raw {
         form,
         role,
         naming,
         presence: NodePresence::Read,
-        start: ByteIndex(span.0),
-        end: ByteIndex(span.1),
+        start: ByteIndex(u32::try_from(span.0).unwrap_or(u32::MAX)),
+        end: ByteIndex(u32::try_from(span.1).unwrap_or(u32::MAX)),
         parent: place(links.parent),
         first: place(links.first),
         last: place(links.last),
@@ -229,10 +233,16 @@ fn answer(question: Input) -> String {
                 .map_or(0, |each| each.0)
         ),
         Question::Parent => format!("{:?}", GrammarService.parent_form(&tree, Index(2))),
-        Question::Ending(at) => GrammarService.ending(&tree, Index(at)).0.to_string(),
-        Question::NextToken(at) => GrammarService.next_token(&tree, Index(at)).0.to_string(),
+        Question::Ending(at) => GrammarService
+            .ending(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
+            .0
+            .to_string(),
+        Question::NextToken(at) => GrammarService
+            .next_token(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
+            .0
+            .to_string(),
         Question::Label(at) => GrammarService
-            .empty_label(&tree, Index(at))
+            .empty_label(&tree, Index(u32::try_from(at).unwrap_or(u32::MAX)))
             .map_or_else(|| "none".to_owned(), |each| each.0.to_string()),
     }
 }

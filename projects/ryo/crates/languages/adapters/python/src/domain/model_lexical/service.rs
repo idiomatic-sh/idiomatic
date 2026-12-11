@@ -6,7 +6,7 @@ use super::constants::{MODULE, WILDCARD};
 use super::interface::ModelLexical;
 use super::types::{
     AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard, NameUse,
-    NodeClass, ScopeForm, SyntaxForm, TypedTree, WalkNames,
+    NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::constants::NO_NAME;
 use crate::domain::model_names::interface::ModelNames as _;
@@ -138,20 +138,23 @@ fn first_iterable(
     None
 }
 
-/// Makes `model` the lexical part `walked` the walk wrote, keeping `model`'s buffers; the declarations are its own.
-fn copy_walked(model: &mut LexicalModel, walked: &LexicalModel) {
-    model.nodes = walked.nodes;
-    model.class.clone_from(&walked.class);
-    model.scope_of.clone_from(&walked.scope_of);
-    model.name.clone_from(&walked.name);
-    model.usage.clone_from(&walked.usage);
-    model.annotation.clone_from(&walked.annotation);
+/// Clears `model` and `names` while preserving heap capacities for reuse across files.
+fn reset_lexical(model: &mut LexicalModel, names: &mut NameTable) {
+    names.texts.0.clear();
+    names.entries.clear();
+    names.slots.fill(NameSlot(0));
+    model.nodes = Count::from(0);
+    model.class.clear();
+    model.scope_of.clear();
+    model.name.clear();
+    model.usage.clear();
+    model.annotation.clear();
     model.declared.clear();
     model.targets.clear();
-    model.binders.clone_from(&walked.binders);
-    model.deleted.clone_from(&walked.deleted);
-    model.hazards.clone_from(&walked.hazards);
-    model.imports.clone_from(&walked.imports);
+    model.binders.clear();
+    model.deleted.clear();
+    model.hazards.clear();
+    model.imports.clear();
 }
 
 /// Whether the node `child` is the annotation its parent `parent` holds: a function's return annotation, a parameter's or
@@ -504,26 +507,10 @@ impl ModelLexical for ModelLexicalService {
     }
 
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
-        ModelNamesService.copy(names, &tree.named.names);
-        copy_walked(model, &tree.named.lexical);
-    }
-
-    fn cleared(&self, walked: &mut WalkNames) {
-        walked.names.texts.0.clear();
-        walked.names.entries.clear();
-        walked.names.slots.fill(NameSlot(0));
-        let lexical = &mut walked.lexical;
-        lexical.nodes = Count::from(0);
-        lexical.class.clear();
-        lexical.scope_of.clear();
-        lexical.name.clear();
-        lexical.usage.clear();
-        lexical.annotation.clear();
-        lexical.declared.clear();
-        lexical.binders.clear();
-        lexical.deleted.clear();
-        lexical.hazards.clear();
-        lexical.imports.clear();
-        walked.of_token.clear();
+        reset_lexical(model, names);
+        for index in 0..tree.nodes.len() {
+            let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+            self.opened(model, names, tree.nodes, tree.parents, tree.ends, at);
+        }
     }
 }

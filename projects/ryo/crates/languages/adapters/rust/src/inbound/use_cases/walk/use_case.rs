@@ -1,9 +1,10 @@
 //! The `walk` use case: implements `ryo_language::walk::interface::WalkUseCase`, says which files
-//! are Rust, drives the syntax port into the element table and tape, replays the tape into the
-//! `FileTreeWriter`, and lends the walked file to the caller's `FileVisit`.
+//! are Rust, streams the syntax port directly into the `FileTreeWriter`, classifies written field
+//! roles when requested, lazily hydrates `Elements` on first semantic fill, and lends the walked
+//! file to the caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::fields::interface::Fields as _;
+use crate::domain::fields::interface::{FieldTree, Fields as _};
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::{RustFile, RustWalk};
 use crate::domain::language::constants::{COUNT_ELEMENTS, EMPTY_TEXT, SKIPS};
@@ -13,202 +14,148 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
+use crate::domain::numeric_literals::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::constants::NO_CONFIGURATION;
+use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{SyntaxSource, Tape, TapeStep, TapeTexts, TextRange};
+use crate::outbound::syntax::types::{SyntaxSource, TapeTexts};
 use crate::types::RustPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Builders as _, BuildersService, Connection as _, ConnectionService, Count, CountName, Elements,
     EmbeddedMapping, EmbeddedText, ExpansionId, ExpansionMarks as _, ExpansionMarksService,
-    Expansions, FieldCode, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
-    KindBits, LanguageNaming, MeasurementCount, NameText, Offset, OptionalCapability,
-    ParseConfigurationIdentity, PointName, Position, ProjectUse, PropertyId, Recognition, Relation,
-    RelationNeeds, ReportText, SkippedDirectory, SourcePath, SourceWords, Symbols, TableBuilder,
-    Tree, TreeWrite as _, UnknownName, WalkError, WalkRequest,
+    Expansions, FieldRequest, FileFacts, FileRelation, FileTree, FileTreeWriter, FileVisit, Flag,
+    Instruments, KindBits, LanguageNaming, MeasurementCount, NO_FIELD, NameText, Offset,
+    OptionalCapability, ParseConfigurationIdentity, PointName, Position, ProjectUse, PropertyId,
+    PropertyText, Recognition, Relation, RelationNeeds, ReportText, SkippedDirectory, SourcePath,
+    SourceWords, Symbols, TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _, UnknownName,
+    WalkError, WalkRequest, classify_written_fields,
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
 
+/// One 64-element bitmask word recording which written `FileTree` elements are token leaves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TokenBitWord(pub(crate) u64);
+
+/// Open node frame kept while lazily hydrating `Elements` from `FileTree`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OpenHydrateFrame {
+    /// Exclusive preorder end position of the open node's subtree.
+    pub(crate) subtree_end: Position,
+    /// Closing byte offset of the open node.
+    pub(crate) end: Offset,
+}
+
+/// Macro expansion call-site origin attached to every element of an embedded segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ExpansionOrigin {
+    /// Call-site `MACRO_CALL` host position.
+    host: Position,
+    /// Monotonic expansion identifier for the host call.
+    id: ExpansionId,
+}
+
 /// The buffers a worker's walk keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
 pub(crate) struct RustScratch {
-    /// The elements of the file in hand.
+    /// The elements of the file in hand, hydrated lazily when a semantic filler or note runs.
     pub(crate) elements: Elements,
-    /// The names of the file in hand.
+    /// The names of the file in hand, hydrated lazily alongside `elements`.
     pub(crate) symbols: Symbols,
     /// What the fillers work out of the file.
     pub(crate) model: ReadIndexes,
-    /// The parser's steps for the file, kept until the roles of its elements are known.
-    pub(crate) tape: Tape,
-    /// Reusable scratch buffer for decoded string literals.
+    /// Reusable scratch buffer for decoded string literals and formatted node properties.
     pub(crate) scratch_text: TapeTexts,
+    /// One bit per written tree element: raised when the element was emitted as a token leaf.
+    pub(crate) token_bits: Vec<TokenBitWord>,
+    /// Reusable open-node stack used while lazily hydrating `elements` from `FileTree`.
+    pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
 }
 
-/// Walked file lent to `Fillers`, pairing the domain `RustFile` view with the injected notes codec.
+/// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
+/// buffers and the injected notes codec.
 #[derive(Debug)]
 pub(crate) struct WalkFile<'f, N> {
-    /// Domain view over the walked file tree and reusable indexes.
+    /// Finished syntax tree written during the walk.
+    pub(crate) tree: &'f FileTree,
+    /// Bitset marking which positions in `tree` were emitted as tokens.
+    pub(crate) token_bits: &'f [TokenBitWord],
+    /// Reusable open-node stack for lazy `Elements` hydration.
+    pub(crate) hydrate_open: &'f mut Vec<OpenHydrateFrame>,
+    /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
+    pub(crate) elements_ready: Flag,
+    /// Domain view over the walked file's elements, symbols, and reusable indexes.
     pub(crate) view: RustFile<'f>,
     /// Borrowed per-file notes codec composed once at link time.
     pub(crate) notes: &'f N,
 }
 
-/// Writes each step into the file's elements and onto the tape.
-struct Tee<'a, 'b> {
-    /// The steps and their texts.
-    tape: &'a mut Tape,
-    /// Reusable scratch buffer for decoded string literals.
+/// Tests whether the element at `at` was recorded as a token leaf in `token_bits`.
+fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
+    let idx = usize::try_from(u32::from(at)).unwrap_or(usize::MAX);
+    let set = token_bits
+        .get(idx / 64_usize)
+        .is_some_and(|word| (word.0 & (1_u64 << (idx % 64_usize))) != 0_u64);
+    if set { Leaf::Token } else { Leaf::Node }
+}
+
+/// Adapter exposing a written `FileTree` plus `token_bits` as a `FieldTree` for in-place role
+/// classification.
+struct WrittenFieldTree<'a> {
+    /// Completed file tree structure.
+    tree: &'a FileTree,
+    /// Bitset distinguishing token leaves from nodes (including `ERROR` nodes).
+    token_bits: &'a [TokenBitWord],
+}
+
+impl FieldTree for WrittenFieldTree<'_> {
+    fn parent(&self, at: Position) -> Position {
+        self.tree.parent_of(at)
+    }
+
+    fn kind(&self, at: Position) -> Kind {
+        kind_of(self.tree.kind_of(at))
+    }
+
+    fn leaf(&self, at: Position) -> Leaf {
+        is_token_bit(self.token_bits, at)
+    }
+
+    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
+        self.tree.children_of(at).iter().copied()
+    }
+}
+
+/// Writes parser steps directly into `FileTreeWriter`, recording a 1-bit token mask per element
+/// without building an intermediate syntax tape or eager `Elements` table.
+struct DirectSink<'a, 'b> {
+    /// Target file tree writer.
+    writer: &'a mut FileTreeWriter<'b>,
+    /// Reusable scratch buffer for decoded strings and formatted numeric values.
     scratch_text: &'a mut TapeTexts,
-    /// The file's elements.
-    elements: &'a mut TableBuilder<'b>,
+    /// Bitset marking token elements by preorder index.
+    token_bits: &'a mut Vec<TokenBitWord>,
+    /// Current adopted macro-call host when writing an expansion, or `None` for the file's tree.
+    host: Option<Position>,
+    /// Current nesting depth inside the active tree or macro argument.
+    depth: Count,
+    /// Next preorder element position to be written.
+    place: Position,
 }
 
-impl Tee<'_, '_> {
-    /// Appends `text` into the tape's text buffer and returns its byte range.
-    fn kept(&mut self, text: NameText<'_>) -> TextRange {
-        let from = Count::from(self.tape.texts.0.len());
-        self.tape.texts.0.push_str(<&str>::from(text));
-        TextRange {
-            from,
-            to: Count::from(self.tape.texts.0.len()),
-        }
-    }
-}
-
-impl Output for Tee<'_, '_> {
-    fn string_values(&self) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
-    }
-
-    fn numeric_values(&self) -> ryo_language::Flag {
-        ryo_language::Flag::Raised
-    }
-
-    fn enter(&mut self, kind: KindBits, start: Offset) {
-        self.tape.steps.push(TapeStep::Enter(kind, start));
-        BuildersService.enter_node(self.elements, kind, start);
-    }
-
-    fn leave(&mut self, end: Offset) {
-        self.tape.steps.push(TapeStep::Leave(end));
-        BuildersService.leave_node(self.elements, end);
-    }
-
-    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        let text = decoded.map(|value| self.kept(value));
-        self.tape
-            .steps
-            .push(TapeStep::Token(kind, start, end, text));
-        match decoded {
-            Some(value) => BuildersService.decoded_token(self.elements, kind, start, end, value),
-            None => BuildersService.token(self.elements, kind, start, end),
-        }
-    }
-
-    fn token_decoded_with(
-        &mut self,
-        kind: KindBits,
-        start: Offset,
-        end: Offset,
-        write: impl FnOnce(&mut TapeTexts) -> ryo_language::Flag,
-    ) {
-        self.scratch_text.0.clear();
-        let ok = write(self.scratch_text);
-        let text = (ok == ryo_language::Flag::Raised).then(|| {
-            let from = Count::from(self.tape.texts.0.len());
-            self.tape.texts.0.push_str(&self.scratch_text.0);
-            TextRange {
-                from,
-                to: Count::from(self.tape.texts.0.len()),
-            }
-        });
-        self.tape
-            .steps
-            .push(TapeStep::Token(kind, start, end, text));
-        if ok == ryo_language::Flag::Raised {
-            BuildersService.decoded_token(
-                self.elements,
-                kind,
-                start,
-                end,
-                NameText::from(self.scratch_text.0.as_str()),
-            );
-        } else {
-            BuildersService.token(self.elements, kind, start, end);
-        }
-    }
-
-    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
-        let text = self.kept(value);
-        self.tape.steps.push(TapeStep::Property(key, text));
-        BuildersService.node_property(self.elements, key, value);
-    }
-
-    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
-        let from = self.tape.texts.0.len();
-        self.tape.texts.0.write_fmt(value)?;
-        let to = self.tape.texts.0.len();
-        self.tape.steps.push(TapeStep::Property(
-            key,
-            TextRange {
-                from: Count::from(from),
-                to: Count::from(to),
-            },
-        ));
-        let rendered = self.tape.texts.0.get(from..to).unwrap_or_default();
-        BuildersService.node_property(self.elements, key, NameText::from(rendered));
-        Ok(())
-    }
-
-    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
-        let text = self.kept(NameText::from(<&str>::from(message)));
-        self.tape.steps.push(TapeStep::Diagnostic(text, start, end));
-        BuildersService.diagnose(self.elements, message, start, end);
-    }
-
-    fn adopt(&mut self, host: Position) {
-        self.tape.steps.push(TapeStep::Adopt(host));
-        ExpansionMarksService.adopt(self.elements, host);
-    }
-
-    fn origin(&mut self, at: Position, host: Position, expansion: ExpansionId) {
-        ExpansionMarksService.mark_expansion(self.elements, at, host, expansion);
-    }
-
-    fn release(&mut self) {
-        self.tape.steps.push(TapeStep::Release);
-        ExpansionMarksService.release(self.elements);
-    }
-}
-
-/// Writes the tape into the file tree writer, placing each element in the field `field` gives it.
-/// Returns the number of elements written.
-fn replay(
-    tape: &Tape,
-    builder: &mut FileTreeWriter<'_>,
-    field: impl Fn(Position) -> FieldCode,
-) -> Count {
-    let text = |range: TextRange| {
-        let from = usize::from(range.from);
-        let to = usize::from(range.to);
-        NameText::from(tape.texts.0.get(from..to).unwrap_or_default())
-    };
-    let mut host: Option<Position> = None;
-    let mut depth = 0_usize;
-    let mut place = 0_u32;
-    let mut open = |writer: &mut FileTreeWriter<'_>,
-                    current_depth: Count,
-                    current_host: Option<Position>,
-                    kind: KindBits,
-                    start: Offset| {
-        if usize::from(current_depth) == 0
-            && let Some(host_pos) = current_host
+impl DirectSink<'_, '_> {
+    /// Opens an element in `FileTreeWriter`, embedding under `self.host` when at top level of an
+    /// expansion, and records its token/node bit.
+    fn open(&mut self, kind: KindBits, start: Offset, leaf: Leaf) {
+        if usize::from(self.depth) == 0_usize
+            && let Some(host_pos) = self.host
         {
-            let _embedded = writer.embed(
+            let _embedded = self.writer.embed(
                 host_pos,
                 EmbeddedText {
                     text: NameText::from(EMPTY_TEXT),
@@ -216,35 +163,213 @@ fn replay(
                 },
             );
         }
-        writer.enter_node(kind, field(Position::from(place)), start);
-        place = place.saturating_add(1);
-    };
-    for step in &tape.steps {
-        match *step {
-            TapeStep::Enter(kind, start) => {
-                open(builder, Count::from(depth), host, kind, start);
-                depth += 1;
+        self.writer.enter_node(kind, NO_FIELD, start);
+        let idx = usize::try_from(u32::from(self.place)).unwrap_or(usize::MAX);
+        let word = idx / 64_usize;
+        if word >= self.token_bits.len() {
+            self.token_bits
+                .resize(word.saturating_add(1_usize), TokenBitWord(0_u64));
+        }
+        if leaf == Leaf::Token
+            && let Some(slot) = self.token_bits.get_mut(word)
+        {
+            slot.0 |= 1_u64 << (idx % 64_usize);
+        }
+        self.place = Position::from(u32::from(self.place).saturating_add(1_u32));
+    }
+}
+
+impl Output for DirectSink<'_, '_> {
+    fn string_values(&self) -> Flag {
+        Flag::Raised
+    }
+
+    fn numeric_values(&self) -> Flag {
+        Flag::Raised
+    }
+
+    fn enter(&mut self, kind: KindBits, start: Offset) {
+        self.open(kind, start, Leaf::Node);
+        self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
+    }
+
+    fn leave(&mut self, end: Offset) {
+        self.depth = Count::from(usize::from(self.depth).saturating_sub(1_usize));
+        self.writer.leave_node(end);
+    }
+
+    fn token(&mut self, kind: KindBits, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
+        self.open(kind, start, Leaf::Token);
+        if let Some(value) = decoded {
+            self.writer.node_property(PropertyId::from(0_u16), value);
+        }
+        self.writer.leave_node(end);
+    }
+
+    fn token_decoded_with(
+        &mut self,
+        kind: KindBits,
+        start: Offset,
+        end: Offset,
+        write: impl FnOnce(&mut TapeTexts) -> Flag,
+    ) {
+        self.scratch_text.0.clear();
+        let ok = write(self.scratch_text);
+        self.open(kind, start, Leaf::Token);
+        if ok == Flag::Raised {
+            self.writer.node_property(
+                PropertyId::from(0_u16),
+                NameText::from(self.scratch_text.0.as_str()),
+            );
+        }
+        self.writer.leave_node(end);
+    }
+
+    fn property(&mut self, key: PropertyId, value: NameText<'_>) {
+        self.writer.node_property(key, value);
+    }
+
+    fn formatted(&mut self, key: PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
+        self.scratch_text.0.clear();
+        self.scratch_text.0.write_fmt(value)?;
+        self.writer
+            .node_property(key, NameText::from(self.scratch_text.0.as_str()));
+        Ok(())
+    }
+
+    fn diagnostic(&mut self, message: ReportText<'_>, start: Offset, end: Offset) {
+        self.writer
+            .diagnose(start, end, NameText::from(<&str>::from(message)));
+    }
+
+    fn adopt(&mut self, host: Position) {
+        self.host = Some(host);
+    }
+
+    fn origin(&mut self, _at: Position, _host: Position, _expansion: ExpansionId) {}
+
+    fn release(&mut self) {
+        self.host = None;
+    }
+}
+
+/// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
+fn hydrate_segment(
+    tree: &FileTree,
+    token_bits: &[TokenBitWord],
+    open: &mut Vec<OpenHydrateFrame>,
+    table_builder: &mut TableBuilder<'_>,
+    start: Position,
+    end: Position,
+    expansion: Option<ExpansionOrigin>,
+) {
+    open.clear();
+    for raw in u32::from(start)..u32::from(end) {
+        let pos = Position::from(raw);
+        while open.last().is_some_and(|frame| frame.subtree_end <= pos) {
+            if let Some(frame) = open.pop() {
+                BuildersService.leave_node(table_builder, frame.end);
             }
-            TapeStep::Leave(end) => {
-                depth = depth.saturating_sub(1);
-                builder.leave_node(end);
-            }
-            TapeStep::Token(kind, start, end, decoded) => {
-                open(builder, Count::from(depth), host, kind, start);
-                if let Some(decoded_range) = decoded {
-                    builder.node_property(PropertyId::from(0_u16), text(decoded_range));
+        }
+        if let Some(origin) = expansion {
+            ExpansionMarksService.mark_expansion(table_builder, pos, origin.host, origin.id);
+        }
+        let kind = tree.kind_of(pos);
+        let span = tree.span_of(pos);
+        if is_token_bit(token_bits, pos) == Leaf::Token {
+            match tree.property_of(pos, PropertyId::from(0_u16)) {
+                PropertyText::Recorded(decoded) => {
+                    BuildersService.decoded_token(
+                        table_builder,
+                        kind,
+                        span.start,
+                        span.end,
+                        decoded,
+                    );
                 }
-                builder.leave_node(end);
+                PropertyText::Unrecorded => {
+                    BuildersService.token(table_builder, kind, span.start, span.end);
+                }
             }
-            TapeStep::Property(key, value) => builder.node_property(key, text(value)),
-            TapeStep::Diagnostic(message, start, end) => {
-                builder.diagnose(start, end, text(message));
+        } else {
+            BuildersService.enter_node(table_builder, kind, span.start);
+            if kind_of(kind) == Kind::Node(Node::Literal) {
+                for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
+                    if let PropertyText::Recorded(val) = tree.property_of(pos, prop) {
+                        BuildersService.node_property(table_builder, prop, val);
+                    }
+                }
             }
-            TapeStep::Adopt(call) => host = Some(call),
-            TapeStep::Release => host = None,
+            open.push(OpenHydrateFrame {
+                subtree_end: tree.subtree_end_of(pos),
+                end: span.end,
+            });
         }
     }
-    Count::from(usize::try_from(place).unwrap_or(usize::MAX))
+    while let Some(frame) = open.pop() {
+        BuildersService.leave_node(table_builder, frame.end);
+    }
+}
+
+/// Lazily hydrates `file.view.elements` and `file.view.symbols` from `file.tree` on the first
+/// semantic fill, named relation fill, or note request for the current file.
+pub(super) fn ensure_elements<N>(file: &mut WalkFile<'_, N>) {
+    if file.elements_ready == Flag::Raised {
+        return;
+    }
+    let mut table_builder =
+        BuildersService.table_builder(file.view.elements, file.view.symbols, file.view.source);
+    for diagnostic in file.tree.diagnostics() {
+        BuildersService.diagnose(
+            &mut table_builder,
+            ReportText::from(<&str>::from(diagnostic.message)),
+            diagnostic.start,
+            diagnostic.end,
+        );
+    }
+    let total =
+        Position::from(u32::try_from(usize::from(file.tree.element_count())).unwrap_or(u32::MAX));
+    let own_end = file
+        .tree
+        .embedded_segments()
+        .next()
+        .map_or(total, |seg| seg.root);
+    hydrate_segment(
+        file.tree,
+        file.token_bits,
+        file.hydrate_open,
+        &mut table_builder,
+        Position::from(0_u32),
+        own_end,
+        None,
+    );
+    let mut exp_number = 0_u32;
+    let mut last_host: Option<Position> = None;
+    for seg in file.tree.embedded_segments() {
+        let exp_id = if last_host == Some(seg.host) {
+            ExpansionId::from(exp_number.saturating_sub(1_u32))
+        } else {
+            let id = ExpansionId::from(exp_number);
+            exp_number = exp_number.saturating_add(1_u32);
+            last_host = Some(seg.host);
+            id
+        };
+        ExpansionMarksService.adopt(&mut table_builder, seg.host);
+        hydrate_segment(
+            file.tree,
+            file.token_bits,
+            file.hydrate_open,
+            &mut table_builder,
+            seg.root,
+            seg.end,
+            Some(ExpansionOrigin {
+                host: seg.host,
+                id: exp_id,
+            }),
+        );
+        ExpansionMarksService.release(&mut table_builder);
+    }
+    file.elements_ready = Flag::Raised;
 }
 
 /// Collaborators injected into the Rust walk use case.
@@ -406,46 +531,51 @@ where
             return Err(WalkError::Unsupported);
         }
         let bytes: &[u8] = request.source.into();
-        scratch.tape.steps.clear();
-        scratch.tape.texts.0.clear();
+        scratch.token_bits.clear();
+        let written_elements: Position;
         {
             let start = self
                 .ports
                 .instruments
                 .enter(PointName::from(RustPoint::WalkSyntax));
-            let mut elements = BuildersService.table_builder(
-                &mut scratch.elements,
-                &mut scratch.symbols,
-                request.source,
-            );
-            let mut dual_sink = Tee {
-                tape: &mut scratch.tape,
+            let mut direct_sink = DirectSink {
+                writer: tree,
                 scratch_text: &mut scratch.scratch_text,
-                elements: &mut elements,
+                token_bits: &mut scratch.token_bits,
+                host: None,
+                depth: Count::from(0_usize),
+                place: Position::from(0_u32),
             };
-            let syntax_result = self.ports.syntax.read(SyntaxSource(bytes), &mut dual_sink);
+            let syntax_result = self
+                .ports
+                .syntax
+                .read(SyntaxSource(bytes), &mut direct_sink);
+            written_elements = direct_sink.place;
             self.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let view = Tree {
-            elements: &scratch.elements,
-            source: request.source,
-            file: request.file,
-        };
         {
             let start = self
                 .ports
                 .instruments
                 .enter(PointName::from(RustPoint::WalkTree));
-            let count = replay(&scratch.tape, tree, |at| {
-                FieldsService.field_bits(FieldsService.field_of(&view, at))
-            });
-            let count_u64 = u64::try_from(usize::from(count)).unwrap_or(u64::MAX);
+            if request.fields == FieldRequest::Wanted {
+                let token_bits = &scratch.token_bits;
+                classify_written_fields(tree, |table, at| {
+                    FieldsService.field_bits(FieldsService.field_of(
+                        &WrittenFieldTree {
+                            tree: table,
+                            token_bits,
+                        },
+                        at,
+                    ))
+                });
+            }
             self.ports.instruments.leave(
                 start,
                 &[MeasurementCount {
                     name: CountName::from(COUNT_ELEMENTS),
-                    value: count_u64.into(),
+                    value: u64::from(u32::from(written_elements)).into(),
                 }],
             );
         }
@@ -460,6 +590,10 @@ where
         };
         ModelService.clear(&mut scratch.model);
         let mut file = WalkFile {
+            tree: finished_tree,
+            token_bits: &scratch.token_bits,
+            hydrate_open: &mut scratch.hydrate_open,
+            elements_ready: Flag::Lowered,
             view: RustFile {
                 elements: &mut scratch.elements,
                 source: request.source,

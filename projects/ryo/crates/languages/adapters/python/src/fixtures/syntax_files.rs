@@ -2,8 +2,6 @@
 //! typed nodes of a second parse numbered in the same order, which stand for the nodes the walk lends only inside a visit.
 
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
@@ -63,27 +61,6 @@ pub(crate) fn outline(table: &FileTree) -> (Vec<Position>, Vec<Position>) {
     (parents, ends)
 }
 
-/// What the walk writes of the model for `nodes` (with their `parents` and subtree `ends`), each read in id order as the walk
-/// reads it as it opens (`lexical::opened`); no name token codes.
-pub(crate) fn names_of(
-    nodes: &[AnyNodeRef<'_>],
-    parents: &[Position],
-    ends: &[Position],
-) -> crate::domain::model_lexical::types::WalkNames {
-    let mut names = crate::domain::model_lexical::types::WalkNames::default();
-    for at in 0..u32::try_from(nodes.len()).unwrap_or(u32::MAX) {
-        ModelLexicalService.opened(
-            &mut names.lexical,
-            &mut names.names,
-            nodes,
-            parents,
-            ends,
-            Position::from(at),
-        );
-    }
-    names
-}
-
 /// Walks `source` and hands `read` the walked file.
 ///
 /// # Panics
@@ -113,7 +90,6 @@ where
     let mut numbering = Numbering(&mut nodes);
     numbering.visit_mod(parsed.syntax());
     let (parents, ends) = outline(&table);
-    let named = names_of(&nodes, &parents, &ends);
     read(&SyntaxFile {
         table: &table,
         nodes: &nodes,
@@ -124,7 +100,6 @@ where
             nodes: &nodes,
             annotations: BindingAnnotationTiming::Immediate,
             declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
-            named: &named,
         },
         text: NameText::from(source),
         file: FileId::from(0_u32),

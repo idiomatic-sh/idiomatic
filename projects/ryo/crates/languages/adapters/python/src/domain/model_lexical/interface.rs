@@ -1,6 +1,6 @@
 //! The `model_lexical` concept's interface.
 
-use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree, WalkNames};
+use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{ByteSpan, Count, Position};
@@ -74,11 +74,7 @@ pub(crate) trait ModelLexical {
         at: Position,
     );
 
-    /// Builds the lexical part of the model for one file: the walk wrote it as each node opened (`opened`); it is copied, with
-    /// the names the walk interned.
+    /// Builds the lexical part of the model and its name table directly from `tree` on demand,
+    /// reusing existing vector capacities across files.
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>);
-
-    /// Forgets every name the walk interned and the lexical part it wrote, keeping the buffers: what a walk of the next file starts
-    /// from.
-    fn cleared(&self, walked: &mut WalkNames);
 }

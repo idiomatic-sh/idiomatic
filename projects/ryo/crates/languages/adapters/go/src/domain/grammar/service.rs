@@ -4,7 +4,7 @@ use ryo_language::Count;
 
 use super::interface::Grammar;
 use super::types::{
-    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodePresence, Raw, Role,
+    ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
 use crate::domain::tokens::types::Token;
 
@@ -27,10 +27,16 @@ const EMPTY: Raw = Raw {
     previous: None,
 };
 
+/// Converts a compact 1-based node link into a 0-based `Index`.
+const fn index_of(link: NodeLink) -> Index {
+    Index(link.0.get() - 1_u32)
+}
+
 impl Grammar for GrammarService {
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw {
+        let place = usize::try_from(at.0).unwrap_or(usize::MAX);
         tree.nodes
-            .get(at.0)
+            .get(place)
             .copied()
             .unwrap_or_else(|| tree.nodes.first().copied().unwrap_or(EMPTY))
     }
@@ -48,14 +54,16 @@ impl Grammar for GrammarService {
     }
 
     fn parent_form(&self, tree: &Concrete<'_>, at: Index) -> Option<GrammarForm> {
-        self.raw(tree, at).parent.map(|each| self.form(tree, each))
+        self.raw(tree, at)
+            .parent
+            .map(|each| self.form(tree, index_of(each)))
     }
 
     fn children<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
-        let mut next = self.raw(tree, at).first;
+        let mut next = self.raw(tree, at).first.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = GrammarService.raw(tree, current).next;
+            next = GrammarService.raw(tree, current).next.map(index_of);
             Some(current)
         })
     }
@@ -65,10 +73,10 @@ impl Grammar for GrammarService {
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
-        let mut next = self.raw(tree, at).last;
+        let mut next = self.raw(tree, at).last.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = GrammarService.raw(tree, current).previous;
+            next = GrammarService.raw(tree, current).previous.map(index_of);
             Some(current)
         })
     }
@@ -105,16 +113,16 @@ impl Grammar for GrammarService {
     }
 
     fn first(&self, tree: &Concrete<'_>, at: Index) -> Option<Index> {
-        self.raw(tree, at).first
+        self.raw(tree, at).first.map(index_of)
     }
 
     fn next_token(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         let mut current = at;
         loop {
-            match self.raw(tree, current).next {
+            match self.raw(tree, current).next.map(index_of) {
                 Some(next) if self.form(tree, next) == GrammarForm::Comment => current = next,
                 Some(next) => return self.start(tree, next),
-                None => match self.raw(tree, current).parent {
+                None => match self.raw(tree, current).parent.map(index_of) {
                     Some(up) => current = up,
                     None => return self.stop(tree, at),
                 },
@@ -147,11 +155,8 @@ impl Grammar for GrammarService {
     }
 
     fn written<'a>(&self, tree: &Concrete<'a>, at: Index) -> GoText<'a> {
-        GoText(
-            tree.text
-                .0
-                .get(self.start(tree, at).0..self.stop(tree, at).0)
-                .unwrap_or_default(),
-        )
+        let from = usize::try_from(self.start(tree, at).0).unwrap_or(usize::MAX);
+        let to = usize::try_from(self.stop(tree, at).0).unwrap_or(usize::MAX);
+        GoText(tree.text.0.get(from..to).unwrap_or_default())
     }
 }

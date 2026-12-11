@@ -221,7 +221,10 @@ pub(in super::super) fn read_fragment(
     if lexed.errors().next().is_some() {
         return None;
     }
-    let output = entry.parse(&lexed.to_input(Edition::CURRENT));
+    let output = {
+        let input = lexed.to_input(Edition::CURRENT);
+        entry.parse(&input)
+    };
     let mut steps = Vec::new();
     let whole = lexed.intersperse_trivia(&output, &mut |step| steps.push(step_of(step)));
     let clean = !steps
