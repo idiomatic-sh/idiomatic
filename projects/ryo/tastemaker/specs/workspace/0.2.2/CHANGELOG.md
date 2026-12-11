@@ -1,3 +1,7 @@
+## 0.2.2
+
+- Bump `idiomatic.arch/rust-product` to `0.2.1` (`cargo-workspace@0.16.1`, `serde = "=1.0.230"`).
+
 ## 0.2.1
 
 - Pin tm 0.1.4-compatible child spec and rule versions.

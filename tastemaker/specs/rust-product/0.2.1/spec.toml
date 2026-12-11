@@ -2,7 +2,7 @@ description = "The shared root files of a Rust product workspace: Cargo workspac
 why = "Every Rust product in the monorepo places the same eleven root configuration and documentation files. Bundling them into one reusable spec removes repetitive template boilerplate from every product manifest while keeping every template check identically active."
 closed = false
 templates = [
-  { template = "idiomatic.arch/cargo-workspace@0.16.0", file = "Cargo.toml", params = { version = { param = "version" } }, description = "The product's Cargo workspace: its crates as members, the shared dependencies and the lints every crate inherits." },
+  { template = "idiomatic.arch/cargo-workspace@0.16.1", file = "Cargo.toml", params = { version = { param = "version" } }, description = "The product's Cargo workspace: its crates as members, the shared dependencies and the lints every crate inherits." },
   { template = "idiomatic.arch/cargo-lock@0.1.0", file = "Cargo.lock", description = "The product's Cargo.lock, committed so every build resolves the same dependencies." },
   { template = "idiomatic.arch/clippy-config@0.3.0", file = "clippy.toml", description = "The product's clippy configuration: the in-tests allowances that go with the restriction lints at deny." },
   { template = "idiomatic.arch/deny-config@0.1.0", file = "deny.toml", description = "The product's cargo-deny policy for licenses, bans and sources." },
