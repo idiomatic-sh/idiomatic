@@ -1,7 +1,7 @@
 """Build artifacts and mandatory quality remain independent CI verdicts."""
-from pathlib import Path
 import subprocess
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -19,7 +19,7 @@ def test_compilation_preserves_diagnostics_and_failure_before_following_stages(t
     command = tool(product, "build")["run"]
     assert command[:2] == ["bash", "-c"]
     fake = 'cargo() { printf "%s\\n" "$*" >> cargo-calls; printf "compiler stdout\\n"; printf "error: exact denied diagnostic\\n" >&2; return 101; }; '
-    result = subprocess.run([*command[:2], fake + command[2]], cwd=tmp_path, capture_output=True, text=True)
+    result = subprocess.run([*command[:2], fake + command[2]], cwd=tmp_path, capture_output=True, text=True, check=False)
     assert result.returncode == 101
     assert (tmp_path / "cargo-calls").read_text().splitlines() == ["check --workspace --all-targets --all-features --locked"]
     diagnostic = (tmp_path / "target/checks/build/compile.log").read_text()
@@ -43,7 +43,12 @@ def test_style_failure_has_its_own_mandatory_quality_group(product):
     workflow = (ROOT / ".github/workflows/check.yml").read_text()
     # lint,pr-clippy (PR working-tree ratchet, skipping benches unless changed) / lint,clippy (main) and pr-test run in check-linux.
     assert "'lint,pr-clippy' || 'lint,clippy'" in workflow
-    assert "format('pr-test --diff origin/{0}', github.base_ref || 'main')" in workflow
+    assert "BASE_REF: ${{ github.base_ref }}" in workflow
+    assert "'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main'" in workflow
+    for line in workflow.splitlines():
+        if line.lstrip().startswith("run:"):
+            assert "github.base_ref" not in line, line
+            assert "inputs.product" not in line, line
 
 
 def test_ci_tests_runs_the_workspace_templates_pytest_line():
@@ -60,7 +65,7 @@ def test_failed_tool_stdout_is_retained_without_changing_the_command(tmp_path, s
     output = tmp_path / "target/checks/bdd"
     command = next(item for item in data["tools"] if item["id"] == "test-bdd")["run"]
     fake = f'{expected[0]}() {{ printf "%s\\0" "$@" > child-arguments; printf "underlying failed scenario\\n"; printf "child stderr\\n" >&2; return {status}; }}; '
-    result = subprocess.run([*command[:2], fake + command[2]], cwd=tmp_path, capture_output=True, text=True)
+    result = subprocess.run([*command[:2], fake + command[2]], cwd=tmp_path, capture_output=True, text=True, check=False)
     assert result.returncode == status
     assert (tmp_path / "child-arguments").read_bytes().split(b"\0")[:-1] == [arg.encode() for arg in expected[1:]]
     assert (output / "stdout.log").read_text() == result.stdout == "underlying failed scenario\n"

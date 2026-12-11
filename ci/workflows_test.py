@@ -30,11 +30,11 @@ CHECK = re.compile(
     r"asymptote check( --root [\w./-]+)?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?"
 )
 # A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
-COMMAND = re.compile(r"uv run ci/[a-z_]+/command\.py( '?[\w./=-]+'?)*")
+COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
 SEED_CHECK = "asymptote check --root projects/ryo --groups bench"
-HANDED = {"CARGO_REGISTRY_TOKEN", "GH_TOKEN"}
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "GH_TOKEN", "INPUT_PRODUCT"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -50,7 +50,8 @@ SETUP = re.compile(r"^(rustup toolchain install|uv run --script tools/install\.p
 
 # Check workflow constants.
 CHANGES = "changes"
-CHANGES_RUN = "uv run ci/changes/command.py --event=${{ github.event_name }} --product=${{ inputs.product }} --base=${{ github.base_ref }}"
+CHANGES_RUN = 'python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"'
+CHANGES_ENV = {"INPUT_PRODUCT": "${{ inputs.product }}", "BASE_REF": "${{ github.base_ref }}"}
 CHANGES_OUTPUTS = {name: "${{ steps.changes.outputs." + name + " }}" for name in ("products", "skips")}
 PRODUCTS_MATRIX = "${{ fromJSON(needs.changes.outputs.products) }}"
 GATED = [CHANGES, "root", "pull-request", *DECIDED]
@@ -144,7 +145,8 @@ def problems(workflow: dict) -> list[str]:
             and positions[1] == positions[0] + 1
             and "lint,pr-clippy" in job["steps"][positions[0]]["run"]
             and "lint,clippy" in job["steps"][positions[0]]["run"]
-            and "pr-test --diff origin/" in job["steps"][positions[1]]["run"]
+            and 'pr-test --diff "origin/${BASE_REF:-main}"' in job["steps"][positions[1]]["run"]
+            and job["steps"][positions[1]].get("env", {}).get("BASE_REF") == "${{ github.base_ref }}"
         )
         if len(positions) > 1 and not is_ratchet_plus_diff_tests:
             found.append(f"{name} calls asymptote check {len(positions)} times")
@@ -265,7 +267,7 @@ def test_a_step_handed_more_than_the_tokens_is_refused() -> None:
     extra_env = job("uv run ci/release/command.py", needs="check")
     extra_env["steps"][0]["env"] = {"CARGO_REGISTRY_TOKEN": "x", "OTHER": "y"}
     assert problems({"jobs": {"check": job("asymptote check"), "publish": extra_env}}) == [
-        "publish hands a step more than ['CARGO_REGISTRY_TOKEN', 'GH_TOKEN']"
+        f"publish hands a step more than {sorted(HANDED)}"
     ]
 
 
@@ -379,8 +381,11 @@ def gate_problems(workflow: dict) -> list[str]:
     if set(jobs) != {*GATED, VERDICT}:
         found.append(f"check.yml runs {sorted(jobs)}, not {sorted([*GATED, VERDICT])}")
     changes = jobs.get(CHANGES, {})
-    if [step.get("run") for step in changes.get("steps", []) if "run" in step] != [CHANGES_RUN]:
+    changes_run_steps = [step for step in changes.get("steps", []) if "run" in step]
+    if [step.get("run") for step in changes_run_steps] != [CHANGES_RUN]:
         found.append(f"{CHANGES} must run `{CHANGES_RUN}`")
+    if len(changes_run_steps) != 1 or changes_run_steps[0].get("env") != CHANGES_ENV:
+        found.append(f"{CHANGES} must pass {CHANGES_ENV} via env:")
     if changes.get("outputs") != CHANGES_OUTPUTS:
         found.append(f"{CHANGES} must hand on {sorted(CHANGES_OUTPUTS)}")
     found += [
@@ -405,18 +410,28 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     assert gate_problems(workflow) == []
     jobs = workflow["jobs"]
     assert list(jobs) == ["changes", "pull-request", "root", "check-linux", "gate"]
+    # changes runs directly on runner python3 without setup-python or setup-uv overhead.
+    changes_uses = [step.get("uses", "") for step in jobs["changes"]["steps"]]
+    assert not any(u.startswith(("actions/setup-python@", "astral-sh/setup-uv@")) for u in changes_uses)
     # pull-request and root install NO Rust, Node, Go, or mold.
     for light in ("pull-request", "root"):
         uses = [step.get("uses", "") for step in jobs[light]["steps"]]
         runs = [step.get("run", "") for step in jobs[light]["steps"]]
         assert not any(u.startswith(("rui314/setup-mold@", "actions/setup-node@", "actions/setup-go@")) for u in uses), light
         assert not any("rustup" in r for r in runs), light
-    # changes and check-linux fetch full history so origin/${{ github.base_ref }} (including stacked PR base branches) is available.
-    for diffing in ("changes", "check-linux"):
+    # changes, pull-request, and check-linux fetch full history so origin/${{ github.base_ref }} and push before..after ranges exist.
+    for diffing in ("changes", "pull-request", "check-linux"):
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
+    # No raw `${{ github.base_ref }}` or `${{ inputs.product }}` interpolation inside any `run:` step of check.yml.
+    for job_name, defined in jobs.items():
+        for step in defined.get("steps", []):
+            cmd = str(step.get("run", ""))
+            for expr in re.findall(r"\$\{\{.*?\}\}", cmd):
+                assert "github.base_ref" not in expr, f"check.yml:{job_name} interpolates github.base_ref directly in run:"
+                assert "inputs.product" not in expr, f"check.yml:{job_name} interpolates inputs.product directly in run:"
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
-    # runs --profile pr-rust --no-build, judges lint,pr-clippy (or lint,clippy on main) against the working-tree lock, and runs pr-test with --diff origin/<base_ref> on PRs.
+    # runs --profile pr-rust --no-build, judges lint,pr-clippy (or lint,clippy on main) against the working-tree lock, and runs pr-test with quoted BASE_REF on PRs.
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -428,10 +443,12 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         "asymptote check --root projects/${{ matrix.product }} --groups "
         "${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}"
     ) in linux_runs
-    assert (
+    expected_test_run = (
         "asymptote check --root projects/${{ matrix.product }} --groups "
-        "${{ github.event_name == 'pull_request' && format('pr-test --diff origin/{0}', github.base_ref || 'main') || 'pr-main' }}"
-    ) in linux_runs
+        "${{ github.event_name == 'pull_request' && 'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main' }}"
+    )
+    test_step = next(step for step in linux_steps if step.get("run") == expected_test_run)
+    assert test_step.get("env") == {"BASE_REF": "${{ github.base_ref }}"}
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
@@ -649,7 +666,8 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     assert sorted(packages - filtered) == []
     assert by_id["bench"]["run"] == ["python3", "../../tools/perf/e2e-gate/e2e-gate.py", "--full"]
     assert by_id["bench"]["groups"] == ["bench"]
-    assert by_id["check-e2e-gate"]["target"] == "../../tools/perf/e2e-gate/**"
+    assert by_id["check-e2e-gate"]["run"] == ["python3", "../../ci/scripts/checks/check_e2e_gate.py"]
+    assert "target" not in by_id["check-e2e-gate"]
     assert {"pr", "pr-test"} <= set(by_id["check-e2e-gate"]["groups"])
     # All 9 language adapters remain in `check` for nightly/release runs, while PR `pr-test` runs the single
     # cargo-metadata reverse-dependency runner `test-affected` across all three products (no overlapping manual test-* lists).
@@ -658,13 +676,17 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         tool = by_id[f"test-language/{lang}"]
         assert tool["target"] == f"crates/languages/adapters/{lang}/**"
         assert tool["groups"] == ["check"]
-    assert by_id["test-manifest"]["groups"] == ["pr-main"] and "--workspace" in by_id["test-manifest"]["run"]
-    for retired in ("test-kernel", "test-language-interface", "test-engine", "test-workflows", "test-sdk"):
+    for retired in ("test-manifest", "test-kernel", "test-language-interface", "test-engine", "test-workflows", "test-sdk"):
         assert retired not in by_id, retired
-    # Every product wires `test-affected` as its single nextest runner in `pr-test`, and `pr-clippy` for PR clippy
-    # (skipping heavy benches on products that have them, paired with targeted `clippy-benches`).
+    # Every product wires `test-affected` as its single nextest runner in `pr-test`, a uniform full-workspace
+    # `test-main` in `pr-main`, and `pr-clippy` for PR clippy (skipping heavy benches on products that have them).
+    expected_main_run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
+        pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
+        assert pr_main_tools == ["test-main"], (product, pr_main_tools)
+        assert product_tools["test-main"]["run"] == expected_main_run, product
+        assert "target" not in product_tools["test-main"], product
         affected_tool = product_tools["test-affected"]
         assert affected_tool["run"] == ["python3", "../../ci/scripts/checks/affected_nextest.py"], product
         assert {"pr", "pr-test"} <= set(affected_tool["groups"]), product
@@ -684,8 +706,8 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             assert "--benches" in " ".join(benches_clippy["run"]), product
     for small in ("tastemaker", "asymptote"):
         small_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{small}/asymptote.toml"))["tools"]}
-        assert small_tools["test-core"]["groups"] == ["check", "pr-main"], small
-        assert small_tools["test-cli"]["groups"] == ["check", "pr-main"], small
+        assert small_tools["test-core"]["groups"] == ["check"], small
+        assert small_tools["test-cli"]["groups"] == ["check"], small
 
 
 def test_every_asymptote_target_glob_is_valid_git_pathspec_matching_tracked_files() -> None:

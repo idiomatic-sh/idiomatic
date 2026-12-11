@@ -37,21 +37,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12.16"
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          version: "0.13.8"
       - id: changes
-        run: uv run ci/changes/command.py --event=${{ github.event_name }} --product=${{ inputs.product }} --base=${{ github.base_ref }}
+        env:
+          INPUT_PRODUCT: ${{ inputs.product }}
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/changes/command.py --event=${{ github.event_name }} --product="$INPUT_PRODUCT" --base="$BASE_REF"
   pull-request:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -161,7 +158,9 @@ jobs:
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}
-      - run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && format('pr-test --diff origin/{0}', github.base_ref || 'main') || 'pr-main' }}
+      - env:
+          BASE_REF: ${{ github.base_ref }}
+        run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'pr-test --diff "origin/${BASE_REF:-main}"' || 'pr-main' }}
   gate:
     needs: [changes, root, pull-request, check-linux]
     if: always()
