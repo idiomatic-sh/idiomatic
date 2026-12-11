@@ -37,12 +37,7 @@ where
     if step.as_ref().name != identity(&node.call) {
         return Err(OperatorFault::WrongOperation);
     }
-    if !buffers
-        .as_ref()
-        .prepared
-        .get(index)
-        .is_some_and(Option::is_some)
-    {
+    if !buffers.as_ref().prepared.contains_key(&node_id) {
         return Err(OperatorFault::NotRun);
     }
     Ok(node)

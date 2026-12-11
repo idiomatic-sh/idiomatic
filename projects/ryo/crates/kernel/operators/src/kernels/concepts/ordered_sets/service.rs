@@ -149,11 +149,8 @@ where
         })
         .collect();
     let state = run.buffers.as_mut();
-    let Some(prepared) = state
-        .prepared
-        .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
-        .and_then(Option::as_ref)
-    else {
+    let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
+    let Some(prepared) = state.prepared_shapes.get(slot.0) else {
         return Err(OperatorFault::NotRun);
     };
     let result = operators::union::item::union_many(

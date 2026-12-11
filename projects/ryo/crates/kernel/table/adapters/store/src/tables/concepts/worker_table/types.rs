@@ -6,14 +6,14 @@ use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
-use crate::tables::concepts::prepared_shape::service::return_spare;
+use crate::tables::concepts::prepared_shape::service::return_fill_columns;
 use crate::tables::concepts::worker_column::service::ColumnService;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::RoomStamp;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, RowCount, Shape, WordMap};
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 /// Shared worker-local context owning the pool, instruments, and constructed sub-concept services once.
@@ -52,17 +52,6 @@ pub(crate) struct FilledInner {
     pub cache: ColumnCache,
     /// Lazily-built column indexes over run-namespace values.
     pub indexes: KeptIndexes,
-    /// Per-shape spare column pool receiving columns when this fill drops.
-    pub spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
-}
-
-impl Drop for FilledInner {
-    fn drop(&mut self) {
-        let released = core::mem::take(&mut self.columns);
-        if !released.is_empty() {
-            return_spare(&self.spare, released);
-        }
-    }
 }
 
 /// Owned columnar storage for computed or retained tables.
@@ -83,7 +72,7 @@ pub(crate) struct OwnedInner {
 pub(crate) enum TableStorage {
     /// Computed or retained columnar table whose columns return to `ColumnPool::give` on final drop.
     Owned(OwnedInner),
-    /// Validated language fill whose columns return to `PreparedShape`'s spare on final drop.
+    /// Validated language fill whose columns return to `ColumnPool` on final drop.
     Filled(Rc<FilledInner>),
     /// Multi-piece packed population read in place.
     Population(Population),
@@ -136,11 +125,22 @@ impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
             let WorkerTableInner {
                 storage, context, ..
             } = inner;
-            if let TableStorage::Owned(mut owned) = storage {
-                let columns = core::mem::take(&mut owned.columns);
-                if !columns.is_empty() || columns.capacity() > 0 {
-                    context.pool.give(PoolColumns::from_vec(columns));
+            match storage {
+                TableStorage::Owned(mut owned) => {
+                    let columns = core::mem::take(&mut owned.columns);
+                    if !columns.is_empty() || columns.capacity() > 0 {
+                        context.pool.give(PoolColumns::from_vec(columns));
+                    }
                 }
+                TableStorage::Filled(filled_rc) => {
+                    if let Ok(mut filled) = Rc::try_unwrap(filled_rc) {
+                        let columns = core::mem::take(&mut filled.columns);
+                        if !columns.is_empty() {
+                            return_fill_columns(&context.pool, columns);
+                        }
+                    }
+                }
+                TableStorage::Population(_) => {}
             }
         }
     }

@@ -393,10 +393,7 @@ where
         run.inputs,
         run.resources,
         crate::run::concepts::native_tables::service::Projection {
-            writer: crate::run::types::WriterSlot::Source(crate::run::types::SourceSlot {
-                node: run.node,
-                input: partner,
-            }),
+            writer: crate::run::types::WriterSlot::Source,
             shape,
             form,
             columns,
@@ -456,10 +453,7 @@ where
             run.resources,
             crate::run::concepts::native_tables::service::BucketScan {
                 projection: crate::run::concepts::native_tables::service::Projection {
-                    writer: crate::run::types::WriterSlot::Source(crate::run::types::SourceSlot {
-                        node: run.node,
-                        input: ordinal,
-                    }),
+                    writer: crate::run::types::WriterSlot::Source,
                     shape,
                     form: resolved.source.form,
                     columns: resolved.source.columns,

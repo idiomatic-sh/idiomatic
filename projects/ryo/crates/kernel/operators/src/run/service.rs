@@ -57,7 +57,7 @@ where
 {
     let state = buffers.as_mut();
     crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
-    replace(
+    let _replaced = replace(
         &mut state.store,
         &mut state.constants,
         node,
@@ -383,8 +383,9 @@ where
         constants: Vec::new(),
         protected: Vec::new(),
         made: Vec::new(),
-        prepared: Vec::new(),
-        sources: rustc_hash::FxHashMap::default(),
+        prepared_shapes: Vec::new(),
+        shape_index: rustc_hash::FxHashMap::default(),
+        prepared: rustc_hash::FxHashMap::default(),
         temporaries: Vec::new(),
         worklist:
             crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),
@@ -438,6 +439,7 @@ where
 }
 
 /// Keep the node result in its declared scope.
+/// Overwriting an already-populated slot (e.g. a worklist re-seed) advances `known_epoch` in O(1).
 pub(crate) fn install<S>(
     buffers: &mut FileBuffers<S>,
     node: PlanNodeId,
@@ -447,7 +449,7 @@ pub(crate) fn install<S>(
     S: Tables,
 {
     let state = buffers.as_mut();
-    match scope {
+    let overwritten = match scope {
         StepScope::CrossFile => replace(&mut state.store, &mut state.constants, node, value),
         StepScope::PerFile => replace_frame(
             &mut state.store,
@@ -456,7 +458,22 @@ pub(crate) fn install<S>(
             node,
             value,
         ),
+    };
+    if overwritten == SlotReplacement::Overwritten {
+        crate::run::concepts::inputs::service::clear_known(
+            &mut state.known,
+            &mut state.known_epoch,
+        );
     }
+}
+
+/// Whether replacing a memo slot overwrote an existing populated entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SlotReplacement {
+    /// Slot was previously `Absent` (first population in this file/request).
+    FirstWrite,
+    /// Slot already held a `Materialized` or `Empty` value (e.g. worklist re-seed).
+    Overwritten,
 }
 
 /// Replace one file-local frame entry and record its node in `dirty` when first populated.
@@ -466,7 +483,8 @@ fn replace_frame<S>(
     dirty: &mut Vec<PlanNodeId>,
     node: PlanNodeId,
     value: NodeTable<TableHandle<S::Table>>,
-) where
+) -> SlotReplacement
+where
     S: Tables,
 {
     let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
@@ -479,12 +497,18 @@ fn replace_frame<S>(
         if was_absent && is_present {
             dirty.push(node);
         }
+        if was_absent {
+            SlotReplacement::FirstWrite
+        } else {
+            SlotReplacement::Overwritten
+        }
     } else {
         frame.resize_with(ordinal, || NodeTable::Absent);
         frame.push(value);
         if is_present {
             dirty.push(node);
         }
+        SlotReplacement::FirstWrite
     }
 }
 
@@ -494,17 +518,25 @@ pub(super) fn replace<S>(
     frame: &mut Vec<NodeTable<TableHandle<S::Table>>>,
     node: PlanNodeId,
     value: NodeTable<TableHandle<S::Table>>,
-) where
+) -> SlotReplacement
+where
     S: Tables,
 {
     let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
     if let Some(slot) = frame.get_mut(ordinal) {
+        let was_absent = matches!(slot, NodeTable::Absent);
         if let NodeTable::Materialized(TableHandle::Owned(old)) = std::mem::replace(slot, value) {
             store.release(old);
+        }
+        if was_absent {
+            SlotReplacement::FirstWrite
+        } else {
+            SlotReplacement::Overwritten
         }
     } else {
         frame.resize_with(ordinal, || NodeTable::Absent);
         frame.push(value);
+        SlotReplacement::FirstWrite
     }
 }
 

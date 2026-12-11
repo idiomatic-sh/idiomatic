@@ -1,11 +1,9 @@
 //! `WriterService`, `TableWrite`, `TableFill`, and validated-fill construction for `WorkerWriter` and `WorkerFiller`.
 
-use super::types::{
-    FillerBuffers, FillerParts, ValidatedFill, WorkerFiller, WorkerWriter, WriteState,
-};
+use super::types::{FillerParts, ValidatedFill, WorkerFiller, WorkerWriter, WriteState};
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::prepared_shape::service::{return_spare, take_spare};
+use crate::tables::concepts::prepared_shape::service::{return_fill_columns, take_fill_columns};
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::service::new_cache;
 use crate::tables::concepts::worker_table::service::TableService;
@@ -17,7 +15,7 @@ use ryo_table::{
     CellWord, ColumnNumber, ColumnRead as _, Count, RowCount, RowNumber, Shape, TableColumns,
     TableError, TableFill, TableWrite,
 };
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 impl<P: ColumnPool, I> WorkerWriter<P, I> {
@@ -104,37 +102,33 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
     }
 }
 
-impl<P, I> WorkerFiller<P, I> {
-    /// Creates a `WorkerFiller` backed by `spare` and its popped `available` columns.
-    #[must_use = "discarding the filler drops its reusable fill spare"]
+impl<P: ColumnPool, I> WorkerFiller<P, I> {
+    /// Creates a `WorkerFiller` backed by pooled `available` columns from the worker's `ColumnPool`.
+    #[must_use = "discarding the filler drops its reusable fill columns"]
     pub(crate) fn from_parts(
         shape: Shape,
-        spare: Rc<RefCell<Vec<Vec<CellWord>>>>,
         available: Vec<Vec<CellWord>>,
         width: Count,
         context: Rc<WorkerContext<P, I>>,
     ) -> Self {
         Self {
             shape,
-            buffers: FillerBuffers {
-                spare,
-                available,
-                submitted: Vec::with_capacity(usize::from(width)),
-            },
+            available,
+            submitted: Vec::with_capacity(usize::from(width)),
             context,
         }
     }
 
-    /// Pops one reusable cleared column vector from the fill spare.
+    /// Pops one reusable cleared column vector from the pre-acquired fill columns.
     pub(crate) fn pop_available(&mut self) -> Vec<CellWord> {
-        let mut buffer = self.buffers.available.pop().unwrap_or_default();
+        let mut buffer = self.available.pop().unwrap_or_default();
         buffer.clear();
         buffer
     }
 
     /// Appends a completed column vector to the submitted fill.
     pub(crate) fn push_submitted(&mut self, cells: Vec<CellWord>) {
-        self.buffers.submitted.push(cells);
+        self.submitted.push(cells);
     }
 
     /// Borrows the measuring adapter from the shared worker context.
@@ -142,17 +136,16 @@ impl<P, I> WorkerFiller<P, I> {
         &self.context.instruments
     }
 
-    /// Consumes the filler into its shape, spare cell, and submitted columns, returning unused spares.
+    /// Consumes the filler into its shape and submitted columns, returning unused columns to the pool.
     pub(crate) fn into_parts(mut self) -> FillerParts {
-        let mut unused = core::mem::take(&mut self.buffers.available);
+        let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
             unused.reverse();
-            return_spare(&self.buffers.spare, unused);
+            return_fill_columns(&self.context.pool, unused);
         }
         FillerParts {
-            shape: self.shape,
-            spare: Rc::clone(&self.buffers.spare),
-            submitted: core::mem::take(&mut self.buffers.submitted),
+            shape: self.shape.clone(),
+            submitted: core::mem::take(&mut self.submitted),
         }
     }
 }
@@ -252,15 +245,14 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         )
     }
 
-    /// Opens a `WorkerFiller` over `prepared`'s per-shape fill spare.
-    #[must_use = "discarding the filler drops its spare columns"]
+    /// Opens a `WorkerFiller` backed by the worker's bounded `ColumnPool`.
+    #[must_use = "discarding the filler drops its reusable columns"]
     pub(crate) fn open_filler(&self, prepared: &PreparedShape) -> WorkerFiller<P, I> {
         let width = Count::from(columns(prepared.shape()).len());
-        let mut available = take_spare(prepared, width);
+        let mut available = take_fill_columns(&self.context.pool, width);
         available.reverse();
         WorkerFiller::from_parts(
             prepared.shape().clone(),
-            Rc::clone(prepared.spare()),
             available,
             width,
             Rc::clone(&self.context),
@@ -283,7 +275,6 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
             .enter(StorePoint::TablesFilled.into());
         let FillerParts {
             shape,
-            spare,
             mut submitted,
         } = parts;
         let expected_width = columns(&shape).len();
@@ -334,7 +325,6 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
                 word_map: OnceCell::new(),
                 cache: new_cache(width),
                 indexes: self.context.indexes.new_kept(width),
-                spare,
             }),
             Rc::clone(&self.context),
         ))

@@ -1,8 +1,24 @@
-//! Prepare each worker-local table shape and open its writer in the owning store.
+//! Prepare each worker-local table shape deduplicated by canonical `Shape` and open its writer.
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::PlanNodeId;
-use crate::run::types::{FileBuffers, SourceSlot, WriterSlot};
+use crate::run::types::{FileBuffers, ShapeSlot, WorkerStorage, WriterSlot};
 use ryo_table::Tables;
+
+/// Deduplicate `shape` into `state.prepared_shapes`, calling `store.prepare` at most once per unique schema.
+fn ensure_shape<S: Tables>(
+    store: &mut S,
+    prepared_shapes: &mut Vec<S::Prepared>,
+    shape_index: &mut rustc_hash::FxHashMap<ryo_table::Shape, ShapeSlot>,
+    shape: &ryo_table::Shape,
+) -> ShapeSlot {
+    if let Some(&slot) = shape_index.get(shape) {
+        return slot;
+    }
+    let slot = ShapeSlot(prepared_shapes.len());
+    prepared_shapes.push(store.prepare(shape));
+    let _old = shape_index.insert(shape.clone(), slot);
+    slot
+}
 
 /// Open the store writer for a bound node's output columns.
 pub(crate) fn writer<S>(
@@ -14,17 +30,14 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    let Some(shape) = state
-        .prepared
-        .get(crate::prepare::concepts::demands::service::plan_index(node).0)
-        .and_then(Option::as_ref)
-    else {
+    let &slot = state.prepared.get(&node).ok_or(OperatorFault::NotRun)?;
+    let Some(shape) = state.prepared_shapes.get(slot.0) else {
         return Err(OperatorFault::NotRun);
     };
     Ok(state.store.write(shape, room))
 }
 
-/// Open a physical writer with the cached representation of this plan's input or output.
+/// Open a physical writer with the deduplicated cached representation of this plan's input or output.
 pub(crate) fn temporary_writer<S>(
     buffers: &mut FileBuffers<S>,
     slot: WriterSlot,
@@ -35,14 +48,17 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    let prepared = match slot {
-        WriterSlot::Output(node) => {
-            output_shape(&mut state.store, &mut state.prepared, node, shape)?
-        }
-        WriterSlot::Source(source) => state
-            .sources
-            .entry(source)
-            .or_insert_with(|| state.store.prepare(shape)),
+    let shape_slot = match slot {
+        WriterSlot::Output(node) => ensure_output_slot(state, node, shape),
+        WriterSlot::Source => ensure_shape(
+            &mut state.store,
+            &mut state.prepared_shapes,
+            &mut state.shape_index,
+            shape,
+        ),
+    };
+    let Some(prepared) = state.prepared_shapes.get(shape_slot.0) else {
+        return Err(OperatorFault::NotRun);
     };
     Ok(state.store.write(prepared, room))
 }
@@ -62,29 +78,28 @@ where
     Ok(table)
 }
 
-/// Resolve a node's schema once in the worker whose store writes that shape.
-pub(crate) fn output_shape<'cache, S>(
-    store: &mut S,
-    prepared: &'cache mut Vec<Option<S::Prepared>>,
+/// Ensure `node` maps to its deduplicated `ShapeSlot` in `state`.
+pub(crate) fn ensure_output_slot<S: Tables>(
+    state: &mut WorkerStorage<S>,
     node: PlanNodeId,
     shape: &ryo_table::Shape,
-) -> Result<&'cache S::Prepared, OperatorFault>
-where
-    S: Tables,
-{
-    let index = crate::prepare::concepts::demands::service::plan_index(node).0;
-    if prepared.len() <= index {
-        prepared.resize_with(index + 1, || None);
+) -> ShapeSlot {
+    if let Some(&slot) = state.prepared.get(&node) {
+        return slot;
     }
-    let Some(slot) = prepared.get_mut(index) else {
-        return Err(OperatorFault::NotRun);
-    };
-    Ok(slot.get_or_insert_with(|| store.prepare(shape)))
+    let slot = ensure_shape(
+        &mut state.store,
+        &mut state.prepared_shapes,
+        &mut state.shape_index,
+        shape,
+    );
+    let _old = state.prepared.insert(node, slot);
+    slot
 }
-/// Gather a filtered input using its original source order and worker-owned shape.
+
+/// Gather a filtered input using its original source order and worker-owned deduplicated shape.
 pub(crate) fn gather_keys<S>(
     buffers: &mut FileBuffers<S>,
-    source: SourceSlot,
     shape: &ryo_table::Shape,
     read: &impl ryo_table::TableRead,
     column: ryo_table::ColumnNumber,
@@ -104,10 +119,11 @@ where
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
     let room = numbers.len().into();
-    let mut writer = temporary_writer(buffers, WriterSlot::Source(source), shape, room)?;
+    let mut writer = temporary_writer(buffers, WriterSlot::Source, shape, room)?;
     writer.gather(read, &buffers.as_ref().numbers, &columns);
     Ok(writer.finish())
 }
+
 /// Return a partial table to its writer's store when the operation refused it.
 pub(crate) fn finish<S>(
     store: &mut S,

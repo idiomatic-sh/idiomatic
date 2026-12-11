@@ -226,7 +226,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut worker =
         crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
-    for prepares in [2, 0] {
+    for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
         let outcome = work.driver.run(
             &work.plan,

@@ -9,8 +9,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
 use crate::run::types::{
-    FactRows, FileBuffers, HeldRows, NativeExtent, NodeTable, RunPhase, SourceSlot, TableHandle,
-    WriterSlot,
+    FactRows, FileBuffers, HeldRows, NativeExtent, NodeTable, RunPhase, TableHandle, WriterSlot,
 };
 use ryo_table::{RowCount, StoredRead as _, Tables};
 
@@ -241,10 +240,7 @@ where
                         writer: if matches!(bound.call, OperatorCall::Base(_)) {
                             WriterSlot::Output(owner)
                         } else {
-                            WriterSlot::Source(SourceSlot {
-                                node: owner,
-                                input: ordinal,
-                            })
+                            WriterSlot::Source
                         },
                         shape,
                         form: *form,

@@ -8,7 +8,7 @@ use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{CellKind, Count, RowCount};
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 #[test]
@@ -29,10 +29,8 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     assert_eq!(writer.filled_columns(), Count::from(1));
     writer.mark_finished();
 
-    let spare = Rc::new(RefCell::new(Vec::new()));
     let mut filler: WorkerFiller<ColumnPoolService<Off>, Off> = WorkerFiller::from_parts(
         shape.clone(),
-        Rc::clone(&spare),
         Vec::new(),
         Count::from(1),
         Rc::clone(&context),
@@ -50,7 +48,6 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
             word_map: OnceCell::new(),
             cache: new_cache(Count::from(1)),
             indexes: context.indexes.new_kept(Count::from(1)),
-            spare,
         }),
         context,
     );

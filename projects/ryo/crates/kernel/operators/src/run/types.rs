@@ -140,22 +140,13 @@ pub(crate) enum Materialization {
 #[derive(Default)]
 pub(crate) struct SourceSpelling(pub Vec<u8>);
 
-/// A source projection whose physical schema is fixed by the prepared plan.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct SourceSlot {
-    /// Logical consumer that declares this source.
-    pub node: crate::prepare::concepts::steps::types::PlanNodeId,
-    /// Ordinal in the consumer's ordered source list.
-    pub input: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
-}
-
 /// Output and input projections may have different names, kinds and column counts.
 #[derive(Clone, Copy)]
 pub(crate) enum WriterSlot {
     /// A node's declared output, also used by a Base forwarding its native source.
     Output(crate::prepare::concepts::steps::types::PlanNodeId),
-    /// A projection in the consumer's declared input list.
-    Source(SourceSlot),
+    /// A source projection deduplicated by canonical `Shape`.
+    Source,
 }
 
 /// Generation stamp invalidating worker stop-answer entries in O(1).
@@ -170,6 +161,10 @@ pub(crate) struct KnownStop {
     /// Cached stop decision for this node.
     pub answer: crate::stops::types::StopAnswer,
 }
+
+/// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ShapeSlot(pub usize);
 
 /// Table representation and scratch lent to the active worker operation.
 pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
@@ -211,10 +206,13 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
     pub ordered_walk: crate::operator_catalog::collections::operators::ordered_dfs::item::Walk,
     /// Worker-local adjacency and reachability scratch.
     pub graph: crate::kernels::schema::GraphScratch,
-    /// Store-specific prepared writer schemas by plan node.
-    pub prepared: Vec<Option<S::Prepared>>,
-    /// Prepared input projections for this worker, retained across files.
-    pub sources: rustc_hash::FxHashMap<SourceSlot, S::Prepared>,
+    /// Deduplicated store-specific prepared writer schemas keyed by canonical `Shape`.
+    pub prepared_shapes: Vec<S::Prepared>,
+    /// Canonical `Shape` to deduplicated `ShapeSlot` index (~20-80 unique schemas per worker).
+    pub shape_index: rustc_hash::FxHashMap<ryo_table::Shape, ShapeSlot>,
+    /// Sparse mapping from prepared plan node to its deduplicated `ShapeSlot`.
+    pub prepared:
+        rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, ShapeSlot>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
 }

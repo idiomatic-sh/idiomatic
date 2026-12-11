@@ -1,22 +1,18 @@
-//! Preparing shapes and recycling per-shape fill spare columns.
+//! Preparing shapes and routing fill column reclamation through the bounded `ColumnPool`.
 
 use super::types::PreparedShape;
-use ryo_table::{CellWord, Count, Shape};
-use std::cell::RefCell;
-use std::rc::Rc;
-
-/// Upper bound on cached spare columns per `PreparedShape`.
-const MAX_SPARE_COLUMNS: usize = 16;
-
-/// Upper bound on cells retained in a single spare fill column (256 KiB of 8-byte words).
-const MAX_SPARE_COLUMN_CAP: usize = 32_768;
+use crate::column_pool::interface::ColumnPool;
+use crate::column_pool::types::PoolColumns;
+use crate::tables::constants::MAX_SPARE_COLUMN_CAP;
+use ryo_table::{CellWord, Count, RowCount, Shape};
+use std::marker::PhantomData;
 
 impl PreparedShape {
-    /// Creates a worker-local prepared shape with an empty fill spare.
+    /// Creates a worker-local prepared shape sharing the caller's `Shape`.
     pub(crate) fn from_shape(shape: Shape) -> Self {
         Self {
             shape,
-            spare: Rc::new(RefCell::new(Vec::new())),
+            _not_send: PhantomData,
         }
     }
 
@@ -24,44 +20,33 @@ impl PreparedShape {
     pub(crate) fn shape(&self) -> &Shape {
         &self.shape
     }
-
-    /// Borrows the per-shape fill spare cell.
-    pub(crate) fn spare(&self) -> &Rc<RefCell<Vec<Vec<CellWord>>>> {
-        &self.spare
-    }
 }
 
 /// Creates a worker-local `PreparedShape` sharing the caller's `Shape` by reference count.
-#[must_use = "discarding the prepared shape loses its reusable fill spare"]
+#[must_use = "discarding the prepared shape loses its schema handle"]
 pub(crate) fn prepare(shape: &Shape) -> PreparedShape {
     PreparedShape::from_shape(shape.clone())
 }
 
-/// Pops up to `width` spare fill columns saved from earlier released fills of this shape.
-#[must_use = "discarding taken spare columns drops their retained capacity"]
-pub(crate) fn take_spare(prepared: &PreparedShape, width: Count) -> Vec<Vec<CellWord>> {
-    let want = usize::from(width);
-    let mut spare = prepared.spare().borrow_mut();
-    let take = want.min(spare.len());
-    let split_at = spare.len().saturating_sub(take);
-    let mut columns = spare.split_off(split_at);
-    for column in &mut columns {
-        column.clear();
+/// Acquires up to `width` reusable columns from the worker's bounded `ColumnPool` for a fill.
+#[must_use = "discarding taken fill columns drops their retained capacity"]
+pub(crate) fn take_fill_columns<P: ColumnPool>(pool: &P, width: Count) -> Vec<Vec<CellWord>> {
+    let mut columns = pool.list(width);
+    if usize::from(width) > 0 {
+        pool.take(RowCount::from(0), width, &mut columns);
     }
-    columns
+    columns.into_vec()
 }
 
-/// Appends released fill columns back onto this shape's spare (outside the size-class pool).
-pub(crate) fn return_spare(spare: &RefCell<Vec<Vec<CellWord>>>, columns: Vec<Vec<CellWord>>) {
-    let mut saved = spare.borrow_mut();
-    for mut column in columns {
-        if saved.len() >= MAX_SPARE_COLUMNS {
-            break;
-        }
-        if column.capacity() == 0 || column.capacity() > MAX_SPARE_COLUMN_CAP {
-            continue;
-        }
-        column.clear();
-        saved.push(column);
+/// Returns released fill columns through the worker's bounded `ColumnPool`, dropping zero-capacity
+/// and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) directly back to the allocator.
+pub(crate) fn return_fill_columns<P: ColumnPool>(pool: &P, mut columns: Vec<Vec<CellWord>>) {
+    columns.retain(|column| {
+        let cap = column.capacity();
+        cap > 0 && cap <= MAX_SPARE_COLUMN_CAP
+    });
+    if columns.is_empty() {
+        return;
     }
+    pool.give(PoolColumns::from_vec(columns));
 }

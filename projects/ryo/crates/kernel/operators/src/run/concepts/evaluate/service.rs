@@ -62,12 +62,8 @@ where
             .map(Arc::clone)
     };
     if found.is_some() {
-        let _prepared = crate::run::concepts::writers::service::output_shape(
-            &mut state.store,
-            &mut state.prepared,
-            id,
-            &node.shape,
-        )?;
+        let _slot =
+            crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
     }
     Ok(found)
 }
@@ -100,12 +96,7 @@ where
     };
     let bound = Arc::new(step);
     *slot = Some(Arc::clone(&bound));
-    let _prepared = crate::run::concepts::writers::service::output_shape(
-        &mut state.store,
-        &mut state.prepared,
-        id,
-        &node.shape,
-    )?;
+    let _slot = crate::run::concepts::writers::service::ensure_output_slot(state, id, &node.shape);
     Ok(bound)
 }
 

@@ -8,8 +8,10 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
-use crate::run::concepts::writers::service::{finish, gather_keys, output_shape, temporary_writer};
-use crate::run::types::{FileBuffers, NodeRows, RunPhase, SourceSlot, WriterSlot};
+use crate::run::concepts::writers::service::{
+    ensure_output_slot, finish, gather_keys, temporary_writer,
+};
+use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
 
 /// Resolve a key column through supported producer shapes.
@@ -133,31 +135,15 @@ where
     else {
         return Err(OperatorFault::ShapeMismatch);
     };
-    let left = gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 0.into(),
-        },
-        left_shape,
-        lhs,
-        column,
-        keys.clone(),
-    )?;
-    let result = match gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 1.into(),
-        },
-        right_shape,
-        rhs,
-        right_column,
-        keys,
-    ) {
+    let left = gather_keys(buffers, left_shape, lhs, column, keys.clone())?;
+    let result = match gather_keys(buffers, right_shape, rhs, right_column, keys) {
         Ok(right) => {
             let state = buffers.as_mut();
-            let combined = output_shape(&mut state.store, &mut state.prepared, id, &node.shape)
+            let slot = ensure_output_slot(state, id, &node.shape);
+            let combined = state
+                .prepared_shapes
+                .get(slot.0)
+                .ok_or(OperatorFault::NotRun)
                 .and_then(|prepared| {
                     let left_read = state.store.read(&left);
                     let right_read = state.store.read(&right);
@@ -198,17 +184,8 @@ where
     let [left_shape, _] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let left = gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: 0.into(),
-        },
-        left_shape,
-        whole,
-        column,
-        keys,
-    )?;
+    let _ = id;
+    let left = gather_keys(buffers, left_shape, whole, column, keys)?;
     Ok(Some(left))
 }
 
@@ -294,18 +271,8 @@ where
     let Some(shape) = node.source_shapes.get(source) else {
         return Err(OperatorFault::MissingInput);
     };
-    gather_keys(
-        buffers,
-        SourceSlot {
-            node: id,
-            input: term.source,
-        },
-        shape,
-        selected,
-        term.column,
-        keys,
-    )
-    .map(Some)
+    let _ = id;
+    gather_keys(buffers, shape, selected, term.column, keys).map(Some)
 }
 
 /// Gather a nested antijoin's restricted left input and push it onto `stack` when non-empty.

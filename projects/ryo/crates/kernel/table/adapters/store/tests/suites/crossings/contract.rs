@@ -36,6 +36,8 @@ fn store_reads_filled_cells_in_place() {
 
     let events = kit.events();
     let p_write_filled: PointName = StorePoint::TablesWriteFilled.into();
+    let p_pool_list: PointName = StorePoint::PoolList.into();
+    let p_pool_take: PointName = StorePoint::PoolTake.into();
     let p_take: PointName = StorePoint::FillTake.into();
     let p_col: PointName = StorePoint::FillColumn.into();
     let p_filled: PointName = StorePoint::TablesFilled.into();
@@ -43,6 +45,10 @@ fn store_reads_filled_cells_in_place() {
         events,
         vec![
             Event::Enter(p_write_filled),
+            Event::Enter(p_pool_list),
+            Event::Leave(p_pool_list),
+            Event::Enter(p_pool_take),
+            Event::Leave(p_pool_take),
             Event::Leave(p_write_filled),
             Event::Enter(p_take),
             Event::Leave(p_take),
@@ -98,7 +104,7 @@ fn store_reads_filled_cells_in_place() {
             .cell(RowNumber::from(0), ColumnNumber::from(1)),
         CellWord::from(2_u64)
     );
-    assert_eq!(kit.pair(StorePoint::PoolTake), (1, 1));
+    assert_eq!(kit.pair(StorePoint::PoolTake), (3, 3));
     store.release(table);
     store.release(owned);
 }
