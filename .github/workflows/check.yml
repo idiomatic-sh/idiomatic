@@ -159,7 +159,8 @@ jobs:
           key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
       - env:
           BASE_REF: ${{ github.base_ref }}
-        run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'pr --diff "origin/${BASE_REF:-main}"' || 'lint,clippy,pr-main' }}
+          PRODUCT: ${{ matrix.product }}
+        run: asymptote check --root "projects/$PRODUCT" --groups ${{ github.event_name == 'pull_request' && 'pr --diff "origin/${BASE_REF:-main}"' || 'lint,clippy,pr-main' }}
   gate:
     needs: [changes, root, pull-request, check-linux]
     if: always()

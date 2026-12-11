@@ -27,14 +27,14 @@ WORKFLOWS = sorted(DIRECTORY.glob("*.yml"))
 
 # The one command a job's checks are, with optional root, groups, and --diff <rev>.
 CHECK = re.compile(
-    r"asymptote check( --root [\w./-]+)?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?"
+    r'asymptote check( --root (?:[\w./-]+|"[\w./$-]+"))?( --groups [a-z][a-z-]*(,[a-z][a-z-]*)*(value)?)?( --diff [\w./-]+)?'
 )
 # A job that does not check runs one hexagonal job command (`ci/<job>/command.py`) with plain arguments (or only actions).
 COMMAND = re.compile(r'(?:uv run|python3) ci/[a-z_]+/command\.py( (?:\'?[\w./=-]+\'?|--[a-z-]+="\$[A-Z_]+"))*')
 # Seeding a product's ratchet lock on the runner that judges it (benchmarks.yml).
 SEED = re.compile(r'asymptote (up --root projects/[\w-]+ --reason "seed on [\w.-]+"|down --root projects/[\w-]+)')
 SEED_CHECK = "asymptote check --root projects/ryo --groups bench"
-HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "GH_TOKEN", "INPUT_PRODUCT"}
+HANDED = {"BASE_REF", "CARGO_REGISTRY_TOKEN", "COMMIT", "GH_TOKEN", "INPUT_PRODUCT", "PRODUCT", "PRODUCTS"}
 # Allowed triggers per workflow.
 ALLOWED = {"workflow_dispatch", "pull_request"}
 REQUESTED = {"check.yml"}
@@ -413,16 +413,17 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     for diffing in ("changes", "pull-request", "check-linux"):
         checkout = next(step for step in jobs[diffing]["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout.get("with", {}).get("fetch-depth") == 0, diffing
-    # No raw `${{ github.base_ref }}` or `${{ inputs.product }}` interpolation inside any `run:` step of check.yml.
+    # No raw `${{ github.base_ref }}`, `${{ inputs.product }}`, or `${{ matrix.product }}` interpolation inside any `run:` step of check.yml.
     for job_name, defined in jobs.items():
         for step in defined.get("steps", []):
             cmd = str(step.get("run", ""))
             for expr in re.findall(r"\$\{\{.*?\}\}", cmd):
                 assert "github.base_ref" not in expr, f"check.yml:{job_name} interpolates github.base_ref directly in run:"
                 assert "inputs.product" not in expr, f"check.yml:{job_name} interpolates inputs.product directly in run:"
+                assert "matrix.product" not in expr, f"check.yml:{job_name} interpolates matrix.product directly in run:"
     # check-linux installs Node and Go strictly for tastemaker (sample builds in test-cli), leaving ryo and asymptote Node/Go-free,
     # runs --profile pr-rust --no-build, and ends in one `asymptote check` call (PR `pr --diff "origin/${BASE_REF:-main}"` with
-    # quoted BASE_REF via env, or `lint,clippy,pr-main` on main/dispatch).
+    # quoted BASE_REF and PRODUCT via env, or `lint,clippy,pr-main` on main/dispatch).
     linux_steps = jobs["check-linux"]["steps"]
     node_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-node@")]
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
@@ -431,13 +432,13 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
     assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
     expected_check_run = (
-        "asymptote check --root projects/${{ matrix.product }} --groups "
+        'asymptote check --root "projects/$PRODUCT" --groups '
         "${{ github.event_name == 'pull_request' && 'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main' }}"
     )
     check_steps = [step for step in linux_steps if "asymptote check" in step.get("run", "")]
     assert len(check_steps) == 1
     assert check_steps[0].get("run") == expected_check_run
-    assert check_steps[0].get("env") == {"BASE_REF": "${{ github.base_ref }}"}
+    assert check_steps[0].get("env") == {"BASE_REF": "${{ github.base_ref }}", "PRODUCT": "${{ matrix.product }}"}
 
 
 def test_nightly_yml_covers_slow_cross_os_and_release_checks() -> None:
@@ -535,18 +536,23 @@ def test_release_yml_uses_hexagonal_dispatch_and_publish_with_zero_bash_loops() 
     workflow = yaml.safe_load(read(DIRECTORY / "release.yml"))
     jobs = workflow["jobs"]
     dispatch_runs = [step["run"] for step in jobs["dispatch"]["steps"] if "run" in step]
-    assert dispatch_runs == [
-        "uv run ci/dispatch/command.py --commit ${{ github.event.workflow_run.head_sha }} --products '${{ needs.tag.outputs.products }}'"
-    ]
+    assert dispatch_runs == ['uv run ci/dispatch/command.py --commit="$COMMIT" --products="$PRODUCTS"']
+    (dispatching,) = [step for step in jobs["dispatch"]["steps"] if "ci/dispatch/command.py" in step.get("run", "")]
+    assert dispatching["env"] == {
+        "COMMIT": "${{ github.event.workflow_run.head_sha }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "PRODUCTS": "${{ needs.tag.outputs.products }}",
+    }
     publish = jobs["publish"]
     publish_runs = [step["run"] for step in publish["steps"] if "run" in step and not SETUP.fullmatch(step["run"].strip())]
     assert publish_runs == [
-        "uv run ci/release/command.py --dist dist --product ${{ matrix.product }} ${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}"
+        'uv run ci/release/command.py --dist dist --product="$PRODUCT" ${{ env.PUBLISH == \'true\' && \'--publish\' || \'--dry-run\' }}'
     ]
     (uploading,) = [step for step in publish["steps"] if "ci/release/command.py" in step.get("run", "")]
     assert uploading["env"] == {
         "CARGO_REGISTRY_TOKEN": "${{ env.PUBLISH == 'true' && steps.crates-io.outputs.token || '' }}",
         "GH_TOKEN": "${{ github.token }}",
+        "PRODUCT": "${{ matrix.product }}",
     }
     assert "secrets." not in read(DIRECTORY / "release.yml")
     assert publish["environment"] == "release" and "RELEASE_MAINTAINER" in publish["env"]["PUBLISH"]
