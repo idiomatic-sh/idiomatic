@@ -12,8 +12,7 @@ use asymptote_values::domain::violations::types::RepoPath;
 use crate::outbound::repository::errors::RepositoryError;
 
 use super::constants::{
-    HEAD, INDEX, INDEX_FILE, LS_TREE, MANIFEST_GLOB, MANIFEST_RENAMES, NEGATIVE_ANSWER, PATHS,
-    SEPARATOR,
+    HEAD, INDEX, INDEX_FILE, LS_TREE, MANIFEST_GLOB, MANIFEST_RENAMES, PATHS, SEPARATOR,
 };
 use crate::outbound::repository::types::{
     GitArguments, GitQuery, MatchedTargets, Printed, Targets,
@@ -203,9 +202,7 @@ pub(super) fn completed_with_input(
         .map_err(|error| RepositoryError::Failed {
             reason: error.to_string(),
         })?;
-    if output.status.success()
-        || (query == GitQuery::TargetDiff && output.status.code() == Some(NEGATIVE_ANSWER))
-    {
+    if output.status.success() {
         return Ok(output);
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -277,31 +274,6 @@ pub(super) fn tree(
             .collect(),
     );
     Ok(super::schemas::paths(&git(root, &arguments)?.0))
-}
-
-/// Ask Git's pathspec engine whether each distinct manifest glob matches any changed path.
-pub(super) fn selected_targets(
-    root: &ProductRoot,
-    targets: &Targets,
-    prefix: &GitArguments<'_>,
-    index: Option<&Path>,
-    query: GitQuery,
-) -> Result<Targets, RepositoryError> {
-    let mut matched = Targets::default();
-    for target in &targets.0 {
-        let glob = format!(":(glob){}", target.0);
-        let args = prefix
-            .0
-            .iter()
-            .copied()
-            .chain([PATHS, glob.as_str()])
-            .collect();
-        let output = completed(root, &GitArguments(args), index, query)?;
-        if !output.stdout.is_empty() || !output.status.success() {
-            let _inserted = matched.0.insert(target.clone());
-        }
-    }
-    Ok(matched)
 }
 
 /// Ask Git's pathspec engine for the first matched file path of each matching manifest glob.

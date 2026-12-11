@@ -2,7 +2,7 @@
 
 use super::types::{
     Against, CheckReport, CheckRequest, PlanDecision, PlannedTool, ReadFile, Reuse, RunReason,
-    SelectedTools, SkipReason, ToolRun,
+    SelectedTools, SkipReason, TargetSelection, ToolRun,
 };
 use crate::application::accepted_state::types::LockChanges;
 use crate::outbound::check_store::types::KeptReport;
@@ -98,7 +98,7 @@ pub(super) fn plan_tool(
     groups: &Groups,
     only_tools: &[ToolId],
     changes: Option<&ChangedPaths>,
-    matched_path: &dyn Fn(&Pathspec) -> Option<RepoPath>,
+    matched: &MatchedTargets,
     lock_changed: &LockChanges,
 ) -> PlanDecision {
     let group_ok = selects(groups, &tool.groups) == Running::Runs;
@@ -116,8 +116,8 @@ pub(super) fn plan_tool(
         }
         (None, Target::Glob(_)) => PlanDecision::Run(RunReason::FullCheck),
         (Some(_), Target::Glob(target)) => {
-            if let Some(path) = matched_path(target) {
-                PlanDecision::Run(RunReason::MatchedPath(path))
+            if let Some(matched_path) = matched.0.get(target) {
+                PlanDecision::Run(RunReason::MatchedPath(matched_path.clone()))
             } else if lock_selected {
                 PlanDecision::Run(RunReason::LockChanged)
             } else {
@@ -139,8 +139,7 @@ pub(super) fn plan_entries(
     configured: &[Tool],
     request: &CheckRequest,
     changes: Option<&ChangedPaths>,
-    matched: &MatchedTargets,
-    lock_changed: &LockChanges,
+    selection: &TargetSelection,
 ) -> Vec<PlannedTool> {
     configured
         .iter()
@@ -151,8 +150,8 @@ pub(super) fn plan_entries(
                 &request.groups,
                 &request.tools,
                 changes,
-                &|target| matched.0.get(target).cloned(),
-                lock_changed,
+                &selection.matched,
+                &selection.lock_changed,
             ),
         })
         .collect()
@@ -163,25 +162,18 @@ pub(super) fn select(
     configured: &[Tool],
     request: &CheckRequest,
     changes: Option<&ChangedPaths>,
-    matched: &Targets,
-    lock_changed: &LockChanges,
+    selection: &TargetSelection,
 ) -> SelectedTools {
     let mut tools = Vec::new();
     let mut excluded = Vec::new();
-    let matched_path = |target: &Pathspec| {
-        matched
-            .0
-            .contains(target)
-            .then(|| RepoPath(target.0.clone()))
-    };
     for tool in configured {
         match plan_tool(
             tool,
             &request.groups,
             &request.tools,
             changes,
-            &matched_path,
-            lock_changed,
+            &selection.matched,
+            &selection.lock_changed,
         ) {
             PlanDecision::Run(_) => tools.push(tool.clone()),
             PlanDecision::Skip(_) => excluded.push(tool.id.clone()),

@@ -83,9 +83,7 @@ pub struct Printed(pub Box<str>);
 pub(crate) enum GitQuery {
     /// A repository command succeeds on zero and reads temporary-index paths literally.
     Command,
-    /// Match a Git glob; zero is unchanged, one is changed.
-    TargetDiff,
-    /// List literal filenames matching a Git glob from the prepared index.
+    /// List literal filenames matching a Git glob from the prepared index or diff.
     TargetPaths,
     /// Ask Git for its absolute index path in the caller's working directory.
     HookIndex,

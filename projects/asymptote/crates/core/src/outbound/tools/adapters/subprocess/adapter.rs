@@ -23,6 +23,7 @@ use crate::outbound::tools::types::{
     Captured, Completion, Ending, ExitCode, GroupId, Invocation, StartProblem,
 };
 use asymptote_values::domain::manifest::types::Argument;
+use asymptote_values::domain::reports::types::Size;
 
 /// The subprocess tools adapter.
 #[derive(Debug)]
@@ -177,6 +178,17 @@ fn found(program: &Argument) -> &std::path::Path {
     std::path::Path::new(&*program.0)
 }
 
+/// Reads up to `limit` bytes from `pipe` into a captured string, then discards any remaining bytes
+/// until EOF so a chatty child process never blocks on a full pipe or fails with a broken pipe.
+pub(super) fn drain_capped(mut pipe: impl std::io::Read, limit: Size) -> Captured {
+    let mut buffer = Vec::new();
+    // A pipe that fails mid-read keeps what it gave: the capture is what the tool was seen to write.
+    drop(pipe.by_ref().take(limit.0).read_to_end(&mut buffer));
+    // Discard any bytes past the cap so the child's write end drains to EOF cleanly.
+    drop(std::io::copy(&mut pipe, &mut std::io::sink()));
+    Captured(String::from_utf8_lossy(&buffer).into())
+}
+
 /// Drains a pipe into `into` on a thread of its own.
 fn drain(
     pipe: Option<impl std::io::Read + Send + 'static>,
@@ -184,14 +196,8 @@ fn drain(
 ) -> Option<std::thread::JoinHandle<()>> {
     let pipe = pipe?;
     Some(std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        // A pipe that fails mid-read keeps what it gave: the capture is what the tool was seen to write.
-        drop(
-            pipe.take(MAX_OUTPUT.saturating_add(1))
-                .read_to_end(&mut buffer),
-        );
-        *into.lock().unwrap_or_else(PoisonError::into_inner) =
-            Captured(String::from_utf8_lossy(&buffer).into());
+        let captured = drain_capped(pipe, Size(MAX_OUTPUT.saturating_add(1)));
+        *into.lock().unwrap_or_else(PoisonError::into_inner) = captured;
     }))
 }
 

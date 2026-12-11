@@ -1,0 +1,8 @@
+version = 1
+parents = ["032004fe70618e614499ef921264850458a5676cede93c9afdaee25665680a29"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sources/adapters/disk/adapter.rs", level = "error", fingerprint = "c24e219285dbde02" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sources/adapters/disk/adapter.rs", level = "error", fingerprint = "fe0c0237770d3053" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/outbound/sources/adapters/disk/adapter.rs", level = "error", fingerprint = "df97f213b971a702" },
+]

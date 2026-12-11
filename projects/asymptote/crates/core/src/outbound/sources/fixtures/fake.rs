@@ -1,11 +1,13 @@
 //! The fake of the `sources` port: files held in memory.
 
 use std::collections::BTreeMap;
+use std::path::{Component, Path};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::outbound::sources::errors::SourcesError;
 use crate::outbound::sources::interface::SourcesPort;
+use asymptote_values::domain::reports::constants::ABSENT;
 use asymptote_values::domain::reports::types::{
     Digest, FileDigest, FileDigests, FileStat, FileState, Moment, Size, Stats,
 };
@@ -55,8 +57,24 @@ impl SourcesFake {
             .or_default() += 1;
     }
 
-    /// The state `path` has now: its size, and its writes as its modification time; absent when it is not held.
+    /// Where `path` leads outside the product, lexically or via `self.outside`, if it does.
+    fn outside_target(&self, path: &RepoPath) -> Option<RepoPath> {
+        let relative = Path::new(&*path.0);
+        if !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        {
+            return Some(path.clone());
+        }
+        self.outside.get(path).cloned()
+    }
+
+    /// The state `path` has now: its size, and its writes as its modification time; absent when it is not held or
+    /// lies outside the product.
     fn state(&self, path: &RepoPath) -> FileState {
+        if self.outside_target(path).is_some() {
+            return FileState::Absent;
+        }
         let Some(text) = self.get(path) else {
             return FileState::Absent;
         };
@@ -84,7 +102,7 @@ impl SourcesFake {
 
 impl SourcesPort for SourcesFake {
     fn read(&self, path: &RepoPath) -> Result<SourceText, SourcesError> {
-        if path.0.starts_with('/') || path.0.split('/').any(|segment| segment == "..") {
+        if self.outside_target(path).is_some() {
             return Err(SourcesError::Outside {
                 path: path.0.to_string(),
             });
@@ -113,24 +131,30 @@ impl SourcesPort for SourcesFake {
         FileDigests(
             paths
                 .iter()
-                .map(|path| FileDigest {
-                    path: path.clone(),
-                    digest: self.get(path).map_or_else(
-                        || Digest("absent".into()),
-                        |text| {
-                            let _read_before = self.reads.fetch_add(1, Ordering::Relaxed);
-                            Digest(text.0)
-                        },
-                    ),
+                .map(|path| {
+                    let digest = if self.outside_target(path).is_some() {
+                        Digest(ABSENT.into())
+                    } else {
+                        self.get(path).map_or_else(
+                            || Digest(ABSENT.into()),
+                            |text| {
+                                let _read_before = self.reads.fetch_add(1, Ordering::Relaxed);
+                                Digest(text.0)
+                            },
+                        )
+                    };
+                    FileDigest {
+                        path: path.clone(),
+                        digest,
+                    }
                 })
                 .collect(),
         )
     }
 
     fn locate(&self, path: &RepoPath) -> Located {
-        self.outside
-            .get(path)
-            .map_or(Located::Inside, |target| Located::Outside(target.clone()))
+        self.outside_target(path)
+            .map_or(Located::Inside, Located::Outside)
     }
 }
 

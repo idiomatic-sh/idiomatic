@@ -162,11 +162,10 @@ pub fn check(adapter: &impl RepositoryPort) {
                 let targets = crate::outbound::repository::types::Targets(
                     [Pathspec("a.rs".into())].into_iter().collect(),
                 );
-                if adapter.matching_targets(&range, &targets)? == targets
-                    && adapter
-                        .matching_target_paths(&range, &targets)?
-                        .0
-                        .contains_key(&Pathspec("a.rs".into()))
+                if adapter
+                    .matching_target_paths(&range, &targets)?
+                    .0
+                    .contains_key(&Pathspec("a.rs".into()))
                 {
                     "Changed".to_owned()
                 } else {

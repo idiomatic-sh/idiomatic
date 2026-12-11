@@ -1,12 +1,15 @@
-//! What every `sources` adapter must pass: a file beneath the root is read, a path out of it is refused, and a
-//! missing file is unreadable, and a file beneath the root is located inside it.
+//! What every `sources` adapter must pass: a file beneath the root is read, stat'd, digested, and
+//! located inside it, while lexical escapes, absolute paths, and escaping links (including broken
+//! ones) are refused by `read`, reported absent by `stats` and `digests`, and located outside by
+//! `locate`.
 
 // Error locations are contractual; diagnostic wording belongs to each implementation.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::sources::errors::SourcesError;
 use crate::outbound::sources::interface::SourcesPort;
-use asymptote_values::domain::reports::types::{FileStat, FileState};
+use asymptote_values::domain::reports::constants::ABSENT;
+use asymptote_values::domain::reports::types::{Digest, FileStat, FileState};
 use asymptote_values::domain::violations::types::{Located, RepoPath};
 
 /// The path read.
@@ -16,7 +19,9 @@ type Value = std::borrow::Cow<'static, str>;
 /// The sources' error, which a refusal row expects by its path.
 type Failure = SourcesError;
 
-/// The contract's rows: every implementation runs them, over a root holding `src/a.rs` with the text `fn a() {}`.
+/// The contract's rows: every implementation runs them, over a root holding `src/a.rs` with the
+/// text `fn a() {}`, a sibling file outside it at `../secret`, an escaping link `out`, and a
+/// broken escaping link `broken_out`.
 pub const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_file_beneath_the_root_is_read"),
@@ -27,11 +32,11 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_path_out_of_the_root_is_refused"),
         word: Word::Refuses,
-        input: || "../a.rs",
+        input: || "../secret",
         expect: Expect::Refusal(|actual| {
             if actual
                 == &(SourcesError::Outside {
-                    path: "../a.rs".into(),
+                    path: "../secret".into(),
                 })
             {
                 crate::cases::Selection::Matches
@@ -48,6 +53,34 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
             if actual
                 == &(SourcesError::Outside {
                     path: "/etc/hosts".into(),
+                })
+            {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_link_out_of_the_root_is_refused"),
+        word: Word::Refuses,
+        input: || "out",
+        expect: Expect::Refusal(|actual| {
+            if actual == &(SourcesError::Outside { path: "out".into() }) {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_broken_link_out_of_the_root_is_refused"),
+        word: Word::Refuses,
+        input: || "broken_out",
+        expect: Expect::Refusal(|actual| {
+            if actual
+                == &(SourcesError::Outside {
+                    path: "broken_out".into(),
                 })
             {
                 crate::cases::Selection::Matches
@@ -92,6 +125,10 @@ pub fn check(adapter: &impl SourcesPort) {
     let paths = [
         RepoPath("src/a.rs".into()),
         RepoPath("src/missing.rs".into()),
+        RepoPath("../secret".into()),
+        RepoPath("/etc/hosts".into()),
+        RepoPath("out".into()),
+        RepoPath("broken_out".into()),
     ];
     let stats = adapter.stats(&paths);
     assert!(
@@ -102,24 +139,49 @@ pub fn check(adapter: &impl SourcesPort) {
                     state: FileState::Present { .. },
                     ..
                 },
-                FileStat {
-                    state: FileState::Absent,
-                    ..
-                }
-            ]
+                absent @ ..
+            ] if absent.len() == 5
+                && absent
+                    .iter()
+                    .all(|entry| entry.state == FileState::Absent)
         ),
-        "a present file has a size and a time, a missing one is absent"
+        "a present file has a size and a time; missing and outside paths are absent"
     );
+    let absent_digest = Digest(ABSENT.into());
     let digests = adapter.digests(&paths).0;
-    assert_eq!(digests.len(), 2, "every path has a digest");
-    assert_ne!(
-        digests.first().map(|first| &first.digest),
-        digests.get(1).map(|second| &second.digest),
-        "a present file's digest is not an absent one's"
+    assert!(
+        matches!(
+            digests.as_slice(),
+            [present, rest @ ..]
+                if present.digest != absent_digest
+                    && rest.len() == 5
+                    && rest.iter().all(|entry| entry.digest == absent_digest)
+        ),
+        "a present file has a non-absent digest; missing and outside paths yield the absent digest"
     );
     assert_eq!(
         adapter.locate(&RepoPath("src/a.rs".into())),
         Located::Inside,
         "a file beneath the root is located inside it"
     );
+    assert_eq!(
+        adapter.locate(&RepoPath("src/missing.rs".into())),
+        Located::Inside,
+        "a missing file beneath the root is located inside it"
+    );
+    for outside in [
+        "../secret",
+        "../../outside/new.rs",
+        "/etc/hosts",
+        "out",
+        "broken_out",
+    ] {
+        assert!(
+            matches!(
+                adapter.locate(&RepoPath(outside.into())),
+                Located::Outside(_)
+            ),
+            "path `{outside}` must be located outside the root"
+        );
+    }
 }
