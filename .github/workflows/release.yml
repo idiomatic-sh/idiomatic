@@ -6,7 +6,8 @@
 # `ci/release/command.py`.
 name: release
 on:
-  workflow_run:
+  # Guarded in `tag` to `event == 'push' && conclusion == 'success'` on `main` alone; never checks out untrusted PR code.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [check]
     types: [completed]
     branches: [main]
@@ -65,9 +66,11 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           enable-cache: false
-      - run: uv run ci/dispatch/command.py --commit ${{ github.event.workflow_run.head_sha }} --products '${{ needs.tag.outputs.products }}'
+      - run: uv run ci/dispatch/command.py --commit="$COMMIT" --products="$PRODUCTS"
         env:
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
+          PRODUCTS: ${{ needs.tag.outputs.products }}
   groups:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
@@ -230,7 +233,8 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-io
         if: env.PUBLISH == 'true'
-      - run: uv run ci/release/command.py --dist dist --product ${{ matrix.product }} ${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}
+      - run: uv run ci/release/command.py --dist dist --product="$PRODUCT" ${{ env.PUBLISH == 'true' && '--publish' || '--dry-run' }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ env.PUBLISH == 'true' && steps.crates-io.outputs.token || '' }}
           GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ matrix.product }}
