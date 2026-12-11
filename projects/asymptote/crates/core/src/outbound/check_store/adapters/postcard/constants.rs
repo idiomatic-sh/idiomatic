@@ -33,3 +33,5 @@ pub(super) const TIMED_OUT: &str = "timed-out";
 pub(super) const UNSTARTABLE: &str = "unstartable";
 /// A run whose output could not be read.
 pub(super) const UNREADABLE: &str = "unreadable";
+/// A run whose `JUnit` report contained failing or erroring test cases.
+pub(super) const TESTS_FAILED: &str = "tests-failed";

@@ -10,6 +10,8 @@ pub(super) const HEADER: &str = "# The tools asymptote runs, each in one or more
 pub(super) const SARIF: &str = "sarif";
 /// The `output` a Bencher Metric Format tool names.
 pub(super) const BMF: &str = "bmf";
+/// The `output` a `JUnit` tool names.
+pub(super) const JUNIT: &str = "junit";
 /// How long a tool that names no timeout may run.
 pub(super) const TIMEOUT: u64 = 600;
 /// The segment of a path that names the directory it is in.

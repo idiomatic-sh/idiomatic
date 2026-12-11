@@ -14,7 +14,8 @@ use asymptote_core::inbound::use_cases::check::types::{
 };
 use asymptote_core::outbound::manifest::types::HookTable;
 use asymptote_values::domain::judgement::types::{
-    Failure, Judgement as Judged, StaleReason, Status, Verdict,
+    Failure, Judgement as Judged, StaleReason, Status, TestFailure, TestLocation, TestOutcome,
+    Verdict,
 };
 use asymptote_values::domain::manifest::service::{groups, hooked, mapped};
 use asymptote_values::domain::manifest::types::{Group, Groups, HookWord, Layout};
@@ -295,10 +296,58 @@ pub(super) struct UnjudgedSchema {
     pub why: String,
 }
 
+/// One failing or erroring test case from a `JUnit` report, as JSON reads it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct TestFailureSchema {
+    /// The test case's classname, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    classname: Option<String>,
+    /// The test case's name.
+    name: String,
+    /// The source file, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    /// The one-based line number, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u32>,
+    /// `failure` or `error`.
+    outcome: String,
+    /// The summary message, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    /// The bounded failure body tail, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+}
+
+impl From<&TestFailure> for TestFailureSchema {
+    fn from(failure: &TestFailure) -> Self {
+        let non_empty = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+        let (file, line) = match &failure.location {
+            TestLocation::Unknown => (None, None),
+            TestLocation::File(path) => (Some(path.0.to_string()), None),
+            TestLocation::Line(path, number) => (Some(path.0.to_string()), Some(number.0)),
+        };
+        Self {
+            classname: non_empty(&failure.classname.0),
+            name: failure.name.0.to_string(),
+            file,
+            line,
+            outcome: match failure.outcome {
+                TestOutcome::Failure => "failure",
+                TestOutcome::Error => "error",
+            }
+            .to_owned(),
+            message: non_empty(&failure.message.0),
+            detail: non_empty(&failure.detail.0),
+        }
+    }
+}
+
 /// How a run ended when it failed, as JSON reads it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(super) struct FailureSchema {
-    /// `exited`, `signalled`, `timed-out`, `unstartable` or `unreadable`.
+    /// `exited`, `signalled`, `timed-out`, `unstartable`, `unreadable`, or `tests-failed`.
     pub ended: String,
     /// The exit code, for `exited`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -363,6 +412,9 @@ pub(super) struct ToolSchema {
     /// How it failed; absent when it completed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<FailureSchema>,
+    /// Failing test cases from a `JUnit` report; absent for other tools or passing runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub test_failures: Vec<TestFailureSchema>,
 }
 
 /// A fix command that did not succeed, as JSON reads it.
@@ -417,6 +469,60 @@ pub(super) struct CheckReportSchema {
     pub sarif: Option<String>,
 }
 
+/// Formats a test case identifier from its classname and name.
+fn test_identifier(failure: &TestFailure) -> String {
+    match (failure.classname.0.is_empty(), failure.name.0.is_empty()) {
+        (false, false) => format!("{}::{}", failure.classname.0, failure.name.0),
+        (true, false) => failure.name.0.to_string(),
+        (false, true) => failure.classname.0.to_string(),
+        (true, true) => "(unnamed test)".to_owned(),
+    }
+}
+
+/// Formats actionable terminal lines for a tool's failing `JUnit` test cases.
+fn test_failure_lines(tool: &str, failures: &[TestFailure]) -> Vec<String> {
+    if failures.is_empty() {
+        return vec![format!("{tool}: failed: tests failed")];
+    }
+    let mut lines = Vec::new();
+    for item in failures {
+        let ident = test_identifier(item);
+        let summary = if item.message.0.is_empty() {
+            match item.outcome {
+                TestOutcome::Failure => "test failed",
+                TestOutcome::Error => "test errored",
+            }
+        } else {
+            &item.message.0
+        };
+        let headline = match &item.location {
+            TestLocation::Line(path, line) => {
+                format!("{}:{}: {tool}: {ident}: {summary}", path.0, line.0)
+            }
+            TestLocation::File(path) => format!("{}: {tool}: {ident}: {summary}", path.0),
+            TestLocation::Unknown => format!("{tool}: {ident}: {summary}"),
+        };
+        lines.push(headline);
+        if !item.detail.0.is_empty() && item.detail.0.trim() != item.message.0.trim() {
+            for detail_line in item.detail.0.lines() {
+                lines.push(format!("  {detail_line}"));
+            }
+        }
+    }
+    lines
+}
+
+/// Compact summary of failing test cases for JSON `said` and fallback strings.
+fn test_failure_summary(failures: &[TestFailure]) -> String {
+    if failures.is_empty() {
+        "tests failed".to_owned()
+    } else if failures.len() == 1_usize {
+        "1 test failed".to_owned()
+    } else {
+        format!("{} tests failed", failures.len())
+    }
+}
+
 /// Why a tool failed, said for the user.
 fn failure(failure: &Failure) -> String {
     let said = |stderr: &str| {
@@ -432,6 +538,7 @@ fn failure(failure: &Failure) -> String {
         Failure::TimedOut { after } => format!("ran past its timeout of {} s", after.0),
         Failure::Unstartable(problem) => format!("could not start: {}", problem.0),
         Failure::Unreadable { problem, stderr } => format!("{}{}", problem.0, said(&stderr.0)),
+        Failure::TestsFailed { failures } => test_failure_summary(failures),
     }
 }
 
@@ -449,6 +556,7 @@ fn fix_failure(failure: &Failure) -> String {
         Failure::TimedOut { after } => format!("fix timed out after {} s", after.0),
         Failure::Unstartable(problem) => format!("fix could not start: {}", problem.0),
         Failure::Unreadable { problem, .. } => format!("fix could not be read: {}", problem.0),
+        Failure::TestsFailed { failures } => format!("fix {}", test_failure_summary(failures)),
     }
 }
 
@@ -461,6 +569,12 @@ fn failure_schema(failure: &Failure) -> FailureSchema {
         Failure::TimedOut { after } => ("timed-out", None, Some(after.0), None),
         Failure::Unstartable(problem) => ("unstartable", None, None, said(&problem.0)),
         Failure::Unreadable { problem, .. } => ("unreadable", None, None, said(&problem.0)),
+        Failure::TestsFailed { failures } => (
+            "tests-failed",
+            None,
+            None,
+            Some(test_failure_summary(failures)),
+        ),
     };
     FailureSchema {
         ended: ended.to_owned(),
@@ -621,6 +735,12 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
             error: match &run.run.status {
                 Status::Completed => None,
                 Status::Failed(cause) => Some(failure_schema(cause)),
+            },
+            test_failures: match &run.run.status {
+                Status::Failed(Failure::TestsFailed { failures }) => {
+                    failures.iter().map(TestFailureSchema::from).collect()
+                }
+                Status::Completed | Status::Failed(_) => Vec::new(),
             },
         })
         .collect();
@@ -945,11 +1065,14 @@ pub(super) fn said(layout: Layout, checked: &[CheckedSchema]) -> Vec<String> {
             .failed_fixes
             .iter()
             .map(|failed| format!("{}: {}", failed.tool.0, fix_failure(&failed.failure)));
-        let tools = report.runs.iter().filter_map(|ran| match &ran.run.status {
-            Status::Failed(cause) => {
-                Some(format!("{}: failed: {}", ran.run.tool.0, failure(cause)))
+        let tools = report.runs.iter().flat_map(|ran| match &ran.run.status {
+            Status::Failed(Failure::TestsFailed { failures }) => {
+                test_failure_lines(&ran.run.tool.0, failures)
             }
-            Status::Completed => None,
+            Status::Failed(cause) => {
+                vec![format!("{}: failed: {}", ran.run.tool.0, failure(cause))]
+            }
+            Status::Completed => Vec::new(),
         });
         lines.extend(fixes.chain(tools).map(|line| match layout {
             Layout::Product => line,

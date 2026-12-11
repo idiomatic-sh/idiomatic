@@ -228,11 +228,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
+        name: CaseName("a_junit_tool_reads_as_junit_output"),
+        word: Word::Succeeds,
+        input: || "[[tools]]\nid = \"unit\"\nrun = [\"pytest\", \"--junitxml=-\"]\ngroups = [\"test\"]\noutput = \"junit\"\n",
+        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:Junit:test:2")),
+    },
+    Case {
         name: CaseName("an_output_asymptote_does_not_read_is_refused"),
         word: Word::Refuses,
         input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\noutput = \"ruff\"\n",
         expect: Expect::Refusal(|actual| {
-            if actual == "tool `a`: `output` is `sarif`, `bmf` or absent, not `ruff`" {
+            if actual == "tool `a`: `output` is `sarif`, `bmf`, `junit` or absent, not `ruff`" {
                 crate::cases::Selection::Matches
             } else {
                 crate::cases::Selection::Differs

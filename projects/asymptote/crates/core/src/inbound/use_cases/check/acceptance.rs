@@ -87,6 +87,7 @@ fn failed_as(failure: &asymptote_values::domain::judgement::types::Failure) -> S
         Failure::TimedOut { after } => format!("timed out after {} s", after.0),
         Failure::Unstartable(problem) => format!("could not start: {}", problem.0),
         Failure::Unreadable { problem, .. } => format!("could not be read: {}", problem.0),
+        Failure::TestsFailed { failures } => format!("{} test(s) failed", failures.len()),
     }
 }
 
@@ -357,7 +358,7 @@ pub(crate) fn real_check(
     use asymptote_core::inbound::use_cases::check::use_case::CheckUseCaseImpl;
     use asymptote_core::outbound::repository::interface::RepositoryPort;
     use asymptote_core::outbound::{
-        bmf, check_store, digest, lock, manifest, repository, sarif, sources, tools,
+        bmf, check_store, digest, junit, lock, manifest, repository, sarif, sources, tools,
     };
     use std::sync::Arc;
     let product = ProductRoot(root.display().to_string().into());
@@ -376,6 +377,7 @@ pub(crate) fn real_check(
         )),
         sarif: Arc::new(sarif::factory::serde_sarif()),
         bmf: Arc::new(bmf::factory::json()),
+        junit: Arc::new(junit::factory::xml()),
         lock: Arc::new(lock::factory::toml(product.clone())),
         sources: Arc::new(sources::factory::disk(product)),
         digest: Arc::new(digest::factory::blake3()),

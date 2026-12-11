@@ -5,6 +5,7 @@ pub mod check_store;
 pub mod clock;
 pub mod digest;
 pub mod hooks;
+pub mod junit;
 pub mod lock;
 pub mod manifest;
 pub mod matching;

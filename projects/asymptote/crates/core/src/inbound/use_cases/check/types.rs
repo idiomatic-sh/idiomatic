@@ -7,6 +7,7 @@ use crate::outbound::bmf::interface::BmfPort;
 use crate::outbound::check_store::interface::CheckStorePort;
 use crate::outbound::digest::interface::DigestPort;
 use crate::outbound::digest::types::LineFingerprints;
+use crate::outbound::junit::interface::JunitPort;
 use crate::outbound::lock::interface::LockPort;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::repository::interface::RepositoryPort;
@@ -134,6 +135,8 @@ pub struct CheckPorts {
     pub sarif: Arc<dyn SarifPort>,
     /// The tools' Bencher Metric Format.
     pub bmf: Arc<dyn BmfPort>,
+    /// The tools' `JUnit` reports.
+    pub junit: Arc<dyn JunitPort>,
     /// The lock, which an improved perf record is written to.
     pub lock: Arc<dyn LockPort>,
     /// The files tools report on.

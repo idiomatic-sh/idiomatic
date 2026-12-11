@@ -73,7 +73,7 @@ fn build_product(
     use asymptote_core::inbound::use_cases::check::types::CheckPorts;
     use asymptote_core::inbound::use_cases::check::use_case::CheckUseCaseImpl;
     use asymptote_core::outbound::{
-        bmf, check_store, digest, lock, manifest, repository, sarif, sources, tools,
+        bmf, check_store, digest, junit, lock, manifest, repository, sarif, sources, tools,
     };
 
     let running = tools::factory::ToolsConnection::new()
@@ -89,6 +89,7 @@ fn build_product(
         tools: Arc::new(tools::factory::subprocess(running)),
         sarif: Arc::new(sarif::factory::serde_sarif()),
         bmf: Arc::new(bmf::factory::json()),
+        junit: Arc::new(junit::factory::xml()),
         lock: Arc::new(lock::factory::toml(root.clone())),
         sources: Arc::new(sources::factory::disk(root.clone())),
         digest: Arc::new(digest::factory::blake3()),

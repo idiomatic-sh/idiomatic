@@ -315,3 +315,66 @@ fn a_moved_products_comparison_uses_its_historical_lock() {
     assert!(!new.status.success());
     assert!(said(&new).contains("1 introduced"), "{}", said(&new));
 }
+
+#[test]
+fn junit_output_forwards_structured_failures_fails_closed_and_never_lockfiles() {
+    let repository = init_repo();
+    let repo = repository.path();
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        "[[tools]]\nid = \"unit\"\ngroups = [\"test\"]\nrun = [\"sh\", \"-c\", \"cat report.xml; exit $(cat exit.code)\"]\noutput = \"junit\"\n",
+    )
+    .expect("manifest");
+    std::fs::write(
+        repo.join("report.xml"),
+        r#"<?xml version="1.0"?><testsuites><testsuite name="s" tests="1"><testcase classname="pkg" name="test_ok"/></testsuite></testsuites>"#,
+    )
+    .expect("passing junit");
+    std::fs::write(repo.join("exit.code"), "0").expect("exit 0");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "init"]);
+
+    // Passing JUnit XML with exit 0 passes and `up` writes zero lockfile records.
+    let pass = asymptote(repo, &["check"]);
+    assert!(pass.status.success(), "pass: {}", said(&pass));
+    let up_pass = asymptote(repo, &["up", "--reason", "noop"]);
+    assert!(up_pass.status.success(), "up noop: {}", said(&up_pass));
+    assert!(!repo.join(".asymptote/operations").exists());
+
+    // Failing JUnit XML with exit 0 still fails closed and prints structured test failures.
+    std::fs::write(
+        repo.join("report.xml"),
+        r#"<testsuite name="s" tests="2" failures="1" errors="1"><testcase classname="pkg.auth" name="test_login" file="tests/auth.py" line="42"><failure message="a &lt; b &amp; &quot;c&quot;"><![CDATA[assert 401 == 200]]></failure></testcase><testcase classname="pkg.db" name="test_conn"><error message="boom"/></testcase></testsuite>"#,
+    )
+    .expect("failing junit");
+    let fail_zero = asymptote(repo, &["check"]);
+    assert!(!fail_zero.status.success(), "fail-closed on exit 0");
+    let text = said(&fail_zero);
+    assert!(
+        text.contains("tests/auth.py:42: unit: pkg.auth::test_login: a < b & \"c\""),
+        "located failure: {text}"
+    );
+    assert!(text.contains("  assert 401 == 200"), "cdata body: {text}");
+    assert!(
+        text.contains("unit: pkg.db::test_conn: boom"),
+        "unlocated error: {text}"
+    );
+    let up_fail = asymptote(repo, &["up", "--reason", "never"]);
+    assert!(!up_fail.status.success(), "up must refuse failing junit");
+    assert!(!repo.join(".asymptote/operations").exists());
+
+    // Non-zero exit with corrupt XML falls back to stdout diagnostic.
+    std::fs::write(
+        repo.join("report.xml"),
+        "fatal: import error before tests\n",
+    )
+    .expect("corrupt");
+    std::fs::write(repo.join("exit.code"), "2").expect("exit 2");
+    let fallback = asymptote(repo, &["check"]);
+    assert!(!fallback.status.success(), "corrupt nonzero fails");
+    assert!(
+        said(&fallback).contains("fatal: import error before tests"),
+        "fallback tail: {}",
+        said(&fallback)
+    );
+}

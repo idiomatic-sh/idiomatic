@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use super::constants::{TAIL_BYTES, TAIL_LINES};
-use super::service::{compare, lowered, tail, tail_or_stdout, verdict};
+use super::constants::{TAIL_BYTES, TAIL_LINES, TEST_DETAIL_BYTES, TEST_DETAIL_LINES};
+use super::service::{compare, lowered, tail, tail_or_stdout, test_detail, verdict};
 use super::types::{Failure as Ended, Inventory, Problem, Run, Status, Tail};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::operations::types::{Count, Day, Provenance, Reason, Record};
@@ -40,6 +40,8 @@ enum Scene {
     TailBothEmpty,
     /// Huge single-line output is bounded from the end on a UTF-8 boundary.
     TailBoundsHugeLine,
+    /// Per-test failure body is trimmed and bounded to compact line and byte limits.
+    TestDetailBounds,
 }
 
 /// `new/accepted/resolved/stale verdict`.
@@ -118,6 +120,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("tail_bounds_a_huge_single_line_from_its_end_on_a_utf8_boundary"),
         word: Word::Succeeds,
         input: || Scene::TailBoundsHugeLine,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("test_detail_trims_and_bounds_body_to_compact_tail"),
+        word: Word::Succeeds,
+        input: || Scene::TestDetailBounds,
         expect: Expect::Value(String::new()),
     },
 ];
@@ -231,6 +239,23 @@ fn tail_scene(scene: Scene) -> Option<Value> {
                 },
             )
         }
+        Scene::TestDetailBounds => {
+            let empty = test_detail(&Tail("  \n\t ".into()));
+            let lines = (1_usize..=20_usize)
+                .map(|index| format!("trace {index}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let kept = test_detail(&Tail(format!("\n{lines}\n  ").into()));
+            let ok = empty.0.is_empty()
+                && kept.0.lines().count() == TEST_DETAIL_LINES
+                && kept.0.len() <= TEST_DETAIL_BYTES
+                && kept.0.lines().last() == Some("trace 20");
+            Some(if ok {
+                String::new()
+            } else {
+                format!("empty={:?} kept={:?}", empty.0, kept.0)
+            })
+        }
         Scene::Surplus
         | Scene::Partly
         | Scene::Retired
@@ -294,7 +319,8 @@ fn subject(scene: Input) -> Value {
         | Scene::TailEmptyStderrUsesStdout
         | Scene::TailWhitespaceStderrUsesStdout
         | Scene::TailBothEmpty
-        | Scene::TailBoundsHugeLine => return String::new(),
+        | Scene::TailBoundsHugeLine
+        | Scene::TestDetailBounds => return String::new(),
     };
     let mut violations = vec![violation(known); seen];
     if let Scene::Moved = scene {
