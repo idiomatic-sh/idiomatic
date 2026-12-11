@@ -117,6 +117,15 @@ pub(crate) struct PairEquijoinColumns {
     pub partner: ColumnNumber,
 }
 
+/// Whether a derived partner node merits keyed restriction pushdown before extracting keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeEligibility {
+    /// Proceed with keyed restriction pushdown.
+    Eligible,
+    /// Skip keyed restriction and evaluate normally.
+    Skip,
+}
+
 /// Eligible single-consumer derived node targeted by two-source `Select` keyed pushdown.
 pub(crate) struct PairTarget<'a> {
     /// Plan node of the eligible derived producer.

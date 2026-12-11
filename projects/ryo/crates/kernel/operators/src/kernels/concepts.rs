@@ -10,6 +10,7 @@ pub(crate) mod partitions;
 pub(crate) mod recipe;
 pub(crate) mod select;
 pub(crate) mod select_order;
+pub(crate) mod select_uniqueness;
 pub(crate) mod storage;
 pub(crate) mod subgraph;
 pub(crate) mod traversal;

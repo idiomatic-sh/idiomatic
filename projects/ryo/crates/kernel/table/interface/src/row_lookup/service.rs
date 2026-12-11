@@ -115,18 +115,27 @@ fn postings(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     if keys.is_empty() {
         return sparse(keys, spare);
     }
-    let mut min_present = u64::MAX;
-    let mut max_present = 0_u64;
-    let mut has_null = false;
+    let mut lo = u64::MAX;
+    let mut hi = 0_u64;
     for &key in keys {
         let raw = u64::from(key);
-        if raw == u64::MAX {
-            has_null = true;
-        } else {
-            min_present = min_present.min(raw);
-            max_present = max_present.max(raw);
-        }
+        lo = lo.min(raw);
+        hi = hi.max(raw);
     }
+    let (min_present, max_present, has_null) = if hi == u64::MAX {
+        let mut min_p = u64::MAX;
+        let mut max_p = 0_u64;
+        for &key in keys {
+            let raw = u64::from(key);
+            if raw != u64::MAX {
+                min_p = min_p.min(raw);
+                max_p = max_p.max(raw);
+            }
+        }
+        (min_p, max_p, true)
+    } else {
+        (lo, hi, false)
+    };
     if min_present == u64::MAX {
         return dense(
             keys,

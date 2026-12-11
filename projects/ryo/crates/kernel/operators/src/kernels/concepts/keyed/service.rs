@@ -1,7 +1,7 @@
 //! Keyed antijoin right-side recognition and restricted union/antijoin helpers.
 use super::schema::{
-    AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame, ProbeTarget,
-    RestrictedTarget, SelectedKey,
+    AntiStep, Form, PairEquijoinColumns, PairTarget, PendingAnti, PendingPairFrame,
+    ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::{antijoin, select, union};
@@ -555,6 +555,50 @@ where
         node: producer,
         form,
     }))
+}
+
+/// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
+pub(crate) fn pair_probe_eligibility<S>(
+    program: &PreparedProgram,
+    buffers: &FileBuffers<S>,
+    phase: &RunPhase<'_>,
+    target_id: PlanNodeId,
+    target_col: ColumnNumber,
+    driver_rows: ryo_table::RowCount,
+) -> Result<ProbeEligibility, OperatorFault>
+where
+    S: Tables,
+{
+    const LIGHT_SELECT_MAX_DRIVER_ROWS: usize = 256;
+    const HEAVY_SUBGRAPH_MIN_WEIGHT: u16 = 8;
+    const SUBGRAPH_ENTRY_MIN_WEIGHT: u16 = 4;
+    if let Some(target) = pair_probe_target(program, buffers, phase, target_id, target_col)? {
+        let lightweight_select = matches!(target.form, Form::Select(_))
+            && target.node.profile.subgraph_weight.0 < HEAVY_SUBGRAPH_MIN_WEIGHT;
+        if lightweight_select && usize::from(driver_rows) > LIGHT_SELECT_MAX_DRIVER_ROWS {
+            return Ok(ProbeEligibility::Skip);
+        }
+        return Ok(ProbeEligibility::Eligible);
+    }
+    let Some(node) = program
+        .as_ref()
+        .nodes
+        .get(crate::prepare::concepts::demands::service::plan_index(target_id).0)
+    else {
+        return Err(OperatorFault::MissingInput);
+    };
+    if node.profile.subgraph_weight.0 < SUBGRAPH_ENTRY_MIN_WEIGHT {
+        return Ok(ProbeEligibility::Skip);
+    }
+    if crate::kernels::concepts::subgraph::service::partition_subgraph_entry(
+        program, buffers, phase, target_id, target_col,
+    )?
+    .is_some()
+    {
+        Ok(ProbeEligibility::Eligible)
+    } else {
+        Ok(ProbeEligibility::Skip)
+    }
 }
 
 /// Materialize a fresh empty temporary table with `shape` for `id` without touching memo slots.

@@ -476,8 +476,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Ok(ScalarCell::from(matched(left, &test, res)))
     }
 
-    /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
-    fn run_select_pair<S>(
+    /// Execute a distinct two-source select using sorted-band or pushdown equijoin.
+    fn run_select_pair_distinct<S>(
         &self,
         spec: SelectSpec<'_>,
         inputs: &[S],
@@ -488,20 +488,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     where
         S: TableRead,
     {
-        use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
+        use crate::kernels::concepts::band::schema::PairContext;
         use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::operator_catalog::concepts::select_execution::service::{
-            Fallibility, has_fallible,
-        };
         let select = spec.select;
-        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
-            return Ok(BandHandled::Fallback);
-        }
-        let distinct = select.multiplicity == Multiplicity::Distinct;
-        if distinct {
-            crate::run::concepts::resources::service::clear(scratch.seen);
-        }
+        crate::run::concepts::resources::service::clear(scratch.seen);
         let columns = inputs
             .iter()
             .map(crate::operator_catalog::concepts::columns::service::all_columns)
@@ -531,12 +521,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             &mut eval,
             &mut |pair, eval_fn| {
                 if fields.is_empty() {
-                    if distinct {
-                        if empty_emit == EmptyEmit::Emitted {
-                            return Ok(());
-                        }
-                        empty_emit = EmptyEmit::Emitted;
+                    if empty_emit == EmptyEmit::Emitted {
+                        return Ok(());
                     }
+                    empty_emit = EmptyEmit::Emitted;
                     writer.row(&[]);
                     return Ok(());
                 }
@@ -545,30 +533,95 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     let word = eval_proj(proj, &pair, eval_fn)?;
                     field.push(word);
                 }
-                if distinct {
-                    let next_row = RowNumber::from(
-                        u32::try_from(row_index)
-                            .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
-                    );
-                    let dup = crate::run::concepts::resources::service::first_by_cell(
-                        seen,
-                        ryo_table::Count::from(fields.len()),
-                        next_row,
-                        |col, at| {
-                            fields
-                                .get(usize::from(col))
-                                .and_then(|column| {
-                                    column.get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
-                                })
-                                .copied()
-                                .unwrap_or_else(|| u64::MAX.into())
-                        },
-                    );
-                    if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
-                        for field in &mut fields {
-                            let _discarded = field.pop();
-                        }
+                let dup = Self::check_output_duplicate(
+                    seen,
+                    ryo_table::Count::from(fields.len()),
+                    ryo_table::Count::from(row_index),
+                    |col, at| {
+                        fields
+                            .get(usize::from(col))
+                            .and_then(|column| {
+                                column.get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
+                            })
+                            .copied()
+                            .unwrap_or_else(|| u64::MAX.into())
+                    },
+                )?;
+                if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
+                    for field in &mut fields {
+                        let _discarded = field.pop();
                     }
+                }
+                Ok(())
+            },
+        );
+        for mut field in fields {
+            if outcome.is_err() {
+                field.clear();
+            }
+            ryo_table::TableFill::column(writer, field);
+        }
+        outcome
+    }
+
+    /// Execute a two-source select using sorted-band or pushdown equijoin when eligible.
+    fn run_select_pair<S>(
+        &self,
+        spec: SelectSpec<'_>,
+        inputs: &[S],
+        resources: &mut impl Resources,
+        writer: &mut (impl TableWrite + ryo_table::TableFill),
+        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
+    ) -> Result<crate::kernels::concepts::band::schema::BandHandled, OperatorFault>
+    where
+        S: TableRead,
+    {
+        use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
+        use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
+        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+        use crate::operator_catalog::concepts::select_execution::service::{
+            Fallibility, has_fallible,
+        };
+        let select = spec.select;
+        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
+            return Ok(BandHandled::Fallback);
+        }
+        if select.multiplicity == Multiplicity::Distinct {
+            return self.run_select_pair_distinct(spec, inputs, resources, writer, scratch);
+        }
+        let columns = inputs
+            .iter()
+            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .collect::<Result<Vec<_>, _>>()?;
+        let projections = compile_projections(&select.values, &columns);
+        let mut fields = select
+            .values
+            .iter()
+            .map(|_| writer.take())
+            .collect::<Vec<_>>();
+        let answers = &mut *scratch.answers;
+        let mut eval = |term: &Scalar, rows: &[RowNumber]| {
+            self.evaluate_row(term, &columns, rows, answers, resources)
+        };
+        let ctx = PairContext {
+            columns: &columns,
+            bucketed: spec.bucketed,
+            phase: spec.phase,
+        };
+        let outcome = crate::kernels::concepts::band::service::run_pair(
+            select,
+            &spec.args.probe,
+            inputs,
+            ctx,
+            &mut eval,
+            &mut |pair, eval_fn| {
+                if fields.is_empty() {
+                    writer.row(&[]);
+                    return Ok(());
+                }
+                for (field, proj) in fields.iter_mut().zip(&projections) {
+                    let word = eval_proj(proj, &pair, eval_fn)?;
+                    field.push(word);
                 }
                 Ok(())
             },
@@ -888,6 +941,16 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         let left_slot = OnceCell::new();
         let left_reader = self.pull_ready(run, target_id, 0.into(), &left_slot)?;
+        let source_rows = usize::from(left_reader.rows());
+        let min_ratio = if target_node.profile.subgraph_weight.0 >= 8 {
+            2
+        } else {
+            4
+        };
+        if source_rows != 0 && keys.len().saturating_mul(min_ratio) >= source_rows {
+            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+            return Ok(None);
+        }
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
@@ -899,7 +962,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             keys,
             policy,
         )?;
-        if usize::from(run.buffers.as_ref().store.read(&filtered_left).rows()) == 0 {
+        let filtered_rows = run.buffers.as_ref().store.read(&filtered_left).rows();
+        if usize::from(filtered_rows) == 0 {
             crate::run::service::counted(run.buffers, target_id);
             state.pair_phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
@@ -924,8 +988,18 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 right_shape,
                 right_name,
             )?;
-            let next_keys = run.buffers.as_ref().store.each_key(&filtered_left, left_on);
-            Some((*right_id, right_on, next_keys))
+            (keyed::pair_probe_eligibility(
+                run.program,
+                run.buffers,
+                &run.inputs.phase(),
+                *right_id,
+                right_on,
+                filtered_rows,
+            )? == crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible)
+                .then(|| {
+                    let next_keys = run.buffers.as_ref().store.each_key(&filtered_left, left_on);
+                    (*right_id, right_on, next_keys)
+                })
         } else {
             None
         };
@@ -982,6 +1056,16 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(run, target_id, keyed_ord, &keyed_slot)?;
+        let source_rows = usize::from(keyed_reader.rows());
+        let min_ratio = if target_node.profile.subgraph_weight.0 >= 8 {
+            2
+        } else {
+            4
+        };
+        if source_rows != 0 && keys.len().saturating_mul(min_ratio) >= source_rows {
+            state.pair_phase = Some(PairProbePhase::Unwind { current: None });
+            return Ok(None);
+        }
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
         };
@@ -993,7 +1077,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             keys,
             policy,
         )?;
-        if usize::from(run.buffers.as_ref().store.read(&filtered_source).rows()) == 0 {
+        let filtered_rows = run.buffers.as_ref().store.read(&filtered_source).rows();
+        if usize::from(filtered_rows) == 0 {
             run.buffers.as_mut().store.release(filtered_source);
             crate::run::service::counted(run.buffers, target_id);
             let empty = keyed::empty_table_of(run.buffers, target_id, &target_node.shape)?;
@@ -1008,6 +1093,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
             && let Some(eq_cols) =
                 keyed::pair_equijoin_columns(inner_sel, other_ord, &target_node.source_shapes)
+            && keyed::pair_probe_eligibility(
+                run.program,
+                run.buffers,
+                &run.inputs.phase(),
+                *other_id,
+                eq_cols.partner,
+                filtered_rows,
+            )? == crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible
         {
             let next_keys = run
                 .buffers
@@ -1381,7 +1474,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(run, entry.entry_id, entry.keyed_source, &keyed_slot)?;
         let source_rows = usize::from(keyed_reader.rows());
-        if source_rows != 0 && keys.len() >= source_rows {
+        if source_rows != 0 && keys.len().saturating_mul(2) >= source_rows {
             state.pair_phase = Some(PairProbePhase::Unwind { current: None });
             return Ok(None);
         }
@@ -1568,30 +1661,23 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        let probeable = keyed::pair_probe_target(
-            run.program,
-            run.buffers,
-            &run.inputs.phase(),
-            *partner_id,
-            eq_cols.partner,
-        )?
-        .is_some()
-            || crate::kernels::concepts::subgraph::service::partition_subgraph_entry(
-                run.program,
-                run.buffers,
-                &run.inputs.phase(),
-                *partner_id,
-                eq_cols.partner,
-            )?
-            .is_some();
-        if !probeable {
-            return Ok(PairProbeOutcome::Fallback);
-        }
         let Some(kept_table) =
             keyed::primary_table(run.buffers, node, kept_ord, &run.frame_slots[0])
         else {
             return Ok(PairProbeOutcome::Fallback);
         };
+        let kept_rows = run.buffers.as_ref().store.read(kept_table).rows();
+        if keyed::pair_probe_eligibility(
+            run.program,
+            run.buffers,
+            &run.inputs.phase(),
+            *partner_id,
+            eq_cols.partner,
+            kept_rows,
+        )? != crate::kernels::concepts::keyed::schema::ProbeEligibility::Eligible
+        {
+            return Ok(PairProbeOutcome::Fallback);
+        }
         let keys = run
             .buffers
             .as_ref()

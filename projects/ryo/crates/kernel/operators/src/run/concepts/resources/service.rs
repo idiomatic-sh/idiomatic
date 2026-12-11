@@ -463,7 +463,6 @@ pub(crate) fn first(
 }
 
 /// Keep only the first row for each cell tuple read via `cell_at(col, row)` over `0..width`.
-#[inline]
 pub(crate) fn first_by_cell(
     keys: &mut DistinctRows,
     width: ryo_table::Count,

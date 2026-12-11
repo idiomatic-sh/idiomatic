@@ -1423,7 +1423,13 @@ where
             key_match: KeyMatchKind::ExactSingle,
         }));
     }
+    let has_high_card_key = input
+        .non_file_pairs
+        .iter()
+        .any(|eq| matches!(eq.kind, CellKind::Node | CellKind::Span));
+    let composite_worthwhile = !has_high_card_key || partner_total >= 512;
     if input.non_file_pairs.len() >= 2
+        && composite_worthwhile
         && partner_total > 0
         && usize::from(input.driver_est).saturating_mul(4) >= partner_total
     {
