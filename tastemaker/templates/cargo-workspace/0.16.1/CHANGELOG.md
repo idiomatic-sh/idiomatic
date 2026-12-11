@@ -1,3 +1,7 @@
+# cargo-workspace 0.16.1
+
+- Replace yanked `serde = "=1.0.229"` pin with `serde = "=1.0.230"`.
+
 # cargo-workspace 0.16.0
 
 - Set `[profile.dev] opt-level = 0` while keeping `[profile.dev.package."*"] opt-level = 1` for fast PR compiles.

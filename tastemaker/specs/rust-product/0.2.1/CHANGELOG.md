@@ -1,3 +1,7 @@
+# 0.2.1
+
+- Bump `cargo-workspace` to `0.16.1` (`serde = "=1.0.230"`).
+
 # 0.2.0
 
 - Bump `cargo-workspace` to `0.16.0` and `asymptote-config` to `0.12.0`.

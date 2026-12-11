@@ -17,7 +17,7 @@ anstream = "=1.0.0"
 cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -273,7 +273,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -515,7 +515,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -760,7 +760,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -1003,7 +1003,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -1255,7 +1255,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -1499,7 +1499,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -1743,7 +1743,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -1986,7 +1986,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -2230,7 +2230,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -2475,7 +2475,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -2719,7 +2719,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -2965,7 +2965,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -3210,7 +3210,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
 tokio = { version = "=1.53.1", features = ["macros", "rt"] }
@@ -3456,7 +3456,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -3700,7 +3700,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -3944,7 +3944,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -4188,7 +4188,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -4429,7 +4429,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
@@ -4682,7 +4682,7 @@ cargo_metadata = "=0.23.1"
 clap = { version = "=4.6.6", features = ["color", "derive", "wrap_help"] }
 cucumber = "=0.23.0"
 divan = "=0.1.21"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 tempfile = "=3.27.0"
 thiserror = "=2.0.20"
