@@ -350,12 +350,11 @@ fn subject(question: Input) -> Result<Value, Failure> {
             &ran(),
             &allowing(5),
         )),
-        Question::BeyondTolerance => said(&judge(
-            &[measured(105.5)],
-            &[record()],
-            &ran(),
-            &allowing(5),
-        )),
+        Question::BeyondTolerance => {
+            let result = judge(&[measured(105.5)], &[record()], &ran(), &allowing(5));
+            assert_eq!(result.regressed[0].tolerance, Percent(5));
+            said(&result)
+        }
         Question::UnderWithTolerance => {
             said(&judge(&[measured(89.9)], &[record()], &ran(), &allowing(5)))
         }

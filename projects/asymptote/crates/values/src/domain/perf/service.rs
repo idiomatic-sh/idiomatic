@@ -99,6 +99,7 @@ pub fn judge(
             std::cmp::Ordering::Greater => outcome.regressed.push(Regression {
                 record: record.clone(),
                 value,
+                tolerance,
             }),
             std::cmp::Ordering::Less => outcome.improved.push(Improvement {
                 record: record.clone(),

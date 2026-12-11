@@ -1,5 +1,6 @@
 //! The types of the `perf` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use crate::domain::manifest::types::Percent;
 use crate::domain::operations::types::{
     BenchmarkName, Count, MeasureName, Number, PerfKey, PerfRecord,
 };
@@ -67,6 +68,8 @@ pub struct Regression {
     pub record: PerfRecord,
     /// The median.
     pub value: Number,
+    /// The tolerance allowed for this measure.
+    pub tolerance: Percent,
 }
 
 /// A median with no record to judge it by.

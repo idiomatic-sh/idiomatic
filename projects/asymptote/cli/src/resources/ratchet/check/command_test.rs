@@ -210,6 +210,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || (vec!["--format", "sarif"], Scene::Workspace(Members::Two)),
         expect: Expect::error(Outcome::Failure),
     },
+    Case {
+        name: CaseName("format_github_prints_workspace_prefixed_workflow_commands"),
+        word: Word::Succeeds,
+        input: || (vec!["--format", "github"], Scene::Workspace(Members::Two)),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed(
+                "::error file=crates/a/src/a.rs,line=1,col=5,title=lint/r::a marker\n",
+            ),
+            Outcome::Failure,
+        )),
+    },
 ];
 
 /// Parses the row's command line and runs `check` over its scene, answering what the terminal says and how it ends.
