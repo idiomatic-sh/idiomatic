@@ -308,3 +308,44 @@ fn table_enters_every_point() {
         ]
     );
 }
+
+#[test]
+fn non_zero_based_and_nullable_dense_keys_use_offset_csr() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+    let base = 42_u64 << 32_u32;
+    // Dense node-ID-like keys with a high file-id prefix and embedded NULLs.
+    let mut keys = Vec::new();
+    for offset in 0_u64..1000 {
+        keys.push(IndexKey::from(base + (offset % 250)));
+        if offset % 100 == 0 {
+            keys.push(IndexKey::from(u64::MAX));
+        }
+    }
+    let built = indexes.build(keys.iter().copied(), &mut spare);
+    assert!(
+        !built.as_ref().offsets.is_empty() && built.as_ref().spans.is_empty(),
+        "offset-based dense CSR must be selected for clustered high-base keys with NULLs"
+    );
+    // Verify present keys, NULL key, below-base key, and max+1 (must never alias NULL bucket).
+    assert_eq!(row_lookup::get(&built, IndexKey::from(base)).0.len(), 4);
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(base + 249)).0.len(),
+        4
+    );
+    assert_eq!(
+        row_lookup::get(&built, IndexKey::from(u64::MAX)).0.len(),
+        10
+    );
+    assert!(
+        row_lookup::get(&built, IndexKey::from(base - 1))
+            .0
+            .is_empty()
+    );
+    assert!(
+        row_lookup::get(&built, IndexKey::from(base + 250))
+            .0
+            .is_empty(),
+        "max_present + 1 must not alias the trailing NULL bucket"
+    );
+}

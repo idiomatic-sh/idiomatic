@@ -47,12 +47,27 @@ pub(super) struct PostingRange {
     pub length: Half,
 }
 
+/// Whether a dense CSR index reserves a trailing sentinel bucket for `u64::MAX` (`NULL`) keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NullBucket {
+    /// No separate `NULL` sentinel bucket is appended to `offsets`.
+    Absent,
+    /// The last logical bucket (`offsets.len() - 2`) stores postings for `u64::MAX`.
+    Present,
+}
+
 /// The ordered rows for each key, in one array of row ordinals.
 pub struct ColumnIndex(PostingStorage);
 
 /// Internal representation of the column index buffers.
 #[derive(Debug)]
 pub(super) struct PostingStorage {
+    /// Minimum present key subtracted from lookup keys in the dense CSR layout.
+    pub base: IndexKey,
+    /// Number of non-`NULL` present buckets (`0..present_buckets`) in `offsets`.
+    pub present_buckets: Count,
+    /// Whether the dense CSR layout includes a trailing sentinel bucket for `u64::MAX`.
+    pub null_bucket: NullBucket,
     /// Dense indexes delimit each posting with two adjacent offsets.
     pub offsets: Vec<RowNumber>,
     /// Sparse indexes store each posting's starting ordinal and length.

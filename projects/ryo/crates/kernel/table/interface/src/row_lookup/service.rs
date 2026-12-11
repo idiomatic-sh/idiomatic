@@ -1,11 +1,12 @@
 //! Compressed, ordered postings for one or several indexed words.
 
 use super::constants::{
-    DENSE_FACTOR, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY,
-    SOURCE_ORDINALS,
+    DENSE_FACTOR, DENSE_MAX_SPAN, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT,
+    SCRATCH_CAPACITY, SOURCE_ORDINALS,
 };
 use super::types::{
-    ColumnIndex, IndexCounter, IndexKey, IndexSpare, PostingRange, PostingStorage, TablePoint,
+    ColumnIndex, IndexCounter, IndexKey, IndexSpare, NullBucket, PostingRange, PostingStorage,
+    TablePoint,
 };
 use crate::table::types::{CellWord, Count, MatchedRows, RowNumber};
 use instrumentation::{Instruments, MeasurementCount};
@@ -98,15 +99,65 @@ fn prepare_keys(
     core::mem::take(scratch)
 }
 
-/// Selects the dense or sparse postings representation for the input words.
+/// Layout parameters for a dense offset-based CSR postings index.
+#[derive(Clone, Copy)]
+struct DenseLayout {
+    /// Minimum key mapped to bucket `0`.
+    base: IndexKey,
+    /// Number of offset entries (`present_buckets + null_extra + 1`).
+    slots: Count,
+    /// Whether `u64::MAX` is routed to a trailing sentinel bucket.
+    null_bucket: NullBucket,
+}
+
+/// Selects the dense CSR or sparse hash postings representation for the input words.
 fn postings(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
-    let maximum = keys.iter().copied().max().map_or(0, u64::from);
-    let dense_limit = (DENSE_FACTOR * u64::try_from(keys.len()).unwrap_or_default()).max(DENSE_MIN);
-    if !keys.is_empty()
-        && maximum < dense_limit
-        && let Ok(slots) = usize::try_from(maximum + 2)
+    if keys.is_empty() {
+        return sparse(keys, spare);
+    }
+    let mut min_present = u64::MAX;
+    let mut max_present = 0_u64;
+    let mut has_null = false;
+    for &key in keys {
+        let raw = u64::from(key);
+        if raw == u64::MAX {
+            has_null = true;
+        } else {
+            min_present = min_present.min(raw);
+            max_present = max_present.max(raw);
+        }
+    }
+    if min_present == u64::MAX {
+        return dense(
+            keys,
+            DenseLayout {
+                base: IndexKey::from(u64::MAX),
+                slots: Count::from(2_usize),
+                null_bucket: NullBucket::Absent,
+            },
+            spare,
+        );
+    }
+    let span = max_present - min_present;
+    let dense_limit = (DENSE_FACTOR * u64::try_from(keys.len()).unwrap_or_default())
+        .clamp(DENSE_MIN, DENSE_MAX_SPAN);
+    let extra = if has_null { 3_u64 } else { 2_u64 };
+    if span < dense_limit
+        && let Ok(slots) = usize::try_from(span + extra)
     {
-        dense(keys, Count::from(slots), spare)
+        dense(
+            keys,
+            DenseLayout {
+                base: IndexKey::from(min_present),
+                slots: Count::from(slots),
+                null_bucket: if has_null {
+                    NullBucket::Present
+                } else {
+                    NullBucket::Absent
+                },
+            },
+            spare,
+        )
     } else {
         sparse(keys, spare)
     }
@@ -123,13 +174,32 @@ where
 }
 
 /// Prefix-sums counts by key, then scatters source ordinals in input order.
-fn dense(keys: &[IndexKey], slots: Count, spare: &mut IndexSpare) -> ColumnIndex {
+fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> ColumnIndex {
+    let slot_count = usize::from(layout.slots);
+    let base = u64::from(layout.base);
+    let null_slot = slot_count.saturating_sub(2);
+    // Pop `rows` first and `offsets` second to match `give_back` LIFO retention order.
+    let mut rows = take_buffer(spare);
     let mut offsets = take_buffer(spare);
-    offsets.resize(usize::from(slots), RowNumber::from(0));
-    for key in keys {
-        let index = usize::try_from(u64::from(*key)).unwrap_or_default();
-        if let Some(count) = offsets.get_mut(index + 1) {
-            *count = RowNumber::from(u32::from(*count) + 1);
+    offsets.resize(slot_count, RowNumber::from(0));
+    if layout.null_bucket == NullBucket::Absent {
+        for &key in keys {
+            let index = usize::try_from(u64::from(key) - base).unwrap_or_default();
+            if let Some(count) = offsets.get_mut(index + 1) {
+                *count = RowNumber::from(u32::from(*count) + 1);
+            }
+        }
+    } else {
+        for &key in keys {
+            let raw = u64::from(key);
+            let index = if raw == u64::MAX {
+                null_slot
+            } else {
+                usize::try_from(raw - base).unwrap_or_default()
+            };
+            if let Some(count) = offsets.get_mut(index + 1) {
+                *count = RowNumber::from(u32::from(*count) + 1);
+            }
         }
     }
     let mut total = 0_u32;
@@ -137,21 +207,50 @@ fn dense(keys: &[IndexKey], slots: Count, spare: &mut IndexSpare) -> ColumnIndex
         total += u32::from(*count);
         *count = RowNumber::from(total);
     }
-    let mut rows = take_buffer(spare);
     rows.resize(keys.len(), RowNumber::from(0));
     let cursors = take_cursors(spare);
-    cursors.extend(offsets.iter().take(usize::from(slots) - 1).copied());
-    for (key, ordinal) in numbered_rows(keys.iter()) {
-        let index = usize::try_from(u64::from(*key)).unwrap_or_default();
-        if let Some(cursor) = cursors.get_mut(index) {
-            if let Some(row) = rows.get_mut(usize::try_from(u32::from(*cursor)).unwrap_or_default())
-            {
-                *row = ordinal;
+    cursors.extend(offsets.iter().take(slot_count - 1).copied());
+    if layout.null_bucket == NullBucket::Absent {
+        for (&key, ordinal) in numbered_rows(keys.iter()) {
+            let index = usize::try_from(u64::from(key) - base).unwrap_or_default();
+            if let Some(cursor) = cursors.get_mut(index) {
+                if let Some(row) =
+                    rows.get_mut(usize::try_from(u32::from(*cursor)).unwrap_or_default())
+                {
+                    *row = ordinal;
+                }
+                *cursor = RowNumber::from(u32::from(*cursor) + 1);
             }
-            *cursor = RowNumber::from(u32::from(*cursor) + 1);
+        }
+    } else {
+        for (&key, ordinal) in numbered_rows(keys.iter()) {
+            let raw = u64::from(key);
+            let index = if raw == u64::MAX {
+                null_slot
+            } else {
+                usize::try_from(raw - base).unwrap_or_default()
+            };
+            if let Some(cursor) = cursors.get_mut(index) {
+                if let Some(row) =
+                    rows.get_mut(usize::try_from(u32::from(*cursor)).unwrap_or_default())
+                {
+                    *row = ordinal;
+                }
+                *cursor = RowNumber::from(u32::from(*cursor) + 1);
+            }
         }
     }
+    let present_buckets = Count::from(slot_count.saturating_sub(
+        if layout.null_bucket == NullBucket::Present {
+            2
+        } else {
+            1
+        },
+    ));
     PostingStorage {
+        base: layout.base,
+        present_buckets,
+        null_bucket: layout.null_bucket,
         offsets,
         spans: FxHashMap::default(),
         rows,
@@ -199,6 +298,9 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         offset += length;
     }
     PostingStorage {
+        base: IndexKey::from(0),
+        present_buckets: Count::from(0),
+        null_bucket: NullBucket::Absent,
         offsets: Vec::new(),
         spans,
         rows,
@@ -232,9 +334,18 @@ pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_> {
             start..start + u32::from(posting.length)
         })
     } else {
-        index
-            .offsets
-            .get(usize::try_from(u64::from(key)).unwrap_or(usize::MAX)..)
+        let raw = u64::from(key);
+        let present = usize::from(index.present_buckets);
+        let delta = raw.wrapping_sub(u64::from(index.base));
+        let bucket = if delta < u64::try_from(present).unwrap_or(0) {
+            Some(usize::try_from(delta).unwrap_or(usize::MAX))
+        } else if index.null_bucket == NullBucket::Present && raw == u64::MAX {
+            Some(present)
+        } else {
+            None
+        };
+        bucket
+            .and_then(|slot| index.offsets.get(slot..))
             .and_then(|tail| tail.first_chunk::<2>())
             .map(|&[start, end]| u32::from(start)..u32::from(end))
     };
