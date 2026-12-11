@@ -19,7 +19,7 @@ use crate::scan::types::FileBytes;
 use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FillCompleteness, SourcePath};
+use ryo_language::SourcePath;
 use ryo_operators::{
     AntijoinArguments, CompareService, KernelsService, LogicalNode, NodeTable, OperatorCall,
     OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,

@@ -56,7 +56,7 @@ where
     S: Tables,
 {
     let state = buffers.as_mut();
-    clear_known(&mut state.known, &mut state.known_epoch);
+    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
     replace(
         &mut state.store,
         &mut state.constants,
@@ -73,7 +73,7 @@ where
     clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
     state.fills.clear();
     state.lines.clear();
-    clear_known(&mut state.known, &mut state.known_epoch);
+    crate::run::concepts::inputs::service::clear_known(&mut state.known, &mut state.known_epoch);
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
         nodes_made: 0.into(),
@@ -205,13 +205,13 @@ where
     buffers.as_mut().store.filled(filler)
 }
 /// Borrow untranslated sequential columns from a validated fill.
-pub fn raw<'t, S>(
-    buffers: &FileBuffers<S>,
-    slot: &'t S::Validated,
-) -> impl TableColumns + Copy + 't + use<'t, S>
+pub fn raw<'t, Store>(
+    buffers: &FileBuffers<Store>,
+    slot: &'t Store::Validated,
+) -> impl TableColumns + Copy + 't + use<'t, Store>
 where
-    S: 't,
-    S: Tables,
+    Store: 't,
+    Store: Tables,
 {
     buffers.as_ref().store.raw(slot)
 }
@@ -395,27 +395,6 @@ where
 }
 
 /// Advance the `known` epoch in O(1), zeroing stored epochs only on 32-bit wraparound.
-/// Advance the stop-memo epoch so non-filling `StopsService::known` re-observes newly filled relations.
-pub(crate) fn invalidate_known<S>(buffers: &mut FileBuffers<S>)
-where
-    S: Tables,
-{
-    let state = buffers.as_mut();
-    clear_known(&mut state.known, &mut state.known_epoch);
-}
-
-fn clear_known(known: &mut [super::types::KnownStop], epoch: &mut super::types::StopEpoch) {
-    let next = epoch.0.wrapping_add(1);
-    if next == 0 {
-        for entry in known {
-            entry.epoch = super::types::StopEpoch(0);
-        }
-        *epoch = super::types::StopEpoch(1);
-    } else {
-        *epoch = super::types::StopEpoch(next);
-    }
-}
-
 /// Sparsely release only the file-local frame slots written during the current file,
 /// keeping the `frame` buffer intact to avoid per-file full-length clears and resizes.
 fn clear_dirty<S>(

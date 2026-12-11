@@ -19,6 +19,7 @@ use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
+use crate::kernels::concepts::select_order::service as select_order;
 use crate::kernels::concepts::unary::service as unary;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
@@ -721,14 +722,14 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let owner = run.node;
         let condition = operators::select::item::condition(select);
-        let partner = select_kernel::choose_pair_partner(
+        let partner = select_order::choose_pair_partner(
             run.program,
             node,
             run.buffers,
             condition,
             &args.probe,
         );
-        let kept_ord = select_kernel::kept_ordinal(partner);
+        let kept_ord = select_order::kept_ordinal(partner);
         if run.primary_reader.is_none()
             && let Some(bucketed) = crate::run::concepts::native_keyed::service::select_bucket(
                 run,
@@ -772,9 +773,9 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        let sources = select_kernel::order_pair_readers(partner, kept, matched);
+        let sources = select_order::order_pair_readers(partner, kept, matched);
         let bucketed =
-            select_kernel::order_pair_readers(partner, state.primary_bucket, partner_bucket);
+            select_order::order_pair_readers(partner, state.primary_bucket, partner_bucket);
         self.finish_select_readers(run, select, args, &sources, bucketed)
     }
 
@@ -1152,8 +1153,8 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let first = select_kernel::choose_paired_first(run.program, node, run.buffers);
-                let second = select_kernel::kept_ordinal(first);
+                let first = select_order::choose_paired_first(run.program, node, run.buffers);
+                let second = select_order::kept_ordinal(first);
                 if let Some(done) = self.ensure_nonempty_primary(run, owner, first, state)? {
                     return Ok(done);
                 }
@@ -1167,7 +1168,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     return Ok(KernelProgress::Done);
                 }
                 let [left, right] =
-                    select_kernel::order_pair_readers(second, first_reader, second_reader);
+                    select_order::order_pair_readers(second, first_reader, second_reader);
                 execute::run_paired(run, node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }

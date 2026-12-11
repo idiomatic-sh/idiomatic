@@ -110,6 +110,22 @@ where
     }
 }
 
+/// Bump the per-file stop-memo epoch, resetting stored epochs on wraparound.
+pub(crate) fn clear_known(
+    known: &mut [crate::run::types::KnownStop],
+    epoch: &mut crate::run::types::StopEpoch,
+) {
+    let next = epoch.0.wrapping_add(1);
+    if next == 0 {
+        for entry in known {
+            entry.epoch = crate::run::types::StopEpoch(0);
+        }
+        *epoch = crate::run::types::StopEpoch(1);
+    } else {
+        *epoch = crate::run::types::StopEpoch(next);
+    }
+}
+
 /// Fill a relation on first demand in this file and validate its physical width.
 /// A refused fill leaves the slot open so a kernel can retry after a stop leaf.
 pub(crate) fn fill_and_read_fact<'t, S>(
@@ -130,7 +146,8 @@ where
     let newly_filled = buffers.as_mut().fills.insert(source.relation);
     let reader = read_filled_fact(buffers, inputs, source, slot)?;
     if newly_filled && usize::from(reader.rows()) == 0 {
-        crate::run::service::invalidate_known(buffers);
+        let state = buffers.as_mut();
+        clear_known(&mut state.known, &mut state.known_epoch);
     }
     Ok(reader)
 }

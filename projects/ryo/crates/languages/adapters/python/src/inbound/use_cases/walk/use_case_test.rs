@@ -557,6 +557,46 @@ impl FileVisit for VisitCounter {
     }
 }
 
+/// Verifies `fills_are_complete` reports `Complete` on clean Python without building deferred parts.
+fn check_non_eager_completeness() -> Result<Value, Failure> {
+    use ryo_language::FillCompleteness;
+
+    struct CompletenessProbe(Option<FillCompleteness>);
+
+    impl FileVisit for CompletenessProbe {
+        fn visit<F>(&mut self, file: FileFacts<'_, F>)
+        where
+            F: FactSource,
+        {
+            self.0 = Some(file.facts.fills_are_complete());
+        }
+    }
+
+    let walk = python_walk();
+    let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
+    let mut probe = CompletenessProbe(None);
+    walked_with(
+        &walk,
+        "sample.py",
+        b"def f(x):\n    y = x + 1\n    return y\n",
+        &[],
+        &mut table,
+        &mut scratch,
+        &mut probe,
+    )?;
+    let mut issues = Vec::new();
+    if probe.0 != Some(FillCompleteness::Complete) {
+        issues.push(format!("expected Complete, got {:?}", probe.0));
+    }
+    if !scratch.file.model.lexical.scope_of.is_empty() {
+        issues.push("fills_are_complete eagerly built lexical scopes".to_owned());
+    }
+    if !scratch.file.model.flow.events.is_empty() || !scratch.file.model.flow.reads.is_empty() {
+        issues.push("fills_are_complete eagerly built flow model".to_owned());
+    }
+    Ok(issues.join("\n"))
+}
+
 fn subject(asked: Input) -> Result<Value, Failure> {
     let walk = python_walk();
     match asked {
@@ -624,45 +664,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             }
             Ok(mismatches.join("\n"))
         }
-        Given::NonEagerCompleteness => {
-            use ryo_language::FillCompleteness;
-
-            struct CompletenessProbe(Option<FillCompleteness>);
-
-            impl FileVisit for CompletenessProbe {
-                fn visit<F>(&mut self, file: FileFacts<'_, F>)
-                where
-                    F: FactSource,
-                {
-                    self.0 = Some(file.facts.fills_are_complete());
-                }
-            }
-
-            let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
-            let mut probe = CompletenessProbe(None);
-            walked_with(
-                &walk,
-                "sample.py",
-                b"def f(x):\n    y = x + 1\n    return y\n",
-                &[],
-                &mut table,
-                &mut scratch,
-                &mut probe,
-            )?;
-            let mut issues = Vec::new();
-            if probe.0 != Some(FillCompleteness::Complete) {
-                issues.push(format!("expected Complete, got {:?}", probe.0));
-            }
-            if !scratch.file.model.lexical.scope_of.is_empty() {
-                issues.push("fills_are_complete eagerly built lexical scopes".to_owned());
-            }
-            if !scratch.file.model.flow.events.is_empty()
-                || !scratch.file.model.flow.reads.is_empty()
-            {
-                issues.push("fills_are_complete eagerly built flow model".to_owned());
-            }
-            Ok(issues.join("\n"))
-        }
+        Given::NonEagerCompleteness => check_non_eager_completeness(),
         Given::Path(path) => {
             let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
             let mut visits = VisitCounter(0_u32);
