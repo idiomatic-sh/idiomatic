@@ -174,8 +174,6 @@ where
     pub named_errors: &'a [NamedEntry<FileRefusal>],
     /// Project tables populated for the active binding's layout.
     pub project_tables: &'a [NamedEntry<S::Table>],
-    /// Partial catalog relations snapshot for `ScreenFile::read_in_part`.
-    pub partial_snapshot: &'a [Relation],
     /// Borrowed or interior-mutable run dictionary view for `ScreenFile::find` and `test_text`.
     pub run_words_view: RunWordsView<'a>,
     /// Scoped mutable handles for lazy fills triggered inside `ScreenFile::facts`.

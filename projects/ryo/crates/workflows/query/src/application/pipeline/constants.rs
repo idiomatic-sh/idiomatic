@@ -24,6 +24,10 @@ pub(super) const PORT_STORE: &str = "store";
 
 /// Diagnostic message when a given corpus omits a file path.
 pub(super) const MISSING_SOURCE_MESSAGE: &str = "missing source";
+/// Diagnostic message when a disk entry is not a regular file.
+pub(super) const NOT_A_FILE_MESSAGE: &str = "not a regular file";
+/// Diagnostic message when a deferred on-disk read does not match its admission-time content digest.
+pub(super) const CHANGED_WHILE_READING_MESSAGE: &str = "file changed while reading";
 /// Diagnostic message when a disk root is not a directory.
 pub(super) const ROOT_NOT_DIR_MESSAGE: &str = "root is not a directory";
 /// Default source-language seed tag for `SourceLanguage::Recognized`.

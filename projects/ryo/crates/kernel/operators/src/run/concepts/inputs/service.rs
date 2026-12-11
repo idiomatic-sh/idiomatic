@@ -10,7 +10,7 @@ use crate::run::interface::PlanInputs;
 use crate::run::schema::FactSource;
 use crate::run::types::{
     FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, NativeExtent,
-    NodeTable, RunPhase, TableHandle, WriterSlot,
+    NodeTable, RunPhase, SlotDirty, TableHandle, WriterSlot,
 };
 use ryo_table::{RowCount, StoredRead as _, Tables};
 
@@ -29,18 +29,32 @@ pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
     FrameSlotEntry {
         owner: PlanNodeId::from(u32::MAX),
         value: NodeTable::Absent,
+        dirty: SlotDirty::Clean,
     }
 }
 
-/// Resolve the physical [`FrameSlot`] for `node` under `coloring`.
-pub(crate) fn frame_slot_of(coloring: &FrameColoring, node: PlanNodeId) -> FrameSlot {
+/// Resolve the physical [`FrameSlot`] for `node` under `coloring`, routing protected nodes into
+/// dedicated non-aliased slots so later slot-mates can never evict a protected table.
+pub(crate) fn frame_slot_of(
+    coloring: &FrameColoring,
+    protected: &rustc_hash::FxHashSet<PlanNodeId>,
+    node: PlanNodeId,
+) -> FrameSlot {
     let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
     let slot_usize = match coloring {
         FrameColoring::Identity => ordinal,
-        FrameColoring::Colored(table) => match table.node_to_slot.get(ordinal).copied() {
-            Some(FrameSlot(slot)) if slot != u32::MAX => usize::try_from(slot).unwrap_or(ordinal),
-            _ => usize::from(table.slot_count).saturating_add(ordinal),
-        },
+        FrameColoring::Colored(table) => {
+            if !protected.is_empty() && protected.contains(&node) {
+                usize::from(table.slot_count).saturating_add(ordinal)
+            } else {
+                match table.node_to_slot.get(ordinal).copied() {
+                    Some(FrameSlot(slot)) if slot != u32::MAX => {
+                        usize::try_from(slot).unwrap_or(ordinal)
+                    }
+                    _ => usize::from(table.slot_count).saturating_add(ordinal),
+                }
+            }
+        }
     };
     FrameSlot(u32::try_from(slot_usize).unwrap_or(u32::MAX))
 }
@@ -54,7 +68,8 @@ where
     S: Tables,
 {
     let state = buffers.as_ref();
-    let slot_idx = usize::try_from(frame_slot_of(&state.coloring, node).0).unwrap_or(usize::MAX);
+    let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
+        .unwrap_or(usize::MAX);
     if let Some(entry) = state.frame.get(slot_idx)
         && entry.owner == node
         && !matches!(entry.value, NodeTable::Absent)

@@ -266,6 +266,7 @@ where
             let slot_idx = usize::try_from(
                 crate::run::concepts::inputs::service::frame_slot_of(
                     &buffers.as_ref().coloring,
+                    &buffers.as_ref().protected,
                     *base_id,
                 )
                 .0,

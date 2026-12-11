@@ -389,13 +389,15 @@ pub(super) struct WorkerReadFailure {
     pub(super) failure: HeldReadFailure,
 }
 
-/// Snapshot of physical disk observations recorded during one slot execution.
+/// Snapshot of physical disk observations and cross-file lazy read failures recorded during one slot execution.
 #[derive(Default)]
 pub(super) struct RecordedObservations {
     /// Deterministic map of observed relative UTF-8 paths to their observed states.
     pub(super) entries: BTreeMap<FilePath, ObservedEntryState>,
-    /// Whether any non-UTF-8 path was observed on disk.
+    /// Whether any non-UTF-8 path or over-budget record was observed on disk.
     pub(super) completeness: ObservationCompleteness,
+    /// Cross-file lazy on-disk read failures and digest mismatches merged into slot unread/eligibility.
+    pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
 }
 
 /// Thread-safe recorder capturing every physical disk `observe_entry` probe made during a slot.

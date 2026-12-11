@@ -1947,3 +1947,190 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
         "worker-time Unstable read must skip cache publish"
     );
 }
+
+#[derive(Clone, Copy)]
+enum SecondReadDivergence {
+    Deleted,
+    Mutated,
+}
+
+struct SecondReadDivergingCorpus {
+    reads: Arc<AtomicUsize>,
+    mode: SecondReadDivergence,
+}
+
+impl CorpusPort for SecondReadDivergingCorpus {
+    fn inventory(&self, _listing: CorpusListing) -> Result<CorpusInventory, CorpusError> {
+        Ok(CorpusInventory::Walked(vec![CorpusInput::Available(
+            OwnedCorpusEntry::Stamped(StampedEntry {
+                path: FilePath::from("src.txt".to_owned()),
+                stamp: Stamp {
+                    origin: FileOrigin::Given,
+                    size: FileSize::from(4_u64),
+                    executable: FileExecutable::PosixNotExecutable,
+                },
+            }),
+        )]))
+    }
+
+    fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
+        let call = self.reads.fetch_add(1_usize, Ordering::SeqCst);
+        let path = match entry {
+            CorpusEntry::Listed(path) => path.clone(),
+            CorpusEntry::Stamped(stamped) => stamped.path.clone(),
+        };
+        if call >= 1_usize {
+            return match self.mode {
+                SecondReadDivergence::Deleted => Err(CorpusError::Missing {
+                    path,
+                    reason: ReadFailure::from("deleted after admission".to_owned()),
+                }),
+                SecondReadDivergence::Mutated => Ok(FileVersion {
+                    bytes: OwnedFileBytes::from(&b"DIFF"[..]),
+                    stamp: Stamp {
+                        origin: FileOrigin::Given,
+                        size: FileSize::from(4_u64),
+                        executable: FileExecutable::PosixNotExecutable,
+                    },
+                }),
+            };
+        }
+        Ok(FileVersion {
+            bytes: OwnedFileBytes::from(&b"body"[..]),
+            stamp: Stamp {
+                origin: FileOrigin::Given,
+                size: FileSize::from(4_u64),
+                executable: FileExecutable::PosixNotExecutable,
+            },
+        })
+    }
+
+    fn root(&self) -> RootState {
+        RootState::Usable
+    }
+
+    fn missing_contribution(&self, _root: &OriginatingRoot, _path: &FilePath) -> ReadFailure {
+        ReadFailure::from("missing".to_owned())
+    }
+
+    fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
+        Ok(FileStat::Found(StampedEntry {
+            path: path.clone(),
+            stamp: Stamp {
+                origin: FileOrigin::Given,
+                size: FileSize::from(4_u64),
+                executable: FileExecutable::PosixNotExecutable,
+            },
+        }))
+    }
+
+    fn executable(&self, _path: &FilePath) -> Result<FileExecutable, ReadFailure> {
+        Ok(FileExecutable::PosixNotExecutable)
+    }
+
+    fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
+        ObservedEntryState::Missing
+    }
+
+    fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
+}
+
+#[test]
+fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
+    let mut disk_req = matrix_request(Vec::new());
+    disk_req.corpus = Corpus::Disk(CorpusListing::Walked);
+
+    for mode in [SecondReadDivergence::Deleted, SecondReadDivergence::Mutated] {
+        let reads = Arc::new(AtomicUsize::new(0_usize));
+        let cache = CacheFake::new();
+        let rec = Recorder::default();
+        let svc = PipelineService::<MatrixEnv<SecondReadDivergingCorpus, _, SchedulerFake>>::new(
+            PipelineParts {
+                scan: MatrixScan {
+                    scans: Arc::new(AtomicUsize::new(0_usize)),
+                    observe_path: None,
+                },
+                cross_file: MatrixCrossFile,
+                language: MatrixLanguage,
+                load: MatrixLoad::default(),
+                corpus: SecondReadDivergingCorpus {
+                    reads: Arc::clone(&reads),
+                    mode,
+                },
+                path_globs: globset_globs(rec.clone()),
+                cache: cache.clone(),
+                session_report: SessionReportFake::default(),
+                refusal: RefusalFake::unspanned(),
+                scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+                instruments: rec,
+            },
+        );
+        let report = svc
+            .execute(vec![disk_req.clone()])
+            .remove(0_usize)
+            .expect("ok");
+        assert_eq!(reads.load(Ordering::SeqCst), 2_usize);
+        assert_eq!(report.unread.len(), 1_usize);
+        assert!(
+            cache.read().expect("read").scopes.is_empty(),
+            "admission-to-scan divergence must skip cache publish"
+        );
+    }
+}
+
+#[test]
+fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches() {
+    use crate::domain::answer_codec::service::digest_bytes;
+    use crate::domain::answer_codec::types::{EncodedSlice, ExecutableFlagTag, FileModeBits};
+    use crate::domain::route::types::{ByteLength, FileIndex};
+    use crate::outbound::cache::types::CachePersistence;
+    use ryo_engine::{CrossFileSource as _, ExecutablePermission, ProjectSource};
+    use ryo_language::SourcePath;
+
+    for mode in [SecondReadDivergence::Deleted, SecondReadDivergence::Mutated] {
+        let reads = Arc::new(AtomicUsize::new(1_usize));
+        let corpus = SecondReadDivergingCorpus {
+            reads: Arc::clone(&reads),
+            mode,
+        };
+        let path = FilePath::from("src.txt".to_owned());
+        let held_files = vec![super::types::HeldFile {
+            path: path.clone(),
+            source: super::types::HeldSource::OnDisk {
+                entry: OwnedCorpusEntry::Stamped(StampedEntry {
+                    path: path.clone(),
+                    stamp: Stamp {
+                        origin: FileOrigin::Given,
+                        size: FileSize::from(4_u64),
+                        executable: FileExecutable::PosixNotExecutable,
+                    },
+                }),
+                length: ByteLength::from(4_u64),
+            },
+            failure: None,
+            executable: ExecutablePermission::NotExecutable,
+            mode_bits: FileModeBits(0_u32),
+            executable_tag: ExecutableFlagTag(2_u8),
+            content: digest_bytes(EncodedSlice(b"body")),
+        }];
+        let obs = DiskObservationLog::default();
+        let scope = ProjectSearchScope::default();
+        let project = super::service::PhysicalProject {
+            corpus: &corpus,
+            search_scope: &scope,
+            observations: &obs,
+            slot_files: &held_files,
+            disk_access: super::types::DiskAccess::Permitted,
+            persistence: CachePersistence::Active,
+        };
+        let got = project.read_bytes(SourcePath::from("src.txt"));
+        assert_eq!(got, ProjectSource::Unavailable);
+        let recorded = obs.inner.lock().expect("lock");
+        assert!(
+            recorded
+                .read_failures
+                .contains_key(&FileIndex::from(0_usize)),
+            "cross-file lazy read divergence must be recorded for unread & cache-publish skip"
+        );
+    }
+}

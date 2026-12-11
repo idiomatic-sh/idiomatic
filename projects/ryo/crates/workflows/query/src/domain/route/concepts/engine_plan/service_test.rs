@@ -1112,7 +1112,7 @@ fn build_scan_targets_prunes_bindings_per_language_in_deterministic_order() {
     );
     assert_eq!(with_notes.len(), 4_usize);
     assert_eq!(with_notes[1].language, lang1);
-    assert!(with_notes[1].bindings.is_empty());
+    assert_eq!(with_notes[1].bindings.len(), 0_usize);
 }
 
 #[test]

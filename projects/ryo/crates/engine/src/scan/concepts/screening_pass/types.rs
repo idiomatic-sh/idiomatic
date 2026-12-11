@@ -11,7 +11,7 @@ use crate::screen::types::{Completeness, ParseRecovery, Verdict};
 use core::fmt;
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::FileBuffers;
-use ryo_relations::{FileId, LanguageName, Relation, Symbol};
+use ryo_relations::{FileId, LanguageName, Symbol};
 use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, Tables};
 use ryo_tree::FileTree;
@@ -119,12 +119,6 @@ where
     pub provider: LentProvider<'a, 'f, F>,
     /// Mutable group buffers handle for first-use catalog fills.
     pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
-}
-
-/// Empty fallback slices borrowed by `FileInputs` during contents and checks screening.
-pub(crate) struct ScreenFallbackMaps<'a> {
-    /// Partial catalog relations snapshot for `ScreenFile::read_in_part`.
-    pub partial_snapshot: &'a [Relation],
 }
 
 /// Read-only per-file parameters shared across groups screened by `ScreeningPassService`.

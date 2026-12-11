@@ -78,7 +78,7 @@ pub trait ScreenFile {
     fn complete(&self) -> Completeness;
 
     /// The relations read only in part in this file, whatever the cause; never fills.
-    fn read_in_part(&self) -> &[Relation];
+    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]>;
 
     /// Whether a relation has rows, without filling it.
     fn rows_known(&self, relation: Relation) -> RowsKnown;

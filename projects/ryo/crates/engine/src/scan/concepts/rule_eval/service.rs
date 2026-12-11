@@ -236,7 +236,6 @@ where
         named_tables: ctx.named_tables,
         named_errors: ctx.named_errors,
         project_tables: ctx.project_tables,
-        partial_snapshot: &[],
         run_words_view: RunWordsView::Borrowed(view_dict),
         lazy_buffers: None,
         refusal_out: Some(refusal_out),
@@ -539,7 +538,6 @@ where
             let demanded = inputs.take_demanded_catalog();
             if Self::collect_demanded_partials(spec.cache, &demanded, partials) == Presence::Present
             {
-                ryo_operators::run::service::clear_file_memo(buffers);
                 let late = self.build_incomplete_reads(
                     spec.plan,
                     spec.node,
@@ -551,6 +549,7 @@ where
                 if late.is_empty() {
                     return Ok(after(buffers, resources.symbols, partials));
                 }
+                ryo_operators::run::service::clear_file_memo(buffers);
                 late
             } else {
                 return Ok(after(buffers, resources.symbols, partials));

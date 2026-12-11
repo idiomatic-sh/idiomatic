@@ -233,7 +233,6 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
-        partial_snapshot: &[],
         run_words_view: RunWordsView::Lazy(&run_words_cell),
         lazy_buffers: Some(&buffers_cell),
         refusal_out: None,
@@ -424,7 +423,6 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             named_tables: &[],
             named_errors: &[],
             project_tables: &[],
-            partial_snapshot: &[],
             run_words_view: RunWordsView::Borrowed(&run_words),
             lazy_buffers: None,
             refusal_out: Some(&refusal_cell),
@@ -449,7 +447,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             1 | 2 => {
                 let () = outcome.expect("lazy fill must succeed");
                 assert_eq!(cache.lazy_state(), LazyFillState::Clean);
-                assert_eq!(cache.partials_snapshot().len(), 1_usize);
+                assert_eq!(usize::from(cache.partials_len()), 1_usize);
                 assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);
                 assert!(matches!(
                     PlanInputs::facts(&inputs, 0_u32.into()),
@@ -575,7 +573,6 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
-        partial_snapshot: &[],
         run_words_view: RunWordsView::Borrowed(&view_dict),
         lazy_buffers: None,
         refusal_out: None,
@@ -746,7 +743,6 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
-        partial_snapshot: &[],
         run_words_view: RunWordsView::Borrowed(&view_dict),
         lazy_buffers: None,
         refusal_out: None,
@@ -923,7 +919,6 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
-        partial_snapshot: &[],
         run_words_view: RunWordsView::Borrowed(&view_dict),
         lazy_buffers: None,
         refusal_out: None,
@@ -1001,7 +996,6 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
         named_tables: &[],
         named_errors: &[],
         project_tables: &[],
-        partial_snapshot: &[],
         run_words_view: RunWordsView::Borrowed(&view_dict),
         lazy_buffers: None,
         refusal_out: None,
@@ -1020,5 +1014,5 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     )
     .expect("missing claimed provider returns Ok with PartialRead");
     assert_eq!(missing_cache.coverage(rel), RelationCoverage::Partial);
-    assert_eq!(missing_cache.partials_snapshot().len(), 1_usize);
+    assert_eq!(usize::from(missing_cache.partials_len()), 1_usize);
 }

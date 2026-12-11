@@ -84,8 +84,8 @@ impl ScreenFile for CorpusScreenFile<'_> {
             words: full,
         }
     }
-    fn read_in_part(&self) -> &[Relation] {
-        &[]
+    fn read_in_part(&self) -> std::borrow::Cow<'_, [Relation]> {
+        std::borrow::Cow::Borrowed(&[])
     }
     fn rows_known(&self, relation: Relation) -> RowsKnown {
         let rows = if relation == Relation::Function {

@@ -144,6 +144,15 @@ pub enum FrameColoring {
     Colored(std::sync::Arc<SlotColoring>),
 }
 
+/// Whether a physical frame slot is already queued in `WorkerStorage::frame_dirty` for the active file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotDirty {
+    /// Slot is not currently listed in `frame_dirty`.
+    Clean,
+    /// Slot is already listed in `frame_dirty` and will be cleared on file reset.
+    Queued,
+}
+
 /// One slot inside a worker's file-local frame tagged with its current owner `PlanNodeId`.
 #[derive(Debug)]
 pub(crate) struct FrameSlotEntry<T> {
@@ -151,6 +160,8 @@ pub(crate) struct FrameSlotEntry<T> {
     pub owner: crate::prepare::concepts::steps::types::PlanNodeId,
     /// Stored table or empty marker for `owner`.
     pub value: NodeTable<TableHandle<T>>,
+    /// Whether this physical slot is already tracked in `frame_dirty`.
+    pub dirty: SlotDirty,
 }
 
 /// One worker's tables, request memo and retained per-node shape preparation.

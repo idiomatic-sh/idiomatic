@@ -348,3 +348,71 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
         ReadinessVerdict::Withheld { .. } => panic!("expected Ready"),
     }
 }
+
+#[test]
+fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+    ]);
+    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let mut writer =
+        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(4_usize));
+    let span_ok = CellWord::from((3_u64 << 32_u32) | 4_u64);
+    // Two rows for missing file (FileId 1), then two distinct present files (FileId 2, FileId 3)
+    // each 5 bytes long ("ab\ncd") against a 6-byte budget so FileId 3 evicts FileId 2.
+    writer.row(&[CellWord::from(1_u64), span_ok]);
+    writer.row(&[CellWord::from(1_u64), span_ok]);
+    writer.row(&[CellWord::from(2_u64), span_ok]);
+    writer.row(&[CellWord::from(3_u64), span_ok]);
+    let tbl = writer.finish();
+
+    let mut sources = FxHashMap::default();
+    let _prev_1 = sources.insert(
+        FileId::from(1_u32),
+        FileSource::OnDisk(SourcePath::from("missing.py")),
+    );
+    let _prev_2 = sources.insert(
+        FileId::from(2_u32),
+        FileSource::OnDisk(SourcePath::from("lazy.py")),
+    );
+    let _prev_3 = sources.insert(
+        FileId::from(3_u32),
+        FileSource::OnDisk(SourcePath::from("lazy.py")),
+    );
+
+    let emit = BoundEmit {
+        node: PlanNodeId::from(0_u32),
+        key: Box::from([ColumnNumber::from(1_u32)]),
+        subject: ColumnNumber::from(0_u32),
+    };
+    let observer = LazyReadObserver::new();
+    let mut cache =
+        LocateCache::with_byte_budget(LocateService::new(Off), Off, Count::from(6_usize));
+    let places = cache
+        .locate_emit_candidates(&mut buffers, &tbl, &shape, &emit, &sources, &observer)
+        .expect("locate");
+    assert_eq!(places.len(), 4_usize);
+    // Row 0 & 1 (missing.py) must both resolve to (0,0) with only ONE read_bytes call.
+    assert_eq!(places[0].line, Line::from(0_u32));
+    assert_eq!(places[1].line, Line::from(0_u32));
+    // Row 2 & 3 (lazy.py, offset 3 = line 2 col 1) must both locate properly.
+    assert_eq!(places[2].line, Line::from(2_u32));
+    assert_eq!(places[3].line, Line::from(2_u32));
+    // Total reads: 1 for FileId 1 (negatively cached), 1 for FileId 2, 1 for FileId 3 = 3 reads!
+    assert_eq!(observer.reads.load(Ordering::SeqCst), 3_usize);
+    // FileId 2 was evicted when FileId 3 arrived under the 6-byte budget; FileId 1 tombstone stays.
+    assert!(!cache.on_disk_bytes.contains_key(&FileId::from(2_u32)));
+    assert!(cache.on_disk_bytes.contains_key(&FileId::from(3_u32)));
+    assert!(cache.on_disk_bytes.contains_key(&FileId::from(1_u32)));
+    assert_eq!(usize::from(cache.on_disk_bytes_total), 5_usize);
+}

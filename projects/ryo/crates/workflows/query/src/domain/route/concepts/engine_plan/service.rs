@@ -543,6 +543,11 @@ pub fn build_scan_targets(
     selections: &[Vec<EnabledRule>],
     notes: NotesRequirement,
 ) -> Vec<OwnedScanTarget> {
+    debug_assert_eq!(
+        present_languages.len(),
+        selection_per_file.len(),
+        "present_languages and selection_per_file must align 1-to-1 per file"
+    );
     let mut seen: rustc_hash::FxHashSet<LanguageSelection> = rustc_hash::FxHashSet::default();
     let mut by_lang: BTreeMap<FileLanguage, BTreeSet<BindingPlace>> = BTreeMap::new();
     for (&language, &selection) in present_languages.iter().zip(selection_per_file.iter()) {
@@ -556,6 +561,11 @@ pub fn build_scan_targets(
             continue;
         }
         let sel_idx = usize::try_from(u32::from(selection)).unwrap_or(usize::MAX);
+        debug_assert!(
+            sel_idx < selections.len(),
+            "selection ordinal {sel_idx} out of range for {} selections",
+            selections.len()
+        );
         if let Some(enabled) = selections.get(sel_idx)
             && !enabled.is_empty()
         {

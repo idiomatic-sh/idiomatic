@@ -291,8 +291,8 @@ where
     fn complete(&self) -> Completeness {
         self.complete
     }
-    fn read_in_part(&self) -> &[Relation] {
-        self.partial.as_slice()
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        Cow::Borrowed(self.partial.as_slice())
     }
     fn rows_known(&self, relation: Relation) -> RowsKnown {
         self.rows_known

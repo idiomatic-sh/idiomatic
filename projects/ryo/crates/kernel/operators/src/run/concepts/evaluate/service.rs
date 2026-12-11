@@ -189,7 +189,12 @@ fn release_single_consumers<S>(
             continue;
         }
         let slot_idx = usize::try_from(
-            crate::run::concepts::inputs::service::frame_slot_of(&state.coloring, input).0,
+            crate::run::concepts::inputs::service::frame_slot_of(
+                &state.coloring,
+                &state.protected,
+                input,
+            )
+            .0,
         )
         .unwrap_or(usize::MAX);
         if let Some(entry) = state.frame.get_mut(slot_idx)

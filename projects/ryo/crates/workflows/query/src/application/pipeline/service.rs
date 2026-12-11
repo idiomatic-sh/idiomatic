@@ -4,9 +4,10 @@
 //! disk-observation recording project bridges, and full scan/cross-file/cache orchestration.
 
 use super::constants::{
-    CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG, MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE,
-    MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE,
-    SESSION_CACHE, UNCLAIMED_LANGUAGE_REASON,
+    CHANGED_WHILE_READING_MESSAGE, CROSS_FILE_FAILED_MESSAGE, DISK_OBSERVATION_LOG,
+    MAX_SCAN_SHARDS, MISSING_PROGRAMS_MESSAGE, MISSING_RESULT_MESSAGE, MISSING_SOURCE_MESSAGE,
+    NOT_A_FILE_MESSAGE, RECOGNIZED_LANGUAGE_SEED, ROOT_NOT_DIR_MESSAGE, SESSION_CACHE,
+    UNCLAIMED_LANGUAGE_REASON,
 };
 use super::errors::PipelineError;
 use super::types::{
@@ -24,8 +25,8 @@ use crate::domain::admit::service::{
     resolve_source_language, validate_host_relations,
 };
 use crate::domain::admit::types::{
-    AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, SlotHosted, SlotIndex,
-    SourceLanguage,
+    AdmittedRuleSpec, CompatibleGroup, PatternSpelling, RefusalDisposition, ResolvedSourceLanguage,
+    SlotHosted, SlotIndex, SourceLanguage,
 };
 use crate::domain::answer_codec::concepts::key_inputs::service::{
     build_scope_rules_with, catalog_digest, digest_project_inputs, group_admission_key_from_rules,
@@ -343,17 +344,19 @@ impl<C: CorpusPort> FileProject for OverlayProject<'_, C> {
 
 /// File-project bridge consulting `CorpusPort::observe_entry` directly for physical collection
 /// and lazily reading deferred disk files for cross-file span location.
-struct PhysicalProject<'a, C> {
+pub(super) struct PhysicalProject<'a, C> {
     /// Underlying corpus port.
-    corpus: &'a C,
+    pub(super) corpus: &'a C,
     /// Search scope declared on the request.
-    search_scope: &'a ProjectSearchScope,
-    /// Recorder capturing physical disk observations for hit-time re-validation.
-    observations: &'a DiskObservationLog,
-    /// Stamped entries from disk discovery for verified lazy reads.
-    walk_entries: &'a BTreeMap<FilePath, OwnedCorpusEntry>,
+    pub(super) search_scope: &'a ProjectSearchScope,
+    /// Recorder capturing physical disk observations and lazy read failures.
+    pub(super) observations: &'a DiskObservationLog,
+    /// Admitted slot files sorted by path for stamped lazy reads and digest checks.
+    pub(super) slot_files: &'a [HeldFile],
     /// Whether physical disk reads are permitted for this slot.
-    disk_access: DiskAccess,
+    pub(super) disk_access: DiskAccess,
+    /// Active cache persistence mode governing admission-to-scan digest verification.
+    pub(super) persistence: CachePersistence,
 }
 
 impl<C: CorpusPort> FileProject for PhysicalProject<'_, C> {
@@ -385,14 +388,44 @@ impl<C: CorpusPort> CrossFileSource for PhysicalProject<'_, C> {
         if self.disk_access == DiskAccess::GivenOnly {
             return ProjectSource::Unavailable;
         }
-        let file_path = FilePath::from(path.as_ref().to_owned());
-        let entry_ref = self
-            .walk_entries
-            .get(&file_path)
-            .map_or(CorpusEntry::Listed(&file_path), CorpusEntry::from);
+        let Ok(file_idx) = self
+            .slot_files
+            .binary_search_by(|held| held.path.as_ref().cmp(path.as_ref()))
+        else {
+            return ProjectSource::Unavailable;
+        };
+        let Some(held) = self.slot_files.get(file_idx) else {
+            return ProjectSource::Unavailable;
+        };
+        let entry_ref = match &held.source {
+            HeldSource::Resident(bytes) => {
+                return ProjectSource::Bytes(Bytes::from(bytes.0.clone()));
+            }
+            HeldSource::OnDisk { entry, .. } => CorpusEntry::from(entry),
+            HeldSource::Unavailable => return ProjectSource::Unavailable,
+        };
         match self.corpus.read(entry_ref) {
-            Ok(version) => ProjectSource::Bytes(Bytes::from(version.bytes.as_ref().to_vec())),
-            Err(_) => ProjectSource::Unavailable,
+            Ok(version) => {
+                if self.persistence == CachePersistence::Active
+                    && digest_bytes(EncodedSlice(version.bytes.as_ref())) != held.content
+                {
+                    let failure = HeldReadFailure {
+                        kind: ReadFailureKind::Unstable,
+                        reason: InputReadFailure::from(CHANGED_WHILE_READING_MESSAGE.to_owned()),
+                    };
+                    record_disk_read_failure(self.observations, FileIndex::from(file_idx), failure);
+                    return ProjectSource::Unavailable;
+                }
+                ProjectSource::Bytes(Bytes::from(version.bytes))
+            }
+            Err(err) => {
+                record_disk_read_failure(
+                    self.observations,
+                    FileIndex::from(file_idx),
+                    corpus_error_to_held_failure(err),
+                );
+                ProjectSource::Unavailable
+            }
         }
     }
 }
@@ -587,6 +620,52 @@ fn record_disk_observation(log: &DiskObservationLog, path: &Path, state: Observe
     } else {
         guard.completeness = ObservationCompleteness::UnrecordableSeen;
     }
+}
+
+/// Records one cross-file lazy on-disk read failure or digest mismatch under the bounded log cap.
+fn record_disk_read_failure(
+    log: &DiskObservationLog,
+    file_index: FileIndex,
+    failure: HeldReadFailure,
+) {
+    let mut guard = log.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.read_failures.contains_key(&file_index)
+        || guard.read_failures.len() < DISK_OBSERVATION_LOG
+    {
+        let _inserted = guard.read_failures.entry(file_index).or_insert(failure);
+    } else {
+        guard.completeness = ObservationCompleteness::UnrecordableSeen;
+    }
+}
+
+/// Merges recorded cross-file lazy read failures into `worker_failures` without overwriting
+/// scan-time failures.
+fn merge_disk_read_failures(
+    log: &DiskObservationLog,
+    worker_failures: &mut BTreeMap<FileIndex, HeldReadFailure>,
+) {
+    let mut guard = log.inner.lock().unwrap_or_else(PoisonError::into_inner);
+    for (file_index, failure) in std::mem::take(&mut guard.read_failures) {
+        let _inserted = worker_failures.entry(file_index).or_insert(failure);
+    }
+}
+
+/// Classifies every admitted slot file's language in slot order.
+fn classify_slot_languages(
+    files: &[HeldFile],
+    source_language: ResolvedSourceLanguage,
+    connections: &[LanguageConnection],
+) -> Vec<FileLanguage> {
+    files
+        .iter()
+        .map(|held| {
+            file_language_for(
+                SourcePath::from(held.path.as_ref()),
+                source_language,
+                connections,
+            )
+        })
+        .collect()
 }
 
 /// Extracts recorded disk observations in deterministic path order.
@@ -1040,7 +1119,17 @@ fn held_file_read(held: &HeldFile) -> FileRead<'_> {
             executable: held.executable,
         },
         (_, Some(failure)) => failure_to_file_read(failure),
-        (HeldSource::OnDisk { .. } | HeldSource::Unavailable, None) => FileRead::Available {
+        (HeldSource::OnDisk { .. }, None) => {
+            debug_assert!(
+                false,
+                "OnDisk HeldFile without admission failure must be read via read_shard_file_on_disk"
+            );
+            FileRead::Available {
+                bytes: EngineFileBytes::from(&[][..]),
+                executable: held.executable,
+            }
+        }
+        (HeldSource::Unavailable, None) => FileRead::Available {
             bytes: EngineFileBytes::from(&[][..]),
             executable: held.executable,
         },
@@ -1735,35 +1824,58 @@ impl<E: PipelineEnv> PipelineService<E> {
                 content: ContentDigest::default(),
             };
         }
-        if let Ok(FileStat::Found(stamped)) = self.parts.corpus.stat(path) {
-            let length = ByteLength::from(u64::from(stamped.stamp.size));
-            let executable = to_engine_executable(stamped.stamp.executable);
-            let mode_bits = mode_bits_from_stamp(&stamped.stamp);
-            let exec_tag = executable_tag(stamped.stamp.executable);
-            return HeldFile {
+        match self.parts.corpus.stat(path) {
+            Ok(FileStat::Found(stamped)) => {
+                let length = ByteLength::from(u64::from(stamped.stamp.size));
+                let executable = to_engine_executable(stamped.stamp.executable);
+                let mode_bits = mode_bits_from_stamp(&stamped.stamp);
+                let exec_tag = executable_tag(stamped.stamp.executable);
+                HeldFile {
+                    path: path.clone(),
+                    source: HeldSource::OnDisk {
+                        entry: OwnedCorpusEntry::Stamped(stamped),
+                        length,
+                    },
+                    failure: None,
+                    executable,
+                    mode_bits,
+                    executable_tag: exec_tag,
+                    content: ContentDigest::default(),
+                }
+            }
+            Ok(FileStat::Missing) => HeldFile {
                 path: path.clone(),
-                source: HeldSource::OnDisk {
-                    entry: OwnedCorpusEntry::Stamped(stamped),
-                    length,
-                },
-                failure: None,
-                executable,
-                mode_bits,
-                executable_tag: exec_tag,
+                source: HeldSource::Unavailable,
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Missing,
+                    reason: InputReadFailure::from(MISSING_SOURCE_MESSAGE.to_owned()),
+                }),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
                 content: ContentDigest::default(),
-            };
-        }
-        HeldFile {
-            path: path.clone(),
-            source: HeldSource::OnDisk {
-                entry: OwnedCorpusEntry::Listed(path.clone()),
-                length: ByteLength::from(0_u64),
             },
-            failure: None,
-            executable: EngineExecutable::NotExecutable,
-            mode_bits: FileModeBits(0_u32),
-            executable_tag: ExecutableFlagTag(2_u8),
-            content: ContentDigest::default(),
+            Ok(FileStat::NotAFile(_)) => HeldFile {
+                path: path.clone(),
+                source: HeldSource::Unavailable,
+                failure: Some(HeldReadFailure {
+                    kind: ReadFailureKind::Unreadable,
+                    reason: InputReadFailure::from(NOT_A_FILE_MESSAGE.to_owned()),
+                }),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: ContentDigest::default(),
+            },
+            Err(err) => HeldFile {
+                path: path.clone(),
+                source: HeldSource::Unavailable,
+                failure: Some(corpus_error_to_held_failure(err)),
+                executable: EngineExecutable::NotExecutable,
+                mode_bits: FileModeBits(0_u32),
+                executable_tag: ExecutableFlagTag(2_u8),
+                content: ContentDigest::default(),
+            },
         }
     }
 
@@ -2165,8 +2277,9 @@ impl<E: PipelineEnv> PipelineService<E> {
             corpus: &self.parts.corpus,
             search_scope: &slot.listed.request.project_search_scope,
             observations: &observation_log,
-            walk_entries: &slot.listed.walk_entries,
+            slot_files: &slot.files,
             disk_access: slot.listed.disk_access,
+            persistence: self.parts.cache.persistence(),
         };
         let project_authority = resolve_project_authority(&slot.listed);
         let root_check = self.resolve_root_check(&slot.listed);
@@ -2192,17 +2305,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             plan.scan_bindings.as_slice(),
             &rule_requests,
         );
-        let file_languages: Vec<FileLanguage> = slot
-            .files
-            .iter()
-            .map(|held| {
-                file_language_for(
-                    SourcePath::from(held.path.as_ref()),
-                    slot.source_language,
-                    connections,
-                )
-            })
-            .collect();
+        let file_languages =
+            classify_slot_languages(&slot.files, slot.source_language, connections);
         let project_tables = [population];
         let scan_ctx = ScanRunContext {
             slot,
@@ -2216,7 +2320,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             overlay_project: &overlay_project,
             project_tables: &project_tables,
         };
-        let shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
+        let mut shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
         let closed_answers_list = if cf_groups.is_empty() {
             Vec::new()
         } else {
@@ -2233,6 +2337,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
             self.run_cross_file_phase(&cf_ctx, shard_outputs.handovers)?
         };
+        merge_disk_read_failures(&observation_log, &mut shard_outputs.read_failures);
         let slot_outputs = ExecutedSlotOutputs {
             file_outcomes: &shard_outputs.file_outcomes,
             closed_answers: &closed_answers_list,
@@ -2296,6 +2401,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             }],
         );
         let finished_obs = finish_disk_observations(observation_log);
+        let has_worker_divergence = self.parts.cache.persistence() == CachePersistence::Active
+            && !outputs.worker_failures.is_empty();
         let has_unstable_read = slot.files.iter().any(|held| {
             held.failure
                 .as_ref()
@@ -2303,7 +2410,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         }) || outputs
             .worker_failures
             .values()
-            .any(|failure| failure.kind == ReadFailureKind::Unstable);
+            .any(|failure| failure.kind == ReadFailureKind::Unstable)
+            || has_worker_divergence;
         let eligibility = if has_unstable_read
             || finished_obs.completeness == ObservationCompleteness::UnrecordableSeen
         {
@@ -2619,7 +2727,8 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
             ProjectNotes::Wanted { manifest: role }
         };
-        let on_disk_result = self.read_shard_file_on_disk(held, state);
+        let on_disk_result =
+            self.read_shard_file_on_disk(held, self.parts.cache.persistence(), state);
         let (file_read, effective_exec) = match &on_disk_result {
             OnDiskReadOutcome::Read(version) => {
                 let exec = to_engine_executable(version.stamp.executable);
@@ -2685,10 +2794,12 @@ impl<E: PipelineEnv> PipelineService<E> {
         })
     }
 
-    /// Reads one deferred on-disk file when a worker visits it, counting the read and timing it.
+    /// Reads one deferred on-disk file when a worker visits it, counting and timing the read,
+    /// and verifying its content digest against admission when caching is active.
     fn read_shard_file_on_disk(
         &self,
         held: &HeldFile,
+        persistence: CachePersistence,
         state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
     ) -> OnDiskReadOutcome {
         match (&held.source, &held.failure) {
@@ -2701,7 +2812,20 @@ impl<E: PipelineEnv> PipelineService<E> {
                 self.parts.instruments.leave(read_start, &[]);
                 state.reads = Count::from(usize::from(state.reads).saturating_add(1_usize));
                 match read_res {
-                    Ok(version) => OnDiskReadOutcome::Read(version),
+                    Ok(version) => {
+                        if persistence == CachePersistence::Active
+                            && digest_bytes(EncodedSlice(version.bytes.as_ref())) != held.content
+                        {
+                            OnDiskReadOutcome::Failed(HeldReadFailure {
+                                kind: ReadFailureKind::Unstable,
+                                reason: InputReadFailure::from(
+                                    CHANGED_WHILE_READING_MESSAGE.to_owned(),
+                                ),
+                            })
+                        } else {
+                            OnDiskReadOutcome::Read(version)
+                        }
+                    }
                     Err(err) => OnDiskReadOutcome::Failed(corpus_error_to_held_failure(err)),
                 }
             }

@@ -387,7 +387,6 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         &empty_tree,
         &mut lend,
         &mut worker_group,
-        &[],
         |view, _| match view.facts(rel) {
             Facts::Rows(reader) => reader.rows(),
             Facts::Unknown => panic!("expected lazy fill rows in checks screen view"),

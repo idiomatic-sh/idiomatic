@@ -6,7 +6,7 @@ use crate::run::concepts::inputs::service::{
 };
 use crate::run::types::{
     FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, NodeRows, NodeTable, RunCounts,
-    TableHandle,
+    SlotDirty, TableHandle,
 };
 
 use ryo_table::{
@@ -70,7 +70,7 @@ where
     );
 }
 /// Install or switch the active [`FrameColoring`] for file-local frame slots.
-/// When the same shared coloring is already installed, this is an O(1) pointer check.
+/// When an equivalent coloring is already installed, this is a no-op.
 pub fn set_coloring<S>(buffers: &mut FileBuffers<S>, coloring: FrameColoring)
 where
     S: Tables,
@@ -81,7 +81,7 @@ where
         (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
             current.fingerprint == next.fingerprint
                 && current.slot_count == next.slot_count
-                && current.node_to_slot.len() == next.node_to_slot.len()
+                && current.node_to_slot == next.node_to_slot
         }
         _ => false,
     };
@@ -89,6 +89,9 @@ where
         return;
     }
     clear_dirty(&mut state.store, &mut state.frame, &mut state.frame_dirty);
+    #[cfg(debug_assertions)]
+    state.released_nodes.clear();
+    clear_known(&mut state.known, &mut state.known_epoch);
     let target_len = match &coloring {
         FrameColoring::Identity => 0_usize,
         FrameColoring::Colored(table) => usize::from(table.slot_count),
@@ -128,7 +131,8 @@ where
     state.fills.clear();
     clear_known(&mut state.known, &mut state.known_epoch);
 }
-/// Release request-wide seeded and constant results.
+/// Release request-wide seeded and constant results, plus per-program node bindings.
+/// Deduplicated `prepared_shapes` and `shape_index` stay cached across requests.
 pub fn request_ended<S>(buffers: &mut FileBuffers<S>)
 where
     S: Tables,
@@ -136,6 +140,8 @@ where
     let state = buffers.as_mut();
     clear_constants(&mut state.store, &mut state.constants);
     state.protected.clear();
+    state.prepared.clear();
+    state.steps.clear();
     crate::compare::service::clear_local(&mut state.answers);
 }
 /// Protect carried nodes before deciding any keyed shortcuts.
@@ -145,7 +151,29 @@ where
 {
     let state = buffers.as_mut();
     for &node in nodes {
-        let _inserted = state.protected.insert(node);
+        let old_slot = frame_slot_of(&state.coloring, &state.protected, node);
+        if !state.protected.insert(node) {
+            continue;
+        }
+        let new_slot = frame_slot_of(&state.coloring, &state.protected, node);
+        if old_slot != new_slot {
+            let old_idx = usize::try_from(old_slot.0).unwrap_or(usize::MAX);
+            if let Some(entry) = state.frame.get_mut(old_idx)
+                && entry.owner == node
+                && !matches!(entry.value, NodeTable::Absent)
+            {
+                entry.owner = PlanNodeId::from(u32::MAX);
+                let moved = std::mem::replace(&mut entry.value, NodeTable::Absent);
+                let _replaced = replace_frame(
+                    &mut state.store,
+                    &mut state.frame,
+                    &mut state.frame_dirty,
+                    new_slot,
+                    node,
+                    moved,
+                );
+            }
+        }
     }
 }
 /// Release file-local node slots whose static final consumer turn has finished.
@@ -159,8 +187,8 @@ where
         if state.protected.contains(&node) {
             continue;
         }
-        let slot_idx =
-            usize::try_from(frame_slot_of(&state.coloring, node).0).unwrap_or(usize::MAX);
+        let slot_idx = usize::try_from(frame_slot_of(&state.coloring, &state.protected, node).0)
+            .unwrap_or(usize::MAX);
         if let Some(entry) = state.frame.get_mut(slot_idx)
             && entry.owner == node
         {
@@ -464,6 +492,7 @@ where
         };
         if let Some(entry) = frame.get_mut(slot_idx) {
             entry.owner = PlanNodeId::from(u32::MAX);
+            entry.dirty = SlotDirty::Clean;
             if let NodeTable::Materialized(TableHandle::Owned(value)) =
                 std::mem::replace(&mut entry.value, NodeTable::Absent)
             {
@@ -510,7 +539,7 @@ pub(crate) fn install<S>(
                     "writing PlanNodeId({node:?}) after static release in same file"
                 );
             }
-            let slot = frame_slot_of(&state.coloring, node);
+            let slot = frame_slot_of(&state.coloring, &state.protected, node);
             replace_frame(
                 &mut state.store,
                 &mut state.frame,
@@ -535,7 +564,7 @@ pub(super) enum SlotReplacement {
     Overwritten,
 }
 
-/// Replace one file-local frame entry at physical `slot` and record it in `dirty` when first populated.
+/// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
 fn replace_frame<S>(
     store: &mut S,
     frame: &mut Vec<FrameSlotEntry<S::Table>>,
@@ -562,7 +591,8 @@ where
         } else {
             PlanNodeId::from(u32::MAX)
         };
-        if was_absent && is_present {
+        if is_present && entry.dirty == SlotDirty::Clean {
+            entry.dirty = SlotDirty::Queued;
             dirty.push(slot);
         }
         if same_owner_present {
@@ -579,6 +609,11 @@ where
                 PlanNodeId::from(u32::MAX)
             },
             value,
+            dirty: if is_present {
+                SlotDirty::Queued
+            } else {
+                SlotDirty::Clean
+            },
         });
         if is_present {
             dirty.push(slot);

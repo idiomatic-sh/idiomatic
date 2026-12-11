@@ -111,12 +111,6 @@ impl<S: Tables> FileFactCache<S> {
         self.lazy_state.get()
     }
 
-    /// Returns a cloned snapshot of all recorded partial reads.
-    #[must_use = "Attach recorded partial reads to dependent rule outcomes."]
-    pub(crate) fn partials_snapshot(&self) -> Vec<PartialRead> {
-        self.partials.borrow().clone()
-    }
-
     /// Returns the number of recorded partial reads without cloning.
     #[must_use = "Compare partial counts before cloning snapshots."]
     pub(crate) fn partials_len(&self) -> Count {
@@ -358,8 +352,13 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
         }
     }
 
-    fn read_in_part(&self) -> &[Relation] {
-        self.partial_snapshot
+    fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        let partials = self.cache.partial_relations.borrow();
+        if partials.is_empty() {
+            Cow::Borrowed(&[])
+        } else {
+            Cow::Owned(partials.clone())
+        }
     }
 
     fn rows_known(&self, relation: Relation) -> RowsKnown {
