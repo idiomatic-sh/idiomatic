@@ -338,6 +338,13 @@ fn edge_replays(
     let edge = ryo_replay::Capture::manifest(&directory.join("prefix-edge"));
     syntax_case!(suite;
         SnapshotReplay,
+        SnapshotSteps,
+        edge,
+        "prepare.snapshot-steps",
+        "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"
+    );
+    syntax_case!(suite;
+        SnapshotReplay,
         SnapshotPattern,
         edge,
         "prepare.snapshot-pattern",

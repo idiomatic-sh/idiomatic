@@ -11,7 +11,7 @@ use super::types::{
 };
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
-use crate::prepare::concepts::step_snapshot::service::PoolEncoder;
+use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RelationInput, RowFailure, StepScope, StepSummary,
     StopDeps, StopFlags, SubjectScope,

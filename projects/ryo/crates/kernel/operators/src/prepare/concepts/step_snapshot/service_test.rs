@@ -1,6 +1,7 @@
 //! Unit proofs for [`super::service`] pool deduplication and glob boundary validation.
 
-use super::service::{PoolEncoder, compile_glob_entry, intern_regex, intern_shape};
+use super::service::{compile_glob_entry, intern_regex, intern_shape};
+use super::types::PoolEncoder;
 use crate::prepare::concepts::snapshot::types::{
     GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, PatternString, PreparedRestoreFault,
 };
@@ -43,4 +44,21 @@ fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
         }],
     });
     assert_eq!(bad.unwrap_err(), PreparedRestoreFault::InvalidGlobBounds);
+}
+
+#[test]
+fn snapshot_nodes_keeps_an_empty_program_free_of_pool_entries() {
+    use super::interface::StepSnapshots as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PreparedSnapshots::new(kit.clone());
+    let mut pools = PoolEncoder::default();
+    assert_eq!(owner.snapshot_nodes(&[], &mut pools).len(), 0);
+    assert_eq!(pools.calls.len(), 0);
+    assert_eq!(pools.shapes.len(), 0);
+    let recorded = kit.snapshot().unwrap();
+    let points = &recorded.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"].calls,
+        1
+    );
 }

@@ -16,6 +16,7 @@ roles = ["expected"]
 sha256 = "4cfb29132d0b71567aeddade671aaa33b0ddd1116b08094beb0b7113596baa77"
 
 [components]
+"prepare.snapshot-steps" = "src/prepare/concepts/step_snapshot/service.rs"
 "prepare.snapshot-pattern" = "src/prepare/concepts/prefix_pattern_snapshot/service.rs"
 "prepare.snapshot-prefix" = "src/prepare/concepts/prefix_snapshot/service.rs"
 "prepare.snapshot-graph" = "src/prepare/concepts/snapshot/service.rs"
@@ -26,6 +27,7 @@ sha256 = "4cfb29132d0b71567aeddade671aaa33b0ddd1116b08094beb0b7113596baa77"
 "prepare.join-prefix" = "src/prepare/concepts/prefix_joins/service.rs"
 
 [operations]
+"prepare.snapshot-steps" = 1
 "prepare.snapshot-pattern" = 1
 "prepare.snapshot-prefix" = 1
 "prepare.snapshot-graph" = 1
@@ -87,7 +89,14 @@ point = "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::sna
 calls = 1
 counts = {}
 
+[[points]]
+operation = "prepare.snapshot-steps"
+point = "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"prepare.snapshot-steps" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.snapshot-pattern" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.snapshot-prefix" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "prepare.snapshot-graph" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

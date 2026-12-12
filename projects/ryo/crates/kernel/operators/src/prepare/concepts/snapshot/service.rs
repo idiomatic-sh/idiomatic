@@ -4,19 +4,20 @@ use super::types::{
     BoundNodeSnapshot, ConsumersSnapshot, EmissionModeSnapshot, FaultRiskSnapshot,
     FileDomainSnapshot, MultiplicityBlindnessSnapshot, NodeProfileSnapshot, OptionalNodeFault,
     OptionalPreparedStep, PartitionSubgraphSnapshot, PreparedRestoreFault, PreparedSnapshot,
-    ProbeReachabilitySnapshot, ProducerSnapshot, RelationDepsMask, RelationOverflowSnapshot,
-    RuleDemandSnapshot, ScanSelectivitySnapshot, StopDepsSnapshot, StopFlagsBits,
-    SubgraphWeightValue, TraversalCostSnapshot,
+    ProbeReachabilitySnapshot, ProducerSnapshot, RelationOverflowSnapshot, RuleDemandSnapshot,
+    ScanSelectivitySnapshot, StopDepsSnapshot, TraversalCostSnapshot,
 };
 use crate::compare::service::build_symbol_set_literals;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::concepts::arguments::types::FileDomain;
 use crate::prepare::concepts::prefix_snapshot::interface::PrefixSnapshots as _;
 use crate::prepare::concepts::prefix_snapshot::service::restore_prefix;
+use crate::prepare::concepts::step_snapshot::interface::StepSnapshots as _;
 use crate::prepare::concepts::step_snapshot::service::{
-    PoolEncoder, RestoredPools, check_pool_node, check_prior_node, compile_glob_entry, intern_call,
-    intern_shape, lookup_call, lookup_shape, restore_step, snap_step,
+    RestoredPools, check_pool_node, check_prior_node, compile_glob_entry, lookup_call,
+    lookup_shape, restore_step,
 };
+use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, MultiplicityBlindness,
     NodeProfile, PartitionTarget, PlanNodeId, PreparedProgram, ProbeReachability, Producer,
@@ -25,45 +26,6 @@ use crate::prepare::types::{
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use ryo_table::Count;
-
-/// Snapshot a [`NodeProfile`] into [`NodeProfileSnapshot`].
-const fn snap_profile(profile: NodeProfile) -> NodeProfileSnapshot {
-    NodeProfileSnapshot {
-        heavy_traversal: match profile.heavy_traversal {
-            TraversalCost::Light => TraversalCostSnapshot::Light,
-            TraversalCost::Heavy => TraversalCostSnapshot::Heavy,
-        },
-        subgraph_weight: SubgraphWeightValue(profile.subgraph_weight.0),
-        unfiltered_scan: match profile.unfiltered_scan {
-            ScanSelectivity::Selective => ScanSelectivitySnapshot::Selective,
-            ScanSelectivity::Unfiltered => ScanSelectivitySnapshot::Unfiltered,
-        },
-        subgraph_may_fault: match profile.subgraph_may_fault {
-            FaultRisk::Clean => FaultRiskSnapshot::Clean,
-            FaultRisk::MayFault => FaultRiskSnapshot::MayFault,
-        },
-        file_domain: match profile.file_domain {
-            FileDomain::General => FileDomainSnapshot::General,
-            FileDomain::SingleFileClean => FileDomainSnapshot::SingleFileClean,
-        },
-        multiplicity_blind: match profile.multiplicity_blind {
-            MultiplicityBlindness::Observing => MultiplicityBlindnessSnapshot::Observing,
-            MultiplicityBlindness::BlindDirectDedup => {
-                MultiplicityBlindnessSnapshot::BlindDirectDedup
-            }
-            MultiplicityBlindness::Blind => MultiplicityBlindnessSnapshot::Blind,
-        },
-        relation_deps_mask: RelationDepsMask(profile.relation_deps.mask.0),
-        relation_deps_overflow: match profile.relation_deps.overflow {
-            RelationOverflow::Bounded => RelationOverflowSnapshot::Bounded,
-            RelationOverflow::Overflow => RelationOverflowSnapshot::Overflow,
-        },
-        probe_reachable: match profile.probe_reachable {
-            ProbeReachability::None => ProbeReachabilitySnapshot::None,
-            ProbeReachability::HeavyPartition => ProbeReachabilitySnapshot::HeavyPartition,
-        },
-    }
-}
 
 /// Restore a [`NodeProfileSnapshot`] into [`NodeProfile`].
 const fn restore_profile(profile: NodeProfileSnapshot) -> NodeProfile {
@@ -102,59 +64,6 @@ const fn restore_profile(profile: NodeProfileSnapshot) -> NodeProfile {
         probe_reachable: match profile.probe_reachable {
             ProbeReachabilitySnapshot::None => ProbeReachability::None,
             ProbeReachabilitySnapshot::HeavyPartition => ProbeReachability::HeavyPartition,
-        },
-    }
-}
-
-/// Snapshot a [`BoundNode`] using `pools`.
-fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
-    BoundNodeSnapshot {
-        call_id: intern_call(pools, &node.call),
-        shape_id: intern_shape(pools, &node.shape),
-        node_inputs: node.inputs.clone(),
-        node_sources: node.sources.clone(),
-        subject_scope: node.scope,
-        step_summary: node.summary.clone(),
-        consumer_class: match node.consumers {
-            Consumers::Unused => ConsumersSnapshot::Unused,
-            Consumers::Single => ConsumersSnapshot::Single,
-            Consumers::Shared => ConsumersSnapshot::Shared,
-        },
-        consumers_total: node.consumer_count,
-        node_producers: node
-            .producers
-            .iter()
-            .map(|prod| match *prod {
-                Producer::Node(id) => ProducerSnapshot::Node(id),
-                Producer::Relation(rel) => ProducerSnapshot::Relation(rel),
-                Producer::Frontier(place) => ProducerSnapshot::Frontier(place),
-                Producer::Hosted(host) => ProducerSnapshot::Hosted(host),
-                Producer::Supplied(idx) => ProducerSnapshot::Supplied(idx),
-                Producer::Observation(obs) => ProducerSnapshot::Observation(obs),
-            })
-            .collect(),
-        input_shapes: node
-            .source_shapes
-            .iter()
-            .map(|shape| intern_shape(pools, shape))
-            .collect(),
-        step_binding: match node.binding.as_deref() {
-            None => OptionalPreparedStep::Absent,
-            Some(step) => OptionalPreparedStep::Step(snap_step(step, pools)),
-        },
-        node_fault: match &node.fault {
-            None => OptionalNodeFault::Absent,
-            Some(fault) => OptionalNodeFault::Fault(fault.clone()),
-        },
-        step_lifetime: node.lifetime,
-        node_profile: snap_profile(node.profile),
-        node_stop_flags: StopFlagsBits(node.stop_flags.0),
-        node_stop_deps: match &node.stop_deps {
-            StopDeps::None => StopDepsSnapshot::None,
-            StopDeps::One(id) => StopDepsSnapshot::One(*id),
-            StopDeps::AnyTwo(left, right) => StopDepsSnapshot::AnyTwo(*left, *right),
-            StopDeps::AnyMany(ids) => StopDepsSnapshot::AnyMany(ids.to_vec()),
-            StopDeps::AllOf(ids) => StopDepsSnapshot::AllOf(ids.to_vec()),
         },
     }
 }
@@ -307,11 +216,7 @@ impl<I: instrumentation::Instruments> PreparedSnapshots<I> {
             || {
                 let graph = program.as_ref();
                 let mut pools = PoolEncoder::default();
-                let nodes = graph
-                    .nodes
-                    .iter()
-                    .map(|node| snap_node(node, &mut pools))
-                    .collect();
+                let nodes = self.snapshot_nodes(&graph.nodes, &mut pools);
                 let mut rule_demands: Vec<_> = graph
                     .rule_demands
                     .iter()
