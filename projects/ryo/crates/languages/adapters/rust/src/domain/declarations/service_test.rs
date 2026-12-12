@@ -1,5 +1,4 @@
-//! The `declarations` service's cases, on values alone: the kind each thing Rust declares is answered as, in the closed set every language
-//! answers in.
+//! Declaration kinds and the decimal names assigned to positional tuple fields.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::declarations::interface::Declarations as _;
@@ -155,4 +154,47 @@ fn subject(declared: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    tuple_field_names();
+}
+
+fn tuple_field_names() {
+    use crate::domain::{
+        nodes::types::Node,
+        syntax::{service::kind, types::Kind},
+    };
+    use crate::outbound::syntax::fixtures::script::{node, table_of};
+    use ryo_language::{
+        ByteSlice, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
+        SymbolTableService, SymbolText, Tree,
+    };
+    let children = std::iter::repeat_with(|| crate::scripted_tree!(TupleField { Ident("u8") }))
+        .take(11)
+        .collect();
+    let (elements, mut symbols, source) =
+        table_of(&node(Kind::Node(Node::TupleFieldList), children));
+    let tree = Tree {
+        elements: &elements,
+        source: ByteSlice::from(source.as_bytes()),
+        file: FileId::from(0),
+    };
+    let fields = ElementReadsService
+        .positions(&elements)
+        .filter(|at| kind(&tree, *at) == Kind::Node(Node::TupleField));
+    let names = fields
+        .map(|at| {
+            let field = DeclarationsService
+                .declaration(&tree, &mut symbols, at)
+                .expect("tuple field");
+            let SymbolText::Text(text) =
+                SymbolTableService.text_of(&symbols, tree.source, field.name)
+            else {
+                panic!("expected a decimal field name")
+            };
+            <&str>::from(text).to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    );
 }

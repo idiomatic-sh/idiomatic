@@ -238,12 +238,19 @@ fn number(
             break;
         }
     }
-    let written = digits.get(digits.len() - used..).unwrap_or_default();
+    // All slots written above are ASCII digits. Never intern an empty field name
+    // if an invalid range or encoding is produced.
+    let Some(written) = digits.get(digits.len() - used..) else {
+        return ryo_language::NO_SYMBOL;
+    };
+    let Ok(text) = std::str::from_utf8(written) else {
+        return ryo_language::NO_SYMBOL;
+    };
     ryo_language::SymbolTable::intern_derived(
         &ryo_language::SymbolTableService,
         symbols,
         tree.source,
-        ryo_language::NameText::from(std::str::from_utf8(written).unwrap_or_default()),
+        ryo_language::NameText::from(text),
     )
 }
 
