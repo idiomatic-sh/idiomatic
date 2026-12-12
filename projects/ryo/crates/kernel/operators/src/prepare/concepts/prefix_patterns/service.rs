@@ -777,8 +777,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
         let start = kit.enter(point);
         let resolve =
-            |index: usize| resolve_input_chain(graph, bound, index.into(), chains, tree_source_fn);
-        let result = resolve(0).and_then(|left| resolve(1).map(|right| [left, right]));
+            |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains, tree_source_fn);
+        let result =
+            resolve(0.into()).and_then(|left| resolve(1.into()).map(|right| [left, right]));
         let outcome = if result.is_some() {
             stringify!(Resolved)
         } else {
