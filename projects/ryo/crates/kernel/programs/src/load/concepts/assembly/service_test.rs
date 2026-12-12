@@ -446,3 +446,34 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
     assert_eq!(materialized.rules[0].rule, ord1);
     assert_eq!(materialized.rules[0].steps, expected_steps);
 }
+
+#[test]
+fn build_reports_empty_lowering_and_assembly_once() {
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = super::service::LoadAssembly::new(
+        MockLower::empty(),
+        MockPrepare::default(),
+        SampleTerms,
+        kit.clone(),
+    );
+    let loaded = owner.build(
+        &LoadRequest {
+            packs: &[],
+            hosted: &[],
+            languages: &[],
+        },
+        crate::load::concepts::catalog_parse::types::ParsedLoad {
+            packs: Vec::new(),
+            order: Vec::new(),
+            pre_refused: std::collections::HashMap::new(),
+        },
+    );
+    assert_eq!(loaded.refused.len(), 0);
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    for name in ["programs.load.lower", "programs.load.assemble"] {
+        assert_eq!(points[name].calls, 1);
+        assert_eq!(points[name].counts["rows_in"], 0);
+        assert_eq!(points[name].counts["rows_out"], 0);
+    }
+}
