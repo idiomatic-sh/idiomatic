@@ -106,3 +106,12 @@ fn grouping_keeps_the_first_equal_key_and_resets_both_buffers() {
         1
     );
 }
+
+#[test]
+fn keys_beyond_the_inline_length_range_retain_the_entire_tail() {
+    let cells = (0_u64..=256).map(CellWord::from).collect::<Vec<_>>();
+    let key = row_key::from_cells(&cells);
+    let actual: &[CellWord] = key.borrow();
+    assert_eq!(actual, cells);
+    assert_ne!(key, row_key::from_cells(&[0_u64.into()]));
+}

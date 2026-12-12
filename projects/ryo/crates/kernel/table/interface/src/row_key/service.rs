@@ -12,12 +12,11 @@ use core::{
 #[must_use = "retain the row key to compare, hash or look up these cells"]
 pub fn from_cells(cells: &[CellWord]) -> InlineKey {
     let mut inline = [CellWord::default(); INLINE];
-    if let Some(prefix) = inline.get_mut(..cells.len()) {
+    if let Some(prefix) = inline.get_mut(..cells.len())
+        && let Ok(length) = u8::try_from(cells.len())
+    {
         prefix.copy_from_slice(cells);
-        InlineKey::from(Storage::Inline(
-            InlineLength(u8::try_from(cells.len()).unwrap_or_default()),
-            inline,
-        ))
+        InlineKey::from(Storage::Inline(InlineLength(length), inline))
     } else {
         InlineKey::from(Storage::Heap(cells.to_vec()))
     }
