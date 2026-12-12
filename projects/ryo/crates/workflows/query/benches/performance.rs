@@ -141,10 +141,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<BudgetReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<true>>(&dir)?;
-    suite.run::<BudgetReadErrorReplay>(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/budget/read_error/case.toml"),
-    )?;
+    suite.run::<BudgetReadErrorReplay>(ryo_replay::Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/budget/read_error"),
+    ))?;
     suite.run_corpus_matrix::<PipelineReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<SpreadReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<AdmitReplay<RecordingKit>>(&dir)?;
