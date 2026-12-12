@@ -8,7 +8,7 @@ pub mod expansion_marks;
 pub mod files;
 pub mod flow;
 pub mod keys;
-pub(crate) mod kind_index;
+pub mod kind_index;
 pub mod names;
 pub mod notes;
 pub mod project_context;

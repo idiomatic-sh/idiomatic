@@ -9,6 +9,9 @@ mod connection_fake;
 /// Captured paths for project file classification.
 #[path = "../tests/support/linked/builder.rs"]
 mod file_roles;
+/// Direct requests for the shared grammar collector.
+#[path = "../tests/support/kinds/builder.rs"]
+mod kind_requests;
 /// Shared language fixture decoder.
 #[path = "../tests/support/language/builder.rs"]
 mod language_capture;
@@ -60,6 +63,10 @@ fn replay() -> Result<(), ReplayError> {
     let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_roles");
     suite.run::<file_roles::FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
     suite.run::<file_roles::FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
+    suite.run::<kind_requests::KindReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/kind_names/case.toml"),
+    )?;
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;

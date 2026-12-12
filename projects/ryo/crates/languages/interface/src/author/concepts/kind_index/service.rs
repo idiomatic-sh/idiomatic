@@ -6,6 +6,37 @@
 //! is its variant's cast to `u16`: the compiler's cast lints leave the casts of a macro to the
 //! crate that defines it, and this crate's own expansions, in its tests, allow them.
 
+/// Collect grammar names using the worker that requested the vocabulary.
+#[derive(Debug)]
+pub struct KindIndexService<'i, I: instrumentation::Instruments> {
+    /// Borrowed from the walk constructing the vocabulary.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> KindIndexService<'i, I> {
+    /// Bind the registering walk's worker.
+    #[must_use = "use the bound collector to assemble grammar names"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Collect the language's lazy spelling projection in field-independent kind code order.
+    #[must_use = "the ordered names define the walk vocabulary"]
+    pub fn collect_names(
+        &self,
+        names: impl Iterator<Item = crate::NameText<'static>>,
+    ) -> crate::WalkKinds {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(KindIndexService.collect_names)
+            )),
+            || crate::WalkKinds(names.collect()),
+        )
+    }
+}
+
 /// Generates `kind_bits`, `kind_of`, `kind_name`, `kinds`, and `kind_names` for a language's kind vocabulary.
 #[macro_export]
 macro_rules! kinds {
@@ -17,7 +48,8 @@ macro_rules! kinds {
             let start = instruments.enter($crate::PointName::from(concat!(
                 module_path!(), stringify!(::), stringify!(kind_names)
             )));
-            let names = $crate::WalkKinds(kinds().map(kind_name).collect());
+            let names = $crate::author::concepts::kind_index::service::KindIndexService::new(instruments)
+                .collect_names(kinds().map(kind_name));
             instruments.leave(start, &[]);
             names
         }

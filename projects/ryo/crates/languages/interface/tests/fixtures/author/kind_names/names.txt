@@ -1,0 +1,5 @@
+document
+equals
+word
+space
+word
