@@ -326,3 +326,20 @@ fn sibling_with_the_same_counts_cannot_claim_the_enclosing_clock() {
         .expect_err("identical point counts cannot turn siblings into one call");
     assert!(error.to_string().contains("component-clock"));
 }
+
+#[test]
+fn lending_replay_rejects_an_inflated_operation_count_even_when_points_match() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture = Capture::load(&Capture::manifest(&directory)).expect("load before recording");
+    let recorder = RecordingKit::default();
+    let component = recorder.component();
+    recorder.begin_sample();
+    component.measure("component.read".into(), || ());
+    recorder
+        .verify_points(&capture, OperationId::new("component-read"))
+        .expect("a single dispatch agrees with one declared operation");
+    let error = recorder
+        .verify_points(&capture, OperationId::new("miscounted-dispatch"))
+        .expect_err("the same single dispatch cannot count as two operations");
+    assert!(error.to_string().contains("component-dispatch-count"));
+}
