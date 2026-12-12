@@ -189,6 +189,10 @@ fn register_file_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
         AnnotatesRows as Annotates at "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows" => ("rows.annotates", "annotates", "input.go"),
         FunctionRows as Function at "ryo_go::domain::signatures::service::SignatureWriter.function_rows" => ("rows.function", "function", "input.go"),
         ParameterRows as Parameter at "ryo_go::domain::signatures::service::SignatureWriter.parameter_rows" => ("rows.parameter", "parameter", "input.go"),
+        StaticImportRows as StaticImport at "ryo_go::domain::go_names::service::NameWriter.static_import_rows" => ("rows.static_import", "static_import", "input.go"),
+        StaticCallRows as StaticCall at "ryo_go::domain::go_names::service::NameWriter.static_call_rows" => ("rows.static_call", "static_call", "input.go"),
+        CallArgumentRows as CallArgument at "ryo_go::domain::go_names::service::NameWriter.call_argument_rows" => ("rows.call_argument", "call_argument", "input.go"),
+        StringLiteralRows as StringLiteral at "ryo_go::domain::go_names::service::NameWriter.string_literal_rows" => ("rows.string_literal", "string_literal", "input.go"),
     );
     Ok(())
 }

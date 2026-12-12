@@ -6,6 +6,13 @@ use ryo_language::{Flag, NameText, Position, Symbol, Symbols};
 
 /// Operations for deriving interned names, comments, directives, and unresolved symbols in Go.
 pub(crate) trait GoNames {
+    /// The file writer associated with these syntax readers.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNames;
+    /// Borrow the kit from the enclosing worker for a requested batch.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Interns a derived name into a project-level `Symbols` table.
     fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
     /// Returns the declared unknown symbol for `reason`.
@@ -97,4 +104,36 @@ pub(crate) trait GoNames {
     ) -> impl Iterator<Item = Position> + 'a;
     /// Returns the direct identifier symbol passed by a call argument, or `NO_SYMBOL`.
     fn passed(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, argument: Position) -> Symbol;
+}
+
+/// Stream the rows of the requested relation in syntax order.
+pub(crate) trait WriteNames {
+    /// Stream static import rows from one Go file.
+    fn static_import_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::StaticImportRow>,
+    );
+    /// Stream static call rows from one Go file.
+    fn static_call_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
+    );
+    /// Stream call argument rows from one Go file.
+    fn call_argument_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+    );
+    /// Stream string literal rows from one Go file.
+    fn string_literal_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
+    );
 }

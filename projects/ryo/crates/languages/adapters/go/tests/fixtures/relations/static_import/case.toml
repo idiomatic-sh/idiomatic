@@ -24,6 +24,7 @@ roles = ["expected"]
 sha256 = "11c1b1b481cbb709777995d719d1b02e75eab09b4297dfa281afc0fde24831cd"
 
 [components]
+"rows.static_import" = "src/domain/go_names/service.rs"
 "manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
 "notes.extract" = "src/domain/fact_notes/service.rs"
 "notes.read" = "src/outbound/notes/adapters/postcard/adapter.rs"
@@ -31,6 +32,7 @@ sha256 = "11c1b1b481cbb709777995d719d1b02e75eab09b4297dfa281afc0fde24831cd"
 "fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
 
 [operations]
+"rows.static_import" = 1
 "manifest.analyzed_source" = 1
 "notes.extract" = 1
 "notes.read" = 1
@@ -44,6 +46,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"rows.static_import" = "ryo_go::domain::go_names::service::NameWriter.static_import_rows"
 "manifest.analyzed_source" = "ryo_go::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 "notes.extract" = "ryo_go::domain::fact_notes::service::FactNotesService.noted"
 "notes.read" = "ryo_go::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
@@ -74,8 +77,21 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.static_import" = ["decoded-rows"]
 "manifest.analyzed_source" = ["project-answer"]
 "notes.extract" = ["note-bytes"]
 "notes.read" = ["project-answer"]
 "notes.write" = ["note-bytes"]
 "fill.static_import" = ["decoded-rows"]
+
+[[points]]
+operation = "rows.static_import"
+point = "ryo_go::domain::go_names::service::NameWriter.static_import_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_go::domain::go_names::service::NameWriter.static_import_rows"
+calls = 1
+counts = {}

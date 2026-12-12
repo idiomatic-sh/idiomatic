@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "c41603c2303658b1b1cad14c17cd0ac7e156f24dc6b1223dcc645a22591b1f49"
 
 [components]
+"rows.string_literal" = "src/domain/go_names/service.rs"
 "fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
 
 [operations]
+"rows.string_literal" = 1
 "fill.string_literal" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.string_literal" = ["decoded-rows"]
 "fill.string_literal" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.string_literal" = "ryo_go::domain::go_names::service::NameWriter.string_literal_rows"
+
+[[points]]
+operation = "rows.string_literal"
+point = "ryo_go::domain::go_names::service::NameWriter.string_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_go::domain::go_names::service::NameWriter.string_literal_rows"
+calls = 1
+counts = {}

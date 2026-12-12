@@ -161,6 +161,34 @@ fn check_file_demands() -> Result<(), String> {
         [2, 2],
     )?;
     check_batches(b"package p\n", signatures, [0; 2])?;
+    let go_names = [
+        (
+            Relation::StaticImport,
+            "ryo_go::domain::go_names::service::NameWriter.static_import_rows",
+            "ryo_go::domain::relations::collections::relations::static_import::item::StaticImportItem.fill",
+        ),
+        (
+            Relation::StaticCall,
+            "ryo_go::domain::go_names::service::NameWriter.static_call_rows",
+            "ryo_go::domain::relations::collections::relations::static_call::item::StaticCallItem.fill",
+        ),
+        (
+            Relation::CallArgument,
+            "ryo_go::domain::go_names::service::NameWriter.call_argument_rows",
+            "ryo_go::domain::relations::collections::relations::call_argument::item::CallArgumentItem.fill",
+        ),
+        (
+            Relation::StringLiteral,
+            "ryo_go::domain::go_names::service::NameWriter.string_literal_rows",
+            "ryo_go::domain::relations::collections::relations::string_literal::item::StringLiteralItem.fill",
+        ),
+    ];
+    check_batches(
+        b"package p\nimport \"fmt\"\nfunc f(){ fmt.Println(\"hello\") }\n",
+        go_names,
+        [1, 1, 1, 2],
+    )?;
+    check_batches(b"package p\n", go_names, [0; 4])?;
     Ok(())
 }
 
