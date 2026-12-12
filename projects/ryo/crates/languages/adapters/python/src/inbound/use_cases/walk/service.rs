@@ -88,6 +88,9 @@ fn with_python_file<N, B, F, L, I, R>(
         builder: walk_file.builder,
         evaluations: walk_file.evaluations,
         terminals: walk_file.terminals,
+        shapes: walk_file.shapes,
+        keys: walk_file.keys,
+        types: walk_file.types,
         layout: walk_file.layout,
         indentation: walk_file.indentation,
         syntax: SyntaxFile {

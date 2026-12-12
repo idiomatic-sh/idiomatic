@@ -6,7 +6,6 @@ use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
-use crate::domain::shape_facts::service::ShapeFactsService;
 
 use crate::domain::node::types::SyntaxFile;
 
@@ -41,7 +40,7 @@ fn shaped(
 ) {
     if file.analysed.shapes == PartState::Pending {
         let index = &mut file.buffers.shapes;
-        ShapeFactsService.shapes(
+        file.shapes.shapes(
             &file.syntax,
             &mut ShapeBuild {
                 index,

@@ -47,7 +47,7 @@ fn subject(source: Input) -> &'static str {
         let mut index = crate::domain::model::types::KeyTable::default();
         let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
         let mut text = TextBuffer::default();
-        ShapeFactsService.shapes(
+        ShapeFactsService::new(crate::fixtures::contract::QuietKit).shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,

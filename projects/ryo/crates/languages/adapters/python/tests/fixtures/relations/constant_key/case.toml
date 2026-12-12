@@ -18,10 +18,12 @@ roles = ["input"]
 sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
 
 [components]
+"analysis.constant_key" = "src/domain/key_facts/service.rs"
 "fill.constant_key.key" = "src/domain/relations/collections/relations/constant_key/item.rs"
 "fill.constant_key" = "src/domain/relations/collections/relations/constant_key/item.rs"
 
 [operations]
+"analysis.constant_key" = 1
 "fill.constant_key.key" = 1
 "fill.constant_key" = 1
 
@@ -38,5 +40,27 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"analysis.constant_key" = ["decoded-rows"]
 "fill.constant_key.key" = ["decoded-rows"]
 "fill.constant_key" = ["decoded-rows"]
+
+[entry_clocks]
+"analysis.constant_key" = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+
+[[points]]
+operation = "analysis.constant_key"
+point = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key"
+point = "ryo_python::domain::key_facts::service::KeyFactsService.keyed"
+calls = 1
+counts = {}

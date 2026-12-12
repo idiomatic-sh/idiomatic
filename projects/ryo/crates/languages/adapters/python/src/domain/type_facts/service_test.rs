@@ -47,7 +47,7 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut types = Vec::new();
-        TypeFactsService.resolutions(file, &mut types);
+        TypeFactsService::new(crate::fixtures::contract::QuietKit).resolutions(file, &mut types);
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
                 && let Some(found) = NodeService

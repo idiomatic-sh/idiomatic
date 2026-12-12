@@ -132,6 +132,9 @@ where
             terminals: domain::terminal_facts::service::TerminalFactsService::new(
                 instruments.clone(),
             ),
+            shapes: domain::shape_facts::service::ShapeFactsService::new(instruments.clone()),
+            keys: domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            types: domain::type_facts::service::TypeFactsService::new(instruments.clone()),
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
             indentation: domain::indent_region::service::IndentRegionService::new(
                 domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
@@ -215,6 +218,9 @@ where
             terminals: domain::terminal_facts::service::TerminalFactsService::new(
                 instruments.clone(),
             ),
+            shapes: domain::shape_facts::service::ShapeFactsService::new(instruments.clone()),
+            keys: domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            types: domain::type_facts::service::TypeFactsService::new(instruments.clone()),
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
             indentation: domain::indent_region::service::IndentRegionService::new(
                 domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),

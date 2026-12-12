@@ -6,7 +6,6 @@ use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
-use crate::domain::type_facts::service::TypeFactsService;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;
@@ -79,7 +78,8 @@ fn type_rows(
 /// so the types are found whole, once, by the first fill that asks, whole or by key.
 fn typed(file: &mut PythonFile<'_, impl ryo_language::Instruments>) {
     if file.analysed.types == PartState::Pending {
-        TypeFactsService.resolutions(&file.syntax, &mut file.buffers.types);
+        file.types
+            .resolutions(&file.syntax, &mut file.buffers.types);
         file.analysed.types = PartState::Ready;
     }
 }

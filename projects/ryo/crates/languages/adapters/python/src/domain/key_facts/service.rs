@@ -238,11 +238,28 @@ fn key_words(build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome {
 }
 
 /// The `key_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct KeyFactsService;
+#[derive(Debug)]
+pub(crate) struct KeyFactsService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
+impl<I> KeyFactsService<I> {
+    /// Bind one file pass at provider construction.
+    #[must_use = "returns the bound expression pass"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl KeyFacts for KeyFactsService {
+impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
     fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(KeyFactsService.keyed)
+            )));
         KeysService.clear_keys(&mut build.index.index);
         ModelService.clear_key_table(build.index);
         build.index.classes.resize(file.tree.nodes.len(), None);
@@ -270,5 +287,6 @@ impl KeyFacts for KeyFactsService {
                 });
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

@@ -114,6 +114,12 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
         crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
     /// File-level terminals writer.
     pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    /// Whole-file expression shapes.
+    pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<I>,
+    /// Whole-file expression keys.
+    pub(crate) keys: crate::domain::key_facts::service::KeyFactsService<I>,
+    /// Whole-file expression types.
+    pub(crate) types: crate::domain::type_facts::service::TypeFactsService<I>,
     /// File-level layout analysis.
     pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The reader for the named indentation relation.
@@ -440,6 +446,9 @@ where
                     builder: &self.ports.builder,
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,
+                    shapes: &self.ports.shapes,
+                    keys: &self.ports.keys,
+                    types: &self.ports.types,
                     layout: &self.ports.layout,
                     indentation: &self.ports.indentation,
                     notes: &self.ports.notes,

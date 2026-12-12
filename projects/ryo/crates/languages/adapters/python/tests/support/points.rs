@@ -592,6 +592,7 @@ pub(crate) fn run() {
     exercise_string_rounds(&language, &log);
     exercise_semantic_passes(&language, &log);
     exercise_writers(&language, &log);
+    exercise_expression_passes(&language, &log);
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",
@@ -780,4 +781,79 @@ fn exercise_writers(language: &ryo_language::LanguageConnection, log: &PointLog)
         );
         log.assert_balanced_and_reset(source);
     }
+}
+
+/// Each expression index is independent. Reading the same node by key after the whole
+/// relation must reuse the index and produce the same single row on this file.
+fn exercise_expression_passes(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    let mut reader = language.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("literal.py"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(b"1\n".as_slice()),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    let mut visits = 0_usize;
+    let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
+        visits += 1;
+        for (relation, point) in [
+            (
+                Relation::ConstantKey,
+                "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
+            ),
+            (
+                Relation::ExpressionType,
+                "ryo_python::domain::type_facts::service::TypeFactsService.resolutions",
+            ),
+            (
+                Relation::ExpressionShape,
+                "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes",
+            ),
+        ] {
+            assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
+            let mut all = ColumnSink::default();
+            let answer = file.facts.fill(
+                relation,
+                &super::conformance::all_columns_demand(relation),
+                file.fact_words,
+                &mut all,
+            );
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "whole {relation:?}: {answer:?}"
+            );
+            assert_eq!(log.scope_count(point), 1, "first {relation:?}");
+            assert_eq!(
+                all.columns.first().map(Vec::len),
+                Some(1),
+                "one node id for {relation:?}"
+            );
+            for key in all.columns.iter().take(1).flatten() {
+                let demand = Demand::Key {
+                    column: ryo_language::ColumnNumber::from(0_u32),
+                    key: *key,
+                };
+                let mut selected = ColumnSink::default();
+                let keyed = file
+                    .facts
+                    .fill(relation, &demand, file.fact_words, &mut selected);
+                assert!(
+                    matches!(keyed, FactAnswer::Answered(_)),
+                    "keyed {relation:?}: {keyed:?}"
+                );
+                assert_eq!(all.columns, selected.columns, "same node for {relation:?}");
+                assert_eq!(log.scope_count(point), 1, "reused {relation:?}");
+            }
+        }
+    });
+    assert_eq!(walked, Ok(()), "expression walk");
+    assert_eq!(visits, 1, "one expression file");
+    log.assert_balanced_and_reset("expression facts");
 }

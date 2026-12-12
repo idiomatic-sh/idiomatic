@@ -300,11 +300,28 @@ fn children(file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>, id: Position, kin
 }
 
 /// The `shape_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ShapeFactsService;
+#[derive(Debug)]
+pub(crate) struct ShapeFactsService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
+impl<I> ShapeFactsService<I> {
+    /// Bind one file pass at provider construction.
+    #[must_use = "returns the bound expression pass"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl ShapeFacts for ShapeFactsService {
+impl<I: ryo_language::Instruments> ShapeFacts for ShapeFactsService<I> {
     fn shapes(&self, file: &SyntaxFile<'_>, build: &mut ShapeBuild<'_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ShapeFactsService.shapes)
+            )));
         KeysService.clear_keys(&mut build.index.index);
         build.index.classes.clear();
         build.index.classes.resize(file.tree.nodes.len(), None);
@@ -334,5 +351,6 @@ impl ShapeFacts for ShapeFactsService {
                 *slot = Some(class);
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

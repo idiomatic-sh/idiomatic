@@ -46,7 +46,7 @@ fn subject(source: Input) -> &'static str {
         let mut index = crate::domain::model::types::KeyTable::default();
         let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
         let mut text = TextBuffer::default();
-        KeyFactsService.keyed(
+        KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
             file,
             &mut KeyBuild {
                 index: &mut index,

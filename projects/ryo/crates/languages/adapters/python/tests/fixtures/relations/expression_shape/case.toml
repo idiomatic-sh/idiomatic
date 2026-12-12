@@ -18,10 +18,12 @@ roles = ["input"]
 sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"
 
 [components]
+"analysis.expression_shape" = "src/domain/shape_facts/service.rs"
 "fill.expression_shape.key" = "src/domain/relations/collections/relations/expression_shape/item.rs"
 "fill.expression_shape" = "src/domain/relations/collections/relations/expression_shape/item.rs"
 
 [operations]
+"analysis.expression_shape" = 1
 "fill.expression_shape.key" = 1
 "fill.expression_shape" = 1
 
@@ -38,5 +40,27 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"analysis.expression_shape" = ["decoded-rows"]
 "fill.expression_shape.key" = ["decoded-rows"]
 "fill.expression_shape" = ["decoded-rows"]
+
+[entry_clocks]
+"analysis.expression_shape" = "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes"
+
+[[points]]
+operation = "analysis.expression_shape"
+point = "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape.key"
+point = "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes"
+calls = 1
+counts = {}

@@ -62,10 +62,20 @@ fn unary(written: UnaryOp, operand: &Resolution) -> Resolution {
 }
 
 /// The `type_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TypeFactsService;
+#[derive(Debug)]
+pub(crate) struct TypeFactsService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
+impl<I> TypeFactsService<I> {
+    /// Bind one file pass at provider construction.
+    #[must_use = "returns the bound expression pass"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl TypeFacts for TypeFactsService {
+impl<I: ryo_language::Instruments> TypeFacts for TypeFactsService<I> {
     fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution {
         let of = |operand: &Expr| {
             NodeService
@@ -118,16 +128,24 @@ impl TypeFacts for TypeFactsService {
     }
 
     fn resolutions(&self, file: &SyntaxFile<'_>, types: &mut Vec<Resolution>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TypeFactsService.resolutions)
+            )));
         // By place: the file's own nodes, whose place is their id, then the nodes of each embedded segment (the expression of a
         // string read as a type), as today's reading types them.
         let nodes = file.tree.nodes;
         types.clear();
         types.resize(nodes.len(), Resolution::Unknown);
         for (id, node) in nodes.iter().enumerate().rev() {
-            let found = TypeFactsService.resolution(*node, types);
+            let found = self.resolution(*node, types);
             if let Some(slot) = types.get_mut(id) {
                 *slot = found;
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

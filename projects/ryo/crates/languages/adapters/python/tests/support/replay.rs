@@ -584,6 +584,9 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
 fn register_semantics(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Reference at "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical" => ("model.view", "reference", "input.py"),
+        ExpressionShape at "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes" => ("analysis.expression_shape", "expression_shape", "input.py"),
+        ConstantKey at "ryo_python::domain::key_facts::service::KeyFactsService.keyed" => ("analysis.constant_key", "constant_key", "input.py"),
+        ExpressionType at "ryo_python::domain::type_facts::service::TypeFactsService.resolutions" => ("analysis.expression_type", "expression_type", "input.py"),
         Scope at "ryo_python::domain::model_lexical::service::LexicalBuilder.build" => ("model.lexical", "scope", "input.py"),
         GlobalScope as LookupScope at "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build" => ("model.declarations", "lookup_scope", "input.global.py", "lookup_scope/global.py"),
         Defines at "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build" => ("model.definitions", "defines", "input.py"),

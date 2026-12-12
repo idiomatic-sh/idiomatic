@@ -1,7 +1,6 @@
 //! Read supported constant-expression equivalence classes.
 
 use crate::domain::key_facts::interface::KeyFacts as _;
-use crate::domain::key_facts::service::KeyFactsService;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
@@ -56,7 +55,7 @@ pub(crate) fn keyed_constants(
 ) {
     if file.analysed.keys == PartState::Pending {
         let index = &mut file.buffers.keys;
-        KeyFactsService.keyed(
+        file.keys.keyed(
             &file.syntax,
             &mut KeyBuild {
                 index,

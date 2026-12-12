@@ -25,6 +25,12 @@ pub(crate) struct PythonFile<'f, I> {
         &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
     /// File-level terminals writer.
     pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    /// Whole-file expression shapes.
+    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
+    /// Whole-file expression keys.
+    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
+    /// Whole-file expression types.
+    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
     /// Token layout lent by the linked walk.
     pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The file tree, the typed node of each syntax node and the text.
@@ -58,6 +64,12 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
         &'f crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
     /// File-level terminals writer.
     pub(crate) terminals: &'f crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    /// Whole-file expression shapes.
+    pub(crate) shapes: &'f crate::domain::shape_facts::service::ShapeFactsService<I>,
+    /// Whole-file expression keys.
+    pub(crate) keys: &'f crate::domain::key_facts::service::KeyFactsService<I>,
+    /// Whole-file expression types.
+    pub(crate) types: &'f crate::domain::type_facts::service::TypeFactsService<I>,
     /// Token layout lent by the linked walk.
     pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// Finalized engine node table.

@@ -2,8 +2,6 @@
 //! relation reports `FactAnswer::Partial` when `FlowState::Incomplete`.
 
 use super::super::service::fills_are_complete_of;
-use crate::domain::binding_facts::interface::BindingFacts as _;
-use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::model_flow::types::FlowState;
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, PartState, PythonWalk};
 use crate::domain::node::types::{SyntaxFile, Wholeness};
@@ -19,6 +17,7 @@ use ryo_language::{
 /// Verifies `fills_are_complete` ignores `FlowState::Incomplete` while flow-dependent fills report `Partial`.
 pub(in super::super) fn check_flow_incomplete_partial() -> String {
     let source = "def f(x):\n    y = x + 1\n    return y\n";
+    let walk = crate::fixtures::contracts::walk();
     let mut fixture = ModelFixture::default();
     let mut buffers = FillBuffers::default();
     let mut issues = Vec::new();
@@ -29,19 +28,16 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         view.model.flow.state = FlowState::Incomplete;
         let target = view.model.target;
         let mut file = PythonFile {
-            bindings: &crate::domain::binding_facts::service::BindingFactsService.writer(QuietKit),
-            lexical: &crate::domain::lexical_facts::service::LexicalFactsService.writer(QuietKit),
-            builder: &crate::model_builder(QuietKit),
-            evaluations:
-                &crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
-                    QuietKit,
-                ),
-            terminals: &crate::domain::terminal_facts::service::TerminalFactsService::new(QuietKit),
-            layout: &crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
-            indentation: &crate::domain::indent_region::service::IndentRegionService::new(
-                crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
-                QuietKit,
-            ),
+            bindings: &walk.ports.bindings,
+            lexical: &walk.ports.lexical,
+            builder: &walk.ports.builder,
+            indentation: &walk.ports.indentation,
+            evaluations: &walk.ports.evaluations,
+            terminals: &walk.ports.terminals,
+            shapes: &walk.ports.shapes,
+            keys: &walk.ports.keys,
+            types: &walk.ports.types,
+            layout: &walk.ports.layout,
             syntax: SyntaxFile {
                 table: view.table,
                 nodes: view.tree.nodes,
