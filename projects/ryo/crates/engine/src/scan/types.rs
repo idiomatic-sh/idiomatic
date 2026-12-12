@@ -7,15 +7,15 @@ use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_EXECUTE_CARRY_GATHER, POINT_EXECUTE_CLOSE,
     POINT_EXECUTE_OPEN, POINT_EXECUTE_OPEN_HOST_TABLES, POINT_EXECUTE_OPEN_SEEDED,
     POINT_EXECUTE_OPEN_TREE, POINT_EXECUTE_RULE_CARRY, POINT_EXECUTE_RULE_COVERAGE,
-    POINT_EXECUTE_RULE_COVERED_EMPTY, POINT_EXECUTE_RULE_EVALUATE, POINT_EXECUTE_RULE_FRAME,
-    POINT_EXECUTE_RULE_LOCATE, POINT_EXECUTE_RULE_REACHABLE_PARTIALS, POINT_EXECUTE_SCAN,
-    POINT_EXECUTE_SCAN_BIND, POINT_EXECUTE_SCAN_CHECKS, POINT_EXECUTE_SCAN_CLEAR,
-    POINT_EXECUTE_SCAN_CONTENTS, POINT_EXECUTE_SCAN_DEMAND, POINT_EXECUTE_SCAN_EVALUATION,
-    POINT_EXECUTE_SCAN_FILL, POINT_EXECUTE_SCAN_GROUP_ENTRIES, POINT_EXECUTE_SCAN_NAMED,
-    POINT_EXECUTE_SCAN_NEXT_FILE, POINT_EXECUTE_SCAN_PROJECT_TABLES, POINT_EXECUTE_SCAN_PUBLISH,
-    POINT_EXECUTE_SCAN_READ_PARSE, POINT_EXECUTE_SHARE, POINT_EXECUTE_SHARE_CATALOG,
-    POINT_EXECUTE_SHARE_CROSSINGS, POINT_EXECUTE_SHARE_UPFRONT, WIRE_OUTCOME_CERTIFIED,
-    WIRE_OUTCOME_EMPTY, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED, WIRE_OUTCOME_SKIPPED,
+    POINT_EXECUTE_RULE_EVALUATE, POINT_EXECUTE_RULE_FRAME, POINT_EXECUTE_RULE_LOCATE,
+    POINT_EXECUTE_SCAN, POINT_EXECUTE_SCAN_BIND, POINT_EXECUTE_SCAN_CHECKS,
+    POINT_EXECUTE_SCAN_CLEAR, POINT_EXECUTE_SCAN_CONTENTS, POINT_EXECUTE_SCAN_DEMAND,
+    POINT_EXECUTE_SCAN_EVALUATION, POINT_EXECUTE_SCAN_FILL, POINT_EXECUTE_SCAN_GROUP_ENTRIES,
+    POINT_EXECUTE_SCAN_NAMED, POINT_EXECUTE_SCAN_NEXT_FILE, POINT_EXECUTE_SCAN_PROJECT_TABLES,
+    POINT_EXECUTE_SCAN_PUBLISH, POINT_EXECUTE_SCAN_READ_PARSE, POINT_EXECUTE_SHARE,
+    POINT_EXECUTE_SHARE_CATALOG, POINT_EXECUTE_SHARE_CROSSINGS, POINT_EXECUTE_SHARE_UPFRONT,
+    WIRE_OUTCOME_CERTIFIED, WIRE_OUTCOME_COMPLETE, WIRE_OUTCOME_EMPTY, WIRE_OUTCOME_NO_TABLE,
+    WIRE_OUTCOME_PARTIAL, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED, WIRE_OUTCOME_SKIPPED,
 };
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
 use core::fmt;
@@ -86,10 +86,6 @@ pub(crate) enum ScanPoint {
     RuleCarry,
     /// Gathering one crossing step's rows.
     CarryGather,
-    /// Filtering reachable partial reads on a cut rule.
-    RuleReachablePartials,
-    /// Checking whether an empty rule is covered by complete empty inputs.
-    RuleCoveredEmpty,
     /// Locating published finding rows on lines and columns.
     RuleLocate,
     /// Closing one worker and releasing its state.
@@ -130,12 +126,6 @@ impl From<ScanPoint> for PointName {
             ScanPoint::RuleEvaluate => const { point_literal(POINT_EXECUTE_RULE_EVALUATE) },
             ScanPoint::RuleCarry => const { point_literal(POINT_EXECUTE_RULE_CARRY) },
             ScanPoint::CarryGather => const { point_literal(POINT_EXECUTE_CARRY_GATHER) },
-            ScanPoint::RuleReachablePartials => {
-                const { point_literal(POINT_EXECUTE_RULE_REACHABLE_PARTIALS) }
-            }
-            ScanPoint::RuleCoveredEmpty => {
-                const { point_literal(POINT_EXECUTE_RULE_COVERED_EMPTY) }
-            }
             ScanPoint::RuleLocate => const { point_literal(POINT_EXECUTE_RULE_LOCATE) },
             ScanPoint::Close => const { point_literal(POINT_EXECUTE_CLOSE) },
         }
@@ -171,6 +161,12 @@ pub(crate) enum ScanOutcome {
     Productive,
     /// Rule produced zero rows after evaluation.
     Empty,
+    /// No materialized emit table was available for row location.
+    NoTable,
+    /// Carrying finished without partial reads.
+    Complete,
+    /// Carrying finished with partial reads.
+    Partial,
     /// Rule ended in refusal.
     Refused,
 }
@@ -182,6 +178,9 @@ impl From<ScanOutcome> for OutcomeName {
             ScanOutcome::Certified => const { outcome_literal(WIRE_OUTCOME_CERTIFIED) },
             ScanOutcome::Productive => const { outcome_literal(WIRE_OUTCOME_PRODUCTIVE) },
             ScanOutcome::Empty => const { outcome_literal(WIRE_OUTCOME_EMPTY) },
+            ScanOutcome::NoTable => const { outcome_literal(WIRE_OUTCOME_NO_TABLE) },
+            ScanOutcome::Complete => const { outcome_literal(WIRE_OUTCOME_COMPLETE) },
+            ScanOutcome::Partial => const { outcome_literal(WIRE_OUTCOME_PARTIAL) },
             ScanOutcome::Refused => const { outcome_literal(WIRE_OUTCOME_REFUSED) },
         }
     }

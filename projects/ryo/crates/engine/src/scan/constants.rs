@@ -70,12 +70,6 @@ pub(crate) const POINT_EXECUTE_RULE_CARRY: &[u8] = b"execute.rule.carry";
 /// Wire name for gathering one crossing step's rows.
 pub(crate) const POINT_EXECUTE_CARRY_GATHER: &[u8] = b"execute.carry.gather";
 
-/// Wire name for filtering reachable partial reads on a cut rule.
-pub(crate) const POINT_EXECUTE_RULE_REACHABLE_PARTIALS: &[u8] = b"execute.rule.reachable_partials";
-
-/// Wire name for checking whether an empty rule is covered by complete empty inputs.
-pub(crate) const POINT_EXECUTE_RULE_COVERED_EMPTY: &[u8] = b"execute.rule.covered_empty";
-
 /// Wire name for locating published finding rows on lines and columns.
 pub(crate) const POINT_EXECUTE_RULE_LOCATE: &[u8] = b"execute.rule.locate";
 
@@ -191,3 +185,11 @@ pub(crate) const POINT_EXECUTE_SHARE_CROSSINGS: &[u8] = b"execute.share.crossing
 
 /// Group admitted file entries by load and language before screening.
 pub(crate) const POINT_EXECUTE_SCAN_GROUP_ENTRIES: &[u8] = b"execute.scan.group_entries";
+
+/// No partial reads were reported when carrying a split rule.
+pub(crate) const WIRE_OUTCOME_COMPLETE: &[u8] = b"complete";
+/// A split rule returned partial reads alongside its carried frontier.
+pub(crate) const WIRE_OUTCOME_PARTIAL: &[u8] = b"partial";
+
+/// No materialized emit table was available for row location.
+pub(crate) const WIRE_OUTCOME_NO_TABLE: &[u8] = b"no_table";

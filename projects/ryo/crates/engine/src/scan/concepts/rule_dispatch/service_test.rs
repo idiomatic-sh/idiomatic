@@ -339,3 +339,22 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         QueuedFrontierKind::Refused(FileRefusal::Unbound(_))
     ));
 }
+
+#[test]
+fn carry_outcome_for_complete_partial_and_refused_frontiers() {
+    use super::service::carry_outcome;
+    use crate::scan::types::ScanOutcome;
+    let partials = [
+        crate::scan::concepts::outcomes::types::PartialRead::catalog(
+            ryo_relations::Relation::Function,
+            crate::scan::errors::PartialCause::from("missing".to_owned()),
+            ryo_relations::Missing::Any,
+        ),
+    ];
+    assert_eq!(carry_outcome(None, &[]), ScanOutcome::Complete);
+    assert_eq!(carry_outcome(None, &partials), ScanOutcome::Partial);
+    assert_eq!(
+        carry_outcome(Some(&FileRefusal::IncompleteFill), &partials),
+        ScanOutcome::Refused
+    );
+}

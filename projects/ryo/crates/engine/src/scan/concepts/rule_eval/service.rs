@@ -21,7 +21,7 @@ use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::ScanPoint;
+use crate::scan::types::{ScanOutcome, ScanPoint};
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
@@ -717,6 +717,18 @@ where
         )
     }
 
+    /// Report a missing or empty emit table on the active location span.
+    pub(super) fn emit_table<T>(&self, table: NodeTable<T>) -> Option<T> {
+        match table {
+            NodeTable::Materialized(value) => Some(value),
+            NodeTable::Absent | NodeTable::Empty => {
+                self.instruments
+                    .outcome(ScanPoint::RuleLocate.into(), ScanOutcome::NoTable.into());
+                None
+            }
+        }
+    }
+
     /// Publishes one evaluated file-local emit node into a [`RuleAnswer`].
     fn publish_local_emit<S>(
         &self,
@@ -732,13 +744,9 @@ where
         let loc_start = self.instruments.enter(ScanPoint::RuleLocate.into());
         let shape = ryo_operators::prepare::service::shape(req.plan, req.emit_desc.node);
         let table_handle = ryo_operators::run::service::table(buffers, req.emit_desc.node);
-        let published = match table_handle {
-            NodeTable::Absent | NodeTable::Empty => {
-                let cov_empty_start = self.instruments.enter(ScanPoint::RuleCoveredEmpty.into());
-                self.instruments.leave(cov_empty_start, &[]);
-                Ok(None)
-            }
-            NodeTable::Materialized(table) => {
+        let published = match self.emit_table(table_handle) {
+            None => Ok(None),
+            Some(table) => {
                 let places = locate_answer_rows(buffers, &table, shape, req.ctx.tree, place_span);
                 AnswerTable::<S>::publish(
                     PublishAnswers {

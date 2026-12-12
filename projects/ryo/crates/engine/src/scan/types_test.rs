@@ -93,6 +93,10 @@ fn file_answers_clear_and_defaults_work() {
 
 #[test]
 fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
+    assert_eq!(
+        <&str>::from(OutcomeName::from(ScanOutcome::NoTable)),
+        "no_table"
+    );
     let points = [
         (ScanPoint::Open, &b"execute.open"[..]),
         (ScanPoint::OpenHostTables, b"execute.open.host_tables"),
@@ -121,11 +125,6 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         (ScanPoint::RuleEvaluate, b"execute.rule.evaluate"),
         (ScanPoint::RuleCarry, b"execute.rule.carry"),
         (ScanPoint::CarryGather, b"execute.carry.gather"),
-        (
-            ScanPoint::RuleReachablePartials,
-            b"execute.rule.reachable_partials",
-        ),
-        (ScanPoint::RuleCoveredEmpty, b"execute.rule.covered_empty"),
         (ScanPoint::RuleLocate, b"execute.rule.locate"),
         (ScanPoint::Close, b"execute.close"),
     ];
@@ -143,6 +142,14 @@ fn closed_vocabulary_mappings_cover_all_scan_points_counts_and_outcomes() {
         b"rows_out"
     );
 
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Complete)),
+        "complete"
+    );
+    assert_eq!(
+        <&'static str>::from(OutcomeName::from(ScanOutcome::Partial)),
+        "partial"
+    );
     assert_eq!(
         <&'static str>::from(OutcomeName::from(ScanOutcome::Skipped)).as_bytes(),
         b"skipped"
