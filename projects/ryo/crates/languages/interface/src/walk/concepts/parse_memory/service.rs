@@ -33,6 +33,44 @@ use ryo_relations::{FileId, Missing, Relation, ReportText, Rows};
 use ryo_table::{Count, Position};
 use ryo_tree::{FileTree, TreeRead as _};
 
+/// Checks syntax-only parse budgets on the adapter's worker.
+#[derive(Debug)]
+pub struct ParseMemoryService<'i, I: instrumentation::Instruments> {
+    /// Worker used for the parse request.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> ParseMemoryService<'i, I> {
+    /// Bind the checker to the adapter worker.
+    #[must_use = "use the bound checker to verify a parse budget"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Check the larger of the in-visit and post-visit heap peaks against the source size.
+    ///
+    /// # Errors
+    /// Returns the sample, walk, completeness or budget error from [`check_parse_memory_multiplier`].
+    pub fn check_multiplier<P>(
+        &self,
+        linked: &LanguageConnection,
+        sample: ParseMemorySample<'_>,
+        peak_heap_bytes: P,
+    ) -> Result<ParseMemoryReport, ParseMemoryError>
+    where
+        P: FnMut() -> HeapBytes,
+    {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ParseMemoryService.check_multiplier)
+            )),
+            || check_parse_memory_multiplier(linked, sample, peak_heap_bytes),
+        )
+    }
+}
+
 impl ParseMemoryReport {
     /// Returns the hard peak-heap byte budget (`source_bytes * max_multiplier`).
     #[must_use = "discarding the computed byte budget drops the ceiling calculation"]

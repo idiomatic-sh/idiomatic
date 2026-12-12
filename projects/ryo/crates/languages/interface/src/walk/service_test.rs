@@ -686,3 +686,29 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
         );
     }
 }
+
+/// Record worker-selected walk checks without opening ordinary spans.
+#[derive(Clone, Debug, Default)]
+pub(super) struct WalkLeafLog(pub(super) Arc<std::sync::Mutex<Vec<instrumentation::PointName>>>);
+
+impl Instruments for WalkLeafLog {
+    type Start = ();
+    fn enter(&self, _point: instrumentation::PointName) {
+        panic!("unexpected unconditional walk clock")
+    }
+    fn leave(&self, (): Self::Start, _counts: &[instrumentation::MeasurementCount]) {
+        panic!("unexpected unconditional walk completion")
+    }
+    fn outcome(&self, _point: instrumentation::PointName, _outcome: instrumentation::OutcomeName) {}
+    fn measure_leaf<T>(
+        &self,
+        point: instrumentation::PointName,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(point);
+        operation()
+    }
+}

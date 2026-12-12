@@ -123,8 +123,8 @@ pub use walk::concepts::parse_memory::errors::{
     ScratchShrinkError,
 };
 pub use walk::concepts::parse_memory::service::{
-    check_naming_routing, check_parse_memory_multiplier, check_project_wanted_gate,
-    check_render_capability, check_scratch_high_water_shrink,
+    ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
+    check_project_wanted_gate, check_render_capability, check_scratch_high_water_shrink,
 };
 pub use walk::concepts::parse_memory::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ParseMemorySample,

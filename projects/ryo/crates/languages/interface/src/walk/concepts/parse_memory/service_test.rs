@@ -7,8 +7,8 @@ use super::errors::{
     ScratchShrinkError,
 };
 use super::service::{
-    check_naming_routing, check_parse_memory_multiplier, check_project_wanted_gate,
-    check_render_capability, check_scratch_high_water_shrink,
+    ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
+    check_project_wanted_gate, check_render_capability, check_scratch_high_water_shrink,
 };
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample,
@@ -281,6 +281,47 @@ fn rejects_samples_smaller_than_minimum_size() {
             source_bytes: Count::from(128_usize),
             min_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
         }
+    );
+}
+
+#[test]
+fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
+    let linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: true,
+        fail_walk: false,
+    });
+    let buf = vec![b'x'; 150_000_usize];
+    let kit = crate::walk::service_test::WalkLeafLog::default();
+    for peaks in [
+        [450_000_usize, 334_000_usize],
+        [334_000_usize, 450_000_usize],
+    ] {
+        let mut probes = peaks.into_iter();
+        let report = ParseMemoryService::new(&kit)
+            .check_multiplier(
+                &linked,
+                ParseMemorySample {
+                    path: SourcePath::from("ok.fake"),
+                    source: ByteSlice::from(buf.as_slice()),
+                    max_multiplier: ParseMemoryMultiplier::from(3_u32),
+                },
+                || HeapBytes::from(probes.next().expect("at most two readings")),
+            )
+            .expect("the larger reading equals the ceiling");
+        assert_eq!(probes.next(), None);
+        assert_eq!(report.peak_heap_bytes, HeapBytes::from(450_000_usize));
+        assert_eq!(report.budget_bytes(), report.peak_heap_bytes);
+    }
+    let point = instrumentation::PointName::from(
+        "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
+    );
+    assert_eq!(
+        *kit.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [point, point]
     );
 }
 

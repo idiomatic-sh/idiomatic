@@ -13,9 +13,9 @@ use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileRows, FileTree, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,
-    NumberedReader, ParseMemoryMultiplier, ParseMemorySample, Relation, ScratchShrinkSample,
-    SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest, check_naming_routing,
-    check_parse_memory_multiplier, check_scratch_high_water_shrink,
+    NumberedReader, ParseMemoryMultiplier, ParseMemorySample, ParseMemoryService, Relation,
+    ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
+    check_naming_routing, check_scratch_high_water_shrink,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -696,11 +696,11 @@ const PARSE_MEMORY_MAX_MULTIPLIER: u32 = 60;
 /// Enforces the uniform syntax-only parse-memory multiplier contract on a ~256 KB Rust module.
 fn check_parse_memory_budget() -> Result<(), String> {
     let source = generated_module(480);
-    let linked =
-        ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
+    let kit = QuietKit;
+    let linked = ryo_rust::linked(kit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
-        check_parse_memory_multiplier(
+        ParseMemoryService::new(&kit).check_multiplier(
             &linked,
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.rs"),
