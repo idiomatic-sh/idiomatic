@@ -95,7 +95,6 @@ macro_rules! fills {
             ) {
                 $(
                     if column == $column {
-                        let ($file, $words, $key, $rows) = (file, words, key, rows);
                         // Resolve the typed key inventory at compile time. The actual
                         // matching production arm contributes its own one-based slot.
                         const ACTIVE: $crate::Column = $column;
@@ -112,6 +111,7 @@ macro_rules! fills {
                             }
                             (count, ordinal)
                         };
+                        let ($file, $words, $key, $rows) = (file, words, key, rows);
                         return instruments.measure_with_counts(
                             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
                             &[
