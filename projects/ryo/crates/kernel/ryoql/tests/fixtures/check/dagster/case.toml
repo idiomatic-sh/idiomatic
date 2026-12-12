@@ -15,6 +15,7 @@ findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d44
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
 [components]
+"ryoql.emit-line" = "src/program_line/service.rs"
 "ryoql.identities" = "src/program/service.rs"
 "ryoql.root-program" = "src/program_text/service.rs"
 "ryoql.select-remap" = "src/remapping/service.rs"
@@ -32,6 +33,7 @@ findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d44
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.emit-line" = 1
 "ryoql.identities" = 1
 "ryoql.root-program" = 1
 "ryoql.select-remap" = 1
@@ -1850,7 +1852,122 @@ point = "ryo_ryoql::program::service::assign_root"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "ryoql.emit-line"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program_line::service::emit_line"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"ryoql.emit-line" = ["written-emit-subject-key-range"]
 "ryoql.identities" = ["step-identities"]
 "ryoql.root-program" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.select-remap" = ["bound-input-and-scalar"]

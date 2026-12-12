@@ -1,7 +1,7 @@
 //! Read complete root and fragment documents with their written steps and identities.
 use crate::program::service::{ProgramIds, assign_step_identities, owned, spelling};
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
-use crate::program_line::service::{FragmentLine, ProgramLine, fragment_line, line};
+use crate::program_line::service::{FragmentLine, LineReader, ProgramLine, fragment_line};
 use crate::query_syntax::types::{
     ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter, Join, JoinKey,
     Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
@@ -66,7 +66,7 @@ impl<'i, I: Instruments> ProgramReader<'i, I> {
                 if opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
-                match line.parse_next(input)? {
+                match LineReader::new(self.instruments).line(input)? {
                     ProgramLine::Import(import) => imports.push(import),
                     ProgramLine::Parameter(parameter) => parameters.push(parameter),
                     ProgramLine::Step(step) => steps.push(step),

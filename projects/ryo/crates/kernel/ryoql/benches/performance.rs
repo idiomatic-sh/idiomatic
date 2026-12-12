@@ -87,6 +87,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::remapping::RemapReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::program_text::ProgramReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::program::IdentityReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::program_line::EmitReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::conditions::LocationReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;

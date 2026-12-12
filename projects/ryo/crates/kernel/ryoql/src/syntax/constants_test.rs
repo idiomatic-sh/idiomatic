@@ -91,11 +91,22 @@ fn misread(name: &str, text: &str) -> usize {
         "fragment_output_line" => whole(crate::program_line::service::fragment_output_line, text),
         "relation_signature" => whole(crate::program_line::service::relation_signature, text),
         "fragment_return_line" => whole(crate::program_line::service::fragment_return_line, text),
-        "line" => whole(crate::program_line::service::line, text),
+        "line" => whole(
+            |input: &mut LocatingSlice<&str>| {
+                crate::program_line::service::LineReader::new(&instrumentation::Off).line(input)
+            },
+            text,
+        ),
         "import_line" => whole(crate::program_line::service::import_line, text),
         "parameter_line" => whole(crate::program_line::service::parameter_line, text),
         "step_line" => whole(crate::program_line::service::step_line, text),
-        "emit_line" => whole(crate::program_line::service::emit_line, text),
+        "emit_line" => whole(
+            |input: &mut LocatingSlice<&str>| {
+                crate::program_line::service::LineReader::new(&instrumentation::Off)
+                    .emit_line(input)
+            },
+            text,
+        ),
         "observe_line" => whole(crate::program_line::service::observe_line, text),
         "expression" => whole(crate::query_syntax::service::expression, text),
         "select" => whole(crate::query_syntax::service::select, text),

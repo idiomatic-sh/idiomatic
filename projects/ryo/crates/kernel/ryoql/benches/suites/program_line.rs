@@ -49,3 +49,31 @@ impl<I: Instruments> ReplayCase<I> for ProgramLineReplay<I> {
         );
     }
 }
+
+/// Read the measured root's emit and verify its written step, subject, ordered keys and span.
+pub(crate) struct EmitReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for EmitReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.emit-line");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::check::primary(
+            capture,
+            kit.at_point("ryo_ryoql::program_line::service::emit_line"),
+            "program_line",
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        ProgramLineReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+    }
+}

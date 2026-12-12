@@ -9,6 +9,7 @@ use crate::query_tokens::service::{keyword, name_or_string, string, word};
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::{Attribution, StepIdentified, StepName};
 use crate::syntax::constants::Keyword;
+use instrumentation::Instruments;
 use winnow::stream::LocatingSlice;
 
 use ryo_table::ColumnName;
@@ -155,18 +156,6 @@ pub(crate) fn fragment_return_line(
     })
 }
 
-/// One line of a program: a parameter declaration, a `let` step or an `emit`.
-pub(crate) fn line(input: &mut LocatingSlice<&'_ str>) -> ModalResult<ProgramLine> {
-    alt((
-        import_line.map(ProgramLine::Import),
-        parameter_line.map(ProgramLine::Parameter),
-        step_line.map(ProgramLine::Step),
-        observe_line.map(ProgramLine::Observe),
-        emit_line.map(ProgramLine::Emit),
-    ))
-    .parse_next(input)
-}
-
 /// `observe matched as "usage";`: a semantic output that never becomes a diagnostic by itself.
 pub(crate) fn observe_line(input: &mut LocatingSlice<&'_ str>) -> ModalResult<WrittenObservation> {
     let ((step, name), span) = delimited(
@@ -258,38 +247,65 @@ pub(crate) fn step_line(input: &mut LocatingSlice<&'_ str>) -> ModalResult<LetSt
     })
 }
 
-/// `emit step subject column key(columns);`.
-pub(crate) fn emit_line(input: &mut LocatingSlice<&'_ str>) -> ModalResult<WrittenEmit> {
-    let ((step, subject, key), span) = delimited(
-        (keyword(Keyword::Emit), multispace1),
-        (
-            terminated(word, (multispace1, keyword(Keyword::Subject), multispace1)),
-            terminated(
-                name_or_string.map(|name| ColumnName::from(String::from(name.0))),
-                (multispace1, keyword(Keyword::Key), multispace0),
-            ),
-            delimited(
-                ('(', multispace0),
-                separated(
-                    1..,
-                    name_or_string.map(|name| ColumnName::from(String::from(name.0))),
-                    (multispace0, ',', multispace0),
+/// Read the declarations of a program or fragment.
+pub(crate) struct LineReader<'i, I> {
+    /// Instruments supplied by the syntax reader.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> LineReader<'i, I> {
+    /// Borrow the syntax reader's instruments for this document.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+    /// `emit step subject column key(columns);`.
+    pub(crate) fn emit_line(&self, input: &mut LocatingSlice<&'_ str>) -> ModalResult<WrittenEmit> {
+        let point = concat!(module_path!(), stringify!(::emit_line)).into();
+        self.instruments.measure(point, || {
+            let ((step, subject, key), span) = delimited(
+                (keyword(Keyword::Emit), multispace1),
+                (
+                    terminated(word, (multispace1, keyword(Keyword::Subject), multispace1)),
+                    terminated(
+                        name_or_string.map(|name| ColumnName::from(String::from(name.0))),
+                        (multispace1, keyword(Keyword::Key), multispace0),
+                    ),
+                    delimited(
+                        ('(', multispace0),
+                        separated(
+                            1..,
+                            name_or_string.map(|name| ColumnName::from(String::from(name.0))),
+                            (multispace0, ',', multispace0),
+                        ),
+                        (multispace0, ')'),
+                    ),
                 ),
-                (multispace0, ')'),
-            ),
-        ),
-        (multispace0, ';'),
-    )
-    .with_span()
-    .parse_next(input)?;
-    let key: Vec<ColumnName> = key;
-    Ok(WrittenEmit {
-        step: StepName(
-            crate::program::service::owned::<crate::syntax::types::StepSpelling>(step.0.into()),
-            StepIdentified::Unassigned,
-        ),
-        subject,
-        key,
-        span: token_span(span),
-    })
+                (multispace0, ';'),
+            )
+            .with_span()
+            .parse_next(input)?;
+            let key: Vec<ColumnName> = key;
+            Ok(WrittenEmit {
+                step: StepName(
+                    crate::program::service::owned::<crate::syntax::types::StepSpelling>(
+                        step.0.into(),
+                    ),
+                    StepIdentified::Unassigned,
+                ),
+                subject,
+                key,
+                span: token_span(span),
+            })
+        })
+    }
+    /// One line of a program: a parameter declaration, a `let` step or an `emit`.
+    pub(crate) fn line(&self, input: &mut LocatingSlice<&'_ str>) -> ModalResult<ProgramLine> {
+        alt((
+            import_line.map(ProgramLine::Import),
+            parameter_line.map(ProgramLine::Parameter),
+            step_line.map(ProgramLine::Step),
+            observe_line.map(ProgramLine::Observe),
+            (|cursor: &mut LocatingSlice<&str>| self.emit_line(cursor)).map(ProgramLine::Emit),
+        ))
+        .parse_next(input)
+    }
 }

@@ -28,3 +28,29 @@ fn step_line_reports_the_original_span_and_emits_the_written_name() {
     assert_eq!(row.name.0.to_string(), "rows");
     assert_eq!(row.span, crate::cases::span(0, text.len()));
 }
+
+#[test]
+fn emit_requires_a_key_and_preserves_column_order() {
+    use winnow::stream::LocatingSlice;
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = super::service::LineReader::new(&kit);
+    let emit = reader
+        .emit_line(&mut LocatingSlice::new(
+            "emit hits subject file key(path, span);",
+        ))
+        .expect("ordered keys");
+    assert_eq!(
+        emit.key.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+        ["path", "span"]
+    );
+    assert!(matches!(
+        reader.emit_line(&mut LocatingSlice::new("emit hits subject file key();")),
+        Err(winnow::error::ErrMode::Backtrack(_))
+    ));
+    let snapshot = kit.snapshot().expect("balanced emit reads");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_ryoql::program_line::service::emit_line"].calls,
+        2
+    );
+}
