@@ -1,5 +1,6 @@
 //! Replay and synthetic growth workloads for `column_pool`.
 
+use crate::builder::{check_operation_count, decode_capture};
 use divan::Bencher;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -7,9 +8,6 @@ use ryo_store::ColumnPoolService;
 use ryo_store::column_pool::interface::ColumnPool as _;
 use ryo_table::{Count, RowCount, WorkerShare};
 use std::hint::black_box;
-
-/// Magic prefix guarding `RYOREPL1` capture payloads.
-const MAGIC: &[u8; 8] = b"RYOREPL1";
 
 /// Captured schema column widths and index row counts from a real build-139 corpus run.
 #[derive(serde::Deserialize)]
@@ -25,35 +23,6 @@ struct PoolFixture {
 struct PoolIndex {
     /// Captured keys whose length determines real row count.
     keys: Vec<u64>,
-}
-
-/// Decodes a `RYOREPL1` structured capture payload from `capture`.
-pub(crate) fn decode_capture<T>(capture: &Capture) -> Result<T, ReplayError>
-where
-    T: serde::de::DeserializeOwned,
-{
-    let bytes = capture.file("capture.bin")?;
-    let body = bytes
-        .strip_prefix(MAGIC)
-        .ok_or_else(|| ReplayError::new("capture payload missing RYOREPL1 magic"))?;
-    serde_json::from_slice(body)
-        .map_err(|error| ReplayError::new(format!("invalid capture payload: {error}")))
-}
-
-/// Checks that the declared manifest operation count matches the decoded workload count.
-pub(crate) fn check_operation_count(
-    capture: &Capture,
-    operation: OperationId,
-    actual: usize,
-) -> Result<(), ReplayError> {
-    let expected = capture.operation_count(operation)?;
-    let observed = u64::try_from(actual).map_err(|error| ReplayError::new(error.to_string()))?;
-    if expected != observed {
-        return Err(ReplayError::new(format!(
-            "operation expected {expected} calls, capture decoded {observed}"
-        )));
-    }
-    Ok(())
 }
 
 /// Prepared state for one `ColumnPoolReplay` iteration.
