@@ -40,8 +40,10 @@ pub(crate) fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shap
 
 item!(Closure, EdgeArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::ClosureKernel for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + super::super::interface::GraphTraversal,
+> super::super::interface::ClosureKernel for Owner
 {
     type Arguments = EdgeArguments;
     /// Emit all reachable endpoints per graph partition.
@@ -53,7 +55,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         shape: &Shape,
         out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
-        use crate::kernels::concepts::traversal::service as graph;
+        use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
@@ -65,16 +67,17 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     EdgeKeys::Written(names) => names.as_slice(),
                     EdgeKeys::Unwritten => &[],
                 };
-                graph::traverse(
+                self.reach(
                     scratch,
                     endpoints,
                     partitions,
-                    source,
-                    shape,
+                    ShapedInput {
+                        rows: source,
+                        shape,
+                    },
                     out,
                     crate::kernels::schema::Destinations::Reachable,
                 )
-                .map_err(graph::graph_fault)
             })
     }
 }

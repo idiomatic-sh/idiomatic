@@ -36,8 +36,10 @@ pub(crate) fn shape(
 
 item!(Cycles, CyclesArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::CyclesKernel for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + super::super::interface::GraphTraversal,
+> super::super::interface::CyclesKernel for Owner
 {
     type Arguments = CyclesArguments;
     /// Emit the members of cyclic components.
@@ -49,7 +51,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         shape: &Shape,
         out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault> {
-        use crate::kernels::concepts::traversal::service as graph;
+        use crate::operator_catalog::concepts::columns::schema::ShapedInput;
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
@@ -57,7 +59,15 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     start: &arguments.source,
                     end: &arguments.destination,
                 };
-                graph::cycles(scratch, endpoints, source, shape, out).map_err(graph::graph_fault)
+                self.cyclic_vertices(
+                    scratch,
+                    endpoints,
+                    ShapedInput {
+                        rows: source,
+                        shape,
+                    },
+                    out,
+                )
             })
     }
 }
