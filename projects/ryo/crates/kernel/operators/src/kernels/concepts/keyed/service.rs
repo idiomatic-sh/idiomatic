@@ -122,6 +122,7 @@ where
 
 /// Restrict both aligned union inputs before combining their retained rows.
 pub(crate) fn finish_restricted_union<S>(
+    instruments: &impl instrumentation::Instruments,
     buffers: &mut FileBuffers<S>,
     target: RestrictedTarget<'_, S>,
     mapping: &[ColumnNumber],
@@ -162,6 +163,7 @@ where
                     let left_read = state.store.read(&left);
                     let right_read = state.store.read(&right);
                     union::item::union(
+                        instruments,
                         &mut state.store,
                         prepared,
                         &left_read,
@@ -368,6 +370,7 @@ where
 
 /// Complete a restricted union probe and transition into unwind.
 pub(crate) fn apply_union_probe<'r, S>(
+    instruments: &impl instrumentation::Instruments,
     buffers: &mut FileBuffers<S>,
     target: RestrictedTarget<'r, S>,
     mapping: &[ColumnNumber],
@@ -378,7 +381,7 @@ where
     S: Tables,
 {
     let id = target.id;
-    let ans = finish_restricted_union(buffers, target, mapping, lhs, rhs)?;
+    let ans = finish_restricted_union(instruments, buffers, target, mapping, lhs, rhs)?;
     if ans.is_some() {
         crate::run::service::counted(buffers, id);
     }

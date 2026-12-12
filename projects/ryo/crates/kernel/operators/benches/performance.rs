@@ -30,6 +30,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;
     suite.run_corpus_matrix::<kernels::ProjectReplay>(&run_dir)?;
     suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<run::UnionItemReplay>(&run_dir)?;
     suite.run::<kernels::SelectReplay>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("select"),
     ))?;

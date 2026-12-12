@@ -2324,7 +2324,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     column,
                     keys,
                 };
-                keyed::apply_union_probe(run.buffers, rt, mapping, &lhs, &rhs)?
+                keyed::apply_union_probe(&self.instruments, run.buffers, rt, mapping, &lhs, &rhs)?
             }
             Form::Select(selection_key) => {
                 let count = node.producers.len();
@@ -2500,7 +2500,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            sets::union_many(run, node, step, &non_empty)?;
+            sets::union_many(&self.instruments, run, node, step, &non_empty)?;
             return Ok(KernelProgress::Done);
         }
         for ord in state.union_next..count {
@@ -2543,7 +2543,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        sets::union_many(run, node, step, &non_empty)?;
+        sets::union_many(&self.instruments, run, node, step, &non_empty)?;
         Ok(KernelProgress::Done)
     }
 
