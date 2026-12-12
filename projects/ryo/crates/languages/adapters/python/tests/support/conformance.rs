@@ -804,18 +804,23 @@ fn assert_workspace_dependency_and_namespace_rows(
     );
 }
 
-/// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
-/// project relations.
-fn check_workspace_manifest_fixture(
+/// The same sorted fixture inventory and notes feed conformance and every item replay.
+pub(super) struct LoadedManifestCase {
+    /// Paths in file identifier order.
+    files: Vec<FilePath>,
+    /// Manifest texts supplied to project resolution.
+    manifests: Vec<ManifestFile>,
+    /// Notes prepared by walking the captured sources.
+    notes: Vec<Bytes>,
+}
+
+/// Prepare project inputs and notes in the same order as the fixture files.
+fn load_manifest_case(
     language: &ryo_language::LanguageConnection,
-    fixtures: &Path,
-    manifest_relations: &[Relation],
-) {
+    raw_files: &[(String, Vec<u8>)],
+) -> LoadedManifestCase {
     let project_engine = language.project();
     let walk = language.walk();
-    let workspace_dir = fixtures.join("manifests/workspace");
-    let mut raw_files = Vec::new();
-    collect_files(&workspace_dir, &workspace_dir, &mut raw_files);
     let manifest_names: BTreeSet<&str> = project_engine
         .manifest_names()
         .iter()
@@ -861,13 +866,61 @@ fn check_workspace_manifest_fixture(
         notes.push(note);
     }
 
+    LoadedManifestCase {
+        files,
+        manifests,
+        notes,
+    }
+}
+
+/// Load and check every project input before the selected operation.
+pub(super) fn load_replay_manifest(
+    language: &ryo_language::LanguageConnection,
+    capture: &ryo_replay::Capture,
+    folder: &str,
+) -> Result<LoadedManifestCase, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/manifests")
+        .join(folder);
+    let mut raw = Vec::new();
+    collect_files(&root, &root, &mut raw);
+    for (path, bytes) in &raw {
+        let name = format!("{folder}/{path}");
+        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
+            return Err(format!("manifest input changed during preparation: {name}"));
+        }
+    }
+    Ok(load_manifest_case(language, &raw))
+}
+
+/// The import roots in the workspace fixture.
+fn workspace_scope() -> ProjectSearchScope {
+    ProjectSearchScope::Declared(vec![
+        FilePath::from(String::new()),
+        FilePath::from("packages/lib_one/src".to_owned()),
+    ])
+}
+
+/// Verifies `tests/fixtures/manifests/workspace` emits exact decoded rows for all 7 non-diagnostic
+/// project relations.
+fn check_workspace_manifest_fixture(
+    language: &ryo_language::LanguageConnection,
+    fixtures: &Path,
+    manifest_relations: &[Relation],
+) {
+    let project_engine = language.project();
+    let workspace_dir = fixtures.join("manifests/workspace");
+    let mut raw = Vec::new();
+    collect_files(&workspace_dir, &workspace_dir, &mut raw);
+    let LoadedManifestCase {
+        files,
+        manifests,
+        notes,
+    } = load_manifest_case(language, &raw);
     let root_path = RootPath::from(workspace_dir.to_string_lossy().into_owned());
     let empty_observed = ObservedEntries::new(Vec::new());
     let given_inventory = GivenProjectInventory::default();
-    let search_scope = ProjectSearchScope::Declared(vec![
-        FilePath::from(String::new()),
-        FilePath::from("packages/lib_one/src".to_owned()),
-    ]);
+    let search_scope = workspace_scope();
     let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let mut base_request = ProjectRequest {
         root: &root_path,
@@ -1097,4 +1150,130 @@ pub(crate) fn conformance(language: &ryo_language::LanguageConnection, manifest_
         render_cap.is_ok(),
         "python render capability contract failed: {render_cap:?}"
     );
+}
+
+/// Retain all columns of each project row, including fields outside the conformance projections.
+#[derive(Default)]
+struct ManifestAnswers {
+    /// Complete catalog words by relation.
+    rows: BTreeMap<Relation, Vec<Vec<ryo_language::CellWord>>>,
+    /// Partial reports from this project read.
+    partials: Vec<String>,
+}
+
+/// Capture typed rows using the catalog's own column order.
+macro_rules! manifest_answers {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $(
+            impl Rows<ryo_language::$row> for ManifestAnswers {
+                fn write(&mut self, row: ryo_language::$row) {
+                    let words = <ryo_language::$variant as ryo_language::RelationsItem>::words(row);
+                    self.rows.entry(Relation::$variant).or_default().push(words.as_ref().to_vec());
+                }
+                fn partial(&mut self, cause: ReportText<'_>, missing: Missing) {
+                    self.partials.push(format!("{} {missing:?}", <&str>::from(cause)));
+                }
+                fn partial_at(&mut self, file: FileId, cause: ReportText<'_>, missing: Missing) {
+                    self.partials.push(format!("{file:?} {} {missing:?}", <&str>::from(cause)));
+                }
+            }
+        )* )*
+    };
+}
+
+ryo_language::each_relation!(manifest_answers);
+
+/// Replace local file and symbol identifiers with their provider-visible meaning.
+fn manifest_answer(
+    out: &ManifestAnswers,
+    relation: Relation,
+    files: &[FilePath],
+    symbols: &Symbols,
+) -> Result<String, String> {
+    use ryo_language::{Cells as _, CellsService, Value};
+    let raw = out
+        .rows
+        .get(&relation)
+        .ok_or_else(|| format!("no rows for {relation:?}"))?;
+    let kinds = CatalogService.kinds(relation);
+    let mut answer = Vec::new();
+    for row in raw {
+        if row.len() != kinds.len() {
+            return Err(format!("invalid row width for {relation:?}"));
+        }
+        let mut cells = Vec::new();
+        for (kind, word) in kinds.iter().zip(row) {
+            let value = match CellsService.decode(*kind, *word) {
+                Value::File(file) => format!("File({:?})", file_text(files, file)),
+                Value::Symbol(symbol) => format!("Name({:?})", sym_text(symbols, symbol)),
+                other @ (Value::Node(_)
+                | Value::Name(_)
+                | Value::Span(_)
+                | Value::Number(_)
+                | Value::Flag(_)) => format!("{other:?}"),
+            };
+            cells.push(value);
+        }
+        answer.push(format!("[{}]", cells.join(", ")));
+    }
+    answer.sort();
+    Ok(format!(
+        "{}\npartials {:?}\n",
+        answer.join("\n"),
+        out.partials
+    ))
+}
+
+/// Run one requested relation through the public project port and decode every emitted cell.
+pub(super) fn replay_manifest(
+    language: &ryo_language::LanguageConnection,
+    loaded: &LoadedManifestCase,
+    folder: &str,
+    relation: Relation,
+) -> Result<String, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/manifests")
+        .join(folder);
+    let workspace = folder == "workspace";
+    let scope = if workspace {
+        workspace_scope()
+    } else {
+        ProjectSearchScope::default()
+    };
+    let notes: Vec<ByteSlice<'_>> = loaded.notes.iter().map(Bytes::as_slice).collect();
+    let inventory = GivenProjectInventory {
+        entries: Vec::new(),
+        completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+    };
+    let mut request = ProjectRequest {
+        root: &RootPath::from(root.to_string_lossy().into_owned()),
+        repository: if workspace {
+            Repository::Disk
+        } else {
+            Repository::Given
+        },
+        files: &loaded.files,
+        manifests: &loaded.manifests,
+        notes: &notes,
+        wanted: &[relation],
+        observed_entries: &ObservedEntries::default(),
+        given_inventory: &inventory,
+        search_scope: &scope,
+    };
+    let observed = if workspace {
+        observe_workspace_entries(language.project(), &request, &root)
+    } else {
+        ObservedEntries::default()
+    };
+    request.observed_entries = &observed;
+    let mut symbols = Symbols::default();
+    let mut out = ManifestAnswers::default();
+    let _resolved = language
+        .project()
+        .project(&request, &mut symbols, &mut out)
+        .map_err(|error| error.to_string())?;
+    if out.rows.len() != 1 {
+        return Err(format!("expected only the requested {relation:?} relation"));
+    }
+    manifest_answer(&out, relation, &loaded.files, &symbols)
 }

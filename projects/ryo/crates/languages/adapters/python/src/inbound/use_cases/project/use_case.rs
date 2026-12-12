@@ -469,38 +469,74 @@ where
     fn package_dependency(
         &self,
     ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked>> {
-        ryo_language::reads_manifests::<PackageDependencyItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::PackageDependency,
+        >()
     }
 
     fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked>> {
-        ryo_language::reads_manifests::<WorkspaceMemberItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember,
+        >()
     }
 
     fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, Linked>> {
-        ryo_language::reads_manifests::<SourceDependencyItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::SourceDependency,
+        >()
     }
 
     fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Linked>> {
-        ryo_language::reads_manifests::<FilePackageItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::FilePackage,
+        >()
     }
 
     fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked>> {
-        ryo_language::reads_manifests::<AnalyzedSourceItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource,
+        >()
     }
 
     fn manifest_diagnostic(
         &self,
     ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked>> {
-        ryo_language::reads_manifests::<ManifestDiagnosticItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic,
+        >()
     }
 
     fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked>> {
-        ryo_language::reads_manifests::<ModuleIdentityItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::ModuleIdentity,
+        >()
     }
 
     fn project_namespace_membership(
         &self,
     ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked>> {
-        ryo_language::reads_manifests::<ProjectNamespaceMembershipItem>()
+        ryo_language::reads_manifests::<
+            <PythonManifests as ryo_language::ManifestPlan<Self>>::ProjectNamespaceMembership,
+        >()
     }
+}
+
+/// Compile each manifest dispatch against the Python project model.
+pub(crate) struct PythonManifests;
+
+impl<R, C, N, I> ryo_language::ManifestPlan<ProjectContract<R, C, N, I>> for PythonManifests
+where
+    R: ReaderFactory,
+    C: ModuleContextPort,
+    N: NotesPort,
+    I: Instruments,
+{
+    type AnalyzedSource = AnalyzedSourceItem;
+    type FilePackage = FilePackageItem;
+    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type ModuleIdentity = ModuleIdentityItem;
+    type PackageDependency = PackageDependencyItem;
+    type ProjectNamespaceMembership = ProjectNamespaceMembershipItem;
+    type SourceDependency = SourceDependencyItem;
+    type WorkspaceMember = WorkspaceMemberItem;
 }

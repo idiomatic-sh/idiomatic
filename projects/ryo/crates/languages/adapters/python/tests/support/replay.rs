@@ -282,6 +282,7 @@ impl RowProvider for Provider {
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    register_manifests(&mut suite)?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
@@ -416,6 +417,31 @@ fn note_cases(suite: &mut Suite<std::io::Stdout>, root: &Path) -> Result<(), Rep
         "input.py",
         "notes.extract",
         "ryo_python::domain::fact_notes::service::FactNotesService.noted_walk"
+    );
+    Ok(())
+}
+
+/// Register one independently selected run per project manifest item.
+fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
+    ryo_replay::manifest_cases!(
+        suite, Provider, super::conformance::LoadedManifestCase,
+        super::conformance::load_replay_manifest, super::conformance::replay_manifest;
+        AnalyzedSource, "analyzed_source", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read";
+        FilePackage, "file_package", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read";
+        ManifestDiagnostic, "manifest_diagnostic", "invalid-project",
+            "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read";
+        ModuleIdentity, "module_identity", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read";
+        PackageDependency, "package_dependency", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
+        ProjectNamespaceMembership, "project_namespace_membership", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read";
+        SourceDependency, "source_dependency", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
+        WorkspaceMember, "workspace_member", "workspace",
+            "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
     );
     Ok(())
 }
