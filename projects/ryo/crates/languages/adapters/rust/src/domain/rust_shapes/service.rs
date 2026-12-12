@@ -9,9 +9,9 @@ use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     Decoded as _, DecodedService, DecodedText, ElementReads as _, ElementReadsService, NO_FIELD,
-    NameText, Position, PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeKey, ShapeStep,
-    ShapeWord, Shapes as _, ShapesService as LanguageShapesService, SymbolTable as _,
-    SymbolTableService, Symbols, Tree,
+    NameText, Position, PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeKey,
+    ShapePreparationService, ShapeStep, ShapeWord, Shapes as _,
+    ShapesService as LanguageShapesService, SymbolTable as _, SymbolTableService, Symbols, Tree,
 };
 
 /// Prepares structural classes for each requested file.
@@ -43,7 +43,7 @@ impl<I: ryo_language::Instruments> RustShapes for RustShapesService<I> {
                 stringify!(::),
                 stringify!(RustShapesService.prepare)
             )));
-        let classes = match LanguageShapesService.prepare_shapes(
+        let classes = match ShapePreparationService::new(&self.instruments).prepare_shapes(
             &indexes.shapes,
             tree.elements,
             ShapeExtent::OwnTree,

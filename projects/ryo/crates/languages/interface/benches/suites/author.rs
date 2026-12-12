@@ -20,24 +20,7 @@ use ryo_relations::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
 
-/// Observed totals from one `AuthorReplay` run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AuthorObserved {
-    /// Total elements built across all corpus files.
-    elements: u64,
-    /// Total interned symbols across all corpus files.
-    symbols: u64,
-    /// Total nodes assigned an expression shape class.
-    shape_classes: u64,
-    /// Total distinct structural keys interned across files.
-    keys_distinct: u64,
-    /// Total internal link targets resolved.
-    inside_targets: u64,
-    /// Total exact binary64 float literals verified.
-    exact_floats: u64,
-    /// Non-empty flow vocabulary words checked.
-    flow_words: u64,
-}
+use crate::language_capture::AuthorObserved;
 
 /// Prepared state for one `AuthorReplay` iteration.
 pub(crate) struct AuthorPrepared {
@@ -519,15 +502,7 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
             <Self as ReplayCase<I>>::OPERATION,
             fixture.files.len(),
         )?;
-        let expected = AuthorObserved {
-            elements: fixture.expected.author_elements,
-            symbols: fixture.expected.author_symbols,
-            shape_classes: fixture.expected.author_shape_classes,
-            keys_distinct: fixture.expected.author_keys_distinct,
-            inside_targets: fixture.expected.author_inside_targets,
-            exact_floats: fixture.expected.author_exact_floats,
-            flow_words: u64::try_from(fixture.files.len()).unwrap_or(u64::MAX),
-        };
+        let expected = AuthorObserved::expected(&fixture);
         Ok(Preparation {
             prepared: AuthorPrepared {
                 fixture,
@@ -577,94 +552,23 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
     where
         Self::Prepared: 'a,
     {
-        checks.check(
-            "elements",
-            (actual.elements == expected.elements)
-                .then_some(())
-                .ok_or_else(|| {
+        for (name, wanted, observed) in expected.comparisons(actual) {
+            checks.check(
+                name,
+                (wanted == observed).then_some(()).ok_or_else(|| {
                     ReplayError::new(format!(
-                        "author elements mismatch: expected {}, observed {}",
-                        expected.elements, actual.elements
+                        "author {name} mismatch: expected {wanted}, observed {observed}"
                     ))
                 }),
-        );
-        checks.check(
-            "symbols",
-            (actual.symbols == expected.symbols)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author symbols mismatch: expected {}, observed {}",
-                        expected.symbols, actual.symbols
-                    ))
-                }),
-        );
-        checks.check(
-            "shape-classes",
-            (actual.shape_classes == expected.shape_classes)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author shape_classes mismatch: expected {}, observed {}",
-                        expected.shape_classes, actual.shape_classes
-                    ))
-                }),
-        );
-        checks.check(
-            "distinct-keys",
-            (actual.keys_distinct == expected.keys_distinct)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author keys_distinct mismatch: expected {}, observed {}",
-                        expected.keys_distinct, actual.keys_distinct
-                    ))
-                }),
-        );
-        checks.check(
-            "inside-targets",
-            (actual.inside_targets == expected.inside_targets)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author inside_targets mismatch: expected {}, observed {}",
-                        expected.inside_targets, actual.inside_targets
-                    ))
-                }),
-        );
-        checks.check(
-            "exact-floats",
-            (actual.exact_floats == expected.exact_floats)
-                .then_some(())
-                .ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author exact_floats mismatch: expected {}, observed {}",
-                        expected.exact_floats, actual.exact_floats
-                    ))
-                }),
-        );
-        checks.check(
-            "flow-words",
-            (actual.flow_words == expected.flow_words)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("flow vocabulary words differed")),
-        );
+            );
+        }
     }
 }
 
 /// Divan growth workload timing `AuthorService` tree build, symbol interning, shapes, keys,
 /// targets, and decoded float checks over `count` expression subtrees.
 pub(crate) fn build_and_index(bencher: Bencher<'_, '_>, count: u32) {
-    let units = usize::try_from(count).unwrap_or(usize::MAX);
-    let mut source_buf = Vec::with_capacity(units.saturating_mul(16_usize));
-    let mut spans = Vec::with_capacity(units);
-    for idx in 0_usize..units {
-        let start = u32::try_from(source_buf.len()).unwrap_or(u32::MAX);
-        let token = format!("item_{idx:04} ");
-        source_buf.extend_from_slice(token.as_bytes());
-        let end = start.saturating_add(9_u32);
-        spans.push((start, end));
-    }
+    let (source_buf, spans) = crate::language_capture::growth_source(count);
     let total_end = Offset::from(u32::try_from(source_buf.len()).unwrap_or(u32::MAX));
     let mut elements = Elements::default();
     let mut symbols = Symbols::default();
@@ -694,7 +598,7 @@ pub(crate) fn build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         let decoded_svc = AuthorService::decoded();
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;
-        for idx in 0_usize..units {
+        for idx in 0_usize..spans.len() {
             let resolved = target_svc.resolve_target(
                 SourcePath::from("src/module/file.py"),
                 WrittenTarget(NameText::from("../common/util.py")),
@@ -710,7 +614,7 @@ pub(crate) fn build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     });
 }
 
-use crate::connection_fake::{DiagnosticBatch, build_diagnostic_tree};
+use crate::connection_fake::DiagnosticBatch;
 use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId, FileTree};
 use ryo_replay::{ComponentKit, RecordingKit};
 use ryo_symbols::{Dictionary, FrozenDictionary};
@@ -727,22 +631,7 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
-        let fixture = decode_capture(capture)?;
-        let (index, file) = fixture
-            .files
-            .iter()
-            .enumerate()
-            .next_back()
-            .ok_or_else(|| ReplayError::new("missing diagnostic file"))?;
-        let tree = build_diagnostic_tree(&file.events, fixture.vocab_kinds);
-        let id = FileId::from(
-            u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?,
-        );
-        let expected = str::from_utf8(capture.file("diagnostics.capture")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?
-            .lines()
-            .map(str::to_owned)
-            .collect();
+        let (tree, id, expected) = crate::connection_fake::diagnostic_input(capture)?;
         let words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
         Ok(Preparation {
             prepared: (
@@ -777,6 +666,84 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
             (!rows.incomplete)
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("unexpected partial report")),
+        );
+    }
+}
+
+use ryo_language::ShapePreparationService;
+
+/// Build the cold shape index of the largest complete captured event stream.
+pub(crate) struct ShapeReplay;
+impl ReplayCase<RecordingKit> for ShapeReplay {
+    const OPERATION: OperationId = OperationId::new("language.shapes.index");
+    type Prepared = (Elements, ShapeIndex, ComponentKit);
+    type Output<'a> = (&'a Elements, PreparedShapes<'a>);
+    type Expected = Vec<Option<u32>>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let (file, expected) = crate::language_capture::shape_input(capture)?;
+        let mut elements = Elements::default();
+        populate_file(&mut elements, &mut Symbols::default(), &file);
+        Ok(Preparation {
+            prepared: (
+                elements,
+                ShapeIndex::default(),
+                kit.at_point("language.shapes.index"),
+            ),
+            expected,
+        })
+    }
+    fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let reads = AuthorService::element_reads();
+        let shapes = ShapePreparationService::new(kit);
+        let classes = shapes.prepare_shapes(index, elements, ShapeExtent::OwnTree, |at, key| {
+            shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
+            for child in reads.children(elements, at) {
+                if let ShapeClass::Class(rep) = shapes.child_class(key, child) {
+                    shapes.push_shape_word(
+                        key,
+                        ShapeWord::Child {
+                            field: NO_FIELD,
+                            child: rep,
+                        },
+                    );
+                }
+            }
+            ShapeStep::Built
+        });
+        (elements, classes)
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (elements, classes): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "representatives",
+            match classes {
+                PreparedShapes::Ready(classes) => {
+                    let reads = AuthorService::element_reads();
+                    let actual =
+                        reads.positions(elements).map(|pos| {
+                            match AuthorService::shapes().shape_class_at(&classes, pos) {
+                                ShapeClass::Class(rep) => Some(u32::from(rep)),
+                                ShapeClass::Unclassed => None,
+                            }
+                        });
+                    actual
+                        .eq(expected.iter().copied())
+                        .then_some(())
+                        .ok_or_else(|| ReplayError::new("shape representatives differ"))
+                }
+                PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => {
+                    Err(ReplayError::new("missing complete shape index"))
+                }
+            },
         );
     }
 }

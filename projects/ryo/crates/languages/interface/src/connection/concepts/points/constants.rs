@@ -49,6 +49,9 @@ pub(super) const POINT_WALK_FINISHED: &[u8] = b"language.walk.finished";
 /// Wire name for `LanguagePoint::Consume`.
 pub(super) const POINT_CONSUME: &[u8] = b"language.consume";
 
+/// Wire name for `LanguagePoint::ShapeIndex`.
+pub(super) const POINT_SHAPE_INDEX: &[u8] = b"language.shapes.index";
+
 /// Wire name for `LanguagePoint::DiagnosticRows`.
 pub(super) const POINT_DIAGNOSTIC_ROWS: &[u8] = b"language.diagnostics.rows";
 

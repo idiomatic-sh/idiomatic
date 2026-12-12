@@ -42,7 +42,7 @@ pub use author::concepts::notes::types::Noted;
 pub use author::concepts::project_context::interface::ProjectContext;
 pub use author::concepts::project_context::service::ProjectContextService;
 pub use author::concepts::shapes::interface::Shapes;
-pub use author::concepts::shapes::service::ShapesService;
+pub use author::concepts::shapes::service::{ShapePreparationService, ShapesService};
 pub use author::concepts::shapes::types::{
     PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
 };

@@ -386,3 +386,59 @@ fn two_reads_borrow_at_once() {
         "simultaneous borrows match"
     );
 }
+
+#[derive(Clone, Default)]
+struct ShapeProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl instrumentation::Instruments for ShapeProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        assert_eq!(
+            point,
+            instrumentation::point_literal(b"language.shapes.index")
+        );
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        assert_eq!(
+            start,
+            instrumentation::point_literal(b"language.shapes.index")
+        );
+        let [count] = counts else {
+            panic!("expected one element count")
+        };
+        assert_eq!(count.name, instrumentation::count_literal(b"elements"));
+        assert_eq!(u64::from(count.value), 5);
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
+    let probe = ShapeProbe::default();
+    let service = super::service::ShapePreparationService::new(&probe);
+    let mut index = ShapeIndex::default();
+    let elements = twins();
+    let mut visited = Vec::new();
+    let empty = service.prepare_shapes(
+        &index,
+        &Elements::default(),
+        ShapeExtent::OwnTree,
+        |_, _| panic!("empty tree"),
+    );
+    assert!(matches!(empty, PreparedShapes::Ready(_)));
+    drop(empty);
+    ShapesService.clear_shapes(&mut index);
+    for _ in 0_u8..2 {
+        let result = service.prepare_shapes(&index, &elements, ShapeExtent::OwnTree, |at, key| {
+            visited.push(u32::from(at));
+            kind_and_children(&elements, at, key)
+        });
+        assert_eq!(
+            classes_of(&elements, &result),
+            "Class(0),Class(3),Unclassed,Class(3),Unclassed"
+        );
+    }
+    assert_eq!(visited, [3, 1, 0]);
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

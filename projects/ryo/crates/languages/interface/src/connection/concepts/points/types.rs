@@ -57,6 +57,8 @@ pub(crate) enum LanguagePoint {
     SubmitColumns,
     /// Writing a nonempty tree diagnostic batch to the language relation sink.
     DiagnosticRows,
+    /// Building a cold expression-shape index.
+    ShapeIndex,
     /// Writing per-file project notes.
     Notes,
     /// Filling one catalog relation for a file.
@@ -139,6 +141,7 @@ impl From<LanguagePoint> for PointName {
             #[cfg(test)]
             LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
             LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
+            LanguagePoint::ShapeIndex => const { point_literal(constants::POINT_SHAPE_INDEX) },
             LanguagePoint::DiagnosticRows => {
                 const { point_literal(constants::POINT_DIAGNOSTIC_ROWS) }
             }

@@ -44,3 +44,10 @@ operation = "fill.expression_shape"
 point = "ryo_rust::domain::rust_shapes::service::RustShapesService.prepare"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "language.shapes.index"
+calls = 1
+# One root, 34 classed nodes, and 38 token leaves including trivia.
+counts = { elements = 73 }

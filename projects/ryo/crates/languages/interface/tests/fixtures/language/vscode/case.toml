@@ -57,7 +57,14 @@ path = "diagnostics.capture"
 roles = ["expected"]
 sha256 = "38e905b598920b9fd59d1cde4105f45c1ff0c803c891ab6b7718202a108f4400"
 
+# Largest complete event stream. Preorder representatives for kind and ordered node children, '-' for tokens.
+[[files]]
+path = "shape-classes.capture"
+roles = ["expected"]
+sha256 = "8d916bbd32f80a23d884410219476ee03e3b2833bd218f030e3215ae037c4234"
+
 [components]
+"language.shapes.index" = "src/author/concepts/shapes/service.rs"
 "language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
 "language.project.candidates" = "src/author/concepts/project_context/service.rs"
 "language.vocabulary.freeze" = "src/author/service.rs"
@@ -70,6 +77,7 @@ sha256 = "38e905b598920b9fd59d1cde4105f45c1ff0c803c891ab6b7718202a108f4400"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.shapes.index" = 1
 "language.diagnostics.rows" = 1
 "language.project.candidates" = 1
 "language.vocabulary.freeze" = 1
@@ -316,7 +324,14 @@ point = "language.diagnostics.rows"
 calls = 1
 counts = { rows = 1 }
 
+[[points]]
+operation = "language.shapes.index"
+point = "language.shapes.index"
+calls = 1
+counts = { elements = 30 }
+
 [expected_outputs]
+"language.shapes.index" = ["representatives"]
 "language.diagnostics.rows" = ["diagnostic-rows", "complete-batch"]
 "language.project.candidates" = ["distinct-sorted-paths"]
 "language.vocabulary.freeze" = ["fact-slots", "named-slots", "private-file-spelling"]

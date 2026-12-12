@@ -440,3 +440,27 @@ impl DiagnosticBatch {
             .collect()
     }
 }
+
+/// Decode the captured diagnostic input and the separately pinned decoded rows.
+pub(crate) fn diagnostic_input(
+    capture: &ryo_replay::Capture,
+) -> Result<(FileTree, FileId, Vec<String>), ryo_replay::ReplayError> {
+    use crate::language_capture::decode_capture;
+    use ryo_replay::ReplayError;
+    let fixture = decode_capture(capture)?;
+    let (index, file) = fixture
+        .files
+        .iter()
+        .enumerate()
+        .next_back()
+        .ok_or_else(|| ReplayError::new("missing diagnostic file"))?;
+    let tree = build_diagnostic_tree(&file.events, fixture.vocab_kinds);
+    let id =
+        FileId::from(u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?);
+    let expected = str::from_utf8(capture.file("diagnostics.capture")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    Ok((tree, id, expected))
+}

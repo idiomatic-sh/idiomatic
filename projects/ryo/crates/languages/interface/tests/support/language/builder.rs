@@ -446,3 +446,98 @@ pub(crate) fn check_operation_count(
     }
     Ok(())
 }
+
+/// Select the most eventful complete file and decode its independent shape representatives.
+pub(crate) fn shape_input(
+    capture: &Capture,
+) -> Result<(FixtureFile, Vec<Option<u32>>), ReplayError> {
+    let fixture = decode_capture(capture)?;
+    let file = fixture
+        .files
+        .into_iter()
+        .filter(|file| {
+            !file
+                .events
+                .iter()
+                .any(|event| matches!(event, FixtureEvent::Diagnose { .. }))
+        })
+        .max_by_key(|file| file.events.len())
+        .ok_or_else(|| ReplayError::new("missing complete syntax tree"))?;
+    let expected = str::from_utf8(capture.file("shape-classes.capture")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .split_whitespace()
+        .map(|slot| {
+            if slot == "-" {
+                Ok(None)
+            } else {
+                slot.parse::<u32>()
+                    .map(Some)
+                    .map_err(|error| ReplayError::new(error.to_string()))
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((file, expected))
+}
+
+/// Observed totals from one `AuthorReplay` run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AuthorObserved {
+    /// Total elements built across all corpus files.
+    pub(crate) elements: u64,
+    /// Total interned symbols across all corpus files.
+    pub(crate) symbols: u64,
+    /// Total nodes assigned an expression shape class.
+    pub(crate) shape_classes: u64,
+    /// Total distinct structural keys interned across files.
+    pub(crate) keys_distinct: u64,
+    /// Total internal link targets resolved.
+    pub(crate) inside_targets: u64,
+    /// Total exact binary64 float literals verified.
+    pub(crate) exact_floats: u64,
+    /// Non-empty flow vocabulary words checked.
+    pub(crate) flow_words: u64,
+}
+
+impl AuthorObserved {
+    /// Decode the independent receipt totals recorded for this source batch.
+    pub(crate) fn expected(fixture: &LanguageFixture) -> Self {
+        Self {
+            elements: fixture.expected.author_elements,
+            symbols: fixture.expected.author_symbols,
+            shape_classes: fixture.expected.author_shape_classes,
+            keys_distinct: fixture.expected.author_keys_distinct,
+            inside_targets: fixture.expected.author_inside_targets,
+            exact_floats: fixture.expected.author_exact_floats,
+            flow_words: u64::try_from(fixture.files.len()).unwrap_or(u64::MAX),
+        }
+    }
+
+    /// Pair each pinned total with the corresponding observed value.
+    pub(crate) fn comparisons(&self, actual: Self) -> [(&'static str, u64, u64); 7] {
+        [
+            ("elements", self.elements, actual.elements),
+            ("symbols", self.symbols, actual.symbols),
+            ("shape-classes", self.shape_classes, actual.shape_classes),
+            ("distinct-keys", self.keys_distinct, actual.keys_distinct),
+            ("inside-targets", self.inside_targets, actual.inside_targets),
+            ("exact-floats", self.exact_floats, actual.exact_floats),
+            ("flow-words", self.flow_words, actual.flow_words),
+        ]
+    }
+}
+
+/// Generate the growth workload's input bytes and token boundaries.
+pub(crate) fn growth_source(count: u32) -> (Vec<u8>, Vec<(u32, u32)>) {
+    let units = usize::try_from(count).unwrap_or(usize::MAX);
+    let mut source_buf = Vec::with_capacity(units.saturating_mul(16_usize));
+    let mut spans = Vec::with_capacity(units);
+    for idx in 0_usize..units {
+        let start = u32::try_from(source_buf.len()).unwrap_or(u32::MAX);
+        let token = format!("item_{idx:04} ");
+        source_buf.extend_from_slice(token.as_bytes());
+        let end = start.saturating_add(9_u32);
+        spans.push((start, end));
+    }
+
+    (source_buf, spans)
+}
