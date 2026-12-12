@@ -218,46 +218,62 @@ fn add_field(
     Ok(ordinal)
 }
 
-/// Parse a complete decoded format string with nested field provenance.
-pub(super) fn parse(input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
-    let parts = parse_parts(input)?;
-    let mut parsed = ParsedBraceFormat::default();
-    for part in parts {
-        let Part::Field {
-            name,
-            spec,
-            conversion,
-        } = part;
-        let parent = add_field(
-            &mut parsed,
-            &name,
-            BraceFieldContext::Literal,
-            spec.clone(),
-            conversion,
-        )?;
-        let spec_text = spec.as_ref().map_or(String::new(), |spec| spec.0.clone());
-        for nested in parse_parts(FormatInput(&spec_text))? {
-            let Part::Field {
-                name: nested_name,
-                spec: nested_spec,
-                conversion: nested_conversion,
-            } = nested;
-            let _ordinal = add_field(
-                &mut parsed,
-                &nested_name,
-                BraceFieldContext::FormatSpec {
-                    parent_ordinal: parent,
-                },
-                nested_spec,
-                nested_conversion,
-            )?;
-            parsed.nested_field_count = parsed
-                .nested_field_count
-                .0
-                .checked_add(1)
-                .map(BraceFieldCount)
-                .ok_or(BraceFormatError::UnmatchedBracket)?;
-        }
+/// Parse replacement fields before translating failures to language outcomes.
+pub(super) trait ParseBraces {
+    /// Parse a complete decoded format string with nested field provenance.
+    fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError>;
+}
+
+impl<I: ryo_language::Instruments> ParseBraces for super::types::BraceGrammar<'_, I> {
+    fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BraceGrammar.parse)
+            )),
+            || {
+                let parts = parse_parts(input)?;
+                let mut parsed = ParsedBraceFormat::default();
+                for part in parts {
+                    let Part::Field {
+                        name,
+                        spec,
+                        conversion,
+                    } = part;
+                    let parent = add_field(
+                        &mut parsed,
+                        &name,
+                        BraceFieldContext::Literal,
+                        spec.clone(),
+                        conversion,
+                    )?;
+                    let spec_text = spec.as_ref().map_or(String::new(), |spec| spec.0.clone());
+                    for nested in parse_parts(FormatInput(&spec_text))? {
+                        let Part::Field {
+                            name: nested_name,
+                            spec: nested_spec,
+                            conversion: nested_conversion,
+                        } = nested;
+                        let _ordinal = add_field(
+                            &mut parsed,
+                            &nested_name,
+                            BraceFieldContext::FormatSpec {
+                                parent_ordinal: parent,
+                            },
+                            nested_spec,
+                            nested_conversion,
+                        )?;
+                        parsed.nested_field_count = parsed
+                            .nested_field_count
+                            .0
+                            .checked_add(1)
+                            .map(BraceFieldCount)
+                            .ok_or(BraceFormatError::UnmatchedBracket)?;
+                    }
+                }
+                Ok(parsed)
+            },
+        )
     }
-    Ok(parsed)
 }

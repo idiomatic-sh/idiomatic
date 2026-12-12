@@ -117,7 +117,7 @@ pub(crate) fn walk() -> PythonWalk<
                 codec: postcard(QuietKit),
             },
             instruments: QuietKit,
-            brace_format: ruff_literal_braceformat(),
+            brace_format: ruff_literal_braceformat(QuietKit),
             format_syntax: ruff_literal_cformat(),
             literal_expression: ruff_string_annotation(),
         },
