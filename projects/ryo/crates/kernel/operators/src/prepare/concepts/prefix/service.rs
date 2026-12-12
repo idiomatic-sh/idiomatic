@@ -16,9 +16,8 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
-use crate::prepare::concepts::prefix_anchors::service::{
-    build_kind_dispatch, build_pattern_dispatch, build_tree_pattern, compute_fingerprint,
-};
+use crate::prepare::concepts::prefix_anchors::interface::PrefixDispatch;
+use crate::prepare::concepts::prefix_anchors::service::build_tree_pattern;
 use crate::prepare::concepts::prefix_expand::service::{
     compile_antijoin_union, compile_unary_step, compile_union, compile_union_select_with,
     is_selective_seed_condition, register_union_matcher,
@@ -602,60 +601,9 @@ fn register_chain_matcher(
     })
 }
 
-/// Finalize dispatch tables and fingerprint for a non-empty [`PrefixCompiler`].
-fn finalize_program(
-    graph: &BoundGraph,
-    kind_words: &[CellWord],
-    compiler: PrefixCompiler,
-    node_to_binding: Vec<Option<PrefixNodeBinding>>,
-    node_to_matcher: Vec<Option<PrefixMatcherId>>,
-) -> SyntaxPrefixProgram {
-    let mut kind_offsets = Vec::new();
-    let mut kind_entries = Vec::new();
-    let (kind_words_snapshot, pattern_dispatch) = if kind_words.is_empty() {
-        (
-            Box::<[LiteralWord]>::default(),
-            super::types::PatternKindDispatch::default(),
-        )
-    } else {
-        build_kind_dispatch(
-            &compiler.matchers,
-            kind_words,
-            &mut kind_offsets,
-            &mut kind_entries,
-        );
-        let pat_disp = build_pattern_dispatch(&compiler.matchers, kind_words);
-        (
-            kind_words
-                .iter()
-                .map(|word| LiteralWord(u64::from(*word)))
-                .collect(),
-            pat_disp,
-        )
-    };
-    let fingerprint = compute_fingerprint(
-        graph,
-        &compiler.pred_index,
-        &compiler.texts,
-        &compiler.matchers,
-        &node_to_matcher,
-    );
-    SyntaxPrefixProgram {
-        fingerprint,
-        kind_words_snapshot,
-        kind_offsets: kind_offsets.into_boxed_slice(),
-        kind_entries: kind_entries.into_boxed_slice(),
-        pattern_dispatch,
-        predicates: compiler.predicates.into_boxed_slice(),
-        texts: compiler.texts.into_boxed_slice(),
-        matchers: compiler.matchers.into_boxed_slice(),
-        node_to_binding: node_to_binding.into_boxed_slice(),
-        node_to_matcher: node_to_matcher.into_boxed_slice(),
-    }
-}
-
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
+    owner: &impl PrefixDispatch,
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &impl Lookup,
@@ -732,7 +680,7 @@ fn build_program(
     if compiler.matchers.is_empty() {
         return SyntaxPrefixProgram::default();
     }
-    finalize_program(
+    owner.finalize_program(
         graph,
         kind_words,
         compiler,
@@ -754,7 +702,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let kit = self.operation_observer();
         let point = concat!(module_path!(), stringify!(::compile_program)).into();
         let start = kit.enter(point);
-        let program = build_program(graph, kind_words, symbols);
+        let program = build_program(self, graph, kind_words, symbols);
         kit.leave(
             start,
             &[

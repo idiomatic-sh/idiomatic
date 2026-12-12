@@ -687,9 +687,13 @@ fn prefix_fixture(
 }
 
 /// Price compilation while verifying all resulting prefix hits.
-pub(crate) struct PrefixReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for PrefixReplay {
-    const OPERATION: OperationId = OperationId::new("prepare.compile-prefix");
+pub(crate) struct PrefixReplay<const INDEX: bool>;
+impl<const INDEX: bool> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<INDEX> {
+    const OPERATION: OperationId = OperationId::new(if INDEX {
+        "prepare.index-prefix"
+    } else {
+        "prepare.compile-prefix"
+    });
     type Prepared = (PrefixInput, ryo_replay::ComponentKit);
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
@@ -701,7 +705,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for PrefixReplay {
         Ok(Preparation {
             prepared: (
                 input,
-                kit.at_point("ryo_operators::prepare::concepts::prefix::service::compile_program"),
+                kit.at_point(if INDEX {
+                    "ryo_operators::prepare::concepts::prefix_anchors::service::finalize_program"
+                } else {
+                    "ryo_operators::prepare::concepts::prefix::service::compile_program"
+                }),
             ),
             expected,
         })
