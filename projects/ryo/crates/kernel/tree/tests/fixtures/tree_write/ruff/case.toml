@@ -11,6 +11,9 @@ schema = "RYOTREE1 plus UTF-8 JSON separating observed inputs, finished-tree val
 path = "tree.bin"
 roles = ["input", "expected"]
 sha256 = "ae8ed15935ba475c3832288d0b1280b18cc84f37167abd1f7323a4583b8de84b"
+[components]
+"tree.locate.place" = "src/locate/service.rs"
+
 [operations]
 "tree.tree_write.walk" = 75190
 "tree.tree_read.indexes" = 37545

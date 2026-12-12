@@ -8,6 +8,9 @@ image_sha256 = "4831939a661d9f6b6c76b47b615864aefa4970633e5a1cafbff0ba9ad21bb96f
 source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragments plus deprecated_cfg_attr loaded and bound through ryo_programs."
 
+[components]
+"programs.bind" = "src/bind/service.rs"
+
 [operations]
 "programs.load" = 1
 "programs.bind" = 1
