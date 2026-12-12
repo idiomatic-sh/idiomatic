@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent matches bind invocation over captured symbol spellings."
+source = "src/compare/collections/functions/matches/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "80df0cb7b630e74b89b6c2e2ced0807d981363542f89fd3dffcb3a978e7f07ff"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
+
+[components]
+"scalar.matches.bind" = "src/compare/collections/functions/matches/item.rs"
+
+[operations]
+"scalar.matches.bind" = 1
+
+[[points]]
+operation = "scalar.matches.bind"
+point = "ryo_operators::compare::collections::functions::matches::item::bind"
+calls = 1
+counts = {}

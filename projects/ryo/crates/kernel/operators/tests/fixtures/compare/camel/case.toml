@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent camel write invocation over captured symbol spellings."
+source = "src/compare/collections/functions/camel/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "31344b567c3a5a090fc425bda5c393020556347a130412c75495142b0a3494e2"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "3334ca256c9e24a0151ba8320a9f7e5d2a08e1748663bf36bcfa4ce84e8f5eeb"
+
+[components]
+"scalar.camel.write" = "src/compare/collections/functions/camel/item.rs"
+
+[operations]
+"scalar.camel.write" = 1
+
+[[points]]
+operation = "scalar.camel.write"
+point = "ryo_operators::compare::collections::functions::camel::item::write"
+calls = 1
+counts = {}

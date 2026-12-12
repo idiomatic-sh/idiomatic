@@ -25,3 +25,9 @@ operation = "compare-prefix"
 point = "operators.compare.bind.starts_with"
 calls = 2
 counts = {}
+
+[[points]]
+operation = "compare-prefix"
+point = "ryo_operators::compare::collections::functions::starts_with::item::bind"
+calls = 2
+counts = {}

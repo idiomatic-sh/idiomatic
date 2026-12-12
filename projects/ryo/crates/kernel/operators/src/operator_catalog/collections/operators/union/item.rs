@@ -1,6 +1,10 @@
 //! Arguments of the union operator.
+use super::types::UnionSource;
+use crate::operator_catalog::collections::operators::interface::UnionKernel;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::prepare::concepts::steps::types::StepNumber;
+use instrumentation::Instruments as _;
 
 /// `union`: the rows of two or more inputs, each once.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -67,89 +71,6 @@ where
     Ok(())
 }
 
-/// Append both inputs in encounter order and deduplicate complete rows in the store.
-pub(crate) fn union<S>(
-    instruments: &impl instrumentation::Instruments,
-    store: &mut S,
-    prepared: &S::Prepared,
-    lhs: &impl ryo_table::TableColumns,
-    rhs: &impl ryo_table::TableColumns,
-    right_columns: &[ryo_table::ColumnNumber],
-    numbers: &mut Vec<ryo_table::RowNumber>,
-) -> Result<S::Table, OperatorFault>
-where
-    S: ryo_table::Tables,
-{
-    instruments.measure(concat!(module_path!(), stringify!(::union)).into(), || {
-        use ryo_table::TableWrite as _;
-        let total = usize::from(lhs.rows())
-            .checked_add(usize::from(rhs.rows()))
-            .ok_or(OperatorFault::ShapeMismatch)?;
-        let mut writer = store.write(prepared, total.into());
-        append_aligned::<S>(&mut writer, lhs, None, numbers)?;
-        append_aligned::<S>(&mut writer, rhs, Some(right_columns), numbers)?;
-        Ok(store.distinct(writer.finish()))
-    })
-}
-
-/// One non-empty input paired with its authored ordinal for N-ary union execution.
-#[derive(Clone, Copy)]
-pub(crate) struct UnionSource<R> {
-    /// Authored input ordinal in the union call.
-    pub input: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
-    /// Reader over that input's rows.
-    pub reader: R,
-}
-
-/// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
-pub(crate) fn union_many<S>(
-    instruments: &impl instrumentation::Instruments,
-    store: &mut S,
-    prepared: &S::Prepared,
-    width: ryo_table::Count,
-    sources: &[UnionSource<&S::Reader<'_>>],
-    column_mappings: &[ryo_table::ColumnNumber],
-    numbers: &mut Vec<ryo_table::RowNumber>,
-) -> Result<S::Table, OperatorFault>
-where
-    S: ryo_table::Tables,
-{
-    instruments.measure(
-        concat!(module_path!(), stringify!(::union_many)).into(),
-        || {
-            use ryo_table::{StoredRead as _, TableWrite as _};
-            let width_usize = usize::from(width);
-            let mut total = 0_usize;
-            for source in sources {
-                total = total
-                    .checked_add(usize::from(source.reader.rows()))
-                    .ok_or(OperatorFault::ShapeMismatch)?;
-            }
-            let mut writer = store.write(prepared, total.into());
-            for source in sources {
-                let input_idx = usize::from(source.input);
-                let cols = if input_idx == 0 {
-                    None
-                } else {
-                    let start = input_idx
-                        .checked_sub(1)
-                        .and_then(|offset| offset.checked_mul(width_usize))
-                        .ok_or(OperatorFault::ShapeMismatch)?;
-                    let end = start
-                        .checked_add(width_usize)
-                        .ok_or(OperatorFault::ShapeMismatch)?;
-                    let slice = column_mappings
-                        .get(start..end)
-                        .ok_or(OperatorFault::ShapeMismatch)?;
-                    Some(slice)
-                };
-                append_aligned::<S>(&mut writer, source.reader, cols, numbers)?;
-            }
-            Ok(store.distinct(writer.finish()))
-        },
-    )
-}
-
 item!(Union, UnionArguments, bind_recipe);
 
 /// Resolve this operation's immutable fields while its input schemas and query dictionary are available.
@@ -174,4 +95,82 @@ fn bind_recipe(
         }
     }
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(mappings.into()))
+}
+
+impl<Owner: OperationInstruments> UnionKernel for Owner {
+    /// Append both inputs in encounter order and deduplicate complete rows in the store.
+    fn union<S>(
+        &self,
+        store: &mut S,
+        prepared: &S::Prepared,
+        lhs: &impl ryo_table::TableColumns,
+        rhs: &impl ryo_table::TableColumns,
+        right_columns: &[ryo_table::ColumnNumber],
+        numbers: &mut Vec<ryo_table::RowNumber>,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: ryo_table::Tables,
+    {
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::union)).into(),
+            || {
+                use ryo_table::TableWrite as _;
+                let total = usize::from(lhs.rows())
+                    .checked_add(usize::from(rhs.rows()))
+                    .ok_or(OperatorFault::ShapeMismatch)?;
+                let mut writer = store.write(prepared, total.into());
+                append_aligned::<S>(&mut writer, lhs, None, numbers)?;
+                append_aligned::<S>(&mut writer, rhs, Some(right_columns), numbers)?;
+                Ok(store.distinct(writer.finish()))
+            },
+        )
+    }
+    /// Append all non-empty union inputs in encounter order and deduplicate complete rows once.
+    fn append_union<S>(
+        &self,
+        store: &mut S,
+        prepared: &S::Prepared,
+        width: ryo_table::Count,
+        sources: &[UnionSource<&S::Reader<'_>>],
+        column_mappings: &[ryo_table::ColumnNumber],
+        numbers: &mut Vec<ryo_table::RowNumber>,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: ryo_table::Tables,
+    {
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::union_many)).into(),
+            || {
+                use ryo_table::{StoredRead as _, TableWrite as _};
+                let width_usize = usize::from(width);
+                let mut total = 0_usize;
+                for source in sources {
+                    total = total
+                        .checked_add(usize::from(source.reader.rows()))
+                        .ok_or(OperatorFault::ShapeMismatch)?;
+                }
+                let mut writer = store.write(prepared, total.into());
+                for source in sources {
+                    let input_idx = usize::from(source.input);
+                    let cols = if input_idx == 0 {
+                        None
+                    } else {
+                        let start = input_idx
+                            .checked_sub(1)
+                            .and_then(|offset| offset.checked_mul(width_usize))
+                            .ok_or(OperatorFault::ShapeMismatch)?;
+                        let end = start
+                            .checked_add(width_usize)
+                            .ok_or(OperatorFault::ShapeMismatch)?;
+                        let slice = column_mappings
+                            .get(start..end)
+                            .ok_or(OperatorFault::ShapeMismatch)?;
+                        Some(slice)
+                    };
+                    append_aligned::<S>(&mut writer, source.reader, cols, numbers)?;
+                }
+                Ok(store.distinct(writer.finish()))
+            },
+        )
+    }
 }

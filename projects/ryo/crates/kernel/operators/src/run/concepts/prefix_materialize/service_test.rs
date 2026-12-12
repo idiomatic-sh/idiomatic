@@ -1,9 +1,9 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 
-use super::service::try_materialize;
 use crate::prepare::types::{PlanNodeId, PreparedProgram};
 use crate::run::concepts::prefix::types::PrefixSuspendDepth;
+use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
 use crate::run::service::open;
 use crate::run::types::NativeExtent;
 use crate::test_tables::{Store, TestTable};
@@ -32,7 +32,11 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let answer = try_materialize(
+    let answer = crate::kernels::service::KernelsService::new(
+        crate::compare::service::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .materialize_prefix(
         &program,
         PlanNodeId::from(0_u32),
         &mut buffers,

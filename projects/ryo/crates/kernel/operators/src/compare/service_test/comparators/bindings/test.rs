@@ -7,9 +7,7 @@ use super::super::{
         operand, verdict,
     },
 };
-use crate::compare::{
-    concepts::binding::service::bind_pure, service::selected_pure, types::Scalar,
-};
+use crate::compare::types::Scalar;
 use crate::{
     Comparator::{Equal, NotEqual},
     Function, OperatorFault, Resources as _,
@@ -49,13 +47,15 @@ fn rejects_absent_and_list_comparison_operands() {
             crate::PlanConstant::List(vec![]),
         ),
     ] {
-        let result = bind_pure(
-            &crate::PlanExpression::Literal(literal),
-            &[],
-            std::iter::empty(),
-            worker.symbols(),
-            &mut None,
-        );
+        let result =
+            crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
+                .bind_pure(
+                    &crate::PlanExpression::Literal(literal),
+                    &[],
+                    std::iter::empty(),
+                    worker.symbols(),
+                    &mut None,
+                );
         crate::cases::check(
             source,
             name,
@@ -166,7 +166,13 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
         vec![Scalar::Column(0.into(), 0.into(), CellKind::Symbol)],
     );
     assert_eq!(
-        selected_pure::<super::super::fixtures::Unread>(&predicate, &[], &[], &mut Worker::empty(),),
+        crate::compare::service::ScalarFunctions::new(instrumentation::Off)
+            .selected_pure::<super::super::fixtures::Unread>(
+            &predicate,
+            &[],
+            &[],
+            &mut Worker::empty(),
+        ),
         Err(OperatorFault::MissingInput)
     );
 }

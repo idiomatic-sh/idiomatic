@@ -451,7 +451,14 @@ struct MultiParityRun<'a> {
 
 /// Execute `run.root` with prefix ON vs OFF and assert identical multiset rows or faults.
 fn assert_multihop_parity(run: &MultiParityRun<'_>) -> Result<Vec<Vec<String>>, OperatorFault> {
-    let runner = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
+    assert_multihop_parity_with_instruments(run, Off)
+}
+
+fn assert_multihop_parity_with_instruments(
+    run: &MultiParityRun<'_>,
+    instruments: impl instrumentation::Instruments,
+) -> Result<Vec<Vec<String>>, OperatorFault> {
+    let runner = RunService::new(builder::kernels(Off), StopsService::new(Off), instruments);
     let shape = preparing::shape(run.program, run.root);
     let store = Store::<false>::default();
 
@@ -507,7 +514,8 @@ fn assert_multihop_parity(run: &MultiParityRun<'_>) -> Result<Vec<Vec<String>>, 
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let out_off = runner
+    let fallback = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
+    let out_off = fallback
         .run(
             run.program,
             run.root,
@@ -2531,16 +2539,34 @@ fn wave_c3d_union_single_bag_branch_deduplicates() {
     assert_prefix_bound(&program, union_node);
     let frozen = ryo_symbols::intern::service::freeze(dict);
     let tree = build_two_ident_call_tree(7);
-    let rows = run_own_parity(
-        &program,
-        union_node,
-        &tree,
-        b"eval ok",
-        &frozen,
-        kind_words,
-        field_words,
+    let instruments = instrumentation::recording::Recorder::default();
+    let rows = assert_multihop_parity_with_instruments(
+        &MultiParityRun {
+            program: &program,
+            root: union_node,
+            tree: &tree,
+            source: b"eval ok",
+            base_dict: &frozen,
+            kind_words,
+            field_words,
+            text_kinds: &DEFAULT_TEXT_KINDS,
+            elem_extent: NativeExtent::Own,
+            edge_extent: NativeExtent::Own,
+            filled_edges: None,
+        },
+        instruments.clone(),
     )
     .expect("single-branch union ok");
+    let snapshot = instruments
+        .snapshot()
+        .expect("prefix run closed all scopes");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points
+            .get("ryo_operators::operator_catalog::collections::operators::project::item::project")
+            .map(|point| point.calls),
+        Some(1)
+    );
     assert_eq!(rows, vec![vec!["S:ident".to_owned()]]);
 }
 

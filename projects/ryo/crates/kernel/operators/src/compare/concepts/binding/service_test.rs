@@ -1,5 +1,5 @@
 //! Verify scalar expression binding resolves columns, literals, and patterns.
-use super::service::bind_pure;
+
 use crate::compare::types::{
     ExpressionColumn, Function, FunctionCall, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
@@ -39,7 +39,8 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("^a+$").into())),
         ],
     });
-    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
+        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
         .expect("valid pattern binds");
     assert!(matches!(bound, Scalar::Test(..)));
     assert!(admission.is_none());
@@ -54,8 +55,10 @@ fn binds_columns_literals_and_patterns() {
             PlanExpression::Literal(PlanConstant::Text(String::from("[unclosed").into())),
         ],
     });
-    let deferred = bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
-        .expect("invalid regex is deferred to reached rows");
+    let deferred =
+        crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
+            .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
+            .expect("invalid regex is deferred to reached rows");
     assert!(matches!(deferred, Scalar::RejectedPattern(..)));
     assert!(matches!(
         admission.as_deref(),
@@ -104,7 +107,8 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
         });
     }
 
-    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
+        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
         .expect("28-leaf Or binds");
     assert!(admission.is_none());
     let Scalar::MemberSet(left, CellKind::Symbol, set, Membership::Inside) = &bound else {
@@ -180,7 +184,8 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         })),
     });
 
-    let bound = bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
+    let bound = crate::compare::concepts::binding::service::PureBinder::new(instrumentation::Off)
+        .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
         .expect("And of NotEqual binds");
     let Scalar::And(left, right) = &bound else {
         panic!("expected And(MemberSet, eq_kind), got {bound:?}");

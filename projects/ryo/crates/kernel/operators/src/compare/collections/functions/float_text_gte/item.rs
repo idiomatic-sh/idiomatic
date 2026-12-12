@@ -10,7 +10,7 @@ pub(crate) fn number(text: ryo_symbols::TextBytes<'_>) -> Option<NumericValue> {
     number.is_finite().then_some(NumericValue(number))
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate, NumericValue};
 
 /// The scalar implementation registered for this function.
@@ -18,8 +18,8 @@ pub(crate) struct FloatTextGreaterOrEqualItem;
 impl FunctionsItem for FloatTextGreaterOrEqualItem {
     const NAME: crate::compare::types::Function =
         crate::compare::types::Function::FloatTextGreaterOrEqual;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
+    scalar_operation!(Predicate(|right| {
         Ok(BoundComparison::from(BoundPredicate::Finite(number(right))))
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::FLOAT_TEXT_GTE;
 }

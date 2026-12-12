@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent glob_any bind invocation over captured symbol spellings."
+source = "src/compare/collections/functions/glob_any/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "f3119372aa73c1f10c9c899a3302bf4312f46f65adcb102056563ed887ddf668"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "03b1740f64596ad6848ef03955a8a8ef8217d92eff77381c94908838ad7ab2e6"
+
+[components]
+"scalar.glob_any.bind" = "src/compare/collections/functions/glob_any/item.rs"
+
+[operations]
+"scalar.glob_any.bind" = 1
+
+[[points]]
+operation = "scalar.glob_any.bind"
+point = "ryo_operators::compare::collections::functions::glob_any::item::bind"
+calls = 1
+counts = {}

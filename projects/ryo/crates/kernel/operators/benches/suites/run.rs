@@ -78,10 +78,14 @@ impl<I: Instruments> ReplayCase<I> for UnionReplay {
     }
 }
 
-/// Isolate only the private bound union operation; preparation restores supplied materialized inputs.
-pub(crate) struct UnionItemReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for UnionItemReplay {
-    const OPERATION: OperationId = OperationId::new("item.union");
+/// Restore the materialized inputs of one bound projection or union and isolate its item.
+pub(crate) struct BoundItemReplay<const PROJECT: bool>;
+impl<const PROJECT: bool> ReplayCase<ryo_replay::RecordingKit> for BoundItemReplay<PROJECT> {
+    const OPERATION: OperationId = OperationId::new(if PROJECT {
+        "item.project"
+    } else {
+        "item.union"
+    });
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
@@ -89,7 +93,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for UnionItemReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        crate::suites::prepare(capture, kit.component(), false, Self::OPERATION)
+        crate::suites::prepare(capture, kit.component(), PROJECT, Self::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         builder::execute(state)
@@ -99,5 +103,44 @@ impl ReplayCase<ryo_replay::RecordingKit> for UnionItemReplay {
         Self::Prepared: 'a,
     {
         crate::suites::verify(expected, actual, checks);
+    }
+}
+
+/// Reuse the aggregate case's restored inputs and independent output oracle while timing only its item.
+pub(crate) trait PhysicalItem: ReplayCase<ryo_replay::ComponentKit> {
+    /// Individually runnable operation for the private owning source.
+    const ITEM: OperationId;
+}
+impl PhysicalItem for crate::kernels::CaptureReplay {
+    const ITEM: OperationId = OperationId::new("item.capture");
+}
+impl PhysicalItem for crate::kernels::AntijoinReplay {
+    const ITEM: OperationId = OperationId::new("item.antijoin");
+}
+
+/// Run the measured production body below the regular kernel dispatch.
+pub(crate) struct IsolatedReplay<T>(std::marker::PhantomData<T>);
+impl<T: PhysicalItem> ReplayCase<ryo_replay::RecordingKit> for IsolatedReplay<T> {
+    const OPERATION: OperationId = T::ITEM;
+    type Prepared = T::Prepared;
+    type Expected = T::Expected;
+    type Output<'a>
+        = T::Output<'a>
+    where
+        Self::Prepared: 'a;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        T::prepare(capture, kit.component())
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        T::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        T::verify(expected, actual, checks);
     }
 }

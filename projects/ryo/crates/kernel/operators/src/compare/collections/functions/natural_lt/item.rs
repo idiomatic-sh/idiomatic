@@ -49,17 +49,17 @@ pub(crate) fn order(left: ScalarText<'_>, right: ScalarText<'_>) -> Ordering {
     }
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate};
 
 /// The scalar implementation registered for this function.
 pub(crate) struct NaturalLessItem;
 impl FunctionsItem for NaturalLessItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::NaturalLess;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
+    scalar_operation!(Predicate(|right| {
         Ok(BoundComparison::from(BoundPredicate::Natural(
             String::from_utf8_lossy(right.into()).into_owned().into(),
         )))
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::NATURAL_LT;
 }

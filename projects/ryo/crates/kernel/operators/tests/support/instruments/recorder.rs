@@ -71,6 +71,9 @@ pub(crate) fn bindings_observed() {
         let answer = service.bind(function, b"2".as_slice().into());
         if predicate {
             assert!(answer.is_ok(), "{word}");
+            assert!(expected.insert(format!(
+                "ryo_operators::compare::collections::functions::{word}::item::bind"
+            )));
         } else {
             assert!(
                 matches!(answer, Err(ops::OperatorFault::WrongTest)),

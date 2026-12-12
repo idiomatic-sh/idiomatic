@@ -1,5 +1,6 @@
 //! The original set-union consumes both inputs and retains first encounter order.
-use super::item::union;
+
+use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 #[test]
@@ -26,8 +27,11 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     ]);
     let left = TestTable::from_rows(&shape, &[&[1, 3], &[0, 2]]);
     let right = TestTable::from_rows(&reversed, &[&[2, 0], &[2, 1], &[3, 1]]);
-    let result = union(
-        &instrumentation::Off,
+    let result = crate::kernels::service::KernelsService::new(
+        crate::compare::service::CompareService::new(instrumentation::Off),
+        instrumentation::Off,
+    )
+    .union(
         &mut Store::<false>::default(),
         &shape,
         &left.reader(),

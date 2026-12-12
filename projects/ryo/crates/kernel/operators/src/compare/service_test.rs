@@ -530,3 +530,28 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
 mod comparators;
 mod matching;
 mod numbers;
+
+#[test]
+fn binding_reports_the_compiler_call_to_the_root_recorder() {
+    let kit = instrumentation::recording::Recorder::default();
+    let service = CompareService::new(kit.clone());
+    let compiled = service
+        .bind(Function::Matches, b"^go$".as_slice().into())
+        .expect("valid regex");
+    assert_eq!(
+        holds(&compiled, b"go".as_slice().into()),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(
+        holds(&compiled, b"gone".as_slice().into()),
+        PredicateOutcome::Fails
+    );
+    let snapshot = kit.snapshot().expect("all binding scopes close");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points
+            .get("ryo_operators::compare::collections::functions::matches::item::bind")
+            .map(|point| point.calls),
+        Some(1)
+    );
+}

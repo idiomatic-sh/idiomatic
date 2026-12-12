@@ -15,7 +15,11 @@ path = "expected.capture"
 roles = ["expected"]
 sha256 = "16eb2a17d5ac02dfd680ecf8126ca5691473f8dbba03a55d8e9c6c95c88010d6"
 
+[components]
+"item.antijoin" = "src/operator_catalog/collections/operators/antijoin/item.rs"
+
 [operations]
+"item.antijoin" = 1
 antijoin = 1
 
 [[points]]
@@ -40,5 +44,17 @@ counts = { rows_in = 296, rows_out = 80 }
 [[points]]
 operation = "antijoin"
 point = "operators.kernel.antijoin.probe"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "antijoin"
+point = "ryo_operators::operator_catalog::collections::operators::antijoin::item::run_with_context"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "item.antijoin"
+point = "ryo_operators::operator_catalog::collections::operators::antijoin::item::run_with_context"
 calls = 1
 counts = {}

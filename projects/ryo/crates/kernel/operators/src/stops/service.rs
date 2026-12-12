@@ -44,17 +44,20 @@ struct FactProbe<'a> {
 #[derive(Clone, Debug)]
 pub struct StopsService<I> {
     /// Observer supplied by the composition root.
-    instruments: I,
+    functions: crate::compare::service::ScalarFunctions<I>,
 }
 impl<I: Instruments> StopsService<I> {
     /// Observe each stop decision through the same worker recorder.
     pub fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            functions: crate::compare::service::ScalarFunctions::new(instruments),
+        }
     }
 
     /// Preceding producers form a DAG. Cache per-file stop answers in O(1); any overwrite of a
     /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
     fn known<S>(
+        &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         file: CellWord,
@@ -137,15 +140,11 @@ impl<I: Instruments> StopsService<I> {
             }))
             || (has_stop_flag(flags, STOP_FLAG_FILE) == Presence::Present
                 && select.is_some_and(|test| {
-                    crate::compare::service::file_rejection(
-                        test,
-                        file,
-                        bound.profile.file_domain,
-                        resources,
-                    )
-                    .is_some()
+                    self.functions
+                        .file_rejection(test, file, bound.profile.file_domain, resources)
+                        .is_some()
                 }))
-            || Self::needs_known(program, bound, file, buffers, inputs, resources)
+            || self.needs_known(program, bound, file, buffers, inputs, resources)
                 == StopAnswer::Empty
             || (has_stop_flag(flags, fact_mask) == Presence::Present
                 && Self::empty_from_facts(program, bound, select, buffers, inputs, resources)
@@ -190,6 +189,7 @@ impl<I: Instruments> StopsService<I> {
 
     /// Check whether required upstream producers are already known empty in this file.
     fn needs_known<S>(
+        &self,
         program: &PreparedProgram,
         bound: &crate::prepare::types::BoundNode,
         file: CellWord,
@@ -203,17 +203,17 @@ impl<I: Instruments> StopsService<I> {
         let empty = match &bound.stop_deps {
             StopDeps::None => false,
             StopDeps::One(id) => {
-                Self::known(program, *id, file, buffers, inputs, resources) == StopAnswer::Empty
+                self.known(program, *id, file, buffers, inputs, resources) == StopAnswer::Empty
             }
             StopDeps::AnyTwo(first, second) => {
-                Self::known(program, *first, file, buffers, inputs, resources) == StopAnswer::Empty
-                    || Self::known(program, *second, file, buffers, inputs, resources)
+                self.known(program, *first, file, buffers, inputs, resources) == StopAnswer::Empty
+                    || self.known(program, *second, file, buffers, inputs, resources)
                         == StopAnswer::Empty
             }
             StopDeps::AnyMany(ids) => {
                 let mut any_empty = false;
                 for &id in ids {
-                    if Self::known(program, id, file, buffers, inputs, resources)
+                    if self.known(program, id, file, buffers, inputs, resources)
                         == StopAnswer::Empty
                     {
                         any_empty = true;
@@ -225,7 +225,7 @@ impl<I: Instruments> StopsService<I> {
             StopDeps::AllOf(ids) => {
                 let mut all_empty = !ids.is_empty();
                 for &id in ids {
-                    if Self::known(program, id, file, buffers, inputs, resources)
+                    if self.known(program, id, file, buffers, inputs, resources)
                         != StopAnswer::Empty
                     {
                         all_empty = false;
@@ -620,7 +620,10 @@ impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
         P: PlanInputs<S>,
         R: Resources,
     {
-        let start = self.instruments.enter(crate::stops::constants::STOP.into());
+        let start = self
+            .functions
+            .instruments()
+            .enter(crate::stops::constants::STOP.into());
         let decision = match inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => {
@@ -642,10 +645,10 @@ impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
                             if needs_stored(bound, buffers) == StopAnswer::Empty {
                                 StopAnswer::Empty
                             } else {
-                                Self::known(program, node, file, buffers, inputs, resources)
+                                self.known(program, node, file, buffers, inputs, resources)
                             }
                         } else {
-                            match Self::known(program, node, file, buffers, inputs, resources) {
+                            match self.known(program, node, file, buffers, inputs, resources) {
                                 StopAnswer::Empty => StopAnswer::Empty,
                                 StopAnswer::Proceed => needs_stored(bound, buffers),
                             }
@@ -654,14 +657,14 @@ impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
                 }
             }
         };
-        self.instruments.outcome(
+        self.functions.instruments().outcome(
             crate::stops::constants::STOP.into(),
             match decision {
                 StopAnswer::Empty => crate::stops::constants::EMPTY.into(),
                 StopAnswer::Proceed => crate::stops::constants::PROCEED.into(),
             },
         );
-        self.instruments.leave(start, &[]);
+        self.functions.instruments().leave(start, &[]);
         decision
     }
 }

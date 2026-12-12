@@ -1,0 +1,27 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "One independent kebab write invocation over captured symbol spellings."
+source = "src/compare/collections/functions/kebab/item_test.rs"
+producer = "Fixed expected spellings and verdicts from the historical scalar contract and its elementary boundary examples."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "d4bc8d14e00134d18d7ce578e6e2d24004ef41c30f2b72c9d2a3e876b398e557"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "ac73634cc0db63cccf65ed8686514d62d088f6c037fba8454a7f8eb4a0173505"
+
+[components]
+"scalar.kebab.write" = "src/compare/collections/functions/kebab/item.rs"
+
+[operations]
+"scalar.kebab.write" = 1
+
+[[points]]
+operation = "scalar.kebab.write"
+point = "ryo_operators::compare::collections::functions::kebab::item::write"
+calls = 1
+counts = {}

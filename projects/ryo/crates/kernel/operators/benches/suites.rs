@@ -251,6 +251,11 @@ pub(crate) fn invocation(
     {
         return Err(err("invalid independent reference answer"));
     }
+    if oracle.rows == 0 {
+        return Err(err(
+            "historical Project and Union captures require nonempty output",
+        ));
+    }
     Ok(Invocation {
         call: operation,
         shapes,
@@ -311,8 +316,10 @@ pub(crate) fn verify(
 ) {
     let Ok(NodeTable::Materialized(table)) = actual else {
         checks.check(
-            "nonempty-output",
-            Err(err("reference returned nonempty table")),
+            "materialized-output",
+            Err(err(
+                "production operation did not return a materialized table",
+            )),
         );
         return;
     };

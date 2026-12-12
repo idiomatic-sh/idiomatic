@@ -4,26 +4,76 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::OperatorsPoint;
 
 /// A function that writes the spelling produced by a query call.
-pub(crate) type WriteText = fn(
+pub(crate) type WriteText<Owner> = fn(
+    &Owner,
     &[ryo_symbols::TextBytes<'_>],
     &mut crate::compare::types::MadeText,
 ) -> Result<(), OperatorFault>;
 
 /// The typed capability supplied by a predicate or a text-making function.
 #[derive(Clone, Copy)]
-pub(crate) enum FunctionOperation {
+pub(crate) enum FunctionOperation<Owner> {
     /// Compile the right operand once before testing subjects.
-    Predicate(fn(ryo_symbols::TextBytes<'_>) -> Result<BoundComparison, OperatorFault>),
+    Predicate(fn(&Owner, ryo_symbols::TextBytes<'_>) -> Result<BoundComparison, OperatorFault>),
     /// Write the evaluated arguments to the worker's scratch buffer.
-    MakeText(WriteText),
+    MakeText(WriteText<Owner>),
 }
 
 /// Each query function supplies its own registration and implementation.
 pub(crate) trait FunctionsItem {
     /// Typed identifier supplied by the lowered query.
     const NAME: Function;
-    /// Capability used by this function's caller.
-    const OPERATION: FunctionOperation;
+    /// Whether a call produces a flag or text, available without constructing a service.
+    const KIND: FunctionKind;
+    /// Instantiate the operation for the root's selected instrumentation type.
+    fn operation<Owner>() -> FunctionOperation<Owner>
+    where
+        Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments;
     /// Point recorded when the caller binds this function.
     const POINT: OperatorsPoint;
+}
+
+/// Scalar capabilities used during static plan preparation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum FunctionKind {
+    /// Binds a right operand before testing subjects.
+    Predicate,
+    /// Writes a derived spelling.
+    MakeText,
+}
+
+/// Declare the actual production operation and its static capability together at the item.
+macro_rules! scalar_operation {
+    (Predicate(|$right:ident| $work:block)) => {
+        const KIND: super::super::interface::FunctionKind =
+            super::super::interface::FunctionKind::Predicate;
+        fn operation<Owner>() -> super::super::interface::FunctionOperation<Owner>
+        where
+            Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
+        {
+            super::super::interface::FunctionOperation::Predicate(|functions, $right| {
+                instrumentation::Instruments::measure(functions.operation_observer(),
+                    concat!(module_path!(), stringify!(::), stringify!(bind)).into(),
+                    || $work,
+                )
+            })
+        }
+    };
+    (MakeText(|$operands:ident, $scratch:ident| $work:block)) => {
+        const KIND: super::super::interface::FunctionKind =
+            super::super::interface::FunctionKind::MakeText;
+        fn operation<Owner>() -> super::super::interface::FunctionOperation<Owner>
+        where
+            Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
+        {
+            super::super::interface::FunctionOperation::MakeText(
+                |functions, $operands, $scratch| {
+                    instrumentation::Instruments::measure(functions.operation_observer(),
+                        concat!(module_path!(), stringify!(::), stringify!(write)).into(),
+                        || $work,
+                    )
+                },
+            )
+        }
+    };
 }

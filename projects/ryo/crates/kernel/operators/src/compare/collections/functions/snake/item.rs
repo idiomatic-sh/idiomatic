@@ -7,13 +7,13 @@ pub(crate) fn make(
     value.0.to_snake_case().into()
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 
 /// The scalar implementation registered for this function.
 pub(crate) struct SnakeItem;
 impl FunctionsItem for SnakeItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Snake;
-    const OPERATION: FunctionOperation = FunctionOperation::MakeText(|operands, scratch| {
+    scalar_operation!(MakeText(|operands, scratch| {
         let [value] = operands else {
             return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
         };
@@ -22,6 +22,6 @@ impl FunctionsItem for SnakeItem {
         )))
         .into_bytes();
         Ok(())
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::SNAKE;
 }

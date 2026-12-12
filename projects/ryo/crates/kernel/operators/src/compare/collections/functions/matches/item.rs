@@ -13,19 +13,19 @@ pub(crate) fn bind(pattern: crate::compare::types::ScalarText<'_>) -> Result<Reg
     })
 }
 
-use super::super::interface::{FunctionOperation, FunctionsItem};
+use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate};
 
 /// The scalar implementation registered for this function.
 pub(crate) struct MatchesItem;
 impl FunctionsItem for MatchesItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Matches;
-    const OPERATION: FunctionOperation = FunctionOperation::Predicate(|right| {
+    scalar_operation!(Predicate(|right| {
         bind(crate::compare::types::ScalarText(&String::from_utf8_lossy(
             right.into(),
         )))
         .map(BoundPredicate::Regex)
         .map(BoundComparison::from)
-    });
+    }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::MATCHES;
 }
