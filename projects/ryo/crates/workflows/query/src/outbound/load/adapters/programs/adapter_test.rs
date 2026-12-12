@@ -315,7 +315,7 @@ fn forwards_groups_in_order_and_records_points() {
     assert!(has_point(LoadPoint::Group));
 }
 
-/// Builds a single-rule `LoadRule` selecting `kind = kind_word` from `syntax-tree`.
+/// Build one emitting rule at ordinal zero.
 fn single_kind_rule<'a>(rule_id: &'a RuleId, rule_text: &'a RuleText) -> [LoadRule<'a>; 1] {
     [LoadRule {
         rule: rule_id,
@@ -326,6 +326,59 @@ fn single_kind_rule<'a>(rule_id: &'a RuleId, rule_text: &'a RuleText) -> [LoadRu
         ordinal: RuleOrdinal::from(0_u32),
         tables: &[],
     }]
+}
+
+#[path = "../../../../../tests/support/load/queries.rs"]
+mod queries;
+
+#[test]
+fn project_and_file_inputs_have_distinct_programs() {
+    let (loader, _) = CountingRealLoad::new();
+    let adapter = programs_factory(loader, NoopInstruments);
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let id = RuleId::try_from(WrittenText::from("scope".to_owned())).expect("rule id");
+    let ordinal = RuleOrdinal::from(0_u32);
+    for (descriptor, relation, subject) in [
+        ("cross_file", "filesystem.file", "path"),
+        ("filesystem.line-count", "filesystem.line-count", "lines"),
+    ] {
+        let text = RuleText::Written(QueryText::from(
+            queries::real_ryoql_for_rule(descriptor)
+                .expect("known descriptor")
+                .to_owned(),
+        ));
+        let rules = single_kind_rule(&id, &text);
+        let packs = [LoadPack {
+            modules: &catalog,
+            rules: &rules,
+        }];
+        let group = LoadGroup {
+            packs: &packs,
+            hosted: &[],
+            languages: &[],
+        };
+        let results = adapter.load(LoadGroups { groups: &[group] });
+        let [item] = results.as_slice() else {
+            panic!("expected a single group")
+        };
+        assert!(item.refused.is_empty(), "{:?}", item.refused);
+        assert!(
+            matches!(bases(&item.programs, ordinal), [base] if base.name.as_ref() == relation),
+            "{descriptor}"
+        );
+        assert_eq!(
+            program_emit(&item.programs, ordinal).subject.as_ref(),
+            subject
+        );
+        assert!(matches!(
+            (
+                descriptor,
+                ryo_programs::program_cut(&item.programs, ordinal)
+            ),
+            ("cross_file", ryo_plan::RuleCut::ProjectOnly)
+                | ("filesystem.line-count", ryo_plan::RuleCut::FileLocal)
+        ));
+    }
 }
 
 #[test]

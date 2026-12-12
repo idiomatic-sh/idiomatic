@@ -9,6 +9,7 @@ source = "django/db/models/query.py"
 workload = "Replay django edit-invalidation query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.load" = "load.groups"
 "query.rows" = "query.rows"
 "query.pipeline" = "query.query"
 "query.spread" = "query.spread.cross_file"
@@ -18,6 +19,7 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.load" = "src/outbound/load/adapters/programs/adapter.rs"
 "query.corpus.ignore" = "src/outbound/corpus/adapters/ignore/adapter.rs"
 "query.corpus.memory" = "src/outbound/corpus/adapters/memory/adapter.rs"
 "query.query" = "src/inbound/use_cases/query/use_case.rs"
