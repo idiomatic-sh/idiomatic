@@ -1,3 +1,7 @@
+## 0.2.3
+
+- Require pinned artifacts and per-operation oracle comparison names in replay captures.
+
 ## 0.2.2
 
 - Bump `idiomatic.arch/rust-product` to `0.2.1` (`cargo-workspace@0.16.1`, `serde = "=1.0.230"`).

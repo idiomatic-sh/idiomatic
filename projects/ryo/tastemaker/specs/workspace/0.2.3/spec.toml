@@ -10,6 +10,7 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
+  { rule = "idiomatic.arch/replay-expected-outputs@0.1.0", include = ["crates/**/tests/fixtures/**/case.toml"], description = "Require a pinned expected artifact and named comparisons for each replay operation in its own capture." },
   { rule = "idiomatic.arch/catalog-lists-every-item@0.1.0", include = ["crates/kernel/relations/src/catalog/collections/relations.rs", "crates/kernel/relations/src/catalog/schema.rs"], params = { collection = ["crates/kernel/relations/src/catalog/collections/relations.rs", "crates/kernel/relations/src/terms/collections/vocabularies.rs"], catalog = ["crates/kernel/relations/src/catalog/schema.rs"], except = ["interface"] }, description = "Every relation and vocabulary item appears in the catalog schema." },
   { rule = "idiomatic.arch/operator-meaning-once@0.2.0", include = ["crates/kernel/operators/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], params = { calls = ["{OperatorCall,*::OperatorCall}::*"], engine = ["crates/engine/src/**"], kinds = ["crates/kernel/operators/src/operator_catalog/types.rs"], modules = ["crates/engine/src/**"], functions = ["crates/engine/src/**"], engine-calls = ["{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}"] }, description = "Each operator's execution meaning lives in one place." },
   { alias = "query-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/workflows/query/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "Query workflow never depends on concrete language providers or edges." },
@@ -199,4 +200,27 @@ then.only = ['idiomatic.arch/layer-order']
 then.findings = [
   { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
   { rule = 'idiomatic.arch/layer-order', path = 'crates/kernel/table/interface/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = 'fresh-replay-requires-oracle'
+scenario = 'A new operation in a deep fixture needs its own answer names, while unrelated TOML stays outside the rule.'
+given.files.'crates/kernel/table/adapters/store/tests/fixtures/suite/nested/case.toml' = '''
+[[files]]
+path = "payload.bin"
+roles = ["input", "expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+[operations]
+existing = 1
+new = 1
+[expected_outputs]
+existing = ["row"]
+'''
+given.files.'crates/kernel/table/adapters/store/tests/fixtures/suite/nested/other.toml' = '''
+[operations]
+other = 1
+'''
+then.only = ['idiomatic.arch/replay-expected-outputs']
+then.findings = [
+  { rule = 'idiomatic.arch/replay-expected-outputs', path = 'crates/kernel/table/adapters/store/tests/fixtures/suite/nested/case.toml' },
 ]
