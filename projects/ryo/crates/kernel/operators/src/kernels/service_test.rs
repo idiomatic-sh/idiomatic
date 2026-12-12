@@ -171,3 +171,69 @@ fn swapped_kernel_answers_its_operator() {
 }
 
 mod derived;
+
+/// Exercise the service itself so earlier shape checks in the frame cannot mask its errors.
+#[test]
+fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
+    use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+    use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
+    use crate::run::concepts::writers::service::ensure_output_slot;
+    for (kind, point, shape_fault) in [
+        (
+            OperatorName::OrderedDfs,
+            "ryo_operators::kernels::concepts::traversal::service::ordered_dfs",
+            OperatorFault::MissingInput,
+        ),
+        (
+            OperatorName::AsOf,
+            "ryo_operators::kernels::concepts::ordered_sets::service::as_of",
+            OperatorFault::ShapeMismatch,
+        ),
+    ] {
+        for count in [0, 1, 2] {
+            let kit = instrumentation::recording::Recorder::default();
+            let kernels = test_worker::kernels(kit.clone());
+            let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
+            let bound = work.plan.as_mut().nodes.last_mut().unwrap();
+            assert_eq!(bound.source_shapes.len(), 2);
+            bound.source_shapes.truncate(count);
+            let expected = if count == 2 {
+                OperatorFault::NotRun
+            } else {
+                let _slot = ensure_output_slot(work.worker.as_mut(), work.node, &bound.shape);
+                shape_fault.clone()
+            };
+            let left = work.input.tables[0].clone();
+            let right = work.input.tables[1].clone();
+            let node = crate::prepare::service::bound_node(&work.plan, work.node);
+            let mut run = crate::kernels::types::Evaluation {
+                driver: &work.driver,
+                program: &work.plan,
+                node: work.node,
+                buffers: &mut work.worker,
+                inputs: &mut work.input,
+                resources: &mut work.context,
+                excluded: None,
+                frame_slots: &[const { std::cell::OnceCell::new() }; 2],
+                primary_reader: None,
+                rows_in: 0_u64.into(),
+                output: NodeTable::Absent,
+            };
+            let result = if let OperatorCall::AsOf(args) = &node.call {
+                kernels.as_of(&mut run, node, args, &left.reader(), &right.reader())
+            } else {
+                let OperatorCall::OrderedDfs(args) = &node.call else {
+                    panic!("unexpected paired operation")
+                };
+                kernels.ordered_dfs(&mut run, node, args, &left.reader(), &right.reader())
+            };
+            assert_eq!(result, Err(expected));
+            assert!(matches!(run.output, NodeTable::Absent));
+            let snapshot = kit.snapshot().expect("failed service span closed");
+            let points = &snapshot.threads[&std::thread::current().id()].points;
+            assert_eq!(points.len(), 1);
+            assert_eq!(points[point].calls, 1);
+            assert_eq!(points[point].outcomes["Failed"], 1);
+        }
+    }
+}

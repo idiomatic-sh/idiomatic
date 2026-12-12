@@ -28,6 +28,7 @@ use crate::operator_catalog::collections::operators::interface::{
     OrderedDfsKernel as _, SubtreeClassKernel as _, WorklistKernel as _,
 };
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use instrumentation::Instruments as _;
 impl<Owner: OperationInstruments> TraversalKernels for Owner {
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
     fn subtree_class<D, S, P, R>(
@@ -71,26 +72,31 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
     where
         S: Tables,
     {
-        let shapes = &node.source_shapes;
-        let result = {
-            let mut out = writer(run.buffers, run.node, roots.rows())?;
-            self.write_ordered_dfs(
-                arguments,
-                ShapedInput {
-                    rows: roots,
-                    shape: shapes.first().ok_or(OperatorFault::MissingInput)?,
-                },
-                ShapedInput {
-                    rows: edges,
-                    shape: shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-                },
-                &mut out,
-                &mut run.buffers.as_mut().ordered_walk,
-            )?;
-            out.finish()
-        };
-        publish(run, result);
-        Ok(())
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::ordered_dfs)).into(),
+            || {
+                let shapes = &node.source_shapes;
+                let result = {
+                    let mut out = writer(run.buffers, run.node, roots.rows())?;
+                    self.write_ordered_dfs(
+                        arguments,
+                        ShapedInput {
+                            rows: roots,
+                            shape: shapes.first().ok_or(OperatorFault::MissingInput)?,
+                        },
+                        ShapedInput {
+                            rows: edges,
+                            shape: shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+                        },
+                        &mut out,
+                        &mut run.buffers.as_mut().ordered_walk,
+                    )?;
+                    out.finish()
+                };
+                publish(run, result);
+                Ok(())
+            },
+        )
     }
 
     /// Propagate changes through the lattice until its work queue is empty.

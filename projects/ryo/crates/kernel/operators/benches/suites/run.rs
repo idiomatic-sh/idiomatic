@@ -379,12 +379,26 @@ pub(crate) fn historical_worker_replays(
     worker_case!(GroupMaxReplay, GroupMax, "group-max");
     worker_case!(DifferenceReplay, Difference, "difference");
     worker_case!(IntersectionReplay, Intersection, "intersection");
+    worker_case!(
+        AsOfServiceReplay,
+        AsOf,
+        "as-of",
+        "kernel.as-of",
+        "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
+    );
     worker_case!(AsOfReplay, AsOf, "as-of");
     worker_case!(OrderedMatchReplay, OrderedMatch, "ordered-match");
     worker_case!(RowsReplay, Rows, "rows");
     worker_case!(ClosureReplay, Closure, "closure");
     worker_case!(CyclesReplay, Cycles, "cycles");
     worker_case!(FollowReplay, Follow, "follow");
+    worker_case!(
+        DfsServiceReplay,
+        OrderedDfs,
+        "ordered-dfs",
+        "kernel.ordered-dfs",
+        "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
+    );
     worker_case!(OrderedDfsReplay, OrderedDfs, "ordered-dfs");
     worker_case!(WorklistReplay, Worklist, "worklist");
     worker_case!(SubtreeClassReplay, SubtreeClass, "subtree-class");
