@@ -537,11 +537,28 @@ fn enclosing_phase(source: ScheduleSource<'_, '_, '_>, host: Position) -> Positi
 }
 
 /// The `model_schedule` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelScheduleService;
+#[derive(Clone, Debug)]
+pub(crate) struct ModelScheduleService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
+impl<I> ModelScheduleService<I> {
+    /// Bind the provider's measuring kit.
+    #[must_use = "returns the file schedule service"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
-impl ModelSchedule for ModelScheduleService {
+impl<I: ryo_language::Instruments> ModelSchedule for ModelScheduleService<I> {
     fn build(&self, model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModelScheduleService.build)
+            )));
         model.steps.clear();
         model.phases.clear();
         model.region.clear();
@@ -561,5 +578,6 @@ impl ModelSchedule for ModelScheduleService {
             });
             drain(model, source, &mut next);
         }
+        self.instruments.leave(mark, &[]);
     }
 }

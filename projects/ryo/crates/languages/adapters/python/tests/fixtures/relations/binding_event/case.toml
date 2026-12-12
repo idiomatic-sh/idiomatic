@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "d16e5501af7e18a4044cad2b5f359b16b49cf3030a2658b71e1347a377ad7d62"
 
 [components]
+"model.schedule" = "src/domain/model_schedule/service.rs"
 "fill.binding_event" = "src/domain/relations/collections/relations/binding_event/item.rs"
 
 [operations]
+"model.schedule" = 1
 "fill.binding_event" = 1
 
 [[points]]
@@ -25,4 +27,50 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"model.schedule" = ["decoded-rows"]
 "fill.binding_event" = ["decoded-rows"]
+
+[entry_clocks]
+"model.schedule" = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+
+[[points]]
+operation = "model.schedule"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}

@@ -302,6 +302,15 @@ fn read(
 pub(crate) struct ModelLexicalService;
 
 impl ModelLexical for ModelLexicalService {
+    type Builder<I: ryo_language::Instruments> = super::types::LexicalBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::LexicalBuilder { instruments }
+    }
+
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
     }
@@ -505,12 +514,24 @@ impl ModelLexical for ModelLexicalService {
         model.scope_of.push(scope);
         read(model, names, nodes, parents, at, scope);
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::BuildLexical
+    for super::types::LexicalBuilder<I>
+{
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LexicalBuilder.build)
+            )));
         reset_lexical(model, names);
         for index in 0..tree.nodes.len() {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-            self.opened(model, names, tree.nodes, tree.parents, tree.ends, at);
+            ModelLexicalService.opened(model, names, tree.nodes, tree.parents, tree.ends, at);
         }
+        self.instruments.leave(mark, &[]);
     }
 }

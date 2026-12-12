@@ -11,8 +11,8 @@ use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_view::interface::ModelView as _;
-use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::interface::BuildModel as _;
+use crate::domain::model_view::types::ModelBuilder;
 use crate::domain::semantic_syntax::interface::SemanticSyntax as _;
 use crate::domain::semantic_syntax::service::SemanticSyntaxService;
 
@@ -102,30 +102,6 @@ fn may_name(
     }
 }
 
-/// The typing form the expression at `expression` names, for what `asked`.
-fn form_of(
-    source: &mut FormSource<'_, '_, '_>,
-    expression: Position,
-    asked: FormUse,
-) -> TypingForm {
-    let tree = source.tree;
-    let Some(base) = base_name(tree, expression) else {
-        return TypingForm::Other;
-    };
-    if may_name(tree, source.imports, base, asked) == FormNaming::Impossible {
-        return TypingForm::Other;
-    }
-    ModelViewService.built(source.model, source.built, ModelPart::Resolution, tree);
-    match LexicalFactsService.qualify(source.model, expression, source.path) {
-        NameProvenance::Import | NameProvenance::Builtin(_) => {
-            SemanticSyntaxService.typing_form(NameText::from(source.path.0.as_ref()))
-        }
-        NameProvenance::Local | NameProvenance::Unresolved | NameProvenance::Ambiguous => {
-            TypingForm::Other
-        }
-    }
-}
-
 /// Whether `host`, under the subscription of `Annotated`, is its first operand: the type; the rest is metadata.
 fn annotated_operand(
     tree: TypedTree<'_, '_>,
@@ -210,15 +186,46 @@ fn callee(tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
 /// The `string_annotations` concept's implementation.
 #[derive(Debug)]
 pub(crate) struct StringAnnotationsService<I> {
+    /// Bound resolver used only for potential typing forms.
+    builder: ModelBuilder<I>,
     /// Measuring kit supplied by the composition root.
     instruments: I,
 }
 
-impl<I> StringAnnotationsService<I> {
+impl<I: ryo_language::Instruments> StringAnnotationsService<I> {
     /// Bind the provider's kit to whole-batch string classification.
     #[must_use = "returns the bound annotation reader"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(builder: ModelBuilder<I>, instruments: I) -> Self {
+        Self {
+            builder,
+            instruments,
+        }
+    }
+
+    /// The typing form the expression at `expression` names, for what `asked`.
+    fn form_of(
+        &self,
+        source: &mut FormSource<'_, '_, '_>,
+        expression: Position,
+        asked: FormUse,
+    ) -> TypingForm {
+        let tree = source.tree;
+        let Some(base) = base_name(tree, expression) else {
+            return TypingForm::Other;
+        };
+        if may_name(tree, source.imports, base, asked) == FormNaming::Impossible {
+            return TypingForm::Other;
+        }
+        self.builder
+            .built(source.model, source.built, ModelPart::Resolution, tree);
+        match LexicalFactsService.qualify(source.model, expression, source.path) {
+            NameProvenance::Import | NameProvenance::Builtin(_) => {
+                SemanticSyntaxService.typing_form(NameText::from(source.path.0.as_ref()))
+            }
+            NameProvenance::Local | NameProvenance::Unresolved | NameProvenance::Ambiguous => {
+                TypingForm::Other
+            }
+        }
     }
 }
 
@@ -269,7 +276,7 @@ impl<I: ryo_language::Instruments> StringAnnotations for StringAnnotationsServic
             if matches!(parent_node, Some(AnyNodeRef::ExprSlice(_))) {
                 return TypeContext::Value;
             } else if let Some(AnyNodeRef::ExprSubscript(subscription)) = parent_node {
-                let form = form_of(
+                let form = self.form_of(
                     source,
                     ModelLexicalService.id_of(&*subscription.value),
                     FormUse::Subscripted,
@@ -297,7 +304,7 @@ impl<I: ryo_language::Instruments> StringAnnotations for StringAnnotationsServic
                 let Some(function) = callee(tree, above) else {
                     return TypeContext::Value;
                 };
-                let form = form_of(source, function, FormUse::Called);
+                let form = self.form_of(source, function, FormUse::Called);
                 if type_argument(tree, arguments, below, form) == TypeContext::Value {
                     return TypeContext::Value;
                 }
@@ -308,7 +315,8 @@ impl<I: ryo_language::Instruments> StringAnnotations for StringAnnotationsServic
             {
                 let annotation = ModelLexicalService.id_of(&*assignment.annotation);
                 if annotation != below
-                    && form_of(source, annotation, FormUse::Annotating) == TypingForm::TypeAlias
+                    && self.form_of(source, annotation, FormUse::Annotating)
+                        == TypingForm::TypeAlias
                 {
                     allowed = true;
                     established = true;

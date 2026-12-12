@@ -7,6 +7,14 @@ use ryo_language::{ByteSpan, Count, Position};
 
 /// The `model_lexical` concept interface.
 pub(crate) trait ModelLexical {
+    /// Bound whole-file operations.
+    type Builder<I: ryo_language::Instruments>: BuildLexical;
+
+    /// Bind the provider's measuring kit at link time.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
+
     /// Converts a node position to a slice index.
     #[must_use = "the caller indexes into per-node vectors with this offset"]
     fn index_of(&self, at: Position) -> Count;
@@ -73,7 +81,10 @@ pub(crate) trait ModelLexical {
         ends: &[Position],
         at: Position,
     );
+}
 
+/// Builds the file's lexical model.
+pub(crate) trait BuildLexical {
     /// Builds the lexical part of the model and its name table directly from `tree` on demand,
     /// reusing existing vector capacities across files.
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>);

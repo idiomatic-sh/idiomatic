@@ -6,6 +6,14 @@ use ryo_language::Position;
 
 /// The `model_declarations` concept interface.
 pub(crate) trait ModelDeclarations {
+    /// Bound whole-file operations.
+    type Builder<I: ryo_language::Instruments>: BuildDeclarations;
+
+    /// Bind the provider's measuring kit at link time.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The scope whose namespace the node `at` binds in, before any `global` or `nonlocal`: a named expression's target binds
     /// outside the comprehensions around it.
     #[must_use = "returns a value that should be used by the caller"]
@@ -42,7 +50,10 @@ pub(crate) trait ModelDeclarations {
         at: Position,
         name: NameCode,
     ) -> Position;
+}
 
+/// Builds the file's declarations model.
+pub(crate) trait BuildDeclarations {
     /// Records the file's declarations and its deletions, once every node's scope and name are known.
     fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>);
 }

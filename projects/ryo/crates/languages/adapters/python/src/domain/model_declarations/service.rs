@@ -45,6 +45,15 @@ fn declare(model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
 pub(crate) struct ModelDeclarationsService;
 
 impl ModelDeclarations for ModelDeclarationsService {
+    type Builder<I: ryo_language::Instruments> = super::types::DeclarationsBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::DeclarationsBuilder { instruments }
+    }
+
     fn lexical_scope(
         &self,
         model: &LexicalModel,
@@ -113,8 +122,19 @@ impl ModelDeclarations for ModelDeclarationsService {
             name,
         )
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::BuildDeclarations
+    for super::types::DeclarationsBuilder<I>
+{
     fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DeclarationsBuilder.build)
+            )));
         declare(model, tree);
         for number in 0..model.deleted.len() {
             let Some(at) = model.deleted.get(number).copied() else {
@@ -125,5 +145,6 @@ impl ModelDeclarations for ModelDeclarationsService {
             model.hazards.push(NameHazard { scope, at, name });
         }
         model.hazards.sort_unstable_by_key(|hazard| hazard.at);
+        self.instruments.leave(mark, &[]);
     }
 }

@@ -305,96 +305,13 @@ fn clear(model: &mut FlowModel) {
 pub(crate) struct ModelFlowService;
 
 impl ModelFlow for ModelFlowService {
-    fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
-        clear(model);
-        ModelReachingService.list_mutations(&mut model.reach, source);
-        model.state = FlowState::Incomplete;
-        let mut frame: Option<FrameCode> = None;
-        let mut later = 0_usize;
-        // What a read of the phase in hand is for before its annotations are looked at: a type in a phase that is a type
-        // expression (a postponed annotation, the expression of a string read as a type).
-        let mut reading = FlowContext::Value;
-        for (cursor, step) in source.schedule.steps.iter().enumerate() {
-            match step.action {
-                BindingAction::BeginPhase => {
-                    let parent = if cursor == 0 {
-                        None
-                    } else {
-                        let task = source.schedule.phases.get(later);
-                        later = later.saturating_add(1);
-                        reading = if task.is_some_and(|phase| phase.kind == BindingPhaseKind::Type)
-                        {
-                            FlowContext::Type
-                        } else {
-                            FlowContext::Value
-                        };
-                        let Some(found) =
-                            task.and_then(|phase| model.phase_frames.get(&phase.parent).copied())
-                        else {
-                            return;
-                        };
-                        Some(found)
-                    };
-                    frame = Some(ModelFramesService.open(&mut model.frames, parent));
-                }
-                BindingAction::EndPhase => {
-                    if !model.branches.is_empty() {
-                        return;
-                    }
-                    if let Some(finished) = frame.take() {
-                        let _: Option<FrameCode> =
-                            model.phase_frames.insert(step.occurrence, finished);
-                    }
-                }
-                BindingAction::BeginAlternatives => {
-                    let Some(current) = frame else {
-                        return;
-                    };
-                    model.branches.push(OpenBranch {
-                        target: current,
-                        arms: Count::from(model.arms.len()),
-                    });
-                    frame = Some(ModelFramesService.open(&mut model.frames, Some(current)));
-                }
-                BindingAction::NextAlternative => {
-                    let (Some(branch), Some(arm)) = (model.branches.last().copied(), frame) else {
-                        return;
-                    };
-                    model.arms.push(arm);
-                    frame = Some(ModelFramesService.open(&mut model.frames, Some(branch.target)));
-                }
-                BindingAction::EndAlternatives => {
-                    let (Some(branch), Some(arm)) = (model.branches.pop(), frame) else {
-                        return;
-                    };
-                    model.arms.push(arm);
-                    ModelFramesService.join(
-                        &mut model.frames,
-                        branch.target,
-                        model
-                            .arms
-                            .get(usize::from(branch.arms)..)
-                            .unwrap_or_default(),
-                    );
-                    model.arms.truncate(usize::from(branch.arms));
-                    frame = Some(branch.target);
-                }
-                BindingAction::Read
-                | BindingAction::Bind
-                | BindingAction::Annotation
-                | BindingAction::Delete
-                | BindingAction::Cleanup
-                | BindingAction::Global
-                | BindingAction::Nonlocal => {
-                    let Some(current) = frame else {
-                        return;
-                    };
-                    let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
-                    observe(model, source, current, *step, ordinal, reading);
-                }
-            }
-        }
-        model.state = FlowState::Complete;
+    type Builder<I: ryo_language::Instruments> = super::types::FlowBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::FlowBuilder { instruments }
     }
 
     fn list_reads(&self, model: &mut FlowModel) {
@@ -446,5 +363,110 @@ impl ModelFlow for ModelFlowService {
             .iter()
             .take_while(move |each| each.key == key)
             .map(|each| each.at)
+    }
+}
+
+/// Interpret one schedule, leaving the model incomplete if its control flow does not pair.
+fn interpret(model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
+    clear(model);
+    ModelReachingService.list_mutations(&mut model.reach, source);
+    model.state = FlowState::Incomplete;
+    let mut frame: Option<FrameCode> = None;
+    let mut later = 0_usize;
+    // What a read of the phase in hand is for before its annotations are looked at: a type in a phase that is a type
+    // expression (a postponed annotation, the expression of a string read as a type).
+    let mut reading = FlowContext::Value;
+    for (cursor, step) in source.schedule.steps.iter().enumerate() {
+        match step.action {
+            BindingAction::BeginPhase => {
+                let parent = if cursor == 0 {
+                    None
+                } else {
+                    let task = source.schedule.phases.get(later);
+                    later = later.saturating_add(1);
+                    reading = if task.is_some_and(|phase| phase.kind == BindingPhaseKind::Type) {
+                        FlowContext::Type
+                    } else {
+                        FlowContext::Value
+                    };
+                    let Some(found) =
+                        task.and_then(|phase| model.phase_frames.get(&phase.parent).copied())
+                    else {
+                        return;
+                    };
+                    Some(found)
+                };
+                frame = Some(ModelFramesService.open(&mut model.frames, parent));
+            }
+            BindingAction::EndPhase => {
+                if !model.branches.is_empty() {
+                    return;
+                }
+                if let Some(finished) = frame.take() {
+                    let _: Option<FrameCode> = model.phase_frames.insert(step.occurrence, finished);
+                }
+            }
+            BindingAction::BeginAlternatives => {
+                let Some(current) = frame else {
+                    return;
+                };
+                model.branches.push(OpenBranch {
+                    target: current,
+                    arms: Count::from(model.arms.len()),
+                });
+                frame = Some(ModelFramesService.open(&mut model.frames, Some(current)));
+            }
+            BindingAction::NextAlternative => {
+                let (Some(branch), Some(arm)) = (model.branches.last().copied(), frame) else {
+                    return;
+                };
+                model.arms.push(arm);
+                frame = Some(ModelFramesService.open(&mut model.frames, Some(branch.target)));
+            }
+            BindingAction::EndAlternatives => {
+                let (Some(branch), Some(arm)) = (model.branches.pop(), frame) else {
+                    return;
+                };
+                model.arms.push(arm);
+                ModelFramesService.join(
+                    &mut model.frames,
+                    branch.target,
+                    model
+                        .arms
+                        .get(usize::from(branch.arms)..)
+                        .unwrap_or_default(),
+                );
+                model.arms.truncate(usize::from(branch.arms));
+                frame = Some(branch.target);
+            }
+            BindingAction::Read
+            | BindingAction::Bind
+            | BindingAction::Annotation
+            | BindingAction::Delete
+            | BindingAction::Cleanup
+            | BindingAction::Global
+            | BindingAction::Nonlocal => {
+                let Some(current) = frame else {
+                    return;
+                };
+                let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
+                observe(model, source, current, *step, ordinal, reading);
+            }
+        }
+    }
+    model.state = FlowState::Complete;
+}
+
+impl<I: ryo_language::Instruments> super::interface::BuildFlow for super::types::FlowBuilder<I> {
+    fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FlowBuilder.build)
+            )));
+        interpret(model, source);
+        self.instruments.leave(mark, &[]);
     }
 }

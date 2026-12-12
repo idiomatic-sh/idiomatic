@@ -218,3 +218,10 @@ pub(crate) struct ScheduleOrder {
     /// The rows so far, each with the schedule ordinal of its read.
     pub rows: Vec<OrderedResolutionRow>,
 }
+
+/// The whole-file flow pass selected at link time.
+#[derive(Clone, Debug)]
+pub(crate) struct FlowBuilder<I> {
+    /// Kit selected by the provider.
+    pub(crate) instruments: I,
+}

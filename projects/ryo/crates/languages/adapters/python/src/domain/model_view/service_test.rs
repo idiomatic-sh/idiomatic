@@ -1,7 +1,6 @@
 //! The `view` service's cases: which parts of the model one ask builds.
 
-use super::interface::ModelView as _;
-use super::service::ModelViewService;
+use super::interface::BuildModel as _;
 use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
@@ -124,7 +123,8 @@ fn subject(parts: Input) -> Value {
         FileId::from(0),
         &mut |view| {
             for part in parts {
-                ModelViewService.built(&mut model, &mut state, *part, view.tree);
+                crate::model_builder(crate::fixtures::contract::QuietKit)
+                    .built(&mut model, &mut state, *part, view.tree);
             }
         },
     );

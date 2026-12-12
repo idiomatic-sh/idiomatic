@@ -6,8 +6,13 @@ use ryo_language::Count;
 
 /// The `model_flow` concept interface.
 pub(crate) trait ModelFlow {
-    /// Interprets the schedule of one file. A schedule whose phases or alternatives do not pair up leaves the flow incomplete.
-    fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>);
+    /// Bound whole-file operations.
+    type Builder<I: ryo_language::Instruments>: BuildFlow;
+
+    /// Bind the provider's measuring kit at link time.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
 
     /// Lists the reads by the name each reads, in evaluation order under one name: one sort of the reads, made once for a file.
     fn list_reads(&self, model: &mut FlowModel);
@@ -23,4 +28,10 @@ pub(crate) trait ModelFlow {
     fn listed<'a, K>(&self, list: &'a [KeyPlace<K>], key: K) -> impl Iterator<Item = Count> + 'a
     where
         K: Copy + Ord;
+}
+
+/// Builds the file's flow model.
+pub(crate) trait BuildFlow {
+    /// Interprets the schedule of one file. A schedule whose phases or alternatives do not pair up leaves the flow incomplete.
+    fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>);
 }

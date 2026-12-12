@@ -372,6 +372,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     note_cases(&mut suite, &root)?;
     register_syntax(&mut suite, &root)?;
+    register_semantics(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.py"),
         TokenLink => ("fill.token_link", "token_link", "input.py"),
@@ -544,6 +545,20 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read" as "parser.pipenv.invalid";
         ModuleIdentity, "module_identity", "workspace",
             "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve" as "project.module_context";
+    );
+    Ok(())
+}
+
+/// Each stage is selected independently through the real fill that consumes it.
+fn register_semantics(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Reference at "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical" => ("model.view", "reference", "input.py"),
+        Scope at "ryo_python::domain::model_lexical::service::LexicalBuilder.build" => ("model.lexical", "scope", "input.py"),
+        GlobalScope as LookupScope at "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build" => ("model.declarations", "lookup_scope", "input.global.py", "lookup_scope/global.py"),
+        Defines at "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build" => ("model.definitions", "defines", "input.py"),
+        Resolves at "ryo_python::domain::model_resolution::service::ResolutionBuilder.build" => ("model.resolution", "resolves", "input.py"),
+        FlowRead as BindingRead at "ryo_python::domain::model_flow::service::FlowBuilder.build" => ("model.flow", "binding_read", "input.py"),
+        BindingEvent at "ryo_python::domain::model_schedule::service::ModelScheduleService.build" => ("model.schedule", "binding_event", "input.py"),
     );
     Ok(())
 }

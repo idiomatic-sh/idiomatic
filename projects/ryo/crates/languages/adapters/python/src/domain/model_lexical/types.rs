@@ -260,3 +260,10 @@ pub(crate) struct LexicalModel {
     /// Where each imported name comes from, in source order.
     pub imports: Vec<ImportOrigin>,
 }
+
+/// The whole-file lexical pass selected at link time.
+#[derive(Clone, Debug)]
+pub(crate) struct LexicalBuilder<I> {
+    /// Kit selected by the provider.
+    pub(crate) instruments: I,
+}

@@ -1,5 +1,6 @@
 //! The `flow` service's cases: the state of each read of a parsed source, in evaluation order.
 
+use super::interface::BuildFlow as _;
 use super::interface::ModelFlow as _;
 use super::service::ModelFlowService;
 use super::types::FlowModel;
@@ -59,16 +60,18 @@ fn subject(source: Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
-            ModelFlowService.build(
-                &mut flow,
-                FlowSource {
-                    names: &model.names,
-                    lexical: &model.lexical,
-                    definitions: &model.definitions,
-                    schedule: &model.schedule,
-                    tree,
-                },
-            );
+            ModelFlowService
+                .builder(crate::fixtures::contract::QuietKit)
+                .build(
+                    &mut flow,
+                    FlowSource {
+                        names: &model.names,
+                        lexical: &model.lexical,
+                        definitions: &model.definitions,
+                        schedule: &model.schedule,
+                        tree,
+                    },
+                );
         },
     );
     Box::leak(flow.reads.iter().map(|read| read.state).collect())

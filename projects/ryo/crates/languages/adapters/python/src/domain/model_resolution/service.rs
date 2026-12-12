@@ -68,6 +68,15 @@ fn bound(
 pub(crate) struct ModelResolutionService;
 
 impl ModelResolution for ModelResolutionService {
+    type Builder<I: ryo_language::Instruments> = super::types::ResolutionBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::ResolutionBuilder { instruments }
+    }
+
     fn resolve(
         &self,
         model: &DefinitionModel,
@@ -194,7 +203,11 @@ impl ModelResolution for ModelResolutionService {
             scope = ModelLexicalService.scope_at(lexical, scope);
         }
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::BuildResolution
+    for super::types::ResolutionBuilder<I>
+{
     fn build(
         &self,
         model: &mut ResolutionModel,
@@ -202,6 +215,13 @@ impl ModelResolution for ModelResolutionService {
         lexical: &LexicalModel,
         tree: TypedTree<'_, '_>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ResolutionBuilder.build)
+            )));
         model.resolved.clear();
         let count = lexical.class.len();
         model.resolved.resize(count, NO_NODE);
@@ -225,5 +245,6 @@ impl ModelResolution for ModelResolutionService {
                 }
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 }

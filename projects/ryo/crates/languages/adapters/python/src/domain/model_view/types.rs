@@ -125,6 +125,8 @@ pub(crate) struct PythonWalk<P> {
 /// built by the first fill that needs it.
 #[derive(Debug)]
 pub(crate) struct PythonFile<'f, I> {
+    /// Lazy semantic builder lent by the linked walk.
+    pub(crate) builder: &'f ModelBuilder<I>,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
     /// Token layout lent by the linked walk.
@@ -146,6 +148,8 @@ pub(crate) struct PythonFile<'f, I> {
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
 pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
+    /// Lazy semantic builder lent by the linked walk.
+    pub(crate) builder: &'f ModelBuilder<I>,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
     /// Token layout lent by the linked walk.
@@ -230,4 +234,30 @@ pub(crate) struct FillBuffers {
     pub(crate) open_regions: Vec<IndentationRegion>,
     /// Scratch percent-format parse results reused by raw-format fillers.
     pub(crate) format_parses: Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
+}
+
+/// File-wide semantic stages bound at the composition root.
+#[derive(Clone, Debug)]
+pub(crate) struct SemanticPasses<I> {
+    /// Whole-file lexical pass.
+    pub(crate) lexical: crate::domain::model_lexical::types::LexicalBuilder<I>,
+    /// Whole-file declarations pass.
+    pub(crate) declarations: crate::domain::model_declarations::types::DeclarationsBuilder<I>,
+    /// Whole-file definitions pass.
+    pub(crate) definitions: crate::domain::model_definitions::types::DefinitionsBuilder<I>,
+    /// Whole-file resolution pass.
+    pub(crate) resolution: crate::domain::model_resolution::types::ResolutionBuilder<I>,
+    /// Whole-file flow pass.
+    pub(crate) flow: crate::domain::model_flow::types::FlowBuilder<I>,
+    /// Whole-file schedule pass.
+    pub(crate) schedule: crate::domain::model_schedule::service::ModelScheduleService<I>,
+}
+
+/// Builds requested stages once per file.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelBuilder<I> {
+    /// Linked file passes.
+    pub(crate) passes: SemanticPasses<I>,
+    /// Kit selected by the provider.
+    pub(crate) instruments: I,
 }

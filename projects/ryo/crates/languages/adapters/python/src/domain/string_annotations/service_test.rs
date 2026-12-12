@@ -72,7 +72,10 @@ fn subject(asked: Input) -> &'static str {
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        let annotations = StringAnnotationsService::new(crate::fixtures::contract::QuietKit);
+        let annotations = StringAnnotationsService::new(
+            crate::model_builder(crate::fixtures::contract::QuietKit),
+            crate::fixtures::contract::QuietKit,
+        );
         annotations.form_imports(file.tree, &aliases, &mut imports);
         let (mut model, mut built) = (SemanticModel::default(), Built::default());
         let mut path = QualifiedPath::default();

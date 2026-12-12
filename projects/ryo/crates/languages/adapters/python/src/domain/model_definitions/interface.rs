@@ -7,6 +7,14 @@ use ryo_language::Position;
 
 /// The `model_definitions` concept interface.
 pub(crate) trait ModelDefinitions {
+    /// Bound whole-file operations.
+    type Builder<I: ryo_language::Instruments>: BuildDefinitions;
+
+    /// Bind the provider's measuring kit at link time.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The definition of the node `at`, when it defines a name.
     #[must_use = "returns a value that should be used by the caller"]
     fn definition_of<'a>(
@@ -36,7 +44,10 @@ pub(crate) trait ModelDefinitions {
 
     /// Where the definition `code` is.
     fn place_of(&self, model: &DefinitionModel, code: DefinitionCode) -> Position;
+}
 
+/// Builds the file's definitions model.
+pub(crate) trait BuildDefinitions {
     /// Builds the definitions part of the model for one file, from its lexical part.
     fn build(
         &self,

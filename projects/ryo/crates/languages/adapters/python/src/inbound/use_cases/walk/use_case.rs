@@ -102,6 +102,8 @@ pub(crate) struct WalkNotes<N, I> {
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
+    /// Lazy semantic stages selected by the provider.
+    pub(crate) builder: crate::domain::model_view::types::ModelBuilder<I>,
     /// File-level layout analysis.
     pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The reader for the named indentation relation.
@@ -423,6 +425,7 @@ where
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
+                    builder: &self.ports.builder,
                     layout: &self.ports.layout,
                     indentation: &self.ports.indentation,
                     notes: &self.ports.notes,

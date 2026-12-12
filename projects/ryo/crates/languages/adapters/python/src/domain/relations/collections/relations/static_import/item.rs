@@ -2,8 +2,8 @@
 //! dots of a relative import kept; `from m import *` imports the module `m`, its target, and binds names it cannot list: its binding is the
 //! unknown value of a wildcard import.
 
-use crate::domain::model_view::interface::ModelView as _;
-use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::interface::BuildModel as _;
+
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
@@ -30,7 +30,7 @@ ryo_language::fills! {
         /// One row of the relation.
         type Row = <ryo_language::StaticImport as ryo_language::RelationsItem>::Row;
         // The owner of a node is the scope the model says it is evaluated in.
-        ModelViewService.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+        file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let owned = &file.model.lexical.scope_of;
         let names = &mut file.buffers.text;
         for Numbered { id, .. } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::Alias)) {

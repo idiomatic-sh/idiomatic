@@ -67,6 +67,7 @@ fn with_python_file<N, B, F, L, I, R>(
             usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
         });
     let mut view = PythonFile {
+        builder: walk_file.builder,
         layout: walk_file.layout,
         indentation: walk_file.indentation,
         syntax: SyntaxFile {

@@ -69,3 +69,27 @@ counts = {}
 "notes.read" = ["project-answer"]
 "notes.write" = ["note-bytes"]
 "fill.static_import" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}

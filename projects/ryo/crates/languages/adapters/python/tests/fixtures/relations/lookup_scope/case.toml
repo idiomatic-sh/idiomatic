@@ -43,6 +43,7 @@ roles = ["input"]
 sha256 = "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
 
 [components]
+"model.declarations" = "src/domain/model_declarations/service.rs"
 "fill.lookup_scope.key" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 "fill.lookup_scope.class.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 "fill.lookup_scope.comprehension.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
@@ -52,6 +53,7 @@ sha256 = "2e6d31a5983a91251bfae5aefa1c0a19d8ba3cf601d0e8a706b4cfa9661a6b8a"
 "fill.lookup_scope.type-parameter.py" = "src/domain/relations/collections/relations/lookup_scope/item.rs"
 
 [operations]
+"model.declarations" = 1
 "fill.lookup_scope.key" = 1
 "fill.lookup_scope.class.py" = 1
 "fill.lookup_scope.comprehension.py" = 1
@@ -103,6 +105,7 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"model.declarations" = ["decoded-rows"]
 "fill.lookup_scope.key" = ["decoded-rows"]
 "fill.lookup_scope.class.py" = ["decoded-rows"]
 "fill.lookup_scope.comprehension.py" = ["decoded-rows"]
@@ -110,3 +113,264 @@ counts = { key_count = 1, key_ordinal = 1 }
 "fill.lookup_scope.nested-global.py" = ["decoded-rows"]
 "fill.lookup_scope.py" = ["decoded-rows"]
 "fill.lookup_scope.type-parameter.py" = ["decoded-rows"]
+
+[entry_clocks]
+"model.declarations" = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+
+[[points]]
+operation = "model.declarations"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_flow::service::FlowBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_schedule::service::ModelScheduleService.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}

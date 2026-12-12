@@ -117,6 +117,7 @@ pub fn linked_with_settings<I>(
 where
     I: Instruments,
 {
+    let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
         ports: WalkPorts {
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
@@ -125,8 +126,10 @@ where
                 instruments.clone(),
             ),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
+                builder.clone(),
                 instruments.clone(),
             ),
+            builder,
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
@@ -187,6 +190,7 @@ where
     I: Instruments,
     R: LanguageRegistration,
 {
+    let builder = model_builder(instruments.clone());
     let walk = PythonWalk {
         ports: WalkPorts {
             layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
@@ -195,8 +199,10 @@ where
                 instruments.clone(),
             ),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
+                builder.clone(),
                 instruments.clone(),
             ),
+            builder,
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
@@ -229,4 +235,30 @@ where
         instruments: instruments,
         register: registrar,
     )
+}
+
+/// Bind all semantic stages once when linking a Python provider.
+fn model_builder<I>(instruments: I) -> domain::model_view::types::ModelBuilder<I>
+where
+    I: Instruments,
+{
+    use domain::model_declarations::interface::ModelDeclarations as _;
+    use domain::model_definitions::interface::ModelDefinitions as _;
+    use domain::model_flow::interface::ModelFlow as _;
+    use domain::model_lexical::interface::ModelLexical as _;
+    use domain::model_resolution::interface::ModelResolution as _;
+    use domain::model_view::interface::ModelView as _;
+
+    let passes = domain::model_view::types::SemanticPasses {
+        lexical: domain::model_lexical::service::ModelLexicalService.builder(instruments.clone()),
+        declarations: domain::model_declarations::service::ModelDeclarationsService
+            .builder(instruments.clone()),
+        definitions: domain::model_definitions::service::ModelDefinitionsService
+            .builder(instruments.clone()),
+        resolution: domain::model_resolution::service::ModelResolutionService
+            .builder(instruments.clone()),
+        flow: domain::model_flow::service::ModelFlowService.builder(instruments.clone()),
+        schedule: domain::model_schedule::service::ModelScheduleService::new(instruments.clone()),
+    };
+    domain::model_view::service::ModelViewService.builder(instruments, passes)
 }

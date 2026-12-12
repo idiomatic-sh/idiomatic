@@ -18,10 +18,12 @@ roles = ["input"]
 sha256 = "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
 
 [components]
+"model.view" = "src/domain/model_view/service.rs"
 "fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
 "fill.reference.key" = "src/domain/relations/collections/relations/reference/item.rs"
 
 [operations]
+"model.view" = 1
 "fill.reference" = 1
 "fill.reference.key" = 1
 
@@ -38,5 +40,63 @@ calls = 1
 counts = { key_count = 1, key_ordinal = 1 }
 
 [expected_outputs]
+"model.view" = ["decoded-rows"]
 "fill.reference" = ["decoded-rows"]
 "fill.reference.key" = ["decoded-rows"]
+
+[entry_clocks]
+"model.view" = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+
+[[points]]
+operation = "model.view"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference.key"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference.key"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference.key"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference.key"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}

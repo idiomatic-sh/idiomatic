@@ -1,8 +1,8 @@
 //! The `static_call` relation of the language: every call, by the dotted name it calls; a callee that is no dotted name has the
 //! unknown value of a dynamic callee.
 
-use crate::domain::model_view::interface::ModelView as _;
-use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::interface::BuildModel as _;
+
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::interface::Node as _;
@@ -31,7 +31,7 @@ ryo_language::fills! {
     StaticCallItem<I> => ryo_language::StaticCall, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
-        ModelViewService.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+        file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let scope_of = &file.model.lexical.scope_of;
         let names = &mut file.buffers.text;
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::Call)) {

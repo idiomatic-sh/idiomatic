@@ -1,22 +1,20 @@
 //! The `view` service of the model: free functions named by verb, with no IO and no ports.
 
-use super::interface::ModelView;
 use super::interface::SemanticsAccess;
+use super::interface::{BuildModel as _, ModelView};
 use super::types::{Built, ModelPart, ModelRead, PartState, PythonFile, SemanticModel};
-use crate::domain::model_declarations::interface::ModelDeclarations as _;
-use crate::domain::model_declarations::service::ModelDeclarationsService;
+use crate::domain::model_declarations::interface::BuildDeclarations as _;
+use crate::domain::model_definitions::interface::BuildDefinitions as _;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
+use crate::domain::model_flow::interface::BuildFlow as _;
 use crate::domain::model_flow::interface::ModelFlow as _;
 use crate::domain::model_flow::service::ModelFlowService;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::interface::BuildLexical as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_resolution::interface::ModelResolution as _;
-use crate::domain::model_resolution::service::ModelResolutionService;
+use crate::domain::model_resolution::interface::BuildResolution as _;
 use crate::domain::model_schedule::interface::ModelSchedule as _;
-use crate::domain::model_schedule::service::ModelScheduleService;
 
 use crate::domain::model_definitions::types::Routing;
 
@@ -31,7 +29,7 @@ use crate::domain::model_schedule::types::ScheduleSource;
 impl<I: ryo_language::Instruments> SemanticsAccess for PythonFile<'_, I> {
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         let tree = self.syntax.tree;
-        ModelViewService.built(self.model, &mut self.built, part, tree);
+        self.builder.built(self.model, &mut self.built, part, tree);
         ModelRead {
             model: self.model,
             table: self.syntax.table,
@@ -47,6 +45,30 @@ impl<I: ryo_language::Instruments> SemanticsAccess for PythonFile<'_, I> {
 pub(crate) struct ModelViewService;
 
 impl ModelView for ModelViewService {
+    type Builder<I: ryo_language::Instruments> = super::types::ModelBuilder<I>;
+
+    fn builder<I>(
+        &self,
+        instruments: I,
+        passes: super::types::SemanticPasses<I>,
+    ) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::ModelBuilder {
+            passes,
+            instruments,
+        }
+    }
+    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
+    where
+        V: SemanticsAccess,
+    {
+        view.semantics(part)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::BuildModel for super::types::ModelBuilder<I> {
     fn built(
         &self,
         model: &mut SemanticModel,
@@ -55,10 +77,19 @@ impl ModelView for ModelViewService {
         tree: TypedTree<'_, '_>,
     ) {
         if part != ModelPart::Nothing && built.lexical == PartState::Pending {
+            let mark = self
+                .instruments
+                .enter(ryo_language::PointName::from(concat!(
+                    module_path!(),
+                    stringify!(::),
+                    stringify!(ModelBuilder.prepare_lexical)
+                )));
             ModelNamesService.clear_words(model.words.get_mut());
-            ModelLexicalService.build(&mut model.lexical, &mut model.names, tree);
-            ModelDeclarationsService.build(&mut model.lexical, tree);
-            ModelDefinitionsService.build(
+            self.passes
+                .lexical
+                .build(&mut model.lexical, &mut model.names, tree);
+            self.passes.declarations.build(&mut model.lexical, tree);
+            self.passes.definitions.build(
                 &mut model.definitions,
                 &model.lexical,
                 &model.names,
@@ -67,7 +98,7 @@ impl ModelView for ModelViewService {
             if ModelDefinitionsService.routed(&mut model.lexical, &model.definitions, tree)
                 == Routing::Moved
             {
-                ModelDefinitionsService.build(
+                self.passes.definitions.build(
                     &mut model.definitions,
                     &model.lexical,
                     &model.names,
@@ -75,9 +106,10 @@ impl ModelView for ModelViewService {
                 );
             }
             built.lexical = PartState::Ready;
+            self.instruments.leave(mark, &[]);
         }
         if part == ModelPart::Resolution && built.resolution == PartState::Pending {
-            ModelResolutionService.build(
+            self.passes.resolution.build(
                 &mut model.resolution,
                 &model.definitions,
                 &model.lexical,
@@ -100,7 +132,7 @@ impl ModelView for ModelViewService {
             } else {
                 BindingAnnotationTiming::Immediate
             };
-            ModelScheduleService.build(
+            self.passes.schedule.build(
                 &mut model.schedule,
                 ScheduleSource {
                     lexical: &model.lexical,
@@ -109,7 +141,7 @@ impl ModelView for ModelViewService {
                     timing,
                 },
             );
-            ModelFlowService.build(
+            self.passes.flow.build(
                 &mut model.flow,
                 FlowSource {
                     names: &model.names,
@@ -133,12 +165,5 @@ impl ModelView for ModelViewService {
             ModelFlowService.list_reads_by_node(&mut model.flow);
             built.reads_by_node = PartState::Ready;
         }
-    }
-
-    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
-    where
-        V: SemanticsAccess,
-    {
-        view.semantics(part)
     }
 }

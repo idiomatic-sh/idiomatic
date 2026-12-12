@@ -8,6 +8,14 @@ use ryo_language::Position;
 
 /// The `model_resolution` concept interface.
 pub(crate) trait ModelResolution {
+    /// Bound whole-file operations.
+    type Builder<I: ryo_language::Instruments>: BuildResolution;
+
+    /// Bind the provider's measuring kit at link time.
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The one definition the name `name` read at `at` resolves to, by the static rule this file's header states.
     #[must_use = "returns a value that should be used by the caller"]
     fn resolve(
@@ -35,7 +43,10 @@ pub(crate) trait ModelResolution {
         name: NameCode,
         binding: Option<Position>,
     ) -> OriginProof;
+}
 
+/// Builds the file's resolution model.
+pub(crate) trait BuildResolution {
     /// Resolves every name expression of the file that is read.
     fn build(
         &self,

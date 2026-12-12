@@ -124,6 +124,20 @@ impl PointLog {
         guard.counts.clear();
     }
 
+    /// File passes in the order they first became necessary, including any rebuilds.
+    fn semantic_passes(&self) -> Vec<&'static str> {
+        let guard = match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard
+            .entered
+            .iter()
+            .copied()
+            .filter(|name| name.starts_with("ryo_python::domain::model_"))
+            .collect()
+    }
+
     /// Counts how many times `point` entered.
     fn enters(&self, point: PythonPoint) -> usize {
         let wanted = <&str>::from(PointName::from(point));
@@ -567,6 +581,7 @@ pub(crate) fn run() {
 
     exercise_walk_points(&language, &log);
     exercise_string_rounds(&language, &log);
+    exercise_semantic_passes(&language, &log);
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",
@@ -586,4 +601,94 @@ pub(crate) fn run() {
     );
     log.assert_balanced_and_reset("named indentation");
     exercise_project_points(&language, &log);
+}
+
+/// A syntax-only read builds no model. Resolution shares the lexical pass with flow, and
+/// repeating any of the requests must return the same columns without rebuilding anything.
+fn exercise_semantic_passes(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    check_semantic_passes(language, log, "x = 1\nx\n", 1);
+    // The nonlocal target skips middle. Rebuild definitions with its corrected owner.
+    check_semantic_passes(
+        language,
+        log,
+        "def outer():\n    x = 1\n    def middle():\n        def inner():\n            nonlocal x\n            x += 1\n            return x\n        return inner\n    return middle\n",
+        2,
+    );
+}
+
+/// Exercise each demand twice on exactly the same file and verify the ordered prefix of work.
+fn check_semantic_passes(
+    language: &ryo_language::LanguageConnection,
+    log: &PointLog,
+    source: &str,
+    definition_passes: usize,
+) {
+    let mut lexical = vec![
+        "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical",
+        "ryo_python::domain::model_lexical::service::LexicalBuilder.build",
+        "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build",
+    ];
+    lexical.extend(std::iter::repeat_n(
+        "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build",
+        definition_passes,
+    ));
+    let resolution = ["ryo_python::domain::model_resolution::service::ResolutionBuilder.build"];
+    let flow = [
+        "ryo_python::domain::model_schedule::service::ModelScheduleService.build",
+        "ryo_python::domain::model_flow::service::FlowBuilder.build",
+    ];
+    let mut reader = language.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("model.py"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source.as_bytes()),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    let mut visits = 0_usize;
+    let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
+        visits += 1;
+        let mut expected = Vec::new();
+        for (relation, stages) in [
+            (Relation::SourceLocation, [].as_slice()),
+            (Relation::Defines, lexical.as_slice()),
+            (Relation::Resolves, resolution.as_slice()),
+            (Relation::BindingRead, flow.as_slice()),
+        ] {
+            expected.extend_from_slice(stages);
+            let mut first = ColumnSink::default();
+            let mut second = ColumnSink::default();
+            for sink in [&mut first, &mut second] {
+                let answer = file.facts.fill(
+                    relation,
+                    &super::conformance::all_columns_demand(relation),
+                    file.fact_words,
+                    sink,
+                );
+                assert!(
+                    matches!(answer, FactAnswer::Answered(_)),
+                    "{relation:?}: {answer:?}"
+                );
+                assert_eq!(
+                    log.semantic_passes().as_slice(),
+                    expected.as_slice(),
+                    "{relation:?}"
+                );
+            }
+            assert!(
+                first.columns.first().is_some_and(|rows| !rows.is_empty()),
+                "{relation:?}"
+            );
+            assert_eq!(first.columns, second.columns, "repeated {relation:?}");
+        }
+    });
+    assert_eq!(walked, Ok(()), "semantic walk");
+    assert_eq!(visits, 1, "one visited file");
+    log.assert_balanced_and_reset("lazy semantic passes");
 }

@@ -26,3 +26,10 @@ pub(crate) struct ResolutionModel {
     /// The definition each name expression that is read resolves to; the position of no node when it resolves to none.
     pub resolved: Vec<Position>,
 }
+
+/// The whole-file resolution pass selected at link time.
+#[derive(Clone, Debug)]
+pub(crate) struct ResolutionBuilder<I> {
+    /// Kit selected by the provider.
+    pub(crate) instruments: I,
+}

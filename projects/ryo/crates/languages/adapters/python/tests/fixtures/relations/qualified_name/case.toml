@@ -26,3 +26,33 @@ counts = {}
 
 [expected_outputs]
 "fill.qualified_name" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_lexical::service::LexicalBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_resolution::service::ResolutionBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}

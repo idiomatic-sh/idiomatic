@@ -3,8 +3,8 @@
 
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::model_view::interface::ModelView as _;
-use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::interface::BuildModel as _;
+
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::nodes::types::Node;
@@ -28,7 +28,7 @@ ryo_language::fills! {
     AssignsItem<I> => ryo_language::Assigns, walk(PythonWalk<I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
-        ModelViewService.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+        file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let scope_of = &file.model.lexical.scope_of;
         let joined = &mut file.buffers.text;
         let expressions = &mut file.buffers.positions;

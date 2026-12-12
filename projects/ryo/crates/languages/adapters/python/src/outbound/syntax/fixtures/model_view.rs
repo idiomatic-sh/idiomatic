@@ -4,8 +4,7 @@
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::ModelView as _;
-use crate::domain::model_view::service::ModelViewService;
+use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticModel};
@@ -46,7 +45,12 @@ pub(crate) struct FixtureView<'f> {
 impl SemanticsAccess for FixtureView<'_> {
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
-        ModelViewService.built(self.model, &mut self.built, part, self.tree);
+        crate::model_builder(crate::fixtures::contract::QuietKit).built(
+            self.model,
+            &mut self.built,
+            part,
+            self.tree,
+        );
         ModelRead {
             model: self.model,
             table: self.table,

@@ -360,6 +360,15 @@ fn nonlocal_target(
 pub(crate) struct ModelDefinitionsService;
 
 impl ModelDefinitions for ModelDefinitionsService {
+    type Builder<I: ryo_language::Instruments> = super::types::DefinitionsBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::DefinitionsBuilder { instruments }
+    }
+
     fn definition_of<'a>(
         &self,
         model: &'a DefinitionModel,
@@ -431,7 +440,11 @@ impl ModelDefinitions for ModelDefinitionsService {
             .get(usize::from(code))
             .map_or(NO_NODE, |definition| definition.at)
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::BuildDefinitions
+    for super::types::DefinitionsBuilder<I>
+{
     fn build(
         &self,
         model: &mut DefinitionModel,
@@ -439,6 +452,13 @@ impl ModelDefinitions for ModelDefinitionsService {
         names: &NameTable,
         tree: TypedTree<'_, '_>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DefinitionsBuilder.build)
+            )));
         model.all.clear();
         model.of_node.clear();
         model.sorted.clear();
@@ -493,5 +513,6 @@ impl ModelDefinitions for ModelDefinitionsService {
             );
             start = end;
         }
+        self.instruments.leave(mark, &[]);
     }
 }
