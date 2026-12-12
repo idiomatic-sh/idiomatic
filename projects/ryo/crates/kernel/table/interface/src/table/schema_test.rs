@@ -105,3 +105,44 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
     );
     assert_eq!(table::columns(&shape), declarations().as_slice());
 }
+
+#[test]
+fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
+    use std::sync::atomic::Ordering;
+    for (width, comparisons) in [(255_usize, 8_usize), (256, 9), (257, 9)] {
+        let shape = Shape::from(
+            (0..width)
+                .map(|index| ShapeColumn {
+                    name: index.to_string().into(),
+                    kind: CellKind::Number,
+                })
+                .collect::<Vec<_>>(),
+        );
+        let super::schema::ShapeStorage::Indexed(backing) = shape.as_ref() else {
+            panic!("wide schema must be indexable")
+        };
+        let budget = width * comparisons;
+        assert_eq!(backing.remaining_scan_cost.load(Ordering::Relaxed), budget);
+        assert_eq!(
+            table::column_number(&shape, "missing".into()),
+            Err(crate::TableError::NoSuchColumn {
+                name: "missing".to_owned().into(),
+                shape: shape.clone()
+            })
+        );
+        assert_eq!(
+            backing.remaining_scan_cost.load(Ordering::Relaxed),
+            budget - (width - comparisons)
+        );
+    }
+}
+
+#[test]
+fn only_indexable_widths_with_a_representable_construction_cost_get_a_budget() {
+    let index_cost = |width: super::types::Count| super::schema::IndexBudget::from(width).cost;
+    let minimum = super::constants::INDEXABLE_WIDTH;
+    assert_eq!(index_cost((minimum - 1).into()), None);
+    assert_eq!(index_cost(minimum.into()), Some((minimum * 8).into()));
+    assert_eq!(index_cost(usize::MAX.into()), None);
+    assert_eq!(index_cost((usize::MAX / 2).into()), None);
+}

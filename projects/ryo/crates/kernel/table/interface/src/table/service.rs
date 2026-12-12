@@ -203,7 +203,8 @@ fn stored_ordinal(shape: &Shape, name: NameText<'_>) -> Option<ColumnNumber> {
             .unwrap_or(usize::MAX)
             .saturating_add(1)
     });
-    let comparisons = usize::try_from(columns.len().ilog2()).unwrap_or_default() + 1;
+    let comparisons =
+        usize::from(super::schema::IndexBudget::from(Count::from(columns.len())).comparisons);
     let savings = scanned.saturating_sub(comparisons);
     if savings != 0
         && backing

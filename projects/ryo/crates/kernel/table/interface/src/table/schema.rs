@@ -1,6 +1,6 @@
 //! The shared column declaration for a step.
 
-use super::types::{ColumnNumber, ShapeColumn};
+use super::types::{ColumnNumber, Count, ShapeColumn};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock};
 
@@ -70,11 +70,10 @@ impl AsRef<[ShapeColumn]> for ShapeStorage {
 impl From<Vec<ShapeColumn>> for Shape {
     fn from(columns: Vec<ShapeColumn>) -> Self {
         let columns = columns.into_boxed_slice();
-        if columns.len() < super::constants::INDEXABLE_WIDTH {
+        let Some(cost) = IndexBudget::from(Count::from(columns.len())).cost else {
             return Self(Arc::new(ShapeStorage::Linear(columns)));
-        }
-        let comparisons = usize::try_from(columns.len().ilog2()).unwrap_or_default() + 1;
-        let remaining_scan_cost = AtomicUsize::new(columns.len().saturating_mul(comparisons));
+        };
+        let remaining_scan_cost = AtomicUsize::new(usize::from(cost));
         Self(Arc::new(ShapeStorage::Indexed(Box::new(ColumnBacking {
             columns,
             remaining_scan_cost,
@@ -86,5 +85,36 @@ impl From<Vec<ShapeColumn>> for Shape {
 impl AsRef<ShapeStorage> for Shape {
     fn as_ref(&self) -> &ShapeStorage {
         &self.0
+    }
+}
+
+/// Work of a single indexed lookup and the initial scan budget for a shared index.
+pub(super) struct IndexBudget {
+    /// Number of comparisons for an indexed lookup.
+    pub comparisons: Count,
+    /// Full indexing cost when representable and worthwhile.
+    pub cost: Option<Count>,
+}
+
+impl From<Count> for IndexBudget {
+    fn from(width: Count) -> Self {
+        const {
+            assert!(
+                usize::BITS <= 255,
+                "the bit width of a native index must fit one byte"
+            );
+        }
+        let size = usize::from(width);
+        let [bits, ..] = size.bit_width().to_le_bytes();
+        let comparisons = usize::from(bits);
+        let cost = if size < super::constants::INDEXABLE_WIDTH {
+            None
+        } else {
+            size.checked_mul(comparisons).map(Count::from)
+        };
+        Self {
+            comparisons: comparisons.into(),
+            cost,
+        }
     }
 }
