@@ -93,3 +93,33 @@ pub(crate) struct FrameModel {
     /// The names being joined.
     pub keys: Vec<NamespaceKey>,
 }
+
+/// Alternatives that are open: the frame they join into, and where their arms start among the open arms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OpenBranch {
+    /// The frame the arms join into.
+    pub target: FrameCode,
+    /// Where its arms start.
+    pub arms: Count,
+}
+
+/// Reusable environments and control stack for a file's frame schedule.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FrameState {
+    /// The environments opened for phases and branches.
+    pub frames: FrameModel,
+    /// The last frame of each finished phase, by the phase's root.
+    pub phase_frames: HashMap<Position, FrameCode, BuildHasherDefault<KeyHasher>>,
+    /// The open alternatives, innermost last.
+    pub branches: Vec<OpenBranch>,
+    /// The finished arms of the open alternatives.
+    pub arms: Vec<FrameCode>,
+}
+
+/// Interpreter bound to the file worker and the output for name actions.
+pub(crate) struct FrameInterpreter<'i, I, E> {
+    /// One pass uses the worker's measuring kit.
+    pub(crate) instruments: &'i I,
+    /// Records actions in the frame selected by the schedule.
+    pub(crate) events: E,
+}

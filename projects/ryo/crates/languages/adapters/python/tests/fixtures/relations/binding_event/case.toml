@@ -96,3 +96,9 @@ operation = "fill.binding_event"
 point = "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}

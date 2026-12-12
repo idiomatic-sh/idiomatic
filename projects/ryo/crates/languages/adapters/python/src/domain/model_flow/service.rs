@@ -4,15 +4,16 @@
 
 use super::interface::ModelFlow;
 use super::types::{
-    FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
-    KeyPlace, OpenBranch, ShadowForm, UseForm,
+    FlowContext, FlowEvent, FlowEventKind, FlowEvents, FlowModel, FlowRead, FlowShadow, FlowState,
+    FlowUse, KeyPlace, ShadowForm, UseForm,
 };
 use crate::domain::model_declarations::interface::ModelDeclarations as _;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
-use crate::domain::model_frames::interface::ModelFrames as _;
+use crate::domain::model_frames::interface::{FrameEvents, InterpretFrames as _, ModelFrames as _};
 use crate::domain::model_frames::service::ModelFramesService;
+use crate::domain::model_frames::types::FrameState;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_reaching::interface::{ListMutations as _, ModelReaching as _};
@@ -64,8 +65,14 @@ fn read(
         return;
     }
     let context = read_context(source, step.occurrence, step.phase, fallback);
-    let reached =
-        ModelReachingService.reach(&mut model.reach, &model.frames, source, frame, step, name);
+    let reached = ModelReachingService.reach(
+        &mut model.reach,
+        &model.control.frames,
+        source,
+        frame,
+        step,
+        name,
+    );
     let state = ModelReachingService.refine(
         &mut model.reach,
         source,
@@ -116,10 +123,10 @@ fn bind(
         scope: definition.owner,
         name: definition.name,
     };
-    let prior = ModelFramesService.lookup(&model.frames, frame, key);
+    let prior = ModelFramesService.lookup(&model.control.frames, frame, key);
     if let Some(found) = prior {
         for place in usize::from(found.start)..usize::from(found.end) {
-            if let Some(previous) = model.frames.arena.get(place).copied()
+            if let Some(previous) = model.control.frames.arena.get(place).copied()
                 && previous != step.occurrence
             {
                 model.shadows.push(FlowShadow {
@@ -135,7 +142,7 @@ fn bind(
     }
     let _: FlowReadState = ModelReachingService.reach(
         &mut model.reach,
-        &model.frames,
+        &model.control.frames,
         source,
         frame,
         step,
@@ -155,7 +162,7 @@ fn bind(
     }
     if step.action == BindingAction::Bind {
         ModelFramesService.assign(
-            &mut model.frames,
+            &mut model.control.frames,
             frame,
             key,
             step.occurrence,
@@ -167,7 +174,13 @@ fn bind(
             AnnotatedDeclarations::Declared => NameAbsence::Present,
             AnnotatedDeclarations::Unbound => NameAbsence::Absent,
         };
-        ModelFramesService.assign(&mut model.frames, frame, key, step.occurrence, absence);
+        ModelFramesService.assign(
+            &mut model.control.frames,
+            frame,
+            key,
+            step.occurrence,
+            absence,
+        );
     } else {
         // An annotation of a name the namespace already holds changes nothing.
     }
@@ -274,14 +287,16 @@ fn observe(
     });
     let key = NamespaceKey { scope, name };
     match kind {
-        FlowEventKind::Wildcard => ModelFramesService.wildcard(&mut model.frames, frame, scope),
+        FlowEventKind::Wildcard => {
+            ModelFramesService.wildcard(&mut model.control.frames, frame, scope);
+        }
         FlowEventKind::Read => read(model, source, frame, step, reading),
         FlowEventKind::Bind | FlowEventKind::Annotation => bind(model, source, frame, step),
         FlowEventKind::Delete => {
             read(model, source, frame, step, FlowContext::Deletion);
-            ModelFramesService.delete(&mut model.frames, frame, key);
+            ModelFramesService.delete(&mut model.control.frames, frame, key);
         }
-        FlowEventKind::Cleanup => ModelFramesService.delete(&mut model.frames, frame, key),
+        FlowEventKind::Cleanup => ModelFramesService.delete(&mut model.control.frames, frame, key),
         FlowEventKind::Global | FlowEventKind::Nonlocal => {}
     }
 }
@@ -293,11 +308,11 @@ fn clear(model: &mut FlowModel) {
     model.uses.clear();
     model.shadows.clear();
     model.state = FlowState::Complete;
-    ModelFramesService.clear(&mut model.frames);
+    ModelFramesService.clear(&mut model.control.frames);
     ModelReachingService.clear(&mut model.reach);
-    model.phase_frames.clear();
-    model.branches.clear();
-    model.arms.clear();
+    model.control.phase_frames.clear();
+    model.control.branches.clear();
+    model.control.arms.clear();
 }
 
 /// The `model_flow` concept's implementation.
@@ -373,95 +388,6 @@ impl ModelFlow for ModelFlowService {
     }
 }
 
-/// Interpret one schedule after indexing its mutations, leaving the model incomplete if its control flow does not pair.
-fn interpret(model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
-    model.state = FlowState::Incomplete;
-    let mut frame: Option<FrameCode> = None;
-    let mut later = 0_usize;
-    // What a read of the phase in hand is for before its annotations are looked at: a type in a phase that is a type
-    // expression (a postponed annotation, the expression of a string read as a type).
-    let mut reading = FlowContext::Value;
-    for (cursor, step) in source.schedule.steps.iter().enumerate() {
-        match step.action {
-            BindingAction::BeginPhase => {
-                let parent = if cursor == 0 {
-                    None
-                } else {
-                    let task = source.schedule.phases.get(later);
-                    later = later.saturating_add(1);
-                    reading = if task.is_some_and(|phase| phase.kind == BindingPhaseKind::Type) {
-                        FlowContext::Type
-                    } else {
-                        FlowContext::Value
-                    };
-                    let Some(found) =
-                        task.and_then(|phase| model.phase_frames.get(&phase.parent).copied())
-                    else {
-                        return;
-                    };
-                    Some(found)
-                };
-                frame = Some(ModelFramesService.open(&mut model.frames, parent));
-            }
-            BindingAction::EndPhase => {
-                if !model.branches.is_empty() {
-                    return;
-                }
-                if let Some(finished) = frame.take() {
-                    let _: Option<FrameCode> = model.phase_frames.insert(step.occurrence, finished);
-                }
-            }
-            BindingAction::BeginAlternatives => {
-                let Some(current) = frame else {
-                    return;
-                };
-                model.branches.push(OpenBranch {
-                    target: current,
-                    arms: Count::from(model.arms.len()),
-                });
-                frame = Some(ModelFramesService.open(&mut model.frames, Some(current)));
-            }
-            BindingAction::NextAlternative => {
-                let (Some(branch), Some(arm)) = (model.branches.last().copied(), frame) else {
-                    return;
-                };
-                model.arms.push(arm);
-                frame = Some(ModelFramesService.open(&mut model.frames, Some(branch.target)));
-            }
-            BindingAction::EndAlternatives => {
-                let (Some(branch), Some(arm)) = (model.branches.pop(), frame) else {
-                    return;
-                };
-                model.arms.push(arm);
-                ModelFramesService.join(
-                    &mut model.frames,
-                    branch.target,
-                    model
-                        .arms
-                        .get(usize::from(branch.arms)..)
-                        .unwrap_or_default(),
-                );
-                model.arms.truncate(usize::from(branch.arms));
-                frame = Some(branch.target);
-            }
-            BindingAction::Read
-            | BindingAction::Bind
-            | BindingAction::Annotation
-            | BindingAction::Delete
-            | BindingAction::Cleanup
-            | BindingAction::Global
-            | BindingAction::Nonlocal => {
-                let Some(current) = frame else {
-                    return;
-                };
-                let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
-                observe(model, source, current, *step, ordinal, reading);
-            }
-        }
-    }
-    model.state = FlowState::Complete;
-}
-
 impl<I: ryo_language::Instruments> super::interface::BuildFlow for super::types::FlowBuilder<I> {
     fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
         let mark = self
@@ -473,7 +399,35 @@ impl<I: ryo_language::Instruments> super::interface::BuildFlow for super::types:
             )));
         clear(model);
         self.mutations.list_mutations(&mut model.reach, source);
-        interpret(model, source);
+        model.state = FlowState::Incomplete;
+        let events = FlowEvents {
+            model,
+            source,
+            reading: FlowContext::Value,
+        };
+        if ModelFramesService
+            .interpreter(&self.instruments, events)
+            .interpret(source.schedule)
+            .is_some()
+        {
+            model.state = FlowState::Complete;
+        }
         self.instruments.leave(mark, &[]);
+    }
+}
+
+impl FrameEvents for FlowEvents<'_, '_, '_, '_> {
+    fn control(&mut self) -> &mut FrameState {
+        &mut self.model.control
+    }
+    fn begin_phase(&mut self, kind: BindingPhaseKind) {
+        self.reading = if kind == BindingPhaseKind::Type {
+            FlowContext::Type
+        } else {
+            FlowContext::Value
+        };
+    }
+    fn observe(&mut self, frame: FrameCode, step: BindingStep, ordinal: Integer) {
+        observe(self.model, self.source, frame, step, ordinal, self.reading);
     }
 }

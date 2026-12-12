@@ -757,6 +757,7 @@ fn check_semantic_passes(
         "ryo_python::domain::model_schedule::service::ModelScheduleService.build",
         "ryo_python::domain::model_flow::service::FlowBuilder.build",
         "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations",
+        "ryo_python::domain::model_frames::service::FrameInterpreter.interpret",
     ];
     let mut reader = language.walk().open();
     let mut tree = FileTree::default();

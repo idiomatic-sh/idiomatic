@@ -51,6 +51,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(&[FlowReadState::Unbound]),
     },
     Case {
+        name: CaseName("joining_a_conditional_deletion_keeps_the_binding_and_its_possible_absence"),
+        word: Word::Succeeds,
+        input: || "x = 1\nif c:\n    del x\nx\n",
+        expect: Expect::Value(&[
+            FlowReadState::Unbound,
+            FlowReadState::Unique,
+            FlowReadState::PossiblyUnbound,
+        ]),
+    },
+    Case {
         name: CaseName("a_deleted_name_is_unbound"),
         word: Word::Succeeds,
         input: || "x = 1\ndel x\nx\n",

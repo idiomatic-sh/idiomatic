@@ -713,6 +713,7 @@ fn register_semantics(suite: &mut Suite, root: &Path, mutations: &Path) -> Resul
         GlobalScope as LookupScope at "ryo_python::domain::model_declarations::service::DeclarationsBuilder.build" => ("model.declarations", "lookup_scope", "input.global.py", "lookup_scope/global.py"),
         Defines at "ryo_python::domain::model_definitions::service::DefinitionsBuilder.build" => ("model.definitions", "defines", "input.py"),
         Resolves at "ryo_python::domain::model_resolution::service::ResolutionBuilder.build" => ("model.resolution", "resolves", "input.py"),
+        FrameRead as BindingResolution at "ryo_python::domain::model_frames::service::FrameInterpreter.interpret" => ("model.frames", "binding_resolution", "input.c3-conditional-delete.py", "binding_resolution/c3-conditional-delete.py"),
         FlowRead as BindingRead at "ryo_python::domain::model_flow::service::FlowBuilder.build" => ("model.flow", "binding_read", "input.py"),
         BindingEvent at "ryo_python::domain::model_schedule::service::ModelScheduleService.build" => ("model.schedule", "binding_event", "input.py"),
     );

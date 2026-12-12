@@ -524,3 +524,45 @@ operation = "fill.lookup_scope.type-parameter.py"
 point = "ryo_python::domain::lookup_path::service::PathWriter.paths"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
+calls = 1
+counts = {}
