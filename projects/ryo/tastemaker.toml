@@ -62,6 +62,10 @@ include = ["crates/languages/adapters/{lang}"]
 params = { internal-packages = { variable = "internal-packages" } }
 
 [[specs]]
+spec = "idiomatic.ryo/provider-item-units"
+include = ["crates/languages/adapters/rust"]
+
+[[specs]]
 spec = "idiomatic.arch/distribution"
 include = ["distribution"]
 params = { command = "ryo", product = "ryo", organization = "idiomatic_sh", languages = "linked", cli = "crates/edges/cli" }

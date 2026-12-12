@@ -226,9 +226,34 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
     rows
 }
 
+/// Verifies the requested outcome and rectangular columnar answer before decoding any cell.
+pub(crate) fn validate_fill(
+    relation: Relation,
+    answer: &ryo_language::FactAnswer,
+    sink: &ColumnSink,
+    width: usize,
+) -> Result<(), String> {
+    if *answer != ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked) {
+        return Err(format!(
+            "{relation:?}: complete answer for the requested columns, observed {answer:?}"
+        ));
+    }
+    if sink.columns.len() != width {
+        return Err(format!(
+            "{relation:?}: expected {width} columns, observed {}",
+            sink.columns.len()
+        ));
+    }
+    let rows = sink.columns.first().map_or(0, Vec::len);
+    if sink.columns.iter().any(|column| column.len() != rows) {
+        return Err(format!("{relation:?}: column lengths differ"));
+    }
+    Ok(())
+}
+
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
-pub(super) fn read_catalog_fixture(
+pub(crate) fn read_catalog_fixture(
     linked: &LanguageConnection,
     relation: Relation,
     shown: &str,
@@ -252,7 +277,7 @@ pub(super) fn read_catalog_fixture(
         notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
-    let mut out = Vec::new();
+    let mut out = Err(format!("{relation:?}: fixture was never visited"));
     reader
         .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
             record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
@@ -279,7 +304,7 @@ pub(super) fn read_catalog_fixture(
                     shown,
                     dfs_map: &dfs_map,
                 };
-                out = project_tree_relation(native, &view);
+                out = Ok(project_tree_relation(native, &view));
                 return;
             }
             let kinds = CatalogService.kinds(relation);
@@ -288,16 +313,14 @@ pub(super) fn read_catalog_fixture(
             let answer = file
                 .facts
                 .fill(relation, &demand, file.fact_words, &mut sink);
-            assert!(
-                !matches!(answer, ryo_language::FactAnswer::Refused(_)),
-                "relation {relation:?} unexpectedly refused: {answer:?}"
-            );
-            let lookup = ryo_language::share(file.fact_words);
-            let decoded = decode_columns(&sink, kinds, &lookup, source, shown, unknowns);
-            out = remap_nodes(decoded, &dfs_map);
+            out = validate_fill(relation, &answer, &sink, kinds.len()).map(|()| {
+                let lookup = ryo_language::share(file.fact_words);
+                let decoded = decode_columns(&sink, kinds, &lookup, source, shown, unknowns);
+                remap_nodes(decoded, &dfs_map)
+            });
         })
         .map_err(|err| format!("walk of {shown} for {relation:?} failed: {err:?}"))?;
-    Ok(out)
+    out
 }
 
 /// Walks `relations/mention/input.rs` and decodes Rust's named `mention` relation rows.

@@ -63,13 +63,14 @@ fn subject(scenario: Scenario) -> &'static str {
             let count = FileViewService
                 .visited(tree.elements, VisitScope::OwnOnly)
                 .count();
-            check::<FunctionItem>();
-            let answer = reading::<FunctionItem>("fn f() {}");
-            if count > 0 && matches!(answer, ryo_language::FactAnswer::Answered(_)) {
-                "nonempty"
-            } else {
-                "empty"
-            }
+            let result = reading::<FunctionItem>("fn f() {}");
+            check::<FunctionItem>(
+                &result.answer,
+                result.columns,
+                result.rows,
+                ryo_language::Count::from(1_usize),
+            );
+            if count > 0 { "nonempty" } else { "empty" }
         }
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();

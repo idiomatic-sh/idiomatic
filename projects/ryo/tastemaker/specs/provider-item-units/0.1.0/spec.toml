@@ -1,0 +1,24 @@
+description = "The Rust provider's relation collection runs a shared typed row and instrumentation contract."
+why = "Collection-specific production paths, row constructors and central test registrations belong to the provider architecture."
+rules = [
+  { rule = "idiomatic.arch/item-contract@0.2.0", include = ["src/domain/relations/collections/relations/*/item.rs", "tests/support/relations.rs", "tests/points.rs"], params = { implementations = ["**/src/domain/relations/collections/relations/*/item.rs", "src/domain/relations/collections/relations/*/item.rs"], registries = ["**/tests/support/relations.rs", "tests/support/relations.rs"], runner = "item_fixtures", registration = "fixture", oracle = "expected", tests = ["**/tests/points.rs", "tests/points.rs"], test-marker = "test", entry = "relation_item_contracts", registry-call = "support::relations::item_fixtures", check = "check_item_contracts" }, description = "Every concrete relation has independent expected rows and a measured production entry in the central unit suite." },
+]
+
+[given]
+files."tastemaker.toml" = """
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo/provider-item-units", include = ["provider"] }]
+"""
+files."provider/tests/points.rs" = "#[test] fn relation_item_contracts() { check_item_contracts(support::relations::item_fixtures()); }"
+files."provider/src/domain/relations/collections/relations/function/item.rs" = "pub struct FunctionItem;"
+
+[[scenarios]]
+id = "registered"
+scenario = "A typed relation and its independent reference belong to the central runner."
+given.files."provider/tests/support/relations.rs" = "fn item_fixtures() { fixture(Relation::Function, function::expected()); }"
+
+[[scenarios]]
+id = "omitted"
+scenario = "A new provider item without its own reference remains uncovered."
+then.findings = [{ rule = "idiomatic.arch/item-contract", path = "provider/src/domain/relations/collections/relations/function/item.rs" }]

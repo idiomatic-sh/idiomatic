@@ -1,0 +1,112 @@
+description = "Every implementation in an enrolled collection has a typed reference case registered in its central contract suite."
+why = "A missing test cannot declare its own obligation. Enumerate the placed production files, then check their member directories against direct oracle calls supplied to typed case constructors. The named positive test passes that registry to the shared checker. Executing the test proves its behavioral assertions."
+
+query = '''
+param implementations: set<string>;
+param registries: set<string>;
+param runner: string;
+param registration: string;
+param oracle: string;
+param tests: set<string>;
+param test-marker: string;
+param entry: string;
+param registry-call: string;
+param check: string;
+let files = select path from "filesystem.file" where glob_any(path, $implementations);
+let items = capture(from=files, path="path", pattern="{*base}/{member}/{leaf}", separator="/", captures=["base","member","leaf"]);
+let calls = select occurrence, target, file, owner from "static-call" where glob_any(file, $registries);
+let runners = select id from "defines" where name = $runner;
+let entries = select c.occurrence as occurrence, c.file as file from calls as c join runners as r on c.owner = r.id where c.target = $registration;
+let arguments = select a.expression as expr, e.file as file from entries as e join "call-argument" as a on e.occurrence = a.call where a.position = 1;
+let children = select c.child as callee, a.file as file from arguments as a join "syntax-child" as c on a.expr = c.parent;
+let supplied = select call.target as target from children as c join calls as call on c.callee = call.occurrence;
+let modules = capture(from=supplied, path="target", pattern="{member}::{method}", captures=["member","method"]);
+let objects = capture(from=supplied, path="target", pattern="{member}.{method}", captures=["member","method"]);
+let qualified = union(left=modules, right=objects);
+let members = select member from qualified where method = $oracle;
+let test-calls = select occurrence, target, owner from "static-call" where glob_any(file, $tests);
+let checked = select occurrence, owner from test-calls where target = $check;
+let marks = select declaration from "decorates" where glob_any(file, $tests) and target = $test-marker;
+let named-tests = select id from "defines" where name = $entry;
+let covered-test = select t.id as id from named-tests as t join marks as m on t.id = m.declaration;
+let active = select t.occurrence as occurrence from checked as t join covered-test as m on t.owner = m.id;
+let inputs = select a.expression as expr from active as t join "call-argument" as a on t.occurrence = a.call where a.position = 0;
+let input-functions = select c.child as callee from inputs as i join "syntax-child" as c on i.expr = c.parent;
+let test-entries = select r.owner as id from input-functions as i join test-calls as r on i.callee = r.occurrence where r.target = $registry-call;
+let suite-members = extend(from=members, values={"suite": "registered"});
+let active-suite = extend(from=test-entries, values={"suite": "registered"});
+let enrolled = select m.member as member from suite-members as m join active-suite as t on m.suite = t.suite;
+let missing = antijoin(left=items, right=enrolled, left-on=["member"], right-on=["member"]);
+emit missing subject "path" key("path");
+'''
+
+[params]
+implementations = { type = "set<string>", description = "Production files in member directories of this collection." }
+registries = { type = "set<string>", description = "The central runner's files within this collection's spec instance." }
+runner = { type = "string", description = "Function that constructs the suite's typed cases." }
+registration = { type = "string", description = "Constructor accepting the typed selection and its reference data." }
+oracle = { type = "string", description = "Method on the member namespace that returns its typed reference value." }
+
+entry = { type = "string", description = "The positive test entry that runs the shared suite for all members." }
+check = { type = "string", description = "Behavioral suite that receives the typed registry as its first argument." }
+tests = { type = "set<string>", description = "Test runner files for this collection." }
+test-marker = { type = "string", description = "Attribute that enrolls the enclosing function as a test." }
+registry-call = { type = "string", description = "Qualified suite registration function called by the enrolled test." }
+
+[diagnostic]
+primary = "path"
+message = "production member {path} lacks a registered unit contract case"
+help = "Register the item's typed selection with its independent reference and exercise it in the collection's shared behavioral contract."
+
+[given]
+include = ["**"]
+params = { implementations = ["src/collection/*/item.rs"], registries = ["tests/units.rs"], runner = "cases", registration = "case_of", oracle = "expected", tests = ["tests/suite.rs"], test-marker = "test", entry = "exercised", registry-call = "registry::cases", check = "verify" }
+files."tests/suite.rs" = "#[test] fn exercised() { verify(registry::cases()); }"
+files."src/collection/alpha/item.rs" = "pub struct Alpha;"
+
+[[scenarios]]
+id = "central-typed-case"
+scenario = "The central runner passes a member-specific oracle into its typed registration."
+given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+
+[[scenarios]]
+id = "missing-test-file"
+scenario = "A new production member requires coverage even when no test file exists."
+then.findings = [{ path = "src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "unrelated-call-and-string"
+scenario = "A string, an unconnected oracle call, an unrelated function and a sibling's reference cannot discharge a member."
+given.files."tests/units.rs" = '''
+fn cases() { alpha::expected(); case_of(Choice::Alpha, "alpha"); case_of(Choice::Other, other::expected()); }
+fn elsewhere() { case_of(Choice::Alpha, alpha::expected()); }
+'''
+then.findings = [{ path = "src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "new-sibling"
+scenario = "An existing covered item cannot hide a newly placed sibling."
+given.files."src/collection/beta/item.rs" = "pub struct Beta;"
+given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+then.findings = [{ path = "src/collection/beta/item.rs" }]
+
+[[scenarios]]
+id = "undiscovered-test"
+scenario = "A complete typed registry without a discovered test cannot cover its members."
+given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."tests/suite.rs" = "fn helper() { verify(registry::cases()); }"
+then.findings = [{ path = "src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "unused-registry"
+scenario = "Discarding the inventory and checking a different value cannot discharge the obligation."
+given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."tests/suite.rs" = "#[test] fn exercised() { drop(registry::cases()); verify(other()); }"
+then.findings = [{ path = "src/collection/alpha/item.rs" }]
+
+[[scenarios]]
+id = "other-test"
+scenario = "A different test's call cannot replace the positive suite entry."
+given.files."tests/units.rs" = "fn cases() { case_of(Choice::Alpha, alpha::expected()); }"
+given.files."tests/suite.rs" = "#[test] fn negative() { verify(registry::cases()); }"
+then.findings = [{ path = "src/collection/alpha/item.rs" }]
