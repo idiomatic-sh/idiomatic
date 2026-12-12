@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.toml"
+roles = ["input"]
+sha256 = "307c6516374669d6c651a5542811586412538844d8b0ebb4b9825ca2e674c6db"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "3e349cadd4fdf990e231784add5ab753f25fc1c4f685c17d0c50540bb5d9bf4b"
+
+[components]
+"fill.entry" = "src/domain/relations/collections/relations/entry/item.rs"
+
+[operations]
+"fill.entry" = 1
+
+[[points]]
+operation = "fill.entry"
+point = "ryo_toml::domain::relations::collections::relations::entry::item::EntryItem.fill"
+calls = 1
+counts = {}

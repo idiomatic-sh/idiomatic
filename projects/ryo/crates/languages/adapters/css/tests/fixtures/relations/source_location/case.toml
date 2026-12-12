@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.css"
+roles = ["input"]
+sha256 = "8a0000abaa7cda962da8eadc8ee821e6a5c9d93976734956caa5730b37577d3d"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "57d94cf161cfc028a20f9c88d3aa68ee3f23c05a1e07de04de0564b2b69f9319"
+
+[components]
+"fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
+
+[operations]
+"fill.source_location" = 1
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_css::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill"
+calls = 1
+counts = {}

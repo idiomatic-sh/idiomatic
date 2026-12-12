@@ -19,6 +19,9 @@ mod registration_test;
 pub mod report;
 #[cfg(test)]
 mod report_test;
+pub mod rows;
+#[cfg(test)]
+mod rows_test;
 mod suite;
 #[cfg(test)]
 mod suite_test;

@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+producer = "Provider conformance source and independently authored typed reference rows."
+
+[[files]]
+path = "input.css"
+roles = ["input"]
+sha256 = "a11689fc935951892bb178bc0cdbc5fe44f8f61a85a1154f9245fe9ef4b81301"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "03fc42e64dfc528a8f464bd2cecf175f802543303c027ab581247b98c6efc124"
+
+[components]
+"fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
+
+[operations]
+"fill.syntax_error" = 1
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_css::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill"
+calls = 1
+counts = {}

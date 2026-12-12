@@ -1,120 +1,48 @@
-//! Component captures reuse the provider's independently authored conformance rows.
+//! Independent component selections for the provider's existing typed conformance fixtures.
 use super::{conformance::read_catalog_fixture, contract::Cell, relations::catalog_fixtures};
 use ryo_language::{LanguageConnection, Relation};
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError, Suite,
-};
-use std::{collections::BTreeSet, marker::PhantomData, path::Path};
+use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
+use std::{collections::BTreeSet, path::Path};
 
-/// A relation with its independent row oracle compiled from the pinned artifact.
-trait Fixture {
-    /// Independent selector for this fixture.
-    const OPERATION: OperationId;
-    /// Typed relation registered by the production provider.
-    const RELATION: Relation;
-    /// The exact independently authored Rust fixture used by the compiled oracle.
-    const EXPECTED: &'static [u8];
-}
-
-/// Public provider port, verified input bytes and fixture path lent to this invocation.
-struct Input {
-    /// Production provider composed with the scoped recorder.
-    linked: LanguageConnection,
-    /// Digest-checked provider source.
-    bytes: Vec<u8>,
-    /// Logical file name used by the row oracle.
-    shown: String,
-    /// Relation selected for this capture.
-    relation: Relation,
-}
-
-/// Run only this fixture's relation through the root-injected measurement adapter.
-struct Fill<F>(PhantomData<F>);
-
-impl<F: Fixture> ReplayCase<RecordingKit> for Fill<F> {
-    const OPERATION: OperationId = F::OPERATION;
-    type Prepared = Input;
-    type Expected = Vec<Vec<Cell>>;
-    type Output<'a> = Result<Vec<Vec<Cell>>, String>;
-
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Input, Self::Expected>, ReplayError> {
-        if capture.file("expected.rs")? != F::EXPECTED {
-            return Err(ReplayError::new(
-                "compiled provider oracle differs from the captured expected.rs",
-            ));
-        }
-        let fixture = catalog_fixtures()
+/// Compose the real provider and use its conformance row decoder for one requested relation.
+struct Provider;
+impl RowProvider for Provider {
+    type Selection = Relation;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        ryo_json::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
+    }
+    fn expected(selection: Relation) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        catalog_fixtures()
             .into_iter()
-            .find(|fixture| fixture.relation == F::RELATION)
-            .ok_or_else(|| ReplayError::new("missing relation fixture"))?;
-        let linked =
-            ryo_json::linked(kit.component()).map_err(|err| ReplayError::new(err.to_string()))?;
-        let prepared = Input {
-            linked,
-            bytes: capture.file(fixture.input_name)?.to_vec(),
-            shown: format!("{}/{}", fixture.expected.relation, fixture.input_name),
-            relation: fixture.relation,
-        };
-        Ok(Preparation {
-            prepared,
-            expected: fixture.expected.rows,
-        })
+            .find(|fixture| fixture.relation == selection)
+            .map(|fixture| fixture.expected.rows)
+            .ok_or_else(|| ReplayError::new("missing relation oracle"))
     }
-    fn run(state: &mut Input) -> Self::Output<'_> {
-        read_catalog_fixture(
-            &state.linked,
-            state.relation,
-            &state.shown,
-            &state.bytes,
-            &mut BTreeSet::new(),
-        )
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        checks.check(
-            "decoded-rows",
-            match actual {
-                Ok(rows) if rows == *expected => Ok(()),
-                Ok(rows) => Err(ReplayError::new(format!(
-                    "expected {expected:?}, got {rows:?}"
-                ))),
-                Err(reason) => Err(ReplayError::new(reason)),
-            },
-        );
+    fn read(
+        port: &LanguageConnection,
+        selection: Relation,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
+            .map_err(ReplayError::new)
     }
 }
 
-/// Register the per-relation captures from the same source files used by conformance.
-macro_rules! selections {
-    ($( $relation:ident => $folder:literal ),+) => {
-        $(
-            struct $relation;
-            impl Fixture for $relation {
-                const OPERATION: OperationId = OperationId::new(concat!("fill.", $folder));
-                const RELATION: Relation = Relation::$relation;
-                const EXPECTED: &'static [u8] = include_bytes!(concat!("../fixtures/relations/", $folder, "/expected.rs"));
-            }
-        )+
-        pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
-            let root = Path::new(manifest_dir).join("tests/fixtures/relations");
-            let mut suite = Suite::from_env(std::io::stdout())?;
-            $( suite.run::<Fill<$relation>>(root.join($folder).join("case.toml"))?; )+
-            suite.finish()
-        }
-    }
+/// Register each independently selectable fixture with the verified replay suite.
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let root = Path::new(manifest_dir).join("tests/fixtures/relations");
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment => ("fill.comment", "comment", "input.jsonc"),
+        Entry => ("fill.entry", "entry", "input.json"),
+        Mapping => ("fill.mapping", "mapping", "input.json"),
+        SequenceElement => ("fill.sequence_element", "sequence_element", "input.json"),
+        SourceLocation => ("fill.source_location", "source_location", "input.json"),
+        StringLiteral => ("fill.string_literal", "string_literal", "input.json"),
+        SyntaxError => ("fill.syntax_error", "syntax_error", "input.json"),
+    );
+    suite.finish()
 }
-
-selections!(
-    Comment => "comment",
-    Entry => "entry",
-    Mapping => "mapping",
-    SequenceElement => "sequence_element",
-    SourceLocation => "source_location",
-    StringLiteral => "string_literal",
-    SyntaxError => "syntax_error"
-);

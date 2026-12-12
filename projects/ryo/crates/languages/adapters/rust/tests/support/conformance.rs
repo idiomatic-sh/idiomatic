@@ -228,7 +228,7 @@ fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec
 
 /// Walks one fixture file and returns its decoded rows for `relation` using DFS pre-order node ids,
 /// recording every spelled token kind seen into `seen_spelled`.
-fn read_catalog_fixture(
+pub(super) fn read_catalog_fixture(
     linked: &LanguageConnection,
     relation: Relation,
     shown: &str,
