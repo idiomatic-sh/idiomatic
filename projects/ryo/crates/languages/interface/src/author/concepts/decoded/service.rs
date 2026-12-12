@@ -53,6 +53,33 @@ impl FloatBuffer {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DecodedService;
 
+/// Format binary64 values on the worker which requested the literal rows.
+#[derive(Debug)]
+pub struct Binary64Writer<'i, I: instrumentation::Instruments> {
+    /// Borrowed from the caller for the duration of the request.
+    instruments: &'i I,
+}
+impl<'i, I: instrumentation::Instruments> Binary64Writer<'i, I> {
+    /// Use the requesting worker without copying the kit.
+    #[must_use = "bind the worker to the binary64 writer"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Write the canonical spelling into the caller's scratch buffer.
+    #[must_use = "the returned text borrows the formatted portion of the buffer"]
+    pub fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(Binary64Writer.binary64_text)
+            )),
+            || DecodedService.binary64_text(bits, buffer),
+        )
+    }
+}
+
 impl Decoded for DecodedService {
     fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
         let value = f64::from_bits(u64::from(bits));

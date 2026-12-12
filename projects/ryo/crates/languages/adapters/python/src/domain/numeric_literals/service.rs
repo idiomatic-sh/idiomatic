@@ -76,43 +76,6 @@ impl NumericLiterals for NumericLiteralsService {
         super::types::NumericLiteralWriter { instruments }
     }
 
-    fn number(
-        &self,
-        file: &SyntaxFile<'_>,
-        id: Position,
-        value: &mut TextBuffer,
-    ) -> Option<NumberFacts> {
-        let AnyNodeRef::ExprNumberLiteral(literal) = NodeService.semantic_node(file, id)? else {
-            return None;
-        };
-        value.0.clear();
-        match &literal.value {
-            Number::Int(integer) => {
-                self.integer_text(integer, value)?;
-                Some(NumberFacts {
-                    kind: NameText::from(INTEGER_SCALAR),
-                    exact: Flag::Raised,
-                })
-            }
-            Number::Float(float) => {
-                let bits = FloatBits::from(float.to_bits());
-                let mut buffer = FloatBuffer::default();
-                value
-                    .0
-                    .push_str(<&str>::from(ryo_language::Decoded::binary64_text(
-                        &ryo_language::DecodedService,
-                        bits,
-                        &mut buffer,
-                    )));
-                Some(NumberFacts {
-                    kind: NameText::from(FLOAT_SCALAR),
-                    exact: exact(NodeService.written(file, id), bits),
-                })
-            }
-            Number::Complex { .. } => None,
-        }
-    }
-
     fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()> {
         use std::fmt::Write as _;
         let out = &mut out.0;
@@ -147,6 +110,42 @@ impl NumericLiterals for NumericLiteralsService {
 impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
     for super::types::NumericLiteralWriter<'_, I>
 {
+    fn number(
+        &self,
+        file: &SyntaxFile<'_>,
+        id: Position,
+        value: &mut TextBuffer,
+    ) -> Option<NumberFacts> {
+        let AnyNodeRef::ExprNumberLiteral(literal) = NodeService.semantic_node(file, id)? else {
+            return None;
+        };
+        value.0.clear();
+        match &literal.value {
+            Number::Int(integer) => {
+                NumericLiteralsService.integer_text(integer, value)?;
+                Some(NumberFacts {
+                    kind: NameText::from(INTEGER_SCALAR),
+                    exact: Flag::Raised,
+                })
+            }
+            Number::Float(float) => {
+                let bits = FloatBits::from(float.to_bits());
+                let mut buffer = FloatBuffer::default();
+                value.0.push_str(<&str>::from(
+                    ryo_language::author::concepts::decoded::service::Binary64Writer::new(
+                        self.instruments,
+                    )
+                    .binary64_text(bits, &mut buffer),
+                ));
+                Some(NumberFacts {
+                    kind: NameText::from(FLOAT_SCALAR),
+                    exact: exact(NodeService.written(file, id), bits),
+                })
+            }
+            Number::Complex { .. } => None,
+        }
+    }
+
     fn numeric_literal_rows(
         &self,
         syntax: &SyntaxFile<'_>,
@@ -167,7 +166,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumericLiterals
         for Numbered { id, .. } in
             NodeService.semantic_nodes_of_kind(syntax, Kind::Node(Node::Constant))
         {
-            if let Some(found) = NumericLiteralsService.number(syntax, id, value) {
+            if let Some(found) = self.number(syntax, id, value) {
                 rows.write(Row {
                     id: NodeService.node_cell(syntax, id),
                     kind: ModelNamesService.fixed_word(words, memo, found.kind),

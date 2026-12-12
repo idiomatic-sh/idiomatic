@@ -16,6 +16,13 @@ pub(crate) trait NumericLiterals {
     where
         I: ryo_language::Instruments;
 
+    /// Write the canonical decimal value from Ruff's parsed integer. Ruff retains
+    /// the radix-prefixed token as its payload when the integer exceeds u64.
+    fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()>;
+}
+
+/// Stream the requested facts in syntax order.
+pub(crate) trait WriteNumericLiterals {
     /// What the number at `id` is, its value written into `value`: an integer's decimal digits, a float's binary64 text. None for a
     /// complex number and for any other node.
     fn number(
@@ -25,13 +32,6 @@ pub(crate) trait NumericLiterals {
         value: &mut TextBuffer,
     ) -> Option<NumberFacts>;
 
-    /// Write the canonical decimal value from Ruff's parsed integer. Ruff retains
-    /// the radix-prefixed token as its payload when the integer exceeds u64.
-    fn integer_text(&self, integer: &ruff_python_ast::Int, out: &mut TextBuffer) -> Option<()>;
-}
-
-/// Stream the requested facts in syntax order.
-pub(crate) trait WriteNumericLiterals {
     /// Emit the complete result of one file request.
     fn numeric_literal_rows(
         &self,

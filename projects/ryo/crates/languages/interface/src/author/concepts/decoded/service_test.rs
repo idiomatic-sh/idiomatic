@@ -326,3 +326,28 @@ fn removing_leading_zeros_preserves_zero_in_each_radix() {
         );
     }
 }
+
+#[test]
+fn binary64_writer_preserves_negative_zero_and_reuses_the_worker_and_buffer() {
+    let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
+    let writer = super::service::Binary64Writer::new(&kit);
+    let mut buffer = FloatBuffer::default();
+    for (value, expected) in [
+        (123.125_f64, "123.125"),
+        (-0.0_f64, "-0.0"),
+        (0.0_f64, "0.0"),
+    ] {
+        let text = writer.binary64_text(FloatBits::from(value.to_bits()), &mut buffer);
+        assert_eq!(<&str>::from(text), expected);
+    }
+    let point = instrumentation::PointName::from(
+        "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
+    );
+    assert_eq!(
+        *kit.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [point; 3],
+        "one leaf per formatted value"
+    );
+}

@@ -571,3 +571,48 @@ flow_case!(
     ErrorImplicit,
     flow_edge_word
 );
+
+use ryo_language::author::concepts::decoded::service::Binary64Writer;
+use ryo_language::{FloatBits, FloatBuffer};
+
+/// Format one raw IEEE 754 value, including its sign and the mandatory fractional suffix.
+pub(crate) struct Binary64Replay;
+
+impl ReplayCase<RecordingKit> for Binary64Replay {
+    const OPERATION: OperationId = OperationId::new("language.decoded.binary64_text");
+    type Prepared = (FloatBits, FloatBuffer, ComponentKit);
+    type Expected = Vec<u8>;
+    type Output<'a> = NameText<'a>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let bits = capture.file("bits.bin")?.try_into().map_err(|error| {
+            ReplayError::new(format!("expected eight little-endian bytes: {error}"))
+        })?;
+        let kit = kit.at_point(
+            "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
+        );
+        Ok(Preparation {
+            prepared: (FloatBits::from_le_bytes(bits), FloatBuffer::default(), kit),
+            expected: capture.file("spelling.txt")?.to_vec(),
+        })
+    }
+    fn run((bits, buffer, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        Binary64Writer::new(kit).binary64_text(*bits, buffer)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let actual = <&str>::from(actual);
+        checks.check(
+            "spelling",
+            (actual.as_bytes() == expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new(format!("wrong binary64 spelling {actual:?}"))),
+        );
+    }
+}

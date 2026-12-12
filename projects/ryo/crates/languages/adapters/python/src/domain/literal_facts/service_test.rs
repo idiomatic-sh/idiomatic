@@ -7,7 +7,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::numeric_literals::interface::NumericLiterals as _;
+use crate::domain::numeric_literals::interface::{NumericLiterals as _, WriteNumericLiterals as _};
 use crate::domain::numeric_literals::service::NumericLiteralsService;
 
 use crate::domain::node::types::Numbered;
@@ -44,8 +44,9 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
+        let numbers = NumericLiteralsService.writer(&crate::fixtures::contract::QuietKit);
         for Numbered { id, node } in NodeService.typed_nodes(file) {
-            if let Some(found) = NumericLiteralsService.number(file, id, &mut buffer) {
+            if let Some(found) = numbers.number(file, id, &mut buffer) {
                 let exact = found.exact == Flag::Raised;
                 shown.push(format!(
                     "{} {} exact={exact}",

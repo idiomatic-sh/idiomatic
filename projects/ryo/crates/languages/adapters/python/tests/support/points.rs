@@ -1241,6 +1241,7 @@ fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &Poin
             [("f'{x:08d} {y:q}'\n", [2]), ("pass\n", [0])],
         );
     }
+    exercise_binary64_writer(language, log);
     let names = [
         (
             Relation::CallArgument,
@@ -1417,5 +1418,18 @@ fn exercise_string_readers(language: &ryo_language::LanguageConnection, log: &Po
             "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
         )],
         [("x: 'T'\ny: 'U'\n", [2]), ("x = 'plain'\n", [0])],
+    );
+}
+
+/// Each requested numeric batch contains exactly one float. Other literals never invoke the formatter.
+fn exercise_binary64_writer(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::NumericLiteral,
+            "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
+        )],
+        [("1, 2.0, 3j, True\n", [2]), ("1.25\n", [1])],
     );
 }
