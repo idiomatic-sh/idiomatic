@@ -33,3 +33,4 @@ DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=call
 DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=call
 AXIS	direction=Ancestor	exists=Marked
 AXIS	direction=Descendant	exists=Unmarked
+JOIN-FILTER	key=a.id=b.id	test=b.kind=call

@@ -1,6 +1,6 @@
 //! Data types for expression and column-mention walks across marking passes.
 
-use ryo_operators::{AliasName, PlanConstant};
+use ryo_operators::{AliasName, PlanConstant, PlanExpression, StepNumber};
 
 /// Number of steps marked by one pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,4 +28,21 @@ pub(crate) enum ReadAlias {
     Named(AliasName),
     /// Constant appearing in an alias slot of a legacy list constant.
     Other(PlanConstant),
+}
+
+/// Planned scalar pushdown computed before mutating `Steps`.
+pub(super) struct PushdownPatch {
+    /// Join step to mark.
+    pub step: StepNumber,
+    /// Necessary condition pushed down from its sole consumer.
+    pub condition: PlanExpression,
+}
+
+/// Whether an expression is total (cannot fail with a runtime call or dynamic error).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PushdownTotality {
+    /// Total scalar expression.
+    Total,
+    /// Contains a function call or non-scalar literal that may fail or require dynamic dispatch.
+    Fallible,
 }

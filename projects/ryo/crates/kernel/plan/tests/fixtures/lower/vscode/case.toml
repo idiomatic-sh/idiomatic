@@ -13,6 +13,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.passes.filter-expressions" = "src/passes/concepts/expressions/service.rs"
 "plan.passes.axis-exists" = "src/passes/concepts/axis_marks/service.rs"
 "plan.passes.probe-analysis" = "src/passes/concepts/reachability/service.rs"
 "plan.normalize-select" = "src/lower/concepts/canonical/service.rs"
@@ -47,6 +48,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.passes.filter-expressions" = 1
 "plan.passes.axis-exists" = 1
 "plan.passes.probe-analysis" = 1
 "plan.normalize-select" = 1
@@ -132,6 +134,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "424a33eafaf92bdf789849392487364cdd60d2799ae90976051e5c6fd7a1325a"
 
+# Consumer aliases must resolve to opposite join sides.
+[[files]]
+path = "controls/filters.ryoql"
+roles = ["input"]
+sha256 = "03601be664f29e7d3b000112b0936a0aaccb6238933afdd856eed91f64edbe1a"
+
 # Only the descendant identity survives projection into the emitted rows.
 [[files]]
 path = "controls/axes.ryoql"
@@ -162,7 +170,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "942b2dcdf737a94ef1226ac736d17dbb80b1b605bdbffad89524d736224ffba2"
+sha256 = "a08bfc8218072f84c25395a73d721ae189ce9f82d88b9ecefaa3e1396a52883b"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -975,7 +983,50 @@ point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.passes.filter-expressions"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.passes.filter-expressions" = ["translated-filter"]
 "plan.normalize-select" = ["written-scan", "normalized-scan"]
 "plan.passes.axis-exists" = ["related-column-use"]
 "plan.passes.probe-analysis" = ["archived-mark-counts", "semijoin-probe-sides"]

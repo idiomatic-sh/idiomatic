@@ -3,9 +3,8 @@
 use crate::cases::{LogEvent, TestEventLog, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
-use crate::passes::concepts::select_marks::service::{
-    SelectMarks, flatten_unions, mark_counts, mark_pushdowns,
-};
+use crate::passes::concepts::expressions::service::FilterExpressions;
+use crate::passes::concepts::select_marks::service::{SelectMarks, flatten_unions, mark_counts};
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, ProbeMark};
 use ryo_relations::CatalogService;
@@ -31,7 +30,12 @@ fn select_marks_marks_semijoin_and_pushdown() {
     marks.mark_semijoins(&mut expanded.steps);
     assert_eq!(log.events(), semijoin_events(1));
     assert_eq!(mark_counts(&mut expanded.steps).0, 0);
-    assert_eq!(mark_pushdowns(&mut expanded.steps).0, 0);
+    assert_eq!(
+        FilterExpressions::new(Off)
+            .mark_pushdowns(&mut expanded.steps)
+            .0,
+        0
+    );
     assert!(calls(&expanded.steps).iter().any(|call| matches!(
         call,
         OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(side) if usize::from(side) == 1)
@@ -57,7 +61,13 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
     let log = TestEventLog::default();
     SelectMarks::new(log.clone()).mark_semijoins(&mut expanded.steps);
     assert_eq!(log.events(), semijoin_events(0));
-    assert_eq!(mark_pushdowns(&mut expanded.steps).0, 1);
+    let filter_log = TestEventLog::default();
+    let filters = FilterExpressions::new(filter_log.clone());
+    let point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns";
+    assert_eq!(filter_log.events(), Vec::<LogEvent>::new());
+    assert_eq!(filters.mark_pushdowns(&mut expanded.steps).0, 1);
+    assert_eq!(crate::cases::count_enters(&filter_log.events(), point), 1);
+    assert_eq!(crate::cases::count_leaves(&filter_log.events(), point), 1);
     assert!(calls(&expanded.steps).iter().any(|call| matches!(
         call,
         OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Filtered(_))

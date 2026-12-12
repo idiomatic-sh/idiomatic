@@ -548,3 +548,74 @@ impl ReplayCase<ryo_replay::RecordingKit> for AxisExistsReplay {
         matches_rows(checks, "related-column-use", expected, &found);
     }
 }
+
+/// Check both sides of the translated equality and the scalar predicate on the right source.
+pub(crate) struct FilterExpressionsReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for FilterExpressionsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.filter-expressions");
+    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = &'a Steps;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        control_passes(
+            capture,
+            "controls/filters.ryoql",
+            "JOIN-FILTER\t",
+            kit.at_point("ryo_plan::passes::concepts::expressions::service::mark_pushdowns"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::{Comparator, PlanConstant, PlanExpression, SourceAlias};
+        let mut found = Vec::new();
+        for call in calls(actual) {
+            let OperatorCall::Select(join) = call else {
+                continue;
+            };
+            let ProbeMark::Filtered(filter) = &join.probe else {
+                continue;
+            };
+            let row = if let PlanExpression::And(pair) = filter.as_ref()
+                && let (PlanExpression::Compare(key), PlanExpression::Compare(test)) =
+                    (pair.left.as_ref(), pair.right.as_ref())
+                && key.comparator == Comparator::Equal
+                && test.comparator == Comparator::Equal
+                && let (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) =
+                    (key.left.as_ref(), key.right.as_ref())
+                && let (
+                    PlanExpression::Column(column),
+                    PlanExpression::Literal(PlanConstant::Text(kind)),
+                ) = (test.left.as_ref(), test.right.as_ref())
+                && let [left, right] = join.sources.as_slice()
+                && lhs.alias == left.alias
+                && rhs.alias == right.alias
+                && column.alias == right.alias
+                && let (SourceAlias::Written(left_alias), SourceAlias::Written(right_alias)) =
+                    (&left.alias, &right.alias)
+            {
+                format!(
+                    "JOIN-FILTER\tkey={}.{}={}.{}\ttest={}.{}={}",
+                    left_alias.as_ref(),
+                    lhs.column.as_ref(),
+                    right_alias.as_ref(),
+                    rhs.column.as_ref(),
+                    right_alias.as_ref(),
+                    column.column.as_ref(),
+                    kind.as_ref()
+                )
+            } else {
+                String::from("unexpected filtered predicate")
+            };
+            found.push(row);
+        }
+        matches_rows(checks, "translated-filter", expected, &found);
+    }
+}

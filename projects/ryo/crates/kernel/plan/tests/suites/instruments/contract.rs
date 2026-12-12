@@ -79,6 +79,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::lower::concepts::canonical::service::normalize_select",
         "ryo_plan::passes::concepts::reachability::service::find_probes",
         "ryo_plan::passes::concepts::axis_marks::service::mark_axes",
+        "ryo_plan::passes::concepts::expressions::service::mark_pushdowns",
         "plan.partition",
         "ryo_plan::partition::concepts::crossings::service::compute_rule_cut",
         "ryo_plan::partition::concepts::locality::service::classify_scopes",
