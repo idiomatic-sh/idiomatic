@@ -1,4 +1,4 @@
-//! Shared per-file fact cache, `WordSlice`, `FileInputs`, `FileResources`, and `StepRenderer`.
+//! Shared per-file fact cache, `WordSlice`, `FileInputs`, and `FileResources`.
 
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::types::{
@@ -205,18 +205,5 @@ where
     /// Optional scoped provider borrow for `RenderRows`.
     pub facts: Option<&'a RefCell<&'f mut F>>,
     /// Optional scoped file dictionary borrow for `RenderRows`.
-    pub file_words: Option<&'a RefCell<&'f mut Dictionary>>,
-}
-
-/// Step-scoped syntax renderer returned by `FileResources::renderer`.
-pub(crate) struct StepRenderer<'a, 'f, F>
-where
-    F: FactAccess,
-{
-    /// Disjoint mutable borrow of the run dictionary for spelling translation.
-    pub run_words: &'a mut Dictionary,
-    /// Scoped borrow of the concrete `FactSource`.
-    pub facts: Option<&'a RefCell<&'f mut F>>,
-    /// Scoped borrow of the file dictionary used by `FactSource::render`.
     pub file_words: Option<&'a RefCell<&'f mut Dictionary>>,
 }
