@@ -186,7 +186,9 @@ fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixRe
             | PrefixPhysicalCol::Span
             | PrefixPhysicalCol::Ordinal,
         )
-        | PrefixOutCol::Const(..) => None,
+        | PrefixOutCol::Const(..)
+        | PrefixOutCol::ConstText(_)
+        | PrefixOutCol::ChildCount(..) => None,
     }
 }
 

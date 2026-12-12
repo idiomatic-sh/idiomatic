@@ -1331,7 +1331,15 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     );
     assert!(matches!(rows(&buffers, first_node), NodeRows::Absent));
     assert!(matches!(rows(&buffers, second_node), NodeRows::Absent));
-    assert!(buffers.as_ref().prefix.hit_positions.len() > SOFT_CAP_PREFIX_HITS);
+    assert!(
+        buffers
+            .as_ref()
+            .prefix_ref()
+            .expect("prefix")
+            .hit_positions
+            .len()
+            > SOFT_CAP_PREFIX_HITS
+    );
 
     let mut res = SynthResources {
         source: source.clone(),
@@ -1346,9 +1354,20 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         filled: Vec::new(),
     };
     with_restricted_frame(&mut buffers, |buf| {
-        assert_eq!(buf.as_ref().prefix.suspended_depth.0, 1);
+        assert_eq!(
+            buf.as_ref().prefix_ref().expect("prefix").suspended_depth.0,
+            1
+        );
     });
-    assert_eq!(buffers.as_ref().prefix.suspended_depth.0, 0);
+    assert_eq!(
+        buffers
+            .as_ref()
+            .prefix_ref()
+            .expect("prefix")
+            .suspended_depth
+            .0,
+        0
+    );
 
     runner
         .run(&program, first_node, &mut buffers, &mut inputs, &mut res)
@@ -1368,7 +1387,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_second.rows_as_words().len(), 1_usize);
 
     ended(&mut buffers);
-    assert!(buffers.as_ref().prefix.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
+    let after = buffers.as_ref().prefix_ref().expect("prefix");
+    assert!(after.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
 }
 
 #[test]

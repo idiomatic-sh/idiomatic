@@ -45,6 +45,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         predicates: Box::from([BytePredicate::Eq(PrefixPatternBytes(
             b"match_me".to_vec().into(),
         ))]),
+        texts: Box::new([]),
         matchers: Box::from([PrefixMatcher {
             relation: 0.into(),
             edges_relation: None,

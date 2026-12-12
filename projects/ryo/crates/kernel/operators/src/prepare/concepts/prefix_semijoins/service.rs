@@ -334,6 +334,7 @@ pub(crate) fn compile_probed_semijoin(
         && probed_copy.links.is_empty()
         && probed_copy.guards.is_empty()
         && probed_copy.checks.is_empty()
+        && probed_copy.child_counts.is_empty()
     {
         unify_single_reg_probed(&mut next, &probed_copy, split.host_reg, spec.probed_direct)?;
     } else {

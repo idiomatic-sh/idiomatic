@@ -50,6 +50,7 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
             Comparator::Greater,
         )],
         checks: Vec::new(),
+        child_counts: Vec::new(),
         upstream_text_kinds: Vec::new(),
         upstream_text_fields: Vec::new(),
         rhs_text_kinds: Vec::new(),

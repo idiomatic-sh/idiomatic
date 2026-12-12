@@ -8,6 +8,7 @@ use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::ordered_dfs::item::OrderedDfsArguments;
 use crate::operator_catalog::collections::operators::subtree_class::item::SubtreeClassArguments;
 use crate::operator_catalog::collections::operators::worklist::item::WorklistArguments;
+use crate::operator_catalog::concepts::columns::interface::RowWrite;
 use crate::operator_catalog::concepts::columns::service::{
     bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
     open_column, opened_columns,
@@ -19,7 +20,7 @@ use crate::run::concepts::writers::service::writer;
 use crate::run::service::publish;
 use ryo_table::{
     CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowNumber, Shape, StoredRead as _,
-    TableColumns, TableWrite, Tables, table::service::column_number,
+    TableColumns, TableWrite as _, Tables, table::service::column_number,
 };
 
 /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
@@ -143,7 +144,7 @@ pub(crate) fn emit_components(
     from: &impl ryo_table::ColumnRead,
     to: &impl ryo_table::ColumnRead,
     last: Option<RowNumber>,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
 ) -> Result<(), GraphFault> {
     graph.nodes.clear();
     graph.slots.clear();
@@ -303,7 +304,7 @@ pub(crate) fn traverse(
     partitions: &[ColumnName],
     source: &impl TableColumns,
     shape: &Shape,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
     destinations: Destinations,
 ) -> Result<(), GraphFault> {
     let columns = index(scratch, endpoints, partitions, source, shape, destinations)?;
@@ -544,7 +545,7 @@ pub(crate) fn cycles(
     endpoints: Endpoints<'_>,
     source: &impl TableColumns,
     shape: &Shape,
-    writer: &mut impl TableWrite,
+    writer: &mut impl RowWrite,
 ) -> Result<(), GraphFault> {
     let start = graph_ordinal(shape, endpoints.start)?;
     let end = graph_ordinal(shape, endpoints.end)?;

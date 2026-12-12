@@ -1,0 +1,18 @@
+//! Stateful lazy writer handle that defers `Tables::write` until the first emitted row.
+use ryo_table::Tables;
+
+/// Output writer that defers `Tables::write` until the first row or non-empty batch is emitted.
+/// Returning zero rows skips `store.write`, `writer.finish`, and `store.release` completely.
+pub(crate) struct LazyWriter<'a, S>
+where
+    S: Tables,
+{
+    /// Worker table store used to open or release the underlying writer on demand.
+    pub(crate) store: &'a mut S,
+    /// Prepared output schema borrowed from `WorkerStorage::prepared_shapes`.
+    pub(crate) shape: &'a S::Prepared,
+    /// Initial row capacity hint passed to `Tables::write` if opened.
+    pub(crate) room: ryo_table::RowCount,
+    /// Underlying store writer, opened lazily on first emitted row.
+    pub(crate) inner: Option<S::Writer>,
+}

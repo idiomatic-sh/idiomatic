@@ -35,7 +35,7 @@ pub(crate) fn run(
     arguments: &GroupOrderArguments,
     order_by: SortDirection,
     file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
         cursors, ordinal, ordinals, row_numbers,

@@ -415,13 +415,15 @@ struct CachedRelationExtent {
     extent: NativeExtent,
 }
 
-/// Counts of runnable single-node and multi-hop matchers seeded for the current file.
+/// Counts of runnable single-node, multi-hop, and union matchers seeded for the current file.
 #[derive(Clone, Copy)]
 struct SeededCounts {
     /// Active single-node CSR matchers.
     single_nodes: Count,
     /// Active multi-hop tree-pattern matchers.
     patterns: Count,
+    /// Active union matchers.
+    unions: Count,
 }
 
 /// Resolve and cache one relation's [`NativeExtent`] inside `rel_cache`.
@@ -462,34 +464,22 @@ fn seed_active_states(
             .resize(program.matchers.len(), MatcherFileState::default());
     }
     scratch.pattern_active.clear();
+    scratch.union_active.clear();
     let mut rel_cache: [Option<CachedRelationExtent>; 4] = [None; 4];
     let mut cached_len = Count::from(0_usize);
     let mut single_nodes = 0_usize;
     let mut patterns = 0_usize;
+    let mut unions = 0_usize;
     for &mid in &scratch.active_list {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let Some(matcher) = program.matchers.get(idx) else {
             continue;
         };
-        let elem_ext = cached_extent(
-            matcher.relation,
-            &mut rel_cache,
-            &mut cached_len,
-            &mut resolve_extent,
+        let agreed_extent = crate::run::concepts::prefix_union::service::resolve_matcher_extent(
+            program,
+            matcher,
+            &mut |rel| cached_extent(rel, &mut rel_cache, &mut cached_len, &mut resolve_extent),
         );
-        let edge_ext = matcher.edges_relation.map(|edge_rel| {
-            cached_extent(
-                edge_rel,
-                &mut rel_cache,
-                &mut cached_len,
-                &mut resolve_extent,
-            )
-        });
-        let agreed_extent = match (elem_ext, edge_ext) {
-            (NativeExtent::Own, None | Some(NativeExtent::Own)) => Some(NativeExtent::Own),
-            (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => Some(NativeExtent::Whole),
-            _ => None,
-        };
         let Some(extent) = agreed_extent else {
             if let Some(mark) = scratch.active_marks.get_mut(idx) {
                 *mark = PrefixEpoch(0);
@@ -499,8 +489,8 @@ fn seed_active_states(
         let init_status = match (&matcher.plan, extent) {
             (MatcherPlan::SingleNode { .. }, NativeExtent::Own) => MatcherEvalStatus::EmptyOwn,
             (MatcherPlan::SingleNode { .. }, NativeExtent::Whole) => MatcherEvalStatus::EmptyWhole,
-            (MatcherPlan::TreePattern(_), NativeExtent::Own) => MatcherEvalStatus::PendingOwn,
-            (MatcherPlan::TreePattern(_), NativeExtent::Whole) => MatcherEvalStatus::PendingWhole,
+            (_, NativeExtent::Own) => MatcherEvalStatus::PendingOwn,
+            (_, NativeExtent::Whole) => MatcherEvalStatus::PendingWhole,
             (_, NativeExtent::Filled) => continue,
         };
         if let Some(slot) = scratch.states.get_mut(idx) {
@@ -516,12 +506,17 @@ fn seed_active_states(
                     scratch.pattern_active.push(mid);
                     patterns += 1;
                 }
+                MatcherPlan::Union(_) => {
+                    scratch.union_active.push(mid);
+                    unions += 1;
+                }
             }
         }
     }
     SeededCounts {
         single_nodes: Count::from(single_nodes),
         patterns: Count::from(patterns),
+        unions: Count::from(unions),
     }
 }
 
@@ -713,7 +708,9 @@ pub(crate) fn run_active_pass<T>(
         return;
     }
     let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
-    if usize::from(seeded.single_nodes) == 0 && usize::from(seeded.patterns) == 0 {
+    if usize::from(seeded.single_nodes) + usize::from(seeded.patterns) + usize::from(seeded.unions)
+        == 0
+    {
         return;
     }
 
@@ -794,5 +791,8 @@ pub(crate) fn run_active_pass<T>(
             has_embedded,
             scratch,
         );
+    }
+    if usize::from(seeded.unions) > 0 {
+        crate::run::concepts::prefix_union::service::prescreen_union_matchers(program, scratch);
     }
 }

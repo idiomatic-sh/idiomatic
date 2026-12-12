@@ -178,6 +178,39 @@ pub(crate) struct BucketedTable<T> {
     pub column: ColumnNumber,
 }
 
+/// Outcome of scanning a native syntax tree kind/field bucket.
+pub(crate) enum BucketMaterialize<T> {
+    /// At least one matching tree position was materialized into a bucketed table.
+    Matched(BucketedTable<T>),
+    /// Bucket scan succeeded with zero matching positions (no table allocated).
+    Empty,
+    /// Predicate or budget was ineligible for bucket scanning; fall back to standard input.
+    Declined,
+}
+
+/// Validate that a native [`Projection`] matches the physical width of its [`TreeForm`].
+pub(crate) fn validate_projection(projection: Projection<'_>) -> Result<Count, OperatorFault> {
+    let width = ryo_table::table::service::columns(projection.shape).len();
+    let physical_width = match projection.form {
+        TreeForm::Elements | TreeForm::Edges => 5_u32,
+        TreeForm::Places => 9_u32,
+        TreeForm::TokenLinks => return Err(OperatorFault::WrongOperation),
+    };
+    let valid = if projection.columns.is_empty() {
+        u32::try_from(width).is_ok_and(|requested| requested <= physical_width)
+    } else {
+        projection.columns.len() == width
+            && projection
+                .columns
+                .iter()
+                .all(|ordinal| u32::from(*ordinal) < physical_width)
+    };
+    if !valid {
+        return Err(OperatorFault::ShapeMismatch);
+    }
+    Ok(width.into())
+}
+
 /// Materialize only the matching kind or field buckets of a native tree relation when `condition`
 /// constrains `syntax-tree.kind` or `syntax-child.field` to a finite set of literal spellings.
 pub(crate) fn materialize_bucket<S>(
@@ -185,7 +218,7 @@ pub(crate) fn materialize_bucket<S>(
     inputs: &impl PlanInputs<S>,
     resources: &mut impl Resources,
     scan: BucketScan<'_>,
-) -> Result<Option<BucketedTable<S::Table>>, OperatorFault>
+) -> Result<BucketMaterialize<S::Table>, OperatorFault>
 where
     S: Tables,
 {
@@ -201,12 +234,12 @@ where
         max_bucket_rows,
     } = scan;
     if has_fallible(condition) == Fallibility::Fallible {
-        return Ok(None);
+        return Ok(BucketMaterialize::Declined);
     }
     let target_physical: ColumnNumber = match projection.form {
         TreeForm::Elements => 1_u32.into(),
         TreeForm::Edges => 3_u32.into(),
-        TreeForm::Places | TreeForm::TokenLinks => return Ok(None),
+        TreeForm::Places | TreeForm::TokenLinks => return Ok(BucketMaterialize::Declined),
     };
     let width = ryo_table::table::service::columns(projection.shape).len();
     let logical_column = if projection.columns.is_empty() {
@@ -223,31 +256,27 @@ where
         None
     };
     let Some(logical_column) = logical_column else {
-        return Ok(None);
+        return Ok(BucketMaterialize::Declined);
     };
     let mut conjuncts = Vec::new();
     flatten_conjuncts(condition, &mut conjuncts);
     let Some(required) = required_column_words(&conjuncts, source_ordinal, logical_column) else {
-        return Ok(None);
+        return Ok(BucketMaterialize::Declined);
     };
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {
-        return Ok(None);
+        return Ok(BucketMaterialize::Declined);
     };
     if let Some(budget) = max_bucket_rows {
         let total: usize = slices.iter().map(|slice| slice.len()).sum();
         if total >= usize::from(budget) {
-            return Ok(None);
+            return Ok(BucketMaterialize::Declined);
         }
     }
     let table = match slices.as_slice() {
-        [] => project(
-            buffers,
-            inputs,
-            resources,
-            projection,
-            file,
-            std::iter::empty(),
-        )?,
+        [] => {
+            let _width = validate_projection(projection)?;
+            return Ok(BucketMaterialize::Empty);
+        }
         [only] => project(
             buffers,
             inputs,
@@ -274,7 +303,7 @@ where
             )?
         }
     };
-    Ok(Some(BucketedTable {
+    Ok(BucketMaterialize::Matched(BucketedTable {
         table,
         column: logical_column,
     }))
@@ -332,23 +361,7 @@ where
         form,
         columns,
     } = projection;
-    let width = ryo_table::table::service::columns(shape).len();
-    let physical_width = match form {
-        TreeForm::Elements | TreeForm::Edges => 5_u32,
-        TreeForm::Places => 9_u32,
-        TreeForm::TokenLinks => return Err(OperatorFault::WrongOperation),
-    };
-    let valid = if columns.is_empty() {
-        u32::try_from(width).is_ok_and(|requested| requested <= physical_width)
-    } else {
-        columns.len() == width
-            && columns
-                .iter()
-                .all(|ordinal| u32::from(*ordinal) < physical_width)
-    };
-    if !valid {
-        return Err(OperatorFault::ShapeMismatch);
-    }
+    let width = usize::from(validate_projection(projection)?);
     let tree = inputs.tree();
     let mut out = crate::run::concepts::writers::service::temporary_writer(
         buffers,

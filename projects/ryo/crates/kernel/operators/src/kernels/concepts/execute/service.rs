@@ -14,11 +14,11 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, PlanNodeId, PreparedProgram, Producer};
 use crate::run::concepts::inputs::service::{lent_relation, stored};
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::writer;
+use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, lazy_writer_from};
 use crate::run::interface::PlanInputs;
-use crate::run::service::publish;
+use crate::run::service::{publish, publish_optional};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
-use ryo_table::{RowHit, StoredRead as _, TableWrite as _, Tables};
+use ryo_table::{RowHit, StoredRead as _, Tables};
 
 /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
 pub(crate) fn check_step_ready<'a, S>(
@@ -521,12 +521,53 @@ where
     let Some(shape) = node.source_shapes.first() else {
         return Err(OperatorFault::MissingInput);
     };
-    let result = {
+    let file_domain = unary::effective_file_domain(run);
+    let phase = run.inputs.phase();
+    if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
         let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
-        unary::execute_unary(run, &node.call, step, source, shape, &mut out)?;
-        out.finish()
+        let mut ctx = unary::UnaryContext {
+            phase,
+            file_domain,
+            resources: run.resources,
+        };
+        unary::execute_eager_unary::<R>(&mut ctx, &node.call, step, source, shape, &mut out)?;
+        let result = ryo_table::TableWrite::finish(out);
+        publish(run, result);
+        return Ok(());
+    }
+    let result = {
+        let state = run.buffers.as_mut();
+        let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
+        let Some(prepared) = state.prepared_shapes.get(slot.0) else {
+            return Err(OperatorFault::NotRun);
+        };
+        let mut out = lazy_writer_from(
+            &mut state.store,
+            prepared,
+            unary::lazy_room(&node.call, source.rows()),
+        );
+        let mut ctx = unary::UnaryContext {
+            phase,
+            file_domain,
+            resources: run.resources,
+        };
+        let mut scratch = unary::UnaryScratch {
+            graph: &mut state.graph,
+            projected: &mut state.projected,
+            numbers: &mut state.numbers,
+        };
+        let outcome = unary::execute_unary::<S, R>(
+            &mut ctx,
+            &mut scratch,
+            &node.call,
+            step,
+            source,
+            shape,
+            &mut out,
+        );
+        finish_lazy(out, outcome)?
     };
-    publish(run, result);
+    publish_optional(run, result);
     Ok(())
 }
 
@@ -648,58 +689,61 @@ where
     P: PlanInputs<S>,
 {
     let result = {
-        let mut out = writer(run.buffers, run.node, 0.into())?;
-        if usize::from(source.rows()) > 0 {
-            if let Some(domain) = domain {
-                if usize::from(domain.rows()) > 0 {
+        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+        let outcome = (|| -> Result<(), OperatorFault> {
+            if usize::from(source.rows()) > 0 {
+                if let Some(domain) = domain {
+                    if usize::from(domain.rows()) > 0 {
+                        let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
+                        if let NativeExtent::Filled = extent {
+                            let Some(edge_rows) = edge_rows else {
+                                return Err(OperatorFault::MissingInput);
+                            };
+                            axis_kernel::run_filled::<S, P>(
+                                args,
+                                &node.source_shapes,
+                                source,
+                                &domain,
+                                edge_rows,
+                                &mut out,
+                            )?;
+                        } else {
+                            axis_kernel::run_tree::<S, P>(
+                                args,
+                                &node.source_shapes,
+                                source,
+                                &domain,
+                                run.inputs,
+                                extent,
+                                &mut out,
+                            )?;
+                        }
+                    }
+                } else {
                     let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                    if let NativeExtent::Filled = extent {
-                        let Some(edge_rows) = edge_rows else {
-                            return Err(OperatorFault::MissingInput);
-                        };
-                        axis_kernel::run_filled::<S, P>(
+                    if axis_kernel::is_universal_tree_domain(
+                        run.program,
+                        node,
+                        args,
+                        run.inputs,
+                        extent,
+                    ) == axis_kernel::TreeDomainCoverage::Universal
+                    {
+                        axis_kernel::run_tree_universal::<S, P>(
                             args,
                             &node.source_shapes,
                             source,
-                            &domain,
-                            edge_rows,
-                            &mut out,
-                        )?;
-                    } else {
-                        axis_kernel::run_tree::<S, P>(
-                            args,
-                            &node.source_shapes,
-                            source,
-                            &domain,
                             run.inputs,
                             extent,
                             &mut out,
                         )?;
                     }
                 }
-            } else {
-                let extent = axis_kernel::axis_extent(run.program, node, run.inputs)?;
-                if axis_kernel::is_universal_tree_domain(
-                    run.program,
-                    node,
-                    args,
-                    run.inputs,
-                    extent,
-                ) == axis_kernel::TreeDomainCoverage::Universal
-                {
-                    axis_kernel::run_tree_universal::<S, P>(
-                        args,
-                        &node.source_shapes,
-                        source,
-                        run.inputs,
-                        extent,
-                        &mut out,
-                    )?;
-                }
             }
-        }
-        out.finish()
+            Ok(())
+        })();
+        finish_lazy(out, outcome)?
     };
-    publish(run, result);
+    publish_optional(run, result);
     Ok(())
 }

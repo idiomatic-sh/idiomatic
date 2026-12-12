@@ -92,7 +92,9 @@ where
     #[cfg(debug_assertions)]
     state.released_nodes.clear();
     clear_known(&mut state.known, &mut state.known_epoch);
-    crate::run::concepts::prefix::service::clear_file(&mut state.prefix);
+    if let Some(prefix) = state.prefix.as_deref_mut() {
+        crate::run::concepts::prefix::service::clear_file(prefix);
+    }
     let target_len = match &coloring {
         FrameColoring::Identity => 0_usize,
         FrameColoring::Colored(table) => usize::from(table.slot_count),
@@ -158,7 +160,9 @@ where
         graph_cap,
     );
     clear_known(&mut state.known, &mut state.known_epoch);
-    crate::run::concepts::prefix::service::end_file_and_shrink(&mut state.prefix);
+    if let Some(prefix) = state.prefix.as_deref_mut() {
+        crate::run::concepts::prefix::service::end_file_and_shrink(prefix);
+    }
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
         nodes_made: 0.into(),
@@ -178,7 +182,9 @@ where
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     clear_known(&mut state.known, &mut state.known_epoch);
-    crate::run::concepts::prefix::service::clear_file(&mut state.prefix);
+    if let Some(prefix) = state.prefix.as_deref_mut() {
+        crate::run::concepts::prefix::service::clear_file(prefix);
+    }
 }
 /// Release request-wide seeded and constant results, plus per-program node bindings.
 /// Deduplicated `prepared_shapes` and `shape_index` stay cached across requests.
@@ -191,7 +197,9 @@ where
     state.protected.clear();
     state.prepared.clear();
     state.steps.clear();
-    crate::run::concepts::prefix::service::clear_request(&mut state.prefix);
+    if let Some(prefix) = state.prefix.as_deref_mut() {
+        crate::run::concepts::prefix::service::clear_request(prefix);
+    }
     crate::compare::service::clear_local(&mut state.answers);
 }
 /// Protect carried nodes before deciding any keyed shortcuts.
@@ -299,10 +307,13 @@ where
     let known = std::mem::take(&mut state.known);
     let known_epoch = state.known_epoch;
     clear_known(&mut state.known, &mut state.known_epoch);
-    state.prefix.suspended_depth.0 = state.prefix.suspended_depth.0.saturating_add(1);
+    let prefix = state.prefix_mut();
+    prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
     let restored = buffers.as_mut();
-    restored.prefix.suspended_depth.0 = restored.prefix.suspended_depth.0.saturating_sub(1);
+    if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
+        restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
+    }
     clear_dirty(
         &mut restored.store,
         &mut restored.frame,
@@ -544,7 +555,7 @@ where
         shape_index: rustc_hash::FxHashMap::default(),
         prepared: rustc_hash::FxHashMap::default(),
         temporaries: Vec::new(),
-        prefix: crate::run::concepts::prefix::types::PrefixScratch::default(),
+        prefix: None,
         worklist:
             crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),
         ordered_walk:
@@ -765,5 +776,18 @@ pub(crate) fn publish<D, S, P, R>(
         run.output = NodeTable::Empty;
     } else {
         run.output = NodeTable::Materialized(TableHandle::Owned(value));
+    }
+}
+
+/// Complete this node from a lazily opened output table, setting `NodeTable::Empty` when `None`.
+pub(crate) fn publish_optional<D, S, P, R>(
+    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+    value: Option<S::Table>,
+) where
+    S: Tables,
+{
+    match value {
+        None => run.output = NodeTable::Empty,
+        Some(table) => publish(run, table),
     }
 }

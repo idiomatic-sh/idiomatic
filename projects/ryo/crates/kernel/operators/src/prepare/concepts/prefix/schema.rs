@@ -1,10 +1,10 @@
 //! Internal compiler state, deduplication keys, and intermediate prefix pattern graphs.
 
 use super::types::{
-    AxisPatternDir, BytePredicate, ExistentialCheck, FieldCondition, NodeCheck, PatternGuard,
-    PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
+    AxisPatternDir, BytePredicate, ChildCountSpec, ExistentialCheck, FieldCondition, NodeCheck,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixDedup, PrefixMatcher, PrefixMatcherId,
     PrefixMaterializeMode, PrefixOutCol, PrefixPatternBytes, PrefixPredicateId, PrefixReg,
-    TreePattern,
+    PrefixTextId, TreePattern, UnionBranch,
 };
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::concepts::arguments::types::ExistsMark;
@@ -78,6 +78,11 @@ pub(crate) enum MatcherKey {
         /// Canonical compiled tree pattern.
         pattern: Box<TreePattern>,
     },
+    /// Wave C3d union of compatible `SingleNode`/`TreePattern` branches.
+    Union {
+        /// Deduplicated branch matchers paired with aligned output column recipes.
+        branches: Box<[UnionBranch]>,
+    },
 }
 
 /// Compile-time state of one tree-position register inside a [`ChainState`].
@@ -135,6 +140,8 @@ pub(crate) struct ChainState {
     pub guards: Vec<PatternGuard>,
     /// Semi-join / anti-join witness probes attached to `regs`.
     pub checks: Vec<ExistentialCheck>,
+    /// Direct child-count specifications referenced by `guards` and `output_cols`.
+    pub child_counts: Vec<ChildCountSpec>,
     /// Sorted unique kind words from upstream text-reading `Select` nodes requiring span validation.
     pub upstream_text_kinds: Vec<LiteralWord>,
     /// Sorted unique non-empty field words from upstream field-bucketed text-reading nodes.
@@ -181,15 +188,27 @@ pub(crate) enum KindConstraint {
     Only(Vec<LiteralWord>),
 }
 
-/// Temporary compiler builder holding deduplicated predicates and matchers during `prepare`.
+/// Temporary compiler builder holding deduplicated predicates, constant texts, and matchers during `prepare`.
 #[derive(Default)]
 pub(crate) struct PrefixCompiler {
     /// Deduplicated byte predicates.
     pub predicates: Vec<BytePredicate>,
     /// Predicate key -> dense [`PrefixPredicateId`].
     pub pred_index: FxHashMap<PredKey, PrefixPredicateId>,
-    /// Deduplicated single-node and multi-hop matchers.
+    /// Deduplicated constant UTF-8 text literals for lazy interning (`Extend`).
+    pub texts: Vec<PrefixPatternBytes>,
+    /// Constant UTF-8 text bytes -> dense [`PrefixTextId`].
+    pub text_index: FxHashMap<PrefixPatternBytes, PrefixTextId>,
+    /// Deduplicated single-node, multi-hop, and union matchers.
     pub matchers: Vec<PrefixMatcher>,
     /// Matcher key -> dense [`PrefixMatcherId`].
     pub matcher_index: FxHashMap<MatcherKey, PrefixMatcherId>,
+}
+
+/// Result of compiling one `BoundNode` during prefix program construction.
+pub(crate) enum StepResult {
+    /// Single tree-pattern or single-node chain.
+    Single(Box<ChainState>),
+    /// Fused multi-branch union of compatible `Direct` chains.
+    Union(Vec<ChainState>),
 }

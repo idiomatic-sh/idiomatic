@@ -25,6 +25,7 @@ fn connectivity_requires_link_between_all_registers() {
         links: Vec::new(),
         guards: Vec::new(),
         checks: Vec::new(),
+        child_counts: Vec::new(),
         upstream_text_kinds: Vec::new(),
         upstream_text_fields: Vec::new(),
         rhs_text_kinds: Vec::new(),

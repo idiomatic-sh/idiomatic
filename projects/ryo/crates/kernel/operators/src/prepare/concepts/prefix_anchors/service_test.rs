@@ -40,6 +40,7 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         }],
         guards: Vec::new(),
         checks: Vec::new(),
+        child_counts: Vec::new(),
         upstream_text_kinds: Vec::new(),
         upstream_text_fields: Vec::new(),
         rhs_text_kinds: Vec::new(),

@@ -3,6 +3,7 @@ pub(crate) mod demands;
 pub(crate) mod predicates;
 pub(crate) mod prefix;
 pub(crate) mod prefix_anchors;
+pub(crate) mod prefix_expand;
 pub(crate) mod prefix_fields;
 pub(crate) mod prefix_joins;
 pub(crate) mod prefix_patterns;

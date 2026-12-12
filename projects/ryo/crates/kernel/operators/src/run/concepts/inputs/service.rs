@@ -35,6 +35,7 @@ pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
 
 /// Resolve the physical [`FrameSlot`] for `node` under `coloring`, routing protected nodes into
 /// dedicated non-aliased slots so later slot-mates can never evict a protected table.
+#[inline]
 pub(crate) fn frame_slot_of(
     coloring: &FrameColoring,
     protected: &rustc_hash::FxHashSet<PlanNodeId>,
@@ -60,6 +61,7 @@ pub(crate) fn frame_slot_of(
 }
 
 /// Read the active frame first, then the constant memo.
+#[inline]
 pub(crate) fn stored<S>(
     buffers: &FileBuffers<S>,
     node: PlanNodeId,
@@ -76,10 +78,14 @@ where
     {
         return &entry.value;
     }
+    if state.constants.is_empty() {
+        return &NodeTable::Absent;
+    }
     state.constants.get(&node).unwrap_or(&NodeTable::Absent)
 }
 
 /// An actual empty population and a known-empty evaluation both stop downstream work.
+#[inline]
 pub(crate) fn stored_stop<S>(
     buffers: &FileBuffers<S>,
     node: PlanNodeId,

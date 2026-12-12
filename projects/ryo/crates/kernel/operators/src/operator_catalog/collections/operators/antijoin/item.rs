@@ -35,7 +35,7 @@ pub(crate) fn run(
     right: &impl ryo_table::TableRead,
     left_shape: &Shape,
     right_shape: &Shape,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     run_with_elision(
         arguments,
@@ -226,7 +226,7 @@ fn run_composite_right_indexed_from<L, R>(
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
     start_row: ryo_table::RowNumber,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault>
 where
     L: ryo_table::TableColumns,
@@ -272,7 +272,7 @@ fn run_composite_left_indexed_from<L, R>(
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
     start_row: ryo_table::RowNumber,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault>
 where
     L: ryo_table::TableColumns,
@@ -345,7 +345,7 @@ fn run_composite_from<L, R>(
     rhs: &[R::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
     start_row: ryo_table::RowNumber,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault>
 where
     L: ryo_table::TableColumns,
@@ -362,6 +362,64 @@ where
     }
 }
 
+/// Maximum right-side row count scanned linearly before building a postings index via `right.find`.
+const SMALL_SCAN_RIGHT_LIMIT: usize = 4;
+
+/// Maximum `left_rows * right_rows` product scanned linearly before building a postings index.
+const SMALL_SCAN_PRODUCT_LIMIT: usize = 64;
+
+/// Linearly scan a tiny contiguous right-hand single-key slice without building a postings index.
+/// Preserves raw `CellWord` equality semantics (including `u64::MAX` matching `u64::MAX`).
+fn run_single_key_linear<L>(
+    left: &L,
+    left_col: L::Cursor<'_>,
+    right_slice: &[ryo_table::CellWord],
+    output_columns: &[L::Cursor<'_>],
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+) -> Result<(), OperatorFault>
+where
+    L: ryo_table::TableColumns,
+{
+    use crate::operator_catalog::concepts::columns::service::{row_numbers, selected};
+    use ryo_table::ColumnRead as _;
+    for number in row_numbers(left.rows())? {
+        let key = left_col.at(number);
+        if !right_slice.contains(&key) {
+            selected(writer, left, output_columns, number);
+        }
+    }
+    Ok(())
+}
+
+/// Linearly scan a tiny right-hand multi-key table without building a postings index or hash table.
+fn run_multi_key_linear<L, R>(
+    left: &L,
+    right: &R,
+    lhs: &[L::Cursor<'_>],
+    rhs: &[R::Cursor<'_>],
+    output_columns: &[L::Cursor<'_>],
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+) -> Result<(), OperatorFault>
+where
+    L: ryo_table::TableColumns,
+    R: ryo_table::TableColumns,
+{
+    use crate::operator_catalog::concepts::columns::service::{row_numbers, selected};
+    for number in row_numbers(left.rows())? {
+        let mut matched = false;
+        for right_row in row_numbers(right.rows())? {
+            if composite_equal(lhs, number, rhs, right_row) == KeyEquality::Same {
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            selected(writer, left, output_columns, number);
+        }
+    }
+    Ok(())
+}
+
 /// Probe `right.find` on the most selective column first, switching seamlessly to composite hash
 /// if a skewed bucket is encountered so both selective and skewed multi-key antijoins stay linear.
 fn run_multi_key_probe<L, R>(
@@ -371,7 +429,7 @@ fn run_multi_key_probe<L, R>(
     ordered_right: &[ryo_table::ColumnNumber],
     lhs: &[L::Cursor<'_>],
     output_columns: &[L::Cursor<'_>],
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault>
 where
     L: ryo_table::TableColumns,
@@ -385,6 +443,14 @@ where
     let left_len = usize::from(left.rows());
     let right_len = usize::from(right.rows());
     let rhs = cursors(right, ordered_right);
+    if (right_len <= SMALL_SCAN_RIGHT_LIMIT
+        || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT)
+        && rhs
+            .iter()
+            .all(|col| matches!(col.direct_slice(), ryo_table::DirectSlice::Contiguous(_)))
+    {
+        return run_multi_key_linear(left, right, lhs, &rhs, output_columns, writer);
+    }
     let low_card_primary = matches!(primary_kind, PairKind::Same(ryo_table::CellKind::Flag));
     if low_card_primary && left_len > 32 && right_len > 32 {
         return run_composite_from(left, right, lhs, &rhs, output_columns, 0_u32.into(), writer);
@@ -442,6 +508,40 @@ where
     Ok(())
 }
 
+/// Execute a single-key antijoin using contiguous tiny-table linear scan or `right.find`.
+fn run_single_key<L, R>(
+    left: &L,
+    right: &R,
+    left_col: L::Cursor<'_>,
+    right_ord: ryo_table::ColumnNumber,
+    output_columns: &[L::Cursor<'_>],
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+) -> Result<(), OperatorFault>
+where
+    L: ryo_table::TableColumns,
+    R: ryo_table::TableRead,
+{
+    use crate::operator_catalog::concepts::columns::service::{row_numbers, selected};
+    use ryo_table::{ColumnRead as _, RowHit};
+    let left_len = usize::from(left.rows());
+    let right_len = usize::from(right.rows());
+    if right_len <= SMALL_SCAN_RIGHT_LIMIT
+        || left_len.saturating_mul(right_len) <= SMALL_SCAN_PRODUCT_LIMIT
+    {
+        let right_col = right.column(right_ord);
+        if let ryo_table::DirectSlice::Contiguous(slice) = right_col.direct_slice() {
+            let right_slice = slice.get(..right_len).unwrap_or(slice);
+            return run_single_key_linear(left, left_col, right_slice, output_columns, writer);
+        }
+    }
+    for number in row_numbers(left.rows())? {
+        if right.find(right_ord, left_col.at(number), |_| RowHit::Hit) != RowHit::Hit {
+            selected(writer, left, output_columns, number);
+        }
+    }
+    Ok(())
+}
+
 /// Exclude a left row when the right-hand store finds its complete key, probing the most selective
 /// key column via `right.find` with dynamic bucket-skew fallback to composite hashing and optional
 /// elision of constant `CellKind::File` key pairs.
@@ -452,37 +552,36 @@ pub(crate) fn run_with_elision(
     left_shape: &Shape,
     right_shape: &Shape,
     file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
-    writer: &mut impl ryo_table::TableWrite,
+    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
     use crate::operator_catalog::concepts::columns::service::{
         all_columns, cursors, ordinals, row_numbers, selected,
     };
-    use ryo_table::{CellKind, ColumnRead as _, RowHit, table::service::columns};
+    use ryo_table::{CellKind, table::service::columns};
     if arguments.left_on.len() != arguments.right_on.len() {
         return Err(OperatorFault::ShapeMismatch);
     }
     let left_ords = ordinals(left_shape, &arguments.left_on)?;
     let right_ords = ordinals(right_shape, &arguments.right_on)?;
-    let left_len = usize::from(left.rows());
-    if left_len == 0 {
+    if usize::from(left.rows()) == 0 {
         return Ok(());
     }
     let output_columns = all_columns(left)?;
-    let right_len = usize::from(right.rows());
-    if right_len == 0 {
+    if usize::from(right.rows()) == 0 {
         for number in row_numbers(left.rows())? {
             selected(writer, left, &output_columns, number);
         }
         return Ok(());
     }
     if let ([left_ord], [right_ord]) = (left_ords.as_slice(), right_ords.as_slice()) {
-        let left_col = left.column(*left_ord);
-        for number in row_numbers(left.rows())? {
-            if right.find(*right_ord, left_col.at(number), |_| RowHit::Hit) != RowHit::Hit {
-                selected(writer, left, &output_columns, number);
-            }
-        }
-        return Ok(());
+        return run_single_key(
+            left,
+            right,
+            left.column(*left_ord),
+            *right_ord,
+            &output_columns,
+            writer,
+        );
     }
     let left_cols = columns(left_shape);
     let right_cols = columns(right_shape);
@@ -532,12 +631,7 @@ pub(crate) fn run_with_elision(
     match (lhs.as_slice(), ordered_right.as_slice()) {
         ([], []) => Ok(()),
         ([left_col], [right_col]) => {
-            for number in row_numbers(left.rows())? {
-                if right.find(*right_col, left_col.at(number), |_| RowHit::Hit) != RowHit::Hit {
-                    selected(writer, left, &output_columns, number);
-                }
-            }
-            Ok(())
+            run_single_key(left, right, *left_col, *right_col, &output_columns, writer)
         }
         _ => run_multi_key_probe(
             left,

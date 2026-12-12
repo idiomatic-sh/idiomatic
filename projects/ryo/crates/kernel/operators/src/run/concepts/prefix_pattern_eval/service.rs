@@ -138,8 +138,10 @@ fn emit_matched_tuple<T>(
 where
     T: TreeRead,
 {
-    if eval_guards(ctx.input.tree, &pattern.guards, regs) == Presence::Absent {
-        return WalkOutcome::Done;
+    match eval_guards(ctx, &pattern.guards, &pattern.child_counts, regs) {
+        EvalOutcome::Fallback => return WalkOutcome::Fallback,
+        EvalOutcome::NoMatch => return WalkOutcome::Done,
+        EvalOutcome::Match => {}
     }
     if ensure_rhs_validated(ctx, pattern, exec) == WalkOutcome::Fallback {
         return WalkOutcome::Fallback;

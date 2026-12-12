@@ -22,7 +22,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     let store = Store::<false>::default();
     let mut buffers = open(&store, WorkerShare(1_usize.into()));
     begin_active_selection(&mut buffers);
-    let scratch = &mut buffers.as_mut().prefix;
+    let scratch = buffers.as_mut().prefix_mut();
     scratch
         .hit_positions
         .resize(SOFT_CAP_PREFIX_HITS * 2, Position::from(0));

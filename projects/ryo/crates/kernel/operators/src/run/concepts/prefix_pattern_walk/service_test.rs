@@ -29,28 +29,15 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     sink.leave_node(Offset::from(2));
     let _done = ryo_tree::tree_write::service::finished(&mut sink);
 
-    let regs = [
-        Position::from(1_u32),
-        Position::from(2_u32),
-        Position::from(0_u32),
-        Position::from(0_u32),
-    ];
+    let mut regs =
+        [Position::from(0_u32); crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS];
+    regs[0] = Position::from(1_u32);
+    regs[1] = Position::from(2_u32);
     let guards = [
         PatternGuard::RegNe(PrefixReg(0), PrefixReg(1)),
         PatternGuard::OrdinalCmp(PrefixReg(1), PrefixReg(0), Comparator::Greater),
         PatternGuard::OrdinalLit(PrefixReg(0), Comparator::Equal, PatternChildOrdinal(0)),
     ];
-    assert_eq!(eval_guards(&tree, &guards, &regs), Presence::Present);
-    assert_eq!(
-        slice_for_extent(
-            &regs[..2],
-            Presence::Present,
-            Position::from(2_u32),
-            Presence::Present
-        ),
-        &[Position::from(1_u32)]
-    );
-
     let kind_words = [CellWord::from(10_u64), CellWord::from(11_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
     let input = PrefixPassInput {
@@ -60,6 +47,27 @@ fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
+    let guard_ctx = PatternEvalCtx {
+        predicates: &[],
+        input: &input,
+        is_own: Presence::Present,
+        limit: Position::from(3_u32),
+        has_embedded: Presence::Absent,
+        file_epoch: PrefixEpoch(1),
+    };
+    assert_eq!(
+        eval_guards(&guard_ctx, &guards, &[], &regs),
+        crate::run::concepts::prefix_match::service::EvalOutcome::Match
+    );
+    assert_eq!(
+        slice_for_extent(
+            &regs[..2],
+            Presence::Present,
+            Position::from(2_u32),
+            Presence::Present
+        ),
+        &[Position::from(1_u32)]
+    );
     let ctx = PatternEvalCtx {
         predicates: &[],
         input: &input,

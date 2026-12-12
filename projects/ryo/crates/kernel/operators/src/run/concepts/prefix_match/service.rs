@@ -1,9 +1,10 @@
 //! Per-element byte-slice resolution and condition evaluation for syntax prefix matchers.
 
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
+use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, FieldCondition, NodeCheck, PatternChildOrdinal, PrefixAtom, PrefixCondition,
-    PrefixExpr,
+    BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr,
 };
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
 use crate::prepare::concepts::prefix_predicates::service::eval_predicate;
@@ -348,4 +349,164 @@ where
         SpanBytes::NoSpan
     };
     eval_condition(&check.condition, predicates, kind_word, text, span)
+}
+
+/// Compare a signed 64-bit child count against a literal using `op`.
+#[inline]
+pub(crate) const fn eval_count_cmp(
+    lhs: PatternCountLit,
+    rhs: PatternCountLit,
+    op: Comparator,
+) -> Presence {
+    let holds = match op {
+        Comparator::Equal => lhs.0 == rhs.0,
+        Comparator::NotEqual => lhs.0 != rhs.0,
+        Comparator::Less => lhs.0 < rhs.0,
+        Comparator::LessOrEqual => lhs.0 <= rhs.0,
+        Comparator::Greater => lhs.0 > rhs.0,
+        Comparator::GreaterOrEqual => lhs.0 >= rhs.0,
+    };
+    if holds {
+        Presence::Present
+    } else {
+        Presence::Absent
+    }
+}
+
+/// Result of counting matching direct children for a [`ChildCountSpec`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChildCountOutcome {
+    /// Counted every matching direct child cleanly.
+    Count(ryo_table::Count),
+    /// Invalid span encountered; delegate matcher to `RunService`.
+    Fallback,
+}
+
+/// Bundled tree-extent context passed to child-count and pattern-guard evaluators.
+pub(crate) struct GuardEvalCtx<'a, T: TreeRead> {
+    /// Compiled byte predicates shared across the program.
+    pub predicates: &'a [BytePredicate],
+    /// Current file tree, source bytes, and kind-word tables.
+    pub input: &'a PrefixPassInput<'a, T>,
+    /// Whether the walk extent is restricted to the host file's own nodes.
+    pub is_own: Presence,
+    /// Upper position bound for visible tree nodes.
+    pub limit: Position,
+    /// Whether the file tree carries embedded subtrees.
+    pub has_embedded: Presence,
+}
+
+/// Count visible direct children of `parent` satisfying `spec` under `ctx`.
+pub(crate) fn count_matching_children<T>(
+    ctx: &GuardEvalCtx<'_, T>,
+    parent: Position,
+    spec: &ChildCountSpec,
+) -> ChildCountOutcome
+where
+    T: TreeRead,
+{
+    let tree = ctx.input.tree;
+    let mut count = 0_usize;
+    let mut check_child = |child: Position| -> Result<(), ()> {
+        for guard in &spec.child_ordinals {
+            if eval_ordinal_cmp(
+                PatternChildOrdinal(u32::from(tree.ordinal_of(child))),
+                guard.ordinal,
+                guard.op,
+            ) == Presence::Absent
+            {
+                return Ok(());
+            }
+        }
+        match eval_node_check(&spec.child_check, ctx.predicates, ctx.input, child) {
+            EvalOutcome::Fallback => Err(()),
+            EvalOutcome::NoMatch => Ok(()),
+            EvalOutcome::Match => {
+                count += 1;
+                Ok(())
+            }
+        }
+    };
+    if ctx.has_embedded == Presence::Present && ctx.is_own == Presence::Absent {
+        for child in tree.child_rows(parent) {
+            if u32::from(child) != 0 && child < ctx.limit && check_child(child).is_err() {
+                return ChildCountOutcome::Fallback;
+            }
+        }
+    } else {
+        for &child in tree.children_of(parent) {
+            if u32::from(child) != 0
+                && child < ctx.limit
+                && child != parent
+                && tree.parent_of(child) == parent
+                && check_child(child).is_err()
+            {
+                return ChildCountOutcome::Fallback;
+            }
+        }
+    }
+    ChildCountOutcome::Count(count.into())
+}
+
+/// Evaluate all pairwise, ordinal, and child-count guards on the fully bound `regs`.
+pub(crate) fn eval_pattern_guards<T>(
+    ctx: &GuardEvalCtx<'_, T>,
+    guards: &[PatternGuard],
+    child_counts: &[ChildCountSpec],
+    regs: &[Position; MAX_PATTERN_REGS],
+) -> EvalOutcome
+where
+    T: TreeRead,
+{
+    let tree = ctx.input.tree;
+    for guard in guards {
+        let holds = match *guard {
+            PatternGuard::RegNe(lhs, rhs) => {
+                regs.get(usize::from(lhs.0)) != regs.get(usize::from(rhs.0))
+            }
+            PatternGuard::OrdinalCmp(lhs, rhs, op) => {
+                let (Some(&lp), Some(&rp)) =
+                    (regs.get(usize::from(lhs.0)), regs.get(usize::from(rhs.0)))
+                else {
+                    return EvalOutcome::NoMatch;
+                };
+                eval_ordinal_cmp(
+                    PatternChildOrdinal(u32::from(tree.ordinal_of(lp))),
+                    PatternChildOrdinal(u32::from(tree.ordinal_of(rp))),
+                    op,
+                ) == Presence::Present
+            }
+            PatternGuard::OrdinalLit(reg, op, lit) => {
+                let Some(&pos) = regs.get(usize::from(reg.0)) else {
+                    return EvalOutcome::NoMatch;
+                };
+                eval_ordinal_cmp(
+                    PatternChildOrdinal(u32::from(tree.ordinal_of(pos))),
+                    lit,
+                    op,
+                ) == Presence::Present
+            }
+            PatternGuard::ChildCountLit(reg, idx, op, lit) => {
+                let (Some(&pos), Some(spec)) = (
+                    regs.get(usize::from(reg.0)),
+                    child_counts.get(usize::from(idx.0)),
+                ) else {
+                    return EvalOutcome::Fallback;
+                };
+                match count_matching_children(ctx, pos, spec) {
+                    ChildCountOutcome::Fallback => return EvalOutcome::Fallback,
+                    ChildCountOutcome::Count(cnt) => {
+                        let Ok(signed) = i64::try_from(usize::from(cnt)) else {
+                            return EvalOutcome::Fallback;
+                        };
+                        eval_count_cmp(PatternCountLit(signed), lit, op) == Presence::Present
+                    }
+                }
+            }
+        };
+        if !holds {
+            return EvalOutcome::NoMatch;
+        }
+    }
+    EvalOutcome::Match
 }

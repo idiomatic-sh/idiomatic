@@ -2042,3 +2042,629 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
     });
     assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
 }
+
+/// Run `assert_multihop_parity` across both `Own` and `Whole` extents for every root in `roots`.
+fn run_c3d_parity_trials(
+    program: &PreparedProgram,
+    roots: &[PlanNodeId],
+    frozen: &FrozenDictionary,
+    kind_words: &[CellWord],
+    field_words: &[CellWord],
+    seed: u64,
+    trials: usize,
+) {
+    let text_kinds = [
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+    ];
+    let mut rng = Rng(seed);
+    for trial in 0_usize..trials {
+        let (tree, source) = build_multihop_tree(&mut rng, trial % 3_usize == 0_usize);
+        for &root in roots {
+            for extent in [NativeExtent::Own, NativeExtent::Whole] {
+                let _rows = assert_multihop_parity(&MultiParityRun {
+                    program,
+                    root,
+                    tree: &tree,
+                    source: &source,
+                    base_dict: frozen,
+                    kind_words,
+                    field_words,
+                    text_kinds: &text_kinds,
+                    elem_extent: extent,
+                    edge_extent: extent,
+                    filled_edges: None,
+                });
+            }
+        }
+    }
+}
+
+/// Project named columns on `plan`.
+fn project_named(plan: &mut OwnedPlan<'_>, src: PlanNodeId, cols: &[&str]) -> PlanNodeId {
+    plan.push(
+        OperatorCall::Project(ProjectArguments {
+            from: 0.into(),
+            columns: cols
+                .iter()
+                .map(|name| ColumnName::from((*name).to_owned()))
+                .collect(),
+        }),
+        vec![PlanInput::Node(src)],
+    )
+}
+
+/// Extend `src` on `plan` with constant `(name, value)` pairs.
+fn extend_vals(
+    plan: &mut OwnedPlan<'_>,
+    src: PlanNodeId,
+    pairs: Vec<(&str, PlanConstant)>,
+) -> PlanNodeId {
+    use crate::operator_catalog::collections::operators::extend::item::ExtendArguments;
+    use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
+    plan.push(
+        OperatorCall::Extend(ExtendArguments {
+            from: 0.into(),
+            values: pairs
+                .into_iter()
+                .map(|(name, value)| ExtendedValue {
+                    name: ColumnName::from(name.to_owned()),
+                    value,
+                })
+                .collect(),
+        }),
+        vec![PlanInput::Node(src)],
+    )
+}
+
+/// Filter `src` where `cnt == lit` and project `id`.
+fn filter_cnt_eq(plan: &mut OwnedPlan<'_>, src: PlanNodeId, lit: i64) -> PlanNodeId {
+    use crate::compare::types::PlanNumber;
+    plan.push(
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: listed(vec![sel_item(col_unaliased("id"), "id")]),
+            condition: RowCondition::Tested(
+                cmp(
+                    Comparator::Equal,
+                    col_unaliased("cnt"),
+                    PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(lit.into()))),
+                )
+                .into(),
+            ),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }),
+        vec![PlanInput::Node(src)],
+    )
+}
+
+#[test]
+fn wave_c3d_extend_and_union_parity() {
+    use crate::compare::types::{LiteralText, PlanNumber};
+    use crate::operator_catalog::collections::operators::union::item::UnionArguments;
+
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let calls = plan.push_kind_filter("call", None);
+    let idents = plan.push_kind_filter("ident", Some("eval"));
+    let text = |raw: &str| PlanConstant::Text(LiteralText::from(raw.to_owned()));
+    let num = |val: i64| PlanConstant::Number(PlanNumber::Whole(val.into()));
+    let ext_calls = extend_vals(
+        &mut plan,
+        calls,
+        vec![
+            ("tag", text("brand_new_sym")),
+            ("flag", text("true")),
+            ("num", num(42_i64)),
+        ],
+    );
+    let b1 = project_named(&mut plan, ext_calls, &["id", "tag"]);
+    let ext_idents = extend_vals(&mut plan, idents, vec![("tag", text("brand_new_sym"))]);
+    let b2 = project_named(&mut plan, ext_idents, &["tag", "id"]);
+    let union_node = plan.push(
+        OperatorCall::Union(UnionArguments {
+            left: 0.into(),
+            right: 1.into(),
+            extra: vec![],
+        }),
+        vec![PlanInput::Node(b1), PlanInput::Node(b2)],
+    );
+    let ext_union = extend_vals(&mut plan, union_node, vec![("extra", num(9_i64))]);
+    let all_blocks_or_calls = plan.push(
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: listed(vec![sel_item(col_unaliased("id"), "id")]),
+            condition: RowCondition::Tested(
+                or_e(
+                    cmp(Comparator::Equal, col_unaliased("kind"), lit_str("block")),
+                    cmp(Comparator::Equal, col_unaliased("kind"), lit_str("call")),
+                )
+                .into(),
+            ),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }),
+        vec![PlanInput::Node(OwnedPlan::base_e())],
+    );
+    let anti_union = plan.push(
+        OperatorCall::Antijoin(AntijoinArguments {
+            left: 0.into(),
+            right: 1.into(),
+            left_on: vec![ColumnName::from(String::from("id"))],
+            right_on: vec![ColumnName::from(String::from("id"))],
+        }),
+        vec![
+            PlanInput::Node(all_blocks_or_calls),
+            PlanInput::Node(union_node),
+        ],
+    );
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let program = plan.prepare(&[ext_calls, ext_union, anti_union], kind_words, &mut dict);
+    assert_prefix_bound(&program, ext_calls);
+    assert_prefix_bound(&program, union_node);
+    assert_prefix_bound(&program, ext_union);
+    assert_prefix_bound(&program, anti_union);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    run_c3d_parity_trials(
+        &program,
+        &[ext_calls, ext_union, anti_union],
+        &frozen,
+        kind_words,
+        field_words,
+        0xC3D1_0001_u64,
+        20_usize,
+    );
+}
+
+#[test]
+fn wave_c3d_child_count_group_count_parity() {
+    use crate::operator_catalog::collections::operators::group_count::item::GroupCountArguments;
+    use crate::operator_catalog::concepts::arguments::types::CountedRows;
+
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let arg_edges = plan.push(
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Written("e".to_owned().into()),
+            }],
+            columns: listed(vec![
+                sel_item(col_aliased("e", "parent"), "parent"),
+                sel_item(col_aliased("e", "child"), "child"),
+            ]),
+            condition: RowCondition::Tested(
+                cmp(Comparator::Equal, col_aliased("e", "field"), lit_str("arg")).into(),
+            ),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }),
+        vec![PlanInput::Node(OwnedPlan::base_c())],
+    );
+    let counts = plan.push(
+        OperatorCall::GroupCount(GroupCountArguments {
+            from: 0.into(),
+            keys: vec![ColumnName::from(String::from("parent"))],
+            count: ColumnName::from(String::from("cnt")),
+            distinct: CountedRows::Distinct(ColumnName::from(String::from("child"))),
+        }),
+        vec![PlanInput::Node(arg_edges)],
+    );
+    let calls = plan.push_kind_filter("call", None);
+    let call_with_cnt = plan.push(
+        select_pair_call(
+            "c",
+            "g",
+            vec![
+                sel_item(col_aliased("c", "id"), "id"),
+                sel_item(col_aliased("g", "cnt"), "cnt"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("c", "id"),
+                col_aliased("g", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(calls), PlanInput::Node(counts)],
+    );
+    let cnt_eq_1 = filter_cnt_eq(&mut plan, call_with_cnt, 1_i64);
+    let cnt_eq_0 = filter_cnt_eq(&mut plan, call_with_cnt, 0_i64);
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let program = plan.prepare(&[call_with_cnt, cnt_eq_1, cnt_eq_0], kind_words, &mut dict);
+    assert_prefix_bound(&program, call_with_cnt);
+    assert_prefix_bound(&program, cnt_eq_1);
+    assert_prefix_bound(&program, cnt_eq_0);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    run_c3d_parity_trials(
+        &program,
+        &[call_with_cnt, cnt_eq_1, cnt_eq_0],
+        &frozen,
+        kind_words,
+        field_words,
+        0xC3D2_0002_u64,
+        20_usize,
+    );
+}
+
+#[test]
+fn wave_c3d_six_reg_chain_and_source_matches_parity() {
+    use crate::compare::types::LiteralText;
+    use crate::operator_catalog::collections::operators::source_matches::item::SourceMatchesArguments;
+    use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
+
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let g_base = OwnedPlan::base_c();
+    let leaf = plan.push_kind_filter("ident", None);
+    let mut cur = plan.push(
+        select_pair_call(
+            "n",
+            "e",
+            vec![
+                sel_item(col_aliased("n", "id"), "r0"),
+                sel_item(col_aliased("e", "parent"), "r_top"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("n", "id"),
+                col_aliased("e", "child"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(leaf), PlanInput::Node(g_base)],
+    );
+    for _hop in 0_usize..4_usize {
+        cur = plan.push(
+            select_pair_call(
+                "l",
+                "e",
+                vec![
+                    sel_item(col_aliased("l", "r0"), "r0"),
+                    sel_item(col_aliased("e", "parent"), "r_top"),
+                ],
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("l", "r_top"),
+                    col_aliased("e", "child"),
+                ),
+                ProbeMark::Unmarked,
+            ),
+            vec![PlanInput::Node(cur), PlanInput::Node(g_base)],
+        );
+    }
+    let idents = plan.push_kind_filter("ident", None);
+    let sm = plan.push(
+        OperatorCall::SourceMatches(SourceMatchesArguments {
+            from: 0.into(),
+            span: ColumnName::from(String::from("span")),
+            base_line: OptionalColumn::Unwritten,
+            pattern: LiteralText::from(String::from("eval|alpha")),
+            output: ColumnName::from(String::from("mspan")),
+            line_output: OptionalColumn::Unwritten,
+            capture: OptionalColumn::Unwritten,
+            capture_output: OptionalColumn::Unwritten,
+            capture_text_output: OptionalColumn::Unwritten,
+            capture_line_output: OptionalColumn::Unwritten,
+            capture_texts: vec![],
+        }),
+        vec![PlanInput::Node(idents)],
+    );
+    let sm_distinct = plan.push(
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: listed(vec![sel_item(col_unaliased("id"), "id")]),
+            condition: RowCondition::Every,
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }),
+        vec![PlanInput::Node(sm)],
+    );
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let program = plan.prepare(&[cur, sm_distinct], kind_words, &mut dict);
+    assert_prefix_bound(&program, cur);
+    assert_prefix_bound(&program, sm_distinct);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    run_c3d_parity_trials(
+        &program,
+        &[cur, sm_distinct],
+        &frozen,
+        kind_words,
+        field_words,
+        0xC3D3_0003_u64,
+        10_usize,
+    );
+}
+
+#[test]
+fn wave_c3d_union_and_group_count_preserve_invalid_span_faults() {
+    use crate::operator_catalog::collections::operators::group_count::item::GroupCountArguments;
+    use crate::operator_catalog::collections::operators::union::item::UnionArguments;
+    use crate::operator_catalog::concepts::arguments::types::CountedRows;
+
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let g_base = OwnedPlan::base_c();
+    let idents = plan.push_kind_filter("ident", Some("x"));
+    let calls = plan.push_kind_filter("call", Some("eval"));
+    // Union where branch 0 matches cleanly ("ident" = "x") while branch 1 has OOB span ("call" = "eval")!
+    let union_fault = plan.push(
+        OperatorCall::Union(UnionArguments {
+            left: 0.into(),
+            right: 1.into(),
+            extra: vec![],
+        }),
+        vec![PlanInput::Node(idents), PlanInput::Node(calls)],
+    );
+    // Child-count GroupCount where child reads text ("call" = "eval") and has OOB span!
+    let call_edges = plan.push(
+        select_pair_call(
+            "e",
+            "c",
+            vec![
+                sel_item(col_aliased("e", "parent"), "parent"),
+                sel_item(col_aliased("e", "child"), "child"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("e", "child"),
+                col_aliased("c", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(g_base), PlanInput::Node(calls)],
+    );
+    let gc_fault = plan.push(
+        OperatorCall::GroupCount(GroupCountArguments {
+            from: 0.into(),
+            keys: vec![ColumnName::from(String::from("parent"))],
+            count: ColumnName::from(String::from("cnt")),
+            distinct: CountedRows::Every,
+        }),
+        vec![PlanInput::Node(call_edges)],
+    );
+    let roots = plan.push_kind_filter("root", None);
+    let block_gc_fault = plan.push(
+        select_pair_call(
+            "b",
+            "g",
+            vec![
+                sel_item(col_aliased("b", "id"), "id"),
+                sel_item(col_aliased("g", "cnt"), "cnt"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("b", "id"),
+                col_aliased("g", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(roots), PlanInput::Node(gc_fault)],
+    );
+    let program = plan.prepare(&[union_fault, block_gc_fault], kind_words, &mut dict);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    assert_bound_and_call_oob_invalid_span(&program, union_fault, &frozen, kind_words, field_words);
+    assert_bound_and_call_oob_invalid_span(
+        &program,
+        block_gc_fault,
+        &frozen,
+        kind_words,
+        field_words,
+    );
+}
+
+#[test]
+fn wave_c3d_union_single_bag_branch_deduplicates() {
+    use crate::operator_catalog::collections::operators::project::item::ProjectArguments;
+    use crate::operator_catalog::collections::operators::union::item::UnionArguments;
+
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let push_bag_kind = |pl: &mut OwnedPlan<'_>, kind_name: &str| {
+        let filtered = pl.push_kind_filter(kind_name, None);
+        pl.push(
+            OperatorCall::Project(ProjectArguments {
+                from: 0.into(),
+                columns: vec![ColumnName::from(String::from("kind"))],
+            }),
+            vec![PlanInput::Node(filtered)],
+        )
+    };
+    let b0 = push_bag_kind(&mut plan, "ident");
+    let b1 = push_bag_kind(&mut plan, "block");
+    let union_node = plan.push(
+        OperatorCall::Union(UnionArguments {
+            left: 0.into(),
+            right: 1.into(),
+            extra: vec![],
+        }),
+        vec![PlanInput::Node(b0), PlanInput::Node(b1)],
+    );
+    let program = plan.prepare(&[union_node], kind_words, &mut dict);
+    assert_prefix_bound(&program, union_node);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let tree = build_two_ident_call_tree(7);
+    let rows = run_own_parity(
+        &program,
+        union_node,
+        &tree,
+        b"eval ok",
+        &frozen,
+        kind_words,
+        field_words,
+    )
+    .expect("single-branch union ok");
+    assert_eq!(rows, vec![vec!["S:ident".to_owned()]]);
+}
+
+fn push_source_matches_step(
+    plan: &mut OwnedPlan<'_>,
+    src: PlanNodeId,
+    span: &str,
+    pat: &str,
+) -> PlanNodeId {
+    use crate::compare::types::LiteralText;
+    use crate::operator_catalog::collections::operators::source_matches::item::SourceMatchesArguments;
+    use crate::operator_catalog::concepts::arguments::types::OptionalColumn;
+
+    plan.push(
+        OperatorCall::SourceMatches(SourceMatchesArguments {
+            from: 0.into(),
+            span: ColumnName::from(String::from(span)),
+            base_line: OptionalColumn::Unwritten,
+            pattern: LiteralText::from(String::from(pat)),
+            output: ColumnName::from(String::from("mspan")),
+            line_output: OptionalColumn::Unwritten,
+            capture: OptionalColumn::Unwritten,
+            capture_output: OptionalColumn::Unwritten,
+            capture_text_output: OptionalColumn::Unwritten,
+            capture_line_output: OptionalColumn::Unwritten,
+            capture_texts: vec![],
+        }),
+        vec![PlanInput::Node(src)],
+    )
+}
+
+#[test]
+fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let calls = plan.push_kind_filter("call", None);
+    let idents = plan.push_kind_filter("ident", None);
+    let call_kids = plan.push(
+        select_pair_call(
+            "c",
+            "e",
+            vec![
+                sel_item(col_aliased("c", "id"), "a_id"),
+                sel_item(col_aliased("c", "span"), "a_span"),
+                sel_item(col_aliased("e", "child"), "child"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("c", "id"),
+                col_aliased("e", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(calls), PlanInput::Node(OwnedPlan::base_c())],
+    );
+    let pair = plan.push(
+        select_pair_call(
+            "l",
+            "i",
+            vec![
+                sel_item(col_aliased("l", "a_id"), "a_id"),
+                sel_item(col_aliased("l", "a_span"), "a_span"),
+                sel_item(col_aliased("i", "span"), "b_span"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("l", "child"),
+                col_aliased("i", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(call_kids), PlanInput::Node(idents)],
+    );
+    let push_proj = |pl: &mut OwnedPlan<'_>, src: PlanNodeId, cols: &[&str]| {
+        pl.push(
+            OperatorCall::Select(SelectArguments {
+                sources: vec![SelectSource {
+                    step: 0.into(),
+                    alias: SourceAlias::Unwritten,
+                }],
+                columns: listed(
+                    cols.iter()
+                        .map(|name| sel_item(col_unaliased(name), name))
+                        .collect(),
+                ),
+                condition: RowCondition::Every,
+                probe: ProbeMark::Unmarked,
+                count: CountMark::Unmarked,
+            }),
+            vec![PlanInput::Node(src)],
+        )
+    };
+    let sm1 = push_source_matches_step(&mut plan, pair, "a_span", "x");
+    let sm1_out = push_proj(&mut plan, sm1, &["a_id", "b_span"]);
+    let sm2 = push_source_matches_step(&mut plan, sm1_out, "b_span", "never_matches");
+    let sm2_out = push_proj(&mut plan, sm2, &["a_id"]);
+    let program = plan.prepare(&[sm2_out], kind_words, &mut dict);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
+    sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
+    sink.leave_node(Offset::from(999));
+    sink.leave_node(Offset::from(999));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let outcome = run_own_parity(
+        &program,
+        sm2_out,
+        &tree,
+        b"eval",
+        &frozen,
+        kind_words,
+        field_words,
+    );
+    assert!(matches!(
+        outcome,
+        Err(OperatorFault::InvalidSourceMatchSpan)
+    ));
+}
