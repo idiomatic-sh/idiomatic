@@ -23,7 +23,8 @@ use crate::domain::{
 };
 use crate::outbound::syntax::{interface::SyntaxPort, types::SyntaxSource};
 use ryo_language::{
-    ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, WalkError, WrittenTarget,
+    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees as _,
+    TreesService, WalkError, WrittenTarget,
 };
 use std::collections::HashSet;
 use swc_atoms::Atom;
@@ -342,9 +343,8 @@ fn lexical(out: &mut impl Output, tokens: &[RecordedToken], length: Offset) {
 /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
 /// tokens its tokenizer delivered.
 fn reading(out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
-    let readable = std::str::from_utf8(text.0).map_or_else(|error| error.valid_up_to(), str::len);
-    let source =
-        std::str::from_utf8(text.0.get(..readable).unwrap_or_default()).unwrap_or_default();
+    let source = <&str>::from(TreesService.readable_text(ByteSlice::from(text.0)).0);
+    let readable = source.len();
     let lexer = Lexer::new(StringInput::new(
         source,
         BytePos(1),

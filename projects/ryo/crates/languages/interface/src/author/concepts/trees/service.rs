@@ -118,14 +118,10 @@ impl Trees for TreesService {
 
     fn readable_text<'b>(&self, bytes: ByteSlice<'b>) -> ReadableText<'b> {
         let raw = <&[u8]>::from(bytes);
-        let text = match std::str::from_utf8(raw) {
-            Ok(valid) => valid,
-            Err(error) => raw
-                .get(..error.valid_up_to())
-                .map_or_else(Default::default, |prefix| {
-                    std::str::from_utf8(prefix).unwrap_or_default()
-                }),
-        };
+        let text = raw
+            .utf8_chunks()
+            .next()
+            .map_or_else(Default::default, |chunk| chunk.valid());
         ReadableText(NameText::from(text))
     }
 
