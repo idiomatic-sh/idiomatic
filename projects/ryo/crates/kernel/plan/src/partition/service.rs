@@ -4,7 +4,9 @@ use crate::expansion::service::{bases, calls, emit, shape};
 use crate::expansion::types::Steps;
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::lower::types::RuleEmit;
-use crate::partition::concepts::anchors::service::{all_bases_scope_only, has_unsliced_host};
+use crate::partition::concepts::anchors::service::{
+    ProjectRelations, all_bases_scope_only, has_unsliced_host,
+};
 use crate::partition::concepts::anchors::types::{
     AnchorMode, HeldRead, HeldShape, ScopeOnly, UnslicedHost,
 };
@@ -20,7 +22,7 @@ use crate::partition::types::{
 };
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope};
-use ryo_relations::{Relation, RowScope};
+use ryo_relations::Relation;
 use ryo_table::{CellKind, NameText};
 
 /// Concrete [`Partition`] service deciding cuts and slices from expanded [`Steps`].
@@ -28,6 +30,8 @@ use ryo_table::{CellKind, NameText};
 pub struct PartitionService<I> {
     /// Classify ordinary step locality and convert it to worker scopes.
     locality: RuleLocality<I>,
+    /// Identify project relations held for possible file slicing.
+    relations: ProjectRelations<I>,
     /// Determine the cut and the dependencies that cross the file boundary.
     cuts: RuleCuts<I>,
     /// Measuring adapter injected at construction.
@@ -43,6 +47,7 @@ impl<I> PartitionService<I> {
     {
         Self {
             locality: RuleLocality::new(instruments.clone()),
+            relations: ProjectRelations::new(instruments.clone()),
             cuts: RuleCuts::new(instruments.clone()),
             instruments,
         }
@@ -96,7 +101,7 @@ impl<I: Instruments> Partition for PartitionService<I> {
 impl<I: Instruments> PartitionService<I> {
     /// Compute the full [`PartitionedRule`] for one rule over expanded steps.
     fn partition_rule(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-        let held = project_catalog_relations(steps);
+        let held = self.relations.project_catalog_relations(steps);
         let ordinary = self.locality.classify_scopes(steps, rule);
         let slice = compute_file_slice(steps, rule, &held);
         let cut = self
@@ -104,25 +109,6 @@ impl<I: Instruments> PartitionService<I> {
             .compute_rule_cut(steps, rule, &ordinary.local, &ordinary.scopes);
         partitioned_rule(cut, slice, ordinary.scopes)
     }
-}
-
-/// Collect distinct project-scoped catalog relations in step encounter order.
-fn project_catalog_relations(steps: &Steps) -> Vec<Relation> {
-    let mut relations = Vec::new();
-    for place in 0..calls(steps).len() {
-        for base in bases(steps, StepNumber::from(place)) {
-            if let BaseUse::Catalog {
-                relation,
-                scope: RowScope::Project,
-                ..
-            } = base
-                && !relations.contains(relation)
-            {
-                relations.push(*relation);
-            }
-        }
-    }
-    relations
 }
 
 /// Compute whether the rule's held project relations can be sliced per file.

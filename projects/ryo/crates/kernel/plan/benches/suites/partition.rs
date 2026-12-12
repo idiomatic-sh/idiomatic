@@ -520,3 +520,53 @@ impl ReplayCase<ryo_replay::RecordingKit> for FilterReplay {
         matches_rows(checks, "pushed-predicate", expected, &found);
     }
 }
+
+/// Resolve the held catalog relation for a file-keyed project join.
+pub(crate) struct SliceReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for SliceReplay {
+    const OPERATION: OperationId = OperationId::new("plan.project-relations");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = crossing_inputs(capture, "controls/sliced.ryoql")?;
+        Ok(Preparation {
+            prepared: LowerInput {
+                service: service(kit.at_point(
+                    "ryo_plan::partition::concepts::anchors::service::project_catalog_relations",
+                )),
+                inputs,
+            },
+            expected: expected_lines(capture, "SLICE\t")?,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        if let [rule] = actual.rules.as_slice()
+            && let ryo_plan::RuleSlice::Sliced(slice) = &rule.slice
+            && slice.steps.len() == rule.steps.len()
+            && slice
+                .steps
+                .iter()
+                .all(|scope| *scope == ryo_operators::StepScope::PerFile)
+        {
+            for relation in &slice.relations {
+                found.push(format!("SLICE\trelation={relation:?}"));
+            }
+        }
+        matches_rows(checks, "held-relations", expected, &found);
+    }
+}

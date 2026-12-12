@@ -12,6 +12,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.project-relations" = "src/partition/concepts/anchors/service.rs"
 "plan.pushdown" = "src/partition/concepts/pushdown/service.rs"
 "plan.subject-columns" = "src/partition/concepts/columns/service.rs"
 "plan.node-origin" = "src/partition/concepts/origin/service.rs"
@@ -33,6 +34,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.project-relations" = 1
 "plan.pushdown" = 1
 "plan.subject-columns" = 1
 "plan.node-origin" = 1
@@ -64,6 +66,12 @@ path = "controls/filtered.ryoql"
 roles = ["input"]
 sha256 = "97b41fef56b279e2a649f6169c9d5c65b2c2ad3af9dcbc10396553c72cef3261"
 
+# The module lookup has one file column, allowing per-file slicing.
+[[files]]
+path = "controls/sliced.ryoql"
+roles = ["input"]
+sha256 = "43137d471ec2f73de597067f6019758f1556683a104c417c39cf60c0307d718e"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -88,7 +96,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "6c1410eed360bcda8f4ba7fd1d9ab1194c54fcd59b4276999ae2dcff56077889"
+sha256 = "2ffd8bfea885c34812864ccf7341a2711d213d9fe516236b0b65d7b87259429b"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -622,7 +630,38 @@ point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.project-relations"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.project-relations" = ["held-relations"]
 "plan.pushdown" = ["pushed-predicate"]
 "plan.subject-columns" = ["dependency-crossing"]
 "plan.node-origin" = ["parent-column-demand"]

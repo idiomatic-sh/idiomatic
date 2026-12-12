@@ -12,6 +12,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.project-relations" = "src/partition/concepts/anchors/service.rs"
 "plan.pushdown" = "src/partition/concepts/pushdown/service.rs"
 "plan.subject-columns" = "src/partition/concepts/columns/service.rs"
 "plan.node-origin" = "src/partition/concepts/origin/service.rs"
@@ -33,6 +34,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.project-relations" = 1
 "plan.pushdown" = 1
 "plan.subject-columns" = 1
 "plan.node-origin" = 1
@@ -64,6 +66,13 @@ path = "controls/filtered.ryoql"
 roles = ["input"]
 sha256 = "c11311576e88bdecfc3b171cd88e56c70ed1aa62cf16b3cf9a43adbd743c650c"
 
+# Isolate the first captured syntax kind from suppression observations.
+# The module lookup has one file column, allowing per-file slicing.
+[[files]]
+path = "controls/sliced.ryoql"
+roles = ["input"]
+sha256 = "275a1938c3e74b784036de64d20bb81204e9960a26a8e34c66fa3c4b48c9c4dd"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -83,7 +92,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "8705d29111565aa8d180265c5fd8ea7922702b7b0129d3b3265c97f69e31aa10"
+sha256 = "6166831d3215c6b9095ac57491043deeb3deeac4eeed8a40b0fdd2711e9b8b8f"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -667,7 +676,38 @@ point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters"
 calls = 3
 counts = {}
 
+[[points]]
+operation = "plan.project-relations"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.partition"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations"
+calls = 3
+counts = {}
+
 [expected_outputs]
+"plan.project-relations" = ["held-relations"]
 "plan.pushdown" = ["pushed-predicate"]
 "plan.subject-columns" = ["dependency-crossing"]
 "plan.node-origin" = ["parent-column-demand"]

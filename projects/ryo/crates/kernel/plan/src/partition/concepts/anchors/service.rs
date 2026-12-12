@@ -8,6 +8,7 @@ use crate::partition::concepts::anchors::types::{
 use crate::partition::concepts::columns::service::{find_column_kind, shape_columns};
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::types::BaseUse;
+use instrumentation::Instruments;
 use ryo_operators::{EdgeKeys, StepNumber};
 use ryo_relations::{Relation, RowScope};
 use ryo_table::{CellKind, ColumnName, NameText, Shape};
@@ -159,5 +160,42 @@ pub(crate) fn shape_has_anchor(step_shape: &Shape, mode: AnchorMode) -> AnchorSt
         AnchorStatus::Anchored
     } else {
         AnchorStatus::Free
+    }
+}
+
+/// Find project-wide catalog bases that could be anchored to the current file.
+#[derive(Debug)]
+pub(crate) struct ProjectRelations<I> {
+    /// Shared with the partition service.
+    instruments: I,
+}
+
+impl<I: Instruments> ProjectRelations<I> {
+    /// Bind the measuring adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Collect distinct project-scoped catalog relations in step encounter order.
+    pub(crate) fn project_catalog_relations(&self, steps: &Steps) -> Vec<Relation> {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::project_catalog_relations)).into(),
+            || {
+                let mut relations = Vec::new();
+                for place in 0..calls(steps).len() {
+                    for base in bases(steps, StepNumber::from(place)) {
+                        if let BaseUse::Catalog {
+                            relation,
+                            scope: RowScope::Project,
+                            ..
+                        } = base
+                            && !relations.contains(relation)
+                        {
+                            relations.push(*relation);
+                        }
+                    }
+                }
+                relations
+            },
+        )
     }
 }

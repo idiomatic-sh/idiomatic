@@ -1,15 +1,15 @@
 //! Unit tests for file-anchoring rules and base relation scope checks.
 
-use crate::cases::{ALPHA_ROOT_QUERY, single_pack};
+use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::ExpansionService;
 use crate::partition::concepts::anchors::service::{
-    all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
+    ProjectRelations, all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
 };
 use crate::partition::concepts::anchors::types::{AnchorMode, AnchorStatus, BaseScope, ScopeOnly};
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, StepNumber};
-use ryo_relations::CatalogService;
+use ryo_relations::{CatalogService, Relation};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 
 #[test]
@@ -43,4 +43,35 @@ fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
         is_wide_base(&expanded.steps, StepNumber::from(0_usize), &[]),
         BaseScope::Local
     );
+}
+
+#[test]
+fn collect_only_project_relations_across_local_and_repeated_reads() {
+    let pack = single_pack(
+        "mixed",
+        r#"
+let n = select id, file from "syntax-tree";
+let a = select file, path from "module-identity";
+let b = select file from "module-identity";
+let joined = select l.file, l.id from n as l join a as r on l.file = r.file;
+let answer = select l.file, l.id from joined as l join b as r on l.file = r.file;
+emit answer subject file key(id);"#,
+    );
+    let expanded = ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off)
+        .expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
+    let log = TestEventLog::default();
+    let owner = ProjectRelations::new(log.clone());
+    let point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    assert_eq!(
+        owner.project_catalog_relations(&expanded.steps),
+        [Relation::ModuleIdentity]
+    );
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
 }
