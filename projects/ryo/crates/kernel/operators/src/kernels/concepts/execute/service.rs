@@ -22,6 +22,7 @@ use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, lazy_writ
 use crate::run::interface::PlanInputs;
 use crate::run::service::{publish, publish_optional};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
+use instrumentation::Instruments as _;
 use ryo_table::{RowHit, StoredRead as _, Tables};
 
 /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
@@ -542,61 +543,68 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
         P: PlanInputs<S>,
         R: Resources,
     {
-        let Some(source) = primary else {
-            return Err(OperatorFault::MissingInput);
-        };
-        let Some(shape) = node.source_shapes.first() else {
-            return Err(OperatorFault::MissingInput);
-        };
-        let file_domain = unary::effective_file_domain(run);
-        let phase = run.inputs.phase();
-        if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
-            let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
-            let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
-                shape,
-                phase,
-                file_domain,
-                resources: run.resources,
-            };
-            self.execute_eager_unary::<R>(&mut ctx, &node.call, step, source, shape, &mut out)?;
-            let result = ryo_table::TableWrite::finish(out);
-            publish(run, result);
-            return Ok(());
-        }
-        let result = {
-            let state = run.buffers.as_mut();
-            let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
-            let Some(prepared) = state.prepared_shapes.get(slot.0) else {
-                return Err(OperatorFault::NotRun);
-            };
-            let mut out = lazy_writer_from(
-                &mut state.store,
-                prepared,
-                unary::lazy_room(&node.call, source.rows()),
-            );
-            let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
-                shape,
-                phase,
-                file_domain,
-                resources: run.resources,
-            };
-            let mut scratch = crate::kernels::concepts::unary::types::UnaryScratch {
-                graph: &mut state.graph,
-                projected: &mut state.projected,
-                numbers: &mut state.numbers,
-            };
-            let outcome = self.execute_unary::<S, R>(
-                &mut ctx,
-                &mut scratch,
-                &node.call,
-                step,
-                source,
-                &mut out,
-            );
-            finish_lazy(out, outcome)?
-        };
-        publish_optional(run, result);
-        Ok(())
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::run_unary)).into(),
+            || {
+                let Some(source) = primary else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let Some(shape) = node.source_shapes.first() else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let file_domain = unary::effective_file_domain(run);
+                let phase = run.inputs.phase();
+                if unary::writer_mode(&node.call) == unary::UnaryWriterMode::EagerColumnar {
+                    let mut out = unary::open(run.buffers, run.node, &node.call, source)?;
+                    let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
+                        shape,
+                        phase,
+                        file_domain,
+                        resources: run.resources,
+                    };
+                    self.execute_eager_unary::<R>(
+                        &mut ctx, &node.call, step, source, shape, &mut out,
+                    )?;
+                    let result = ryo_table::TableWrite::finish(out);
+                    publish(run, result);
+                    return Ok(());
+                }
+                let result = {
+                    let state = run.buffers.as_mut();
+                    let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
+                    let Some(prepared) = state.prepared_shapes.get(slot.0) else {
+                        return Err(OperatorFault::NotRun);
+                    };
+                    let mut out = lazy_writer_from(
+                        &mut state.store,
+                        prepared,
+                        unary::lazy_room(&node.call, source.rows()),
+                    );
+                    let mut ctx = crate::kernels::concepts::unary::types::UnaryContext {
+                        shape,
+                        phase,
+                        file_domain,
+                        resources: run.resources,
+                    };
+                    let mut scratch = crate::kernels::concepts::unary::types::UnaryScratch {
+                        graph: &mut state.graph,
+                        projected: &mut state.projected,
+                        numbers: &mut state.numbers,
+                    };
+                    let outcome = self.execute_unary::<S, R>(
+                        &mut ctx,
+                        &mut scratch,
+                        &node.call,
+                        step,
+                        source,
+                        &mut out,
+                    );
+                    finish_lazy(out, outcome)?
+                };
+                publish_optional(run, result);
+                Ok(())
+            },
+        )
     }
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
     fn run_standard<'r, D, S, P, R>(

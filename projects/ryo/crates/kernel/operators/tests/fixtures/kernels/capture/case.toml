@@ -52,3 +52,24 @@ operation = "item.capture"
 point = "ryo_operators::operator_catalog::collections::operators::capture::item::run"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "capture"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "capture"
+point = "ryo_operators::kernels::concepts::execute::service::run_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "capture"
+point = "ryo_operators::kernels::concepts::unary::service::execute_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

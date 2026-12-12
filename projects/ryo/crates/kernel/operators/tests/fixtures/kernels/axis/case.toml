@@ -52,3 +52,10 @@ operation = "item.axis"
 point = "ryo_operators::operator_catalog::collections::operators::axis::item::run"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "axis"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

@@ -51,3 +51,53 @@ fn runs_unary_kernels_end_to_end() {
         ));
     }
 }
+
+#[test]
+fn execute_unary_preserves_rows_or_fault_across_service_spans() {
+    use ryo_symbols::Intern as _;
+    for outcome in ["Succeeded", "Failed"] {
+        let kit = instrumentation::recording::Recorder::default();
+        let mut work = workload(OperatorName::Words, 1, kit.clone()).unwrap();
+        if outcome == "Failed" {
+            work.context.dictionary =
+                ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+            let id = work.context.dictionary.intern([0xff].as_slice().into());
+            assert_eq!(u32::from(id), 0);
+            assert!(matches!(
+                execute(&mut work),
+                Err(crate::OperatorFault::SourceNotText)
+            ));
+            assert!(matches!(
+                crate::run::service::table(&work.worker, work.node),
+                NodeTable::Absent
+            ));
+        } else {
+            let NodeTable::Materialized(output) = execute(&mut work).unwrap() else {
+                panic!("one input spelling produces three words");
+            };
+            assert_eq!(
+                output.rows_as_words(),
+                [
+                    [0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 1],
+                    [0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 2],
+                    [0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 3],
+                ]
+            );
+        }
+        let snapshot = kit.snapshot().expect("all worker spans closed");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        for name in [
+            "ryo_operators::kernels::service::kernel",
+            "ryo_operators::kernels::concepts::execute::service::run_unary",
+            "ryo_operators::kernels::concepts::unary::service::execute_unary",
+        ] {
+            assert_eq!(points[name].calls, 1);
+            assert_eq!(points[name].outcomes[outcome], 1);
+        }
+        assert_eq!(
+            points["ryo_operators::operator_catalog::collections::operators::words::item::run"]
+                .calls,
+            1
+        );
+    }
+}

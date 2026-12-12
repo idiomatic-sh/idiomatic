@@ -58,3 +58,10 @@ operation = "item.antijoin"
 point = "ryo_operators::operator_catalog::collections::operators::antijoin::item::run_with_context"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "antijoin"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

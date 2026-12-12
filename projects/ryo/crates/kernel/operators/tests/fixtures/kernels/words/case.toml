@@ -16,9 +16,15 @@ roles = ["expected"]
 sha256 = "bfef2167f6c4b8b4f639eb9a479751a530910dea7c79e2e7de9db7b536d51013"
 
 [components]
+"kernel.execute-unary" = "src/kernels/concepts/unary/service.rs"
+"kernel.run-unary" = "src/kernels/concepts/execute/service.rs"
+"kernel.dispatch" = "src/kernels/service.rs"
 "item.words" = "src/operator_catalog/collections/operators/words/item.rs"
 
 [operations]
+"kernel.execute-unary" = 1
+"kernel.run-unary" = 1
+"kernel.dispatch" = 1
 "item.words" = 1
 
 [[points]]
@@ -26,3 +32,24 @@ operation = "item.words"
 point = "ryo_operators::operator_catalog::collections::operators::words::item::run"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "kernel.dispatch"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.run-unary"
+point = "ryo_operators::kernels::concepts::execute::service::run_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.execute-unary"
+point = "ryo_operators::kernels::concepts::unary::service::execute_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

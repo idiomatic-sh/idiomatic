@@ -36,6 +36,7 @@ use crate::operator_catalog::collections::operators::select::types::{SelectArgum
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
 use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
 use crate::operator_catalog::concepts::select_execution::service::{
     next_candidate, open_candidates_with_reach,
 };
@@ -2742,38 +2743,43 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
         P: PlanInputs<Store>,
         R: Resources,
     {
-        let run = run.as_mut();
-        let node = check_step_ready(run.program, run.buffers, run.node, step)?;
-        let mut state = KernelState {
-            primary_counted: PrimaryCount::Pending,
-            primary_bucket: None,
-            probe_span: None,
-            anti_phase: None,
-            union_next: 0,
-            anti_stack: Vec::new(),
-            pair_probe: None,
-        };
-        loop {
-            match self.step_kernel(run, node, step.as_ref(), &mut state) {
-                Ok(KernelProgress::Done) => return Ok(()),
-                Ok(KernelProgress::NeedNode(producer)) => {
-                    if let Err(fault) = run.driver.run(
-                        run.program,
-                        producer,
-                        run.buffers,
-                        run.inputs,
-                        run.resources,
-                    ) {
-                        self.abort_kernel(run, state);
-                        return Err(fault);
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::kernel)).into(),
+            || {
+                let run = run.as_mut();
+                let node = check_step_ready(run.program, run.buffers, run.node, step)?;
+                let mut state = KernelState {
+                    primary_counted: PrimaryCount::Pending,
+                    primary_bucket: None,
+                    probe_span: None,
+                    anti_phase: None,
+                    union_next: 0,
+                    anti_stack: Vec::new(),
+                    pair_probe: None,
+                };
+                loop {
+                    match self.step_kernel(run, node, step.as_ref(), &mut state) {
+                        Ok(KernelProgress::Done) => return Ok(()),
+                        Ok(KernelProgress::NeedNode(producer)) => {
+                            if let Err(fault) = run.driver.run(
+                                run.program,
+                                producer,
+                                run.buffers,
+                                run.inputs,
+                                run.resources,
+                            ) {
+                                self.abort_kernel(run, state);
+                                return Err(fault);
+                            }
+                        }
+                        Err(fault) => {
+                            self.abort_kernel(run, state);
+                            return Err(fault);
+                        }
                     }
                 }
-                Err(fault) => {
-                    self.abort_kernel(run, state);
-                    return Err(fault);
-                }
-            }
-        }
+            },
+        )
     }
 }
 
