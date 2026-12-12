@@ -36,7 +36,10 @@ use ryo_query::outbound::session_report::factory::{
     CheckSessionLineConnection, check_session_line,
 };
 use ryo_query::outbound::session_report::interface::SessionReportPort;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
 use std::marker::PhantomData;
 use std::path::Path;
 use tempfile::TempDir;
@@ -213,6 +216,38 @@ where
             Ok(rows) => matches_rows(checks, "query.rows summary", expected, &rows),
             Err(err) => checks.check("query.rows summary", Err(err)),
         }
+    }
+}
+
+/// Select one production phase of the same captured run and verify its finished table.
+pub(crate) struct RowsPhaseReplay<const REPORT: bool>;
+
+impl<const REPORT: bool> ReplayCase<RecordingKit> for RowsPhaseReplay<REPORT> {
+    const OPERATION: OperationId = OperationId::new(if REPORT {
+        "query.rows.report"
+    } else {
+        "query.rows.request"
+    });
+    type Prepared = RowsState<ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Result<Vec<String>, ReplayError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        RowsReplay::prepare(capture, kit.at_point(Self::OPERATION.into()))
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        RowsReplay::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        RowsReplay::<ComponentKit>::verify(expected, actual, checks);
     }
 }
 

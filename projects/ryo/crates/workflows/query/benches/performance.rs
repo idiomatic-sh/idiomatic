@@ -113,7 +113,7 @@ use domain::answer_codec::AnswerCodecReplay;
 use domain::decode::DecodeReplay;
 use domain::route::RouteReplay;
 use inbound::use_cases::query::{BASE_INPUTS, QueryReplay, query_growth};
-use inbound::use_cases::rows::{RowsReplay, rows_growth};
+use inbound::use_cases::rows::{RowsPhaseReplay, RowsReplay, rows_growth};
 use outbound::cache::discard::DiscardReplay;
 use outbound::cache::file::FileReplay;
 use outbound::cache::memory::MemoryCacheReplay;
@@ -158,6 +158,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<QueryReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<RowsReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<RowsPhaseReplay<false>>(&dir)?;
+    suite.run_corpus_matrix::<RowsPhaseReplay<true>>(&dir)?;
     suite.run_corpus_matrix::<BudgetReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<false>>(&dir)?;
     suite.run_corpus_matrix::<BudgetCheckReplay<true>>(&dir)?;

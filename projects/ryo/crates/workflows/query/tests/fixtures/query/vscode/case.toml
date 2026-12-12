@@ -9,6 +9,8 @@ source = "src/vs/editor/common/model/textModel.ts"
 workload = "Replay vscode glob-filtered and cross-file query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.rows.report" = "query.rows.report"
+"query.rows.request" = "query.rows.request"
 "query.memory.unbounded" = "memory.budget"
 "query.memory.bytes" = "memory.budget"
 "query.load" = "load.groups"
@@ -22,6 +24,8 @@ workload = "Replay vscode glob-filtered and cross-file query execution across al
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.rows.report" = "src/inbound/use_cases/rows/service.rs"
+"query.rows.request" = "src/inbound/use_cases/rows/service.rs"
 "query.memory.unbounded" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.memory.bytes" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.memory" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
@@ -47,6 +51,8 @@ workload = "Replay vscode glob-filtered and cross-file query execution across al
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
 [operations]
+"query.rows.report" = 1
+"query.rows.request" = 1
 "query.memory.unbounded" = 1
 "query.memory.bytes" = 1
 "query.query" = 1
@@ -708,6 +714,32 @@ point = "refusal.explain"
 calls = 1
 counts = {}
 outcomes = { unspanned = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "query.rows.request"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.rows.request"
+point = "query.rows.request"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "query.rows.report"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows.report"
+point = "query.rows.report"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.rows"

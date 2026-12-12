@@ -9,6 +9,8 @@ source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.p
 workload = "Replay dagster warm-cache query execution across all 25 query workflow components."
 
 [entry_clocks]
+"query.rows.report" = "query.rows.report"
+"query.rows.request" = "query.rows.request"
 "query.memory.unbounded" = "memory.budget"
 "query.memory.bytes" = "memory.budget"
 "query.load" = "load.groups"
@@ -21,6 +23,8 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.rows.report" = "src/inbound/use_cases/rows/service.rs"
+"query.rows.request" = "src/inbound/use_cases/rows/service.rs"
 "query.memory.unbounded" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.memory.bytes" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.memory" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
@@ -46,6 +50,8 @@ workload = "Replay dagster warm-cache query execution across all 25 query workfl
 "query.budget.exceeds" = "src/application/budget/service.rs"
 
 [operations]
+"query.rows.report" = 1
+"query.rows.request" = 1
 "query.memory.unbounded" = 1
 "query.memory.bytes" = 1
 # Cold reads each of three files once. The stat-validated warm hit reads none.
@@ -702,6 +708,32 @@ point = "refusal.explain"
 calls = 1
 counts = {}
 outcomes = { unspanned = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "query.rows.request"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.rows.request"
+point = "query.rows.request"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "query.rows.report"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows.report"
+point = "query.rows.report"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.rows"

@@ -2,7 +2,7 @@
 
 use super::constants::{
     COUNT_QUERIES_IN, COUNT_ROWS_OUT, OUTCOME_OK, OUTCOME_REFUSED, POINT_ROWS, POINT_ROWS_MEMORY,
-    RULE_ID_SEPARATOR,
+    POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
 };
 use crate::application::pipeline::types::{CorpusQueryRequest, Unread};
 use crate::domain::decode::types::{RowLimit, TabularRow};
@@ -42,6 +42,14 @@ pub struct RunReport {
     pub shown: RowCount,
 }
 
+/// Dependencies shared by the two ends of a tabular query.
+pub(super) struct RowsProjection<H, I> {
+    /// Resolves each query's headings before execution.
+    pub(super) headings: H,
+    /// Recorder chosen when constructing the use case.
+    pub(super) instruments: I,
+}
+
 /// Planned single-batch [`CorpusQueryRequest`] and assigned 1-based [`RuleId`]s for `rows`.
 pub(super) struct PlannedRowsRequest {
     /// Ordered rule identifiers matching the supplied queries.
@@ -70,6 +78,10 @@ impl core::fmt::Display for RuleIdList<'_> {
 pub(crate) enum RowsPoint {
     /// `query.rows`: whole `rows` call.
     Rows,
+    /// Validate headings and number queries before executing the batch.
+    Request,
+    /// Assemble the projected table after successful execution.
+    Report,
     /// `query.rows.memory`: resident-memory budget checks before and after execution.
     Memory,
 }
@@ -78,6 +90,8 @@ impl From<RowsPoint> for PointName {
     fn from(value: RowsPoint) -> Self {
         match value {
             RowsPoint::Rows => const { point_literal(POINT_ROWS) },
+            RowsPoint::Request => const { point_literal(POINT_ROWS_REQUEST) },
+            RowsPoint::Report => const { point_literal(POINT_ROWS_REPORT) },
             RowsPoint::Memory => const { point_literal(POINT_ROWS_MEMORY) },
         }
     }
