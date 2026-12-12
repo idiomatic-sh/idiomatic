@@ -80,3 +80,47 @@ def test_nested_clock_must_match_the_verified_enclosing_point_of_its_capture():
     rows[-1] = rows[-1].replace("wall_ns=5", "wall_ns=3")
     with pytest.raises(ValueError, match="production call"):
         verify(rows)
+
+
+def test_unassigned_operations_keep_their_pinned_captures(tmp_path):
+    from hashlib import sha256
+
+    from ci.scripts.checks.component_replays import inventory
+
+    first = tmp_path / "tests/fixtures/a/case.toml"
+    second = tmp_path / "tests/fixtures/b/case.toml"
+    first.parent.mkdir(parents=True)
+    second.parent.mkdir(parents=True)
+    first.write_text(
+        'files = []\n[operations]\nprobe = 1\nowned = 2\n[components]\nowned = "src/run/service.rs"\n'
+    )
+    second.write_text("[operations]\nprobe = 3\n")
+    expected = Counter(sha256(p.read_bytes()).hexdigest() for p in [first, second])
+    assert inventory(tmp_path)[1] == {"probe": expected}
+    assert inventory(tmp_path, "owned")[1] == {}
+    assert inventory(tmp_path, "probe")[1] == {"probe": expected}
+
+    second.write_text("[operations]\nowned = 3\n")
+    with pytest.raises(ValueError, match="inconsistent"):
+        inventory(tmp_path)
+
+
+def test_workflow_replay_must_check_each_answer_and_cannot_replace_component():
+    from ci.scripts.checks.component_replays import verify_workflow
+
+    a, b = "a" * 64, "b" * 64
+    expected = Counter([a, b])
+
+    def workflow(rows):
+        return finished([line for line in rows if "component-entry" not in line])
+
+    valid = workflow(sample(a, "first") + sample(b, "second"))
+    verify_workflow("probe", expected, valid)
+    with pytest.raises(ValueError, match="entry"):
+        verify_report("probe", expected, valid)
+    with pytest.raises(ValueError, match="answer"):
+        verify_workflow(
+            "probe", expected, workflow(sample(a, "first") + sample(b, "second", False))
+        )
+    with pytest.raises(ValueError, match="expected"):
+        verify_workflow("probe", expected, workflow(sample(a, "first")))

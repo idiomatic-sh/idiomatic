@@ -266,7 +266,7 @@ timeout-seconds = 1800
 [[tools]]
 id = "component-replays"
 groups = ["pr", "pr-test", "pr-main", "check"]
-# Every selected component must reproduce its digest-pinned answers, point counts and entry span.
+# Every declared replay must reproduce its pinned answer. Components must also prove production entry.
 run = ["python3", "../../ci/scripts/checks/component_replays.py"]
 timeout-seconds = 3600
 
