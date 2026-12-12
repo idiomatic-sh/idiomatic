@@ -16,6 +16,7 @@ sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
 "tree.read.offset_index" = "src/tree_read/service.rs"
 "tree.numbering.postings" = "src/numbering/service.rs"
 "tree.write.present" = "src/tree_write/service.rs"
+"tree.text.property" = "src/tree_text/service.rs"
 
 [operations]
 "tree.tree_write.walk" = 63309
@@ -26,6 +27,7 @@ sha256 = "7060f9f90ec17db86bcdccf0df5616b17301b8c81743946584b6930cc6a82c7f"
 "tree.read.offset_index" = 1
 "tree.numbering.postings" = 1
 "tree.write.present" = 1
+"tree.text.property" = 1
 
 [[points]]
 operation = "tree.locate.place"
@@ -69,6 +71,18 @@ point = "tree.write.present"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "tree.tree_text.read"
+point = "tree.text.property"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "tree.text.property"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "tree.tree_write.walk" = ["element-count", "node-count", "syntax-errors", "acceptance"]
 "tree.tree_read.indexes" = ["element-count", "kinds-and-fields", "parents-and-ordinals", "byte-spans-and-subtrees", "token-and-implied-forms", "ordered-children"]
@@ -78,3 +92,4 @@ counts = {}
 "tree.read.offset_index" = ["all-start-postings", "cached-start-postings"]
 "tree.numbering.postings" = ["present-kinds", "ordered-kind-positions", "classified-fields"]
 "tree.write.present" = ["present-kinds", "ordered-kind-positions"]
+"tree.text.property" = ["recorded-property"]

@@ -83,3 +83,44 @@ impl<I: Instruments> ReplayCase<I> for TextReplay {
         );
     }
 }
+
+/// Resolve a known parser property from a populated file.
+pub(crate) struct PropertyReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PropertyReplay {
+    const OPERATION: OperationId = OperationId::new("tree.text.property");
+    type Prepared = (FileTree<ryo_replay::ComponentKit>, u32, u16);
+    type Expected = String;
+    type Output<'a> = PropertyText<'a>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one property search"));
+        }
+        let trace = Trace::load(capture)?;
+        let tree = restored(&trace, kit.at_point("tree.text.property"));
+        let (at, id, text) = trace
+            .properties
+            .into_iter()
+            .find(|(_, _, text)| !text.is_empty())
+            .ok_or_else(|| ReplayError::new("missing recorded property"))?;
+        Ok(Preparation {
+            prepared: (tree, at, id),
+            expected: text,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.property_of(state.1.into(), state.2.into())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        check(
+            checks,
+            "recorded-property",
+            actual == PropertyText::Recorded(expected.as_str().into()),
+        );
+    }
+}

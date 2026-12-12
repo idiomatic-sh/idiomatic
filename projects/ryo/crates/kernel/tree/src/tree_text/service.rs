@@ -6,7 +6,7 @@ use crate::tree_read::types::{
 };
 use ryo_table::{Count, NameText, Position};
 
-impl<I> TreeText for FileTree<I> {
+impl<I: instrumentation::Instruments> TreeText for FileTree<I> {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         let columns = &self.columns;
         let records = &columns.decoded.ready;
@@ -25,22 +25,31 @@ impl<I> TreeText for FileTree<I> {
         if columns.properties.is_empty() {
             return PropertyText::Unrecorded;
         }
-        let Ok(index) = columns.properties.binary_search_by_key(
-            &PropertyKey {
-                element: at,
-                property,
-            },
-            |entry| entry.key,
-        ) else {
-            return PropertyText::Unrecorded;
+        let search = || {
+            let Ok(index) = columns.properties.binary_search_by_key(
+                &PropertyKey {
+                    element: at,
+                    property,
+                },
+                |entry| entry.key,
+            ) else {
+                return PropertyText::Unrecorded;
+            };
+            columns
+                .properties
+                .get(index)
+                .and_then(|entry| columns.texts.get(entry.text.clone()))
+                .map_or(PropertyText::Unrecorded, |text| {
+                    PropertyText::Recorded(NameText::from(text))
+                })
         };
-        columns
-            .properties
-            .get(index)
-            .and_then(|entry| columns.texts.get(entry.text.clone()))
-            .map_or(PropertyText::Unrecorded, |text| {
-                PropertyText::Recorded(NameText::from(text))
-            })
+        match &self.instruments {
+            Some(kit) => kit.measure(
+                crate::tree_read::types::FileTreePoint::Property.into(),
+                search,
+            ),
+            None => search(),
+        }
     }
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
         let columns = &self.columns;

@@ -401,4 +401,6 @@ pub(crate) enum FileTreePoint {
     Postings,
     /// Publish the bit set of populated kinds.
     Present,
+    /// Search a populated property table and borrow the associated text.
+    Property,
 }

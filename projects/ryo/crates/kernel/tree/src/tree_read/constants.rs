@@ -19,3 +19,5 @@ pub(super) const OFFSET_INDEX: &[u8; 22] = b"tree.read.offset_index";
 pub(super) const POSTINGS: &[u8; 23] = b"tree.numbering.postings";
 /// Stable identifier for `tree.write.present`.
 pub(super) const PRESENT: &[u8; 18] = b"tree.write.present";
+/// Stable identifier for `tree.text.property`.
+pub(super) const PROPERTY: &[u8; 18] = b"tree.text.property";

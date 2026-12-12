@@ -47,3 +47,30 @@ fn diagnostics_borrow_the_original_span_metadata_and_message() {
     };
     assert_eq!(read.diagnostics().collect::<Vec<_>>(), [expected]);
 }
+
+#[test]
+fn only_populated_property_tables_need_a_search() {
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut tree = FileTree::new(recorder.clone());
+    assert_eq!(
+        tree.property_of(0.into(), 1.into()),
+        PropertyText::Unrecorded
+    );
+    let mut sink = writer(&mut tree, 2.into());
+    sink.enter_node(1.into(), 0.into(), 0.into());
+    sink.node_property(1.into(), "recorded".into());
+    let read = finished(&mut sink);
+    assert_eq!(
+        read.property_of(0.into(), 1.into()),
+        PropertyText::Recorded("recorded".into())
+    );
+    assert_eq!(
+        read.property_of(0.into(), 2.into()),
+        PropertyText::Unrecorded
+    );
+    let snapshot = recorder.snapshot().expect("closed spans");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["tree.text.property"].calls,
+        2
+    );
+}
