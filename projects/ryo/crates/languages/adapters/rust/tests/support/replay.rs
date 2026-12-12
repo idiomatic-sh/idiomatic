@@ -240,6 +240,9 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         StringLiteral at "ryo_rust::domain::string_literals::service::StringLiteralsService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.rs"),
         Scope at "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.rs"),
         Function at "ryo_rust::domain::scopes::service::ScopeWriter.function_rows" => ("rows.function", "function", "input.rs"),
+        Parameter at "ryo_rust::domain::bindings::service::BindingWriter.parameter_rows" => ("rows.parameter", "parameter", "input.rs"),
+        Annotates at "ryo_rust::domain::bindings::service::BindingWriter.annotates_rows" => ("rows.annotates", "annotates", "input.rs"),
+        Assigns at "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows" => ("rows.assigns", "assigns", "input.rs"),
     );
     Ok(())
 }

@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "63b4476e01e95f57a99508640be28cbbe4c4c1fb6385f648617c5ddb62fb94ee"
 
 [components]
+"rows.annotates" = "src/domain/bindings/service.rs"
 "fill.annotates" = "src/domain/relations/collections/relations/annotates/item.rs"
 
 [operations]
+"rows.annotates" = 1
 "fill.annotates" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.annotates" = ["decoded-rows"]
 "fill.annotates" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.annotates" = "ryo_rust::domain::bindings::service::BindingWriter.annotates_rows"
+
+[[points]]
+operation = "rows.annotates"
+point = "ryo_rust::domain::bindings::service::BindingWriter.annotates_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "ryo_rust::domain::bindings::service::BindingWriter.annotates_rows"
+calls = 1
+counts = {}

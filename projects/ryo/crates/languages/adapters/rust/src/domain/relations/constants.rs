@@ -1,8 +1,5 @@
 //! The names of the `relations` concept: the text its rows carry when they leave the engine.
 
-/// The name the receiver is bound to.
-pub(crate) const SELF_VALUE: &str = "self";
-
 /// The kind of the rows `defines` writes for a name a `let` binds.
 pub(crate) const VARIABLE: ryo_language::RowKind = ryo_language::row_kind_literal(b"variable");
 

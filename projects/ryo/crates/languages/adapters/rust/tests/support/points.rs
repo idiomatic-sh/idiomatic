@@ -145,6 +145,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_declaration_batches()?;
     check_literal_batches()?;
     check_scope_batches()?;
+    check_binding_batches()?;
     check_reference_batches()?;
     let log = PointLog::default();
     let linked =
@@ -433,5 +434,33 @@ fn check_scope_batches() -> Result<(), String> {
     check_writer_batches(
         writers,
         [("mod demo { fn run() {} }", [3, 1]), ("", [1, 0])],
+    )
+}
+
+/// Exercise repeated binding requests with populated and empty files.
+fn check_binding_batches() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::Parameter,
+            "ryo_rust::domain::relations::collections::relations::parameter::item::ParameterItem.fill",
+            "ryo_rust::domain::bindings::service::BindingWriter.parameter_rows",
+        ),
+        (
+            Relation::Annotates,
+            "ryo_rust::domain::relations::collections::relations::annotates::item::AnnotatesItem.fill",
+            "ryo_rust::domain::bindings::service::BindingWriter.annotates_rows",
+        ),
+        (
+            Relation::Assigns,
+            "ryo_rust::domain::relations::collections::relations::assigns::item::AssignsItem.fill",
+            "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows",
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [
+            (r#"fn f(a: T, b: T) { let x: T = "one"; }"#, [2, 3, 1]),
+            ("", [0, 0, 0]),
+        ],
     )
 }

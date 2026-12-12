@@ -71,3 +71,10 @@ pub(crate) enum BindingSpread {
     /// The arguments left over.
     Rest,
 }
+
+/// Streams bindings for a file using the requesting worker's instrumentation.
+#[derive(Debug)]
+pub(crate) struct BindingWriter<'i, I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}
