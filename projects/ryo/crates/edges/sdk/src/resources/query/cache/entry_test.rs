@@ -2,10 +2,17 @@
 
 use super::entry::{at, at_with, memory, memory_with, off};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::cache::types::KeptRun as _;
+use crate::domain::cache::types::{KeptRun, SharedKeptRun};
 use instrumentation::Off as InstrumentsOff;
 use ryo_language::RootPath;
+use ryo_query::outbound::cache::types::{
+    CachePersistence, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope,
+};
+use ryo_query::outbound::load::types::{
+    PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
 use ryo_query::{CachePort as _, WorkerCount};
+use std::path::Path;
 
 /// Selector variant exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
@@ -25,12 +32,12 @@ enum CacheChoice {
 /// Summary of store skip and closed-worker behavior observed on one selector.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CacheBehavior {
-    /// Whether initial empty read returned zero scopes.
-    initial_empty: bool,
+    /// Whether the selected adapter promises to retain entries.
+    persistence: CachePersistence,
     /// Single expected skip entry (when store is beneath root), else `None`.
     first_skip: Option<&'static str>,
-    /// Closed spread worker count when the pool offers 4 workers.
-    closed_workers: u32,
+    /// Closed spread worker count for two different pool sizes.
+    closed_workers: [u32; 2],
 }
 
 /// Input type alias matching the `entry-test` template.
@@ -47,9 +54,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || CacheChoice::Off,
         expect: Expect::Value(CacheBehavior {
-            initial_empty: true,
+            persistence: CachePersistence::Discard,
             first_skip: None,
-            closed_workers: 4_u32,
+            closed_workers: [4, 9],
         }),
     },
     Case {
@@ -57,9 +64,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || CacheChoice::Memory,
         expect: Expect::Value(CacheBehavior {
-            initial_empty: true,
+            persistence: CachePersistence::Active,
             first_skip: None,
-            closed_workers: 4_u32,
+            closed_workers: [4, 9],
         }),
     },
     Case {
@@ -67,9 +74,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || CacheChoice::MemoryWith,
         expect: Expect::Value(CacheBehavior {
-            initial_empty: true,
+            persistence: CachePersistence::Active,
             first_skip: None,
-            closed_workers: 4_u32,
+            closed_workers: [4, 9],
         }),
     },
     Case {
@@ -77,9 +84,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || CacheChoice::AtBeneathRoot,
         expect: Expect::Value(CacheBehavior {
-            initial_empty: true,
+            persistence: CachePersistence::Active,
             first_skip: Some("./.ryo-cache"),
-            closed_workers: 1_u32,
+            closed_workers: [1, 1],
         }),
     },
     Case {
@@ -89,80 +96,98 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || CacheChoice::AtWithBeneathRoot,
         expect: Expect::Value(CacheBehavior {
-            initial_empty: true,
+            persistence: CachePersistence::Active,
             first_skip: Some("./.ryo-cache"),
-            closed_workers: 1_u32,
+            closed_workers: [1, 1],
         }),
     },
 ];
 
-/// Evaluates one `cache::*` selector.
-fn subject(choice: CacheChoice) -> Result<CacheBehavior, &'static str> {
-    let root = RootPath::from(String::from("/workspace/repo"));
-    let workers = WorkerCount::from(4_u32);
-    let (initial_empty, skipped, closed_workers) = match choice {
-        CacheChoice::Off => {
-            let store = off();
-            let empty = store.read().is_ok_and(|kept| kept.scopes.is_empty());
-            (
-                empty,
-                store.skipped(&root).0,
-                u32::from(store.closed_workers(workers)),
-            )
-        }
-        CacheChoice::Memory => {
-            let store = memory();
-            let empty = store.read().is_ok_and(|kept| kept.scopes.is_empty());
-            (
-                empty,
-                store.skipped(&root).0,
-                u32::from(store.closed_workers(workers)),
-            )
-        }
-        CacheChoice::MemoryWith => {
-            let store = memory_with(InstrumentsOff);
-            let empty = store.read().is_ok_and(|kept| kept.scopes.is_empty());
-            (
-                empty,
-                store.skipped(&root).0,
-                u32::from(store.closed_workers(workers)),
-            )
-        }
-        CacheChoice::AtBeneathRoot => {
-            let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
-            let store_dir = dir.path().join(".ryo-cache");
-            let store = at(store_dir);
-            let empty = store.read().is_ok_and(|kept| kept.scopes.is_empty());
-            let dir_root = RootPath::from(dir.path().to_string_lossy().into_owned());
-            (
-                empty,
-                store.skipped(&dir_root).0,
-                u32::from(store.closed_workers(workers)),
-            )
-        }
-        CacheChoice::AtWithBeneathRoot => {
-            let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
-            let store_dir = dir.path().join(".ryo-cache");
-            let store = at_with(store_dir, InstrumentsOff);
-            let empty = store.read().is_ok_and(|kept| kept.scopes.is_empty());
-            let dir_root = RootPath::from(dir.path().to_string_lossy().into_owned());
-            (
-                empty,
-                store.skipped(&dir_root).0,
-                u32::from(store.closed_workers(workers)),
-            )
-        }
+/// Run the same cache contract directly and through the handle used by query composition.
+fn observe(
+    store: impl KeptRun,
+    root: &Path,
+    policy: &PackCachePolicy,
+) -> Result<CacheBehavior, Failure> {
+    let root = RootPath::from(root.to_string_lossy().into_owned());
+    let direct = behavior(&store, &root, policy)?;
+    if store.read().map_err(|_err| "initial read failed")? != Kept::default() {
+        return Err("a new cache must be empty");
+    }
+    let updates = Kept {
+        scopes: vec![KeptEntry {
+            key: KeptKey::default(),
+            scope: KeptScope {
+                whole: KeptRecord::from(vec![3, 1, 4]),
+            },
+        }],
     };
-    let first_skip = match skipped.as_slice() {
+    store.keep(&updates).map_err(|_err| "direct write failed")?;
+    let shared = SharedKeptRun::new(store);
+    let expected = match direct.persistence {
+        CachePersistence::Active => updates,
+        CachePersistence::Discard => Kept::default(),
+    };
+    if shared.read().map_err(|_err| "shared read failed")? != expected {
+        return Err("shared handle did not honor cache persistence");
+    }
+    if behavior(&shared, &root, policy)? != direct {
+        return Err("shared handle changed cache behavior");
+    }
+    Ok(direct)
+}
+
+/// Check all three decisions on the same injected store.
+fn behavior(
+    store: &impl KeptRun,
+    root: &RootPath,
+    policy: &PackCachePolicy,
+) -> Result<CacheBehavior, Failure> {
+    if &store.pack_cache() != policy {
+        return Err("unexpected rule pack directory or build policy");
+    }
+    let sibling = RootPath::from(format!("{}/other", root.as_ref()));
+    if !store.skipped(&sibling).0.is_empty() {
+        return Err("a walk outside the store should skip nothing");
+    }
+    let skipped = store.skipped(root);
+    let first_skip = match skipped.0.as_slice() {
         [] => None,
         [only] if only.as_ref() == "./.ryo-cache" => Some("./.ryo-cache"),
         _ => return Err("unexpected skipped entries"),
     };
     Ok(CacheBehavior {
-        initial_empty,
+        persistence: store.persistence(),
         first_skip,
-        closed_workers,
+        closed_workers: [4_u32, 9].map(|n| u32::from(store.closed_workers(WorkerCount::from(n)))),
     })
+}
+
+/// Evaluate one public cache selector against its promised storage policy.
+fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
+    let root = Path::new("/workspace/repo");
+    match choice {
+        CacheChoice::Off => observe(off(), root, &PackCachePolicy::Disabled),
+        CacheChoice::Memory => observe(memory(), root, &PackCachePolicy::Disabled),
+        CacheChoice::MemoryWith => observe(
+            memory_with(InstrumentsOff),
+            root,
+            &PackCachePolicy::Disabled,
+        ),
+        CacheChoice::AtBeneathRoot | CacheChoice::AtWithBeneathRoot => {
+            let dir = tempfile::tempdir().map_err(|_err| "tempdir failed")?;
+            let store_dir = dir.path().join(".ryo-cache");
+            let policy = PackCachePolicy::Enabled(PackCacheLocation {
+                directory: PackCacheDirectory::from(store_dir.clone()),
+                build: PackBuild::Running,
+            });
+            if matches!(choice, CacheChoice::AtBeneathRoot) {
+                observe(at(store_dir), dir.path(), &policy)
+            } else {
+                observe(at_with(store_dir, InstrumentsOff), dir.path(), &policy)
+            }
+        }
+    }
 }
 
 #[test]
