@@ -1,0 +1,38 @@
+corpus_revision = "e4488232b"
+engine_revision = "e4488232b"
+producer = "The provider conformance suite ships the independently authored typed expected rows alongside this input."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "a1ea82a0f15ae8c90dc8162d04a560e44e77926e25141c5e96d90dcd85c4ed17"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "ae3aab0d7c553784cc3f71fc4a350963a48c9aa17ae4498e24f827ae37134052"
+
+[[files]]
+path = "occurrence.txt"
+roles = ["input"]
+sha256 = "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
+
+[components]
+"fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
+"fill.reference.key" = "src/domain/relations/collections/relations/reference/item.rs"
+
+[operations]
+"fill.reference" = 1
+"fill.reference.key" = 1
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_python::domain::relations::collections::relations::reference::item::ReferenceItem.fill"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference.key"
+point = "ryo_python::domain::relations::collections::relations::reference::item::ReferenceItem.fill_key"
+calls = 1
+counts = {}

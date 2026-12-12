@@ -40,3 +40,15 @@ def test_ignored_finish_and_failed_verifier_cannot_pass():
     rows.insert(1, "CHECK\tFAIL\tprobe\toracle\tcorpus=first sample=1 no verifier")
     with pytest.raises(ValueError, match="failed"):
         verify_report("probe", Counter([digest]), "\n".join(rows))
+
+
+def test_single_call_uses_the_production_clocks():
+    digest = "a" * 64
+    rows = sample(digest, "worker")
+    rows.append("POINT\tworker.fill\tcalls=1\twall_ns=5\tthread_cpu_ns=4")
+    verify_report("probe", Counter([digest]), finished(rows), {digest: "worker.fill"})
+    rows[-2] = rows[-2].replace("wall_ns=5", "wall_ns=500")
+    with pytest.raises(ValueError, match="did not time"):
+        verify_report(
+            "probe", Counter([digest]), finished(rows), {digest: "worker.fill"}
+        )

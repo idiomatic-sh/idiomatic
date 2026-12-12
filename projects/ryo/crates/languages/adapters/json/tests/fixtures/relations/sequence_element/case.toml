@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b"
+engine_revision = "e4488232b"
+producer = "The provider conformance suite ships the independently authored typed expected rows alongside this input."
+
+[[files]]
+path = "input.json"
+roles = ["input"]
+sha256 = "845e32b98dc0c0eb8d51da0850af6af6ae31b424fcc713265775a08d2cc9703f"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "fd8918f37c5bf4342a585938ece968dd24500c72cffd23f5d2bdda2bc786ae5d"
+
+[components]
+"fill.sequence_element" = "src/domain/relations/collections/relations/sequence_element/item.rs"
+
+[operations]
+"fill.sequence_element" = 1
+
+[[points]]
+operation = "fill.sequence_element"
+point = "ryo_json::domain::relations::collections::relations::sequence_element::item::SequenceElementItem.fill"
+calls = 1
+counts = {}

@@ -6,7 +6,8 @@ specs = [
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.2", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
 ]
 rules = [
-  { rule = "idiomatic.arch/component-replay@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = ["**/service.rs", "**/collections/**/item.rs"] }, description = "Each executable placement has an independently runnable captured operation." },
+  { rule = "idiomatic.arch/declarative-collection-item@0.1.0", include = ["src/catalog/collections/relations/*/item.rs"], params = { callbacks = ["row_types"] }, description = "This collection places data declarations. Its items cannot contain an executable service or fill." },
+  { rule = "idiomatic.arch/component-replay@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**", "src/catalog/collections/relations/*/item.rs"], params = { roles = ["**/service.rs", "**/collections/**/item.rs"] }, description = "Each executable placement has an independently runnable captured operation." },
   { rule = "idiomatic.ryo/service-takes-instruments@0.1.2", include = ["src/*/service.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Every domain service receives instruments through its constructor." },
   { rule = "idiomatic.ryo/native-module-declarations@0.1.0", include = ["tests/suites/contracts.rs", "tests/suites/allocations.rs", "tests/suites/*/contracts_suite.rs", "tests/suites/*/allocations_suite.rs", "tests/support.rs", "tests/support/*.rs", "src/*/collections/*.rs"], description = "Native suite, support, and collection index files contain only external module declarations." },
 ]

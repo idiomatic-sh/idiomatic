@@ -1,3 +1,7 @@
+# 0.5.8
+
+Admit the development-only component replay runner for language providers.
+
 ## 0.5.7
 
 - Rewrite adapter-scope and bench-replays-corpus for published tm 0.1.4 compatibility and pin child versions.

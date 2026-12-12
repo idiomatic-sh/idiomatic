@@ -13,7 +13,7 @@ from pathlib import Path
 import tomllib
 
 
-def verify_report(operation, expected, stdout):
+def verify_report(operation, expected, stdout, single_points=None):
     """Require a finished, successful suite and a measured answer for each capture."""
     lines = stdout.splitlines()
     checks = [line.split("\t") for line in lines if line.startswith("CHECK\t")]
@@ -29,7 +29,7 @@ def verify_report(operation, expected, stdout):
 
     measured = Counter()
     digest = None
-    for line in lines:
+    for index, line in enumerate(lines):
         fields = line.split("\t")
         if fields[:3] == ["CHECK", "PASS", operation]:
             stage, detail = fields[3:]
@@ -61,6 +61,20 @@ def verify_report(operation, expected, stdout):
                 raise ValueError(
                     f"capture {digest} lacks a verified component entry or answer"
                 )
+            if single_points and digest in single_points:
+                point = single_points[digest]
+                detail = lines[index + 1].split("\t")
+                if detail[:2] != ["POINT", point]:
+                    raise ValueError(f"capture {digest} lacks its timed point {point}")
+                timing = dict(field.split("=", 1) for field in detail[2:])
+                if timing.get("calls") != "1" or any(
+                    not timing.get(clock, "").isdigit()
+                    or timing[clock] != metrics.get(clock)
+                    for clock in ("wall_ns", "thread_cpu_ns")
+                ):
+                    raise ValueError(
+                        f"capture {digest} did not time the production call"
+                    )
             measured[digest] += 1
             digest = None
     if digest is not None or measured != expected:
@@ -93,6 +107,7 @@ def main() -> None:
             continue
         operations = defaultdict(Counter)
         sources = {}
+        single_points = defaultdict(dict)
         for manifest in sorted((directory / "tests/fixtures").rglob("case.toml")):
             raw = manifest.read_bytes()
             capture = tomllib.loads(raw.decode())
@@ -104,16 +119,36 @@ def main() -> None:
                     raise ValueError(
                         f"{manifest}: {operation} names both {previous} and {source}"
                     )
-                operations[operation][sha256(raw).hexdigest()] += 1
+                digest = sha256(raw).hexdigest()
+                operations[operation][digest] += 1
+                points = [
+                    p for p in capture.get("points", []) if p["operation"] == operation
+                ]
+                if len(points) == 1 and points[0]["calls"] == 1:
+                    single_points[operation][digest] = points[0]["point"]
         if not operations:
             continue
+        package_metadata = package["metadata"] or {}
+        target = (
+            package_metadata.get("ryo", {})
+            .get("performance", {})
+            .get("component-replay", {"kind": "bench", "name": "performance"})
+        )
+        kind, name = target["kind"], target["name"]
+        if kind not in {"bench", "test"} or not any(
+            declared["name"] == name and kind in declared["kind"]
+            for declared in package["targets"]
+        ):
+            raise ValueError(
+                f"{package['name']}: undeclared {kind} replay target {name!r}"
+            )
         compiled = subprocess.check_output(
             [
                 "cargo",
                 "build",
                 "--locked",
-                "--bench",
-                "performance",
+                f"--{kind}",
+                name,
                 "--package",
                 package["name"],
                 "--message-format=json-render-diagnostics",
@@ -125,7 +160,8 @@ def main() -> None:
             artifact["executable"]
             for line in compiled.splitlines()
             if (artifact := json.loads(line)).get("reason") == "compiler-artifact"
-            and artifact["target"]["name"] == "performance"
+            and artifact["target"]["name"] == name
+            and kind in artifact["target"]["kind"]
             and artifact["package_id"] == package["id"]
             and artifact["executable"]
         ]
@@ -147,7 +183,9 @@ def main() -> None:
                 )
                 continue
             try:
-                verify_report(operation, expected, result.stdout)
+                verify_report(
+                    operation, expected, result.stdout, single_points[operation]
+                )
             except ValueError as error:
                 failures.append(f"{package['name']}/{operation}: {error}")
                 continue

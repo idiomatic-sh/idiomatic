@@ -1,4 +1,4 @@
-description = "A language uses the language contract crate (`ryo_language`, package `idiomatic-sh-ryo-language`) at runtime and may use the shared benchmark and its contract crate only as development dependencies."
+description = "A language uses the language contract crate (`ryo_language`, package `idiomatic-sh-ryo-language`) at runtime and may use the shared benchmark, its contract crate and the captured replay runner only as development dependencies."
 why = "A language implements the contract the SDK exposes and nothing else of ryo's. The macro that lists the catalog and the types of the engine are in the engine's own crates; a language that depends on one of them can answer every relation in one line of macro, so that a relation added to the catalog is no longer a compile error in it, and can read what the SDK keeps from it (orchestrator ruling on the review of 74b44edcca). The crates of ryo are named by their key in the manifest and by their package, so a rename is found as well."
 
 query = '''
@@ -7,7 +7,7 @@ let dev-headings = select * from all-entries where key = "dev-dependencies";
 let dev-tables = select r."id" as "table" from dev-headings as l join "mapping" as r on l."occurrence" = r."owner";
 let dev-dependencies = select r."occurrence" as "dependency" from dev-tables as l join all-entries as r on l."table" = r."owner";
 let bodies = select r."id" as "body", l."dependency" as "dependency" from dev-dependencies as l join "mapping" as r on l."dependency" = r."owner";
-let benchmark-packages = select * from all-entries where key = "package" and glob_any(decoded, "{idiomatic-sh-benchmark,idiomatic-sh-benchmark-contracts}");
+let benchmark-packages = select * from all-entries where key = "package" and glob_any(decoded, "{idiomatic-sh-benchmark,idiomatic-sh-benchmark-contracts,idiomatic-sh-ryo-replay}");
 let allowed = select l."dependency" as "occurrence", r."occurrence" as "package" from bodies as l join benchmark-packages as r on l."body" = r."owner";
 let allowed-keys = project(from=allowed, columns=["occurrence"]);
 let allowed-packages = select l."package" as "occurrence" from allowed as l;
@@ -29,7 +29,7 @@ let engine-names = antijoin(left=renamed-names, right=sdk-names, left-on=["file"
 let self-packages = select l."file" as "file", l."decoded" as "decoded" from renamed as l join own as r on l."decoded" = r."decoded";
 let others-renamed = antijoin(left=engine-names, right=self-packages, left-on=["file", "decoded"], right-on=["file", "decoded"]);
 let left-packages = select * from entries where key = "package";
-let stray-benchmarks = select * from left-packages where glob_any(decoded, "{idiomatic-sh-benchmark,idiomatic-sh-benchmark-contracts}");
+let stray-benchmarks = select * from left-packages where glob_any(decoded, "{idiomatic-sh-benchmark,idiomatic-sh-benchmark-contracts,idiomatic-sh-ryo-replay}");
 let by-benchmark = project(from=stray-benchmarks, columns=["file"]);
 let by-key = project(from=others, columns=["file"]);
 let by-package = project(from=others-renamed, columns=["file"]);
@@ -172,3 +172,20 @@ version = "0.1.0"
 benchmark-contracts = { package = "idiomatic-sh-benchmark-contracts", path = "../../crates/benchmark_contracts" }
 '''
 then.findings = [{ path = 'runtime/Cargo.toml' }]
+
+[[scenarios]]
+id = "replay-is-development-only"
+scenario = "A provider can compose the isolated replay runner in its development targets."
+given.files.'demo/Cargo.toml' = """
+[dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "replay" }
+"""
+
+[[scenarios]]
+id = "replay-at-runtime"
+scenario = "The same replay dependency cannot enter production through a rename."
+given.files.'demo/Cargo.toml' = """
+[dependencies]
+observer = { package = "idiomatic-sh-ryo-replay", path = "replay" }
+"""
+then.findings = [{ path = "demo/Cargo.toml" }]

@@ -6,6 +6,10 @@
 mod support;
 
 fn main() {
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
+        support::run("replay", None, env!("CARGO_MANIFEST_DIR"));
+        return;
+    }
     let language = ryo_python::linked(support::QuietKit);
     assert!(
         language.is_ok(),

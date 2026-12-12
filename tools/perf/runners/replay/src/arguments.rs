@@ -117,3 +117,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOpti
     }
     Ok(options)
 }
+
+/// Whether a harness-free conformance target was invoked with replay selection or sampling.
+#[must_use]
+pub fn selected_from_args(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> bool {
+    args.into_iter().any(|argument| {
+        matches!(
+            argument.as_ref().to_str(),
+            Some("--case" | "--samples" | "--list" | "--bmf")
+        )
+    })
+}

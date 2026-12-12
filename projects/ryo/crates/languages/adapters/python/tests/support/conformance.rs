@@ -348,7 +348,7 @@ fn tree_relation_of(relation: Relation) -> Option<TreeRelation> {
 }
 
 /// Builds a full-column `Demand::Columns` for `relation`.
-fn all_columns_demand(relation: Relation) -> Demand {
+pub(super) fn all_columns_demand(relation: Relation) -> Demand {
     let col_kinds = CatalogService.kinds(relation);
     let cols: Box<[ColumnNumber]> = (0..col_kinds.len())
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
