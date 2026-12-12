@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "1e3cd135e0958e35a953132ca936eddcdc67cfd46058c69366e9c3d80514e11f"
 
 [components]
+"rows.call_argument" = "src/domain/references/service.rs"
 "fill.call_argument" = "src/domain/relations/collections/relations/call_argument/item.rs"
 
 [operations]
+"rows.call_argument" = 1
 "fill.call_argument" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.call_argument" = ["decoded-rows"]
 "fill.call_argument" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.call_argument" = "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows"
+
+[[points]]
+operation = "rows.call_argument"
+point = "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.call_argument"
+point = "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows"
+calls = 1
+counts = {}

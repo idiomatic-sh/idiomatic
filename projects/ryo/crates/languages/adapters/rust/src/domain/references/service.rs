@@ -1,17 +1,26 @@
-//! The `references` service: free functions named by verb that read the names a path writes, with
-//! no IO and no ports. A path is written out segment by segment; its name joins the segments with
-//! `::` and leaves the generic arguments out.
+//! Read Rust names and stream references, calls, arguments and attributes in syntax order.
+//! A path name joins its segments with `::` and omits generic arguments.
 
 use super::constants::{CFG, CFG_ATTR, CLOSERS, NO_ARGUMENTS, OPENERS, SEPARATOR};
-use super::types::{Called, Singleness, Usage};
+use super::interface::References;
+use super::types::{Called, ReferenceWriter, Singleness, Usage};
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::service::ScopesService;
+use crate::domain::scopes::types::Namelessness;
 use crate::domain::syntax::service::{
-    child, end, first_body, first_node, is_inside, is_token, kind, name_text, node_after, parent,
-    start, written,
+    child, end, first_body, first_node, is_inside, is_token, kind, kind_bits, name_text,
+    node_after, parent, start, written,
 };
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::Tree;
+use ryo_language::{
+    ByteSpan, CallArgumentRow, Cells as _, CellsService, DecoratesRow, Dictionary,
+    ElementReads as _, Integer, ReferenceRow, Rows, StaticCallRow, Tree,
+};
 
 /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
 /// first. A segment that is no name (`<T as Trait>`) has none.
@@ -264,7 +273,16 @@ fn passed(tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Sy
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ReferencesService;
 
-impl super::interface::References for ReferencesService {
+impl References for ReferencesService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = ReferenceWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ReferenceWriter { instruments }
+    }
+
     fn segments(
         &self,
         tree: &Tree<'_>,
@@ -337,5 +355,176 @@ impl super::interface::References for ReferencesService {
 
     fn passed(&self, tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol {
         passed(tree, argument)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteReferences for ReferenceWriter<'_, I> {
+    fn reference_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ReferenceRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ReferenceWriter.reference_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let path_kind = kind_bits(Kind::Node(Node::Path));
+        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != path_kind {
+                continue;
+            }
+            if ReferencesService.is_written_use(&tree, at) != Usage::Written {
+                continue;
+            }
+            let Some(target) = ReferencesService.name(&tree, symbols, at) else {
+                continue;
+            };
+            let owner = ScopesService.owner(&tree, at);
+            rows.write(ReferenceRow {
+                occurrence: CellsService.node_id(tree.file, at),
+                owner: FileViewService.cell(owner, symbols, tree.source, words),
+                target: FileViewService.cell(target, symbols, tree.source, words),
+                file: tree.file,
+                span: ByteSpan {
+                    start: start(&tree, at),
+                    end: end(&tree, at),
+                },
+            });
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+    fn static_call_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StaticCallRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ReferenceWriter.static_call_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::CallExpr)),
+            kind_bits(Kind::Node(Node::MethodCallExpr)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
+                continue;
+            };
+            let owner = ScopesService.owner(&tree, at);
+            rows.write(StaticCallRow {
+                occurrence: CellsService.node_id(tree.file, call.callee),
+                owner: FileViewService.cell(owner, symbols, tree.source, words),
+                target: FileViewService.cell(call.target, symbols, tree.source, words),
+                file: tree.file,
+                span: ByteSpan {
+                    start: start(&tree, call.callee),
+                    end: end(&tree, call.callee),
+                },
+            });
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+    fn call_argument_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<CallArgumentRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ReferenceWriter.call_argument_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::CallExpr)),
+            kind_bits(Kind::Node(Node::MethodCallExpr)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
+                continue;
+            };
+            for (ordinal, argument) in ReferencesService.arguments_of(&tree, at).enumerate() {
+                let position = Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
+                let passed = ReferencesService.passed(&tree, argument);
+                rows.write(CallArgumentRow {
+                    call: CellsService.node_id(tree.file, call.callee),
+                    position,
+                    expression: CellsService.node_id(tree.file, argument),
+                    passes: FileViewService.cell(passed, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, argument),
+                        end: end(&tree, argument),
+                    },
+                });
+            }
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+    fn decorates_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DecoratesRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ReferenceWriter.decorates_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let attr_kind = kind_bits(Kind::Node(Node::Attr));
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != attr_kind {
+                continue;
+            }
+            let declaration = parent(&tree, at);
+            if ScopesService.is_nameless_function(&tree, declaration) != Namelessness::Named {
+                continue;
+            }
+            let Some(target) = ReferencesService.attribute_target(&tree, symbols, at) else {
+                continue;
+            };
+            let ordinal = Integer::from(i64::from(u32::from(ReferencesService.attribute_ordinal(
+                &tree,
+                declaration,
+                at,
+            ))));
+            let arguments = ReferencesService.attribute_arguments(&tree, symbols, at);
+            rows.write(DecoratesRow {
+                occurrence: CellsService.node_id(tree.file, at),
+                declaration: CellsService.node_id(tree.file, declaration),
+                ordinal,
+                target: FileViewService.cell(target, symbols, tree.source, words),
+                arguments: FileViewService.cell(arguments, symbols, tree.source, words),
+                file: tree.file,
+                span: ByteSpan {
+                    start: start(&tree, at),
+                    end: end(&tree, at),
+                },
+            });
+        }
+        self.instruments.leave(start_point, &[]);
     }
 }

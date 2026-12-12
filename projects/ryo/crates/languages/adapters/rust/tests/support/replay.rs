@@ -161,6 +161,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         SyntaxError => ("fill.syntax_error", "syntax_error", "input.rs"),
         Visibility => ("fill.visibility", "visibility", "input.rs"),
     );
+    register_writers(&mut suite, &root)?;
     suite.finish()
 }
 
@@ -220,6 +221,17 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch" as "project.match_batch";
         ManifestDiagnostic, "missing-member", "missing-member",
             "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text" as "project.repository_text";
+    );
+    Ok(())
+}
+
+/// Select each file writer independently of the provider item that requests it.
+fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Reference at "ryo_rust::domain::references::service::ReferenceWriter.reference_rows" => ("rows.reference", "reference", "input.rs"),
+        StaticCall at "ryo_rust::domain::references::service::ReferenceWriter.static_call_rows" => ("rows.static_call", "static_call", "input.rs"),
+        CallArgument at "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows" => ("rows.call_argument", "call_argument", "input.rs"),
+        Decorates at "ryo_rust::domain::references::service::ReferenceWriter.decorates_rows" => ("rows.decorates", "decorates", "input.rs"),
     );
     Ok(())
 }

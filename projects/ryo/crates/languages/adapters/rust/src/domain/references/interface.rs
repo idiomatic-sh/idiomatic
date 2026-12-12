@@ -1,10 +1,21 @@
 //! Contract for the `references` domain concept.
 
 use super::types::{Called, Singleness, Usage};
-use ryo_language::Tree;
+use crate::domain::file_view::types::FileParts;
+use ryo_language::{
+    CallArgumentRow, DecoratesRow, Dictionary, ReferenceRow, Rows, StaticCallRow, Tree,
+};
 
 /// Operations provided by the `references` domain concept.
 pub(crate) trait References {
+    /// File writer for the same reference semantics.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteReferences;
+
+    /// Bind a batch writer to the worker that requested these rows.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
     /// first. A segment that is no name (`<T as Trait>`) has none.
     fn segments(
@@ -73,4 +84,36 @@ pub(crate) trait References {
     /// The name the argument at `argument` hands on: the one name it writes, behind a reference, a dereference or parentheses; the
     /// unknown value when it is anything else (a call, a field, a literal, a path of several names).
     fn passed(&self, tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol;
+}
+
+/// Write each relation in syntax order without collecting an intermediate result.
+pub(crate) trait WriteReferences {
+    /// Path references, including the expanded syntax of the file.
+    fn reference_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<ReferenceRow>,
+    );
+    /// Written call targets in unexpanded syntax.
+    fn static_call_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<StaticCallRow>,
+    );
+    /// Arguments in parameter order, including each method receiver.
+    fn call_argument_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<CallArgumentRow>,
+    );
+    /// Attributes of named declarations in declaration order.
+    fn decorates_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<DecoratesRow>,
+    );
 }

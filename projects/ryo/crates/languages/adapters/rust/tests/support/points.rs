@@ -142,6 +142,7 @@ where
 
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_reference_batches()?;
     let log = PointLog::default();
     let linked =
         ryo_rust::linked(log.clone()).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
@@ -240,5 +241,115 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
     check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
+    Ok(())
+}
+
+/// A cold read and a repeated read each stream a single nested batch, even with no matching nodes.
+fn check_reference_batches() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::Reference,
+            "ryo_rust::domain::relations::collections::relations::reference::item::ReferenceItem.fill",
+            "ryo_rust::domain::references::service::ReferenceWriter.reference_rows",
+        ),
+        (
+            Relation::StaticCall,
+            "ryo_rust::domain::relations::collections::relations::static_call::item::StaticCallItem.fill",
+            "ryo_rust::domain::references::service::ReferenceWriter.static_call_rows",
+        ),
+        (
+            Relation::CallArgument,
+            "ryo_rust::domain::relations::collections::relations::call_argument::item::CallArgumentItem.fill",
+            "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows",
+        ),
+        (
+            Relation::Decorates,
+            "ryo_rust::domain::relations::collections::relations::decorates::item::DecoratesItem.fill",
+            "ryo_rust::domain::references::service::ReferenceWriter.decorates_rows",
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [
+            ("#[inline] fn run() { f(x); y.g(z); }", [5, 2, 3, 1]),
+            ("fn run() {}", [0; 4]),
+        ],
+    )
+}
+
+/// Compare repeated rows and the exact nested owner sequence on both inputs.
+fn check_writer_batches<const N: usize>(
+    writers: [(Relation, &str, &str); N],
+    cases: [(&str, [usize; N]); 2],
+) -> Result<(), String> {
+    use super::contract::all_columns;
+    use super::tables_fake::ColumnSink;
+    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
+    for (source, counts) in cases {
+        let log = PointLog::default();
+        let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("src/lib.rs"),
+                file: FileId::from(1_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        linked
+            .walk()
+            .open()
+            .visit(
+                request,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut |file, _| {
+                    for ((relation, _, _), count) in writers.into_iter().zip(counts) {
+                        let demand = all_columns(CatalogService.kinds(relation).len());
+                        let mut first = ColumnSink::default();
+                        let mut again = ColumnSink::default();
+                        for sink in [&mut first, &mut again] {
+                            let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
+                            assert_eq!(
+                                answer,
+                                FactAnswer::Answered(FillExtent::Asked),
+                                "{relation:?}"
+                            );
+                        }
+                        assert_eq!(
+                            first.columns.first().map_or(0, Vec::len),
+                            count,
+                            "{relation:?}"
+                        );
+                        assert_eq!(first.columns, again.columns, "repeated {relation:?}");
+                    }
+                },
+            )
+            .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        let events = log.snapshot()?;
+        let actual: Vec<_> = events
+            .iter()
+            .map(|event| match event {
+                Event::Enter(name) => (*name, true),
+                Event::Leave(name, _) => (*name, false),
+            })
+            .filter(|(name, _)| {
+                writers
+                    .iter()
+                    .any(|(_, item, point)| name == item || name == point)
+            })
+            .collect();
+        let expected: Vec<_> = writers
+            .into_iter()
+            .flat_map(|(_, item, point)| {
+                let batch = [(item, true), (point, true), (point, false), (item, false)];
+                batch.into_iter().chain(batch)
+            })
+            .collect();
+        assert_eq!(actual, expected, "one batch per request for {source}");
+    }
     Ok(())
 }

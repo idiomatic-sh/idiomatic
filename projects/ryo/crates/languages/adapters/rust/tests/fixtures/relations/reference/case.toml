@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "c5ea48a7d45ae4a7cdd043b9192d4adaecf127db41acd6a2ae97e18639b90a5c"
 
 [components]
+"rows.reference" = "src/domain/references/service.rs"
 "fill.reference" = "src/domain/relations/collections/relations/reference/item.rs"
 
 [operations]
+"rows.reference" = 1
 "fill.reference" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.reference" = ["decoded-rows"]
 "fill.reference" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.reference" = "ryo_rust::domain::references::service::ReferenceWriter.reference_rows"
+
+[[points]]
+operation = "rows.reference"
+point = "ryo_rust::domain::references::service::ReferenceWriter.reference_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_rust::domain::references::service::ReferenceWriter.reference_rows"
+calls = 1
+counts = {}
