@@ -9,6 +9,8 @@ use std::path::Path;
 /// Adapter test question.
 #[derive(Clone, Copy, Debug)]
 enum Ask {
+    /// The active target controls unsupported syntax in the parser.
+    ConfiguredTargets,
     /// Empty file produces only the `Module` root node.
     EmptyRoot,
     /// One module parse per request, including syntax recovery.
@@ -28,6 +30,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("module_options_apply_the_configured_target_to_type_aliases"),
+        word: Word::Succeeds,
+        input: || Ask::ConfiguredTargets,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("recovery_keeps_the_following_definition_without_reparsing"),
         word: Word::Succeeds,
@@ -69,6 +77,31 @@ fn subject(ask: Input) -> Value {
     let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::ConfiguredTargets => {
+            use super::options::service::ModuleOptions as _;
+            use crate::outbound::syntax::types::PythonSourceKind;
+            use crate::settings::parser_settings::value::PythonParserSettings;
+            use crate::settings::types::PythonTargetVersion;
+            use ruff_python_ast::PythonVersion;
+            for (target, expected, unsupported) in [
+                (PythonTargetVersion::Py37, PythonVersion::PY37, 1),
+                (PythonTargetVersion::Py313, PythonVersion::PY313, 0),
+            ] {
+                let configured = SyntaxRuffPythonParserAdapter::new(
+                    PythonParserSettings::new(target),
+                    crate::fixtures::contract::QuietKit,
+                );
+                for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
+                    let selected = configured.passes.module_options(kind);
+                    assert_eq!(selected.target_version(), expected);
+                    let parsed =
+                        ruff_python_parser::parse_unchecked("type Alias = int\n", selected);
+                    assert_eq!(parsed.errors().len(), 0);
+                    assert_eq!(parsed.unsupported_syntax_errors().len(), unsupported);
+                }
+            }
+            String::new()
+        }
         Ask::RecoveredModule => {
             let parsed = elements_of(&adapter, "def good():\n    pass\n");
             assert!(parsed.iter().any(|(_, text)| text == "good"));

@@ -34,3 +34,24 @@ pub(crate) const fn source_type(source_kind: PythonSourceKind) -> PySourceType {
         PythonSourceKind::Stub => PySourceType::Stub,
     }
 }
+
+/// Configuration selected for parsing a whole module.
+pub(in super::super) trait ModuleOptions {
+    /// Derive the native source mode and Python target for the module.
+    fn module_options(&self, kind: PythonSourceKind) -> ParseOptions;
+}
+
+impl<I: ryo_language::Instruments> ModuleOptions for super::super::types::RuffPasses<I> {
+    fn module_options(&self, kind: PythonSourceKind) -> ParseOptions {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.module_options)
+            )));
+        let selected = options(kind, self.settings);
+        self.instruments.leave(mark, &[]);
+        selected
+    }
+}

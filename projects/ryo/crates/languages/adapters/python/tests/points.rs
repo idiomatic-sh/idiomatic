@@ -51,3 +51,33 @@ fn missing_secondary_rows_fail() {
         "{failure}"
     );
 }
+
+/// The same well-formed type alias distinguishes two valid linked configurations.
+#[test]
+fn parser_target_controls_the_captured_diagnostic() -> Result<(), ryo_replay::ReplayError> {
+    use ryo_language::Relation;
+    use ryo_python::settings::{
+        parser_settings::value::PythonParserSettings, types::PythonTargetVersion,
+    };
+    use ryo_replay::rows::RowProvider as _;
+    use support::replay::Python37;
+
+    let shown = "python37/input.py";
+    let input = include_bytes!("fixtures/python37/input.txt");
+    let expected = Python37::expected(Relation::SyntaxError, Some(shown))?;
+    assert_eq!(expected.len(), 1, "type alias must diagnose on Python 3.7");
+    for (target, rows) in [
+        (PythonTargetVersion::Py37, expected),
+        (PythonTargetVersion::Py313, Vec::new()),
+    ] {
+        let linked =
+            ryo_python::linked_with_settings(PythonParserSettings::new(target), support::QuietKit)
+                .map_err(|error| ryo_replay::ReplayError::new(error.to_string()))?;
+        assert_eq!(
+            Python37::read(&linked, Relation::SyntaxError, shown, input)?,
+            rows,
+            "diagnostics for {target:?}"
+        );
+    }
+    Ok(())
+}

@@ -9,7 +9,7 @@ use super::super::embedded::service::{EmbeddedWriter as _, finish_embedded};
 use super::super::future::service::FutureImportsCheck as _;
 use super::super::lexical::service::LexicalRecovery as _;
 use super::super::lexical::service::{offset, readable};
-use super::super::options::service::options;
+use super::super::options::service::{ModuleOptions as _, options};
 use super::super::scopes::service::ModuleScope as _;
 use super::super::types::{
     ByteIndex, Depth, EmbeddedDone, FutureAnnotations, FutureDirectives, Readable, TokenIndex,
@@ -368,7 +368,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
                 stringify!(::),
                 stringify!(RuffPasses.parse_module)
             )));
-        let result = parse_unchecked(&source.0, options(kind, self.settings));
+        let result = parse_unchecked(&source.0, self.module_options(kind));
         self.instruments.leave(mark, &[]);
         result
     }

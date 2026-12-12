@@ -14,6 +14,7 @@ macro_rules! fixture_module {
 
 fixture_module!(mutations, "../fixtures/mutations/expected.rs");
 fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
+fixture_module!(python37, "../fixtures/python37/expected.rs");
 fixture_module!(annotates, "../fixtures/relations/annotates/expected.rs");
 fixture_module!(
     annotation_evaluation,
@@ -286,6 +287,11 @@ pub(crate) fn indent_region_expected() -> Expected {
 #[must_use = "returns the semantic diagnostic rows"]
 pub(super) fn semantic_diagnostics_expected() -> Expected {
     semantic_diagnostics::expected()
+}
+
+/// Unsupported type alias on Python 3.7.
+pub(super) fn python37_expected() -> Expected {
+    python37::expected()
 }
 
 /// A loop-carried mutation changes the read on the next iteration.

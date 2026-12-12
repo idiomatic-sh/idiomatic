@@ -59,6 +59,19 @@ impl PointLog {
         let parent = Some(
             "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
         );
+        let module_options = "ryo_python::outbound::syntax::adapters::ruff_python_parser::options::service::RuffPasses.module_options";
+        let configuration: Vec<_> = guard
+            .parents
+            .iter()
+            .filter_map(|&(child, owner)| (child == module_options).then_some(owner))
+            .collect();
+        assert_eq!(
+            configuration,
+            [Some(
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module"
+            )],
+            "one native configuration per module parse"
+        );
         for (point, calls) in [
             (
                 "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module",

@@ -330,6 +330,56 @@ impl RowProvider for Named {
     }
 }
 
+/// This selector links a specific Python target through the production constructor.
+pub(crate) struct Python37;
+
+impl RowProvider for Python37 {
+    type Selection = Relation;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        use ryo_python::settings::{
+            parser_settings::value::PythonParserSettings, types::PythonTargetVersion,
+        };
+        let settings = PythonParserSettings::new(PythonTargetVersion::Py37);
+        ryo_python::linked_with_settings(settings, kit)
+            .map_err(|error| ReplayError::new(error.to_string()))
+    }
+
+    fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if (selection, file) != (Relation::SyntaxError, Some("python37/input.py")) {
+            return Err(ReplayError::new("unexpected Python 3.7 diagnostic fixture"));
+        }
+        Ok(super::relations::python37_expected().rows)
+    }
+
+    fn read(
+        port: &LanguageConnection,
+        selection: Relation,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        Provider::read(port, selection, shown, bytes)
+    }
+}
+
+/// Observe the actual parser options through the diagnostic their target controls.
+struct ModuleOptions;
+
+impl ryo_replay::rows::RowSelection for ModuleOptions {
+    type Provider = Python37;
+    const OPERATION: OperationId = OperationId::new("ruff.module_options");
+    const ENTRY_POINT: Option<&'static str> = Some(
+        "ryo_python::outbound::syntax::adapters::ruff_python_parser::options::service::RuffPasses.module_options",
+    );
+    const SELECTION: Relation = Relation::SyntaxError;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "python37/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/python37/expected.rs");
+}
+
 /// Replays parser passes through public relation reads.
 fn register_syntax(suite: &mut Suite, root: &Path, diagnostics: &Path) -> Result<(), ReplayError> {
     // These four passes share one diagnostic oracle outside the relation catalog.
@@ -416,6 +466,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_python::domain::language::service::LanguageService.recognizes",
     );
     note_cases(&mut suite, &root)?;
+    suite.run::<ryo_replay::rows::CapturedRows<ModuleOptions>>(
+        fixtures.join("python37/case.toml"),
+    )?;
     register_syntax(&mut suite, &root, &fixtures.join("diagnostics"))?;
     register_semantics(&mut suite, &root, &fixtures.join("mutations"))?;
     register_writers(&mut suite, &root)?;
