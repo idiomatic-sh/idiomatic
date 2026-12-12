@@ -410,3 +410,40 @@ impl ReplayCase<ryo_replay::RecordingKit> for SourceTypesReplay {
         );
     }
 }
+
+/// Check the emitted subject and key and retain the projected order.
+pub(crate) struct OutputChecksReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for OutputChecksReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.headings");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/project.ryoql",
+            "TYPED-PROJECT\t",
+            kit.at_point("ryo_plan::typing::concepts::checks::service::output_headings"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed(
+            "output-headings",
+            "TYPED-PROJECT",
+            expected,
+            &actual,
+            checks,
+        );
+    }
+}

@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.headings" = "src/typing/concepts/checks/service.rs"
 "plan.typing.source" = "src/typing/concepts/resolve/service.rs"
 "plan.typing.condition" = "src/typing/concepts/conditions/service.rs"
 "plan.typing.call" = "src/typing/concepts/calls/service.rs"
@@ -63,6 +64,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.headings" = 1
 "plan.typing.source" = 1
 "plan.typing.condition" = 1
 "plan.typing.call" = 1
@@ -1639,7 +1641,32 @@ point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
 calls = 195
 counts = {}
 
+[[points]]
+operation = "plan.typing.headings"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::checks::service::output_headings"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.typing.headings" = ["output-headings"]
 "plan.typing.source" = ["resolved-heading"]
 "plan.typing.condition" = ["condition-refusal"]
 "plan.typing.call" = ["typed-call"]

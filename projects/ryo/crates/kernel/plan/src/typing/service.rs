@@ -2,7 +2,7 @@
 
 use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::typing::concepts::calls::service::CallTypes;
-use crate::typing::concepts::checks::service::find_column;
+use crate::typing::concepts::checks::service::OutputChecks;
 use crate::typing::concepts::resolve::service::{find_step, step_identity};
 use crate::typing::concepts::select::service::{
     SelectTypes, check_fragment_inputs, check_fragment_output,
@@ -10,8 +10,7 @@ use crate::typing::concepts::select::service::{
 use crate::typing::errors::TypingError;
 use crate::typing::interface::Typing;
 use crate::typing::types::{
-    ClosedWordSet, ColumnKey, LocatedFault, NativeEdges, TypedQuery, TypedStep, TypedStepCount,
-    TypingState,
+    ClosedWordSet, LocatedFault, NativeEdges, TypedQuery, TypedStep, TypedStepCount, TypingState,
 };
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::{StepCount, StepScope};
@@ -100,6 +99,8 @@ pub struct TypingService<C, D, T, I> {
     selects: SelectTypes<I>,
     /// Dispatch typed operator calls to their specialized checks.
     calls: CallTypes<I>,
+    /// Validate the emitted subject and keys before publishing headings.
+    output: OutputChecks<I>,
 }
 
 impl<C, D, T, I> TypingService<C, D, T, I>
@@ -118,6 +119,7 @@ where
             terms,
             selects: SelectTypes::new(instruments.clone()),
             calls: CallTypes::new(instruments.clone()),
+            output: OutputChecks::new(instruments.clone()),
             instruments,
         }
     }
@@ -246,22 +248,19 @@ where
         let emit_origin = program.emit_origin.clone();
         let emit_step = find_step(state, &program.emit.step)
             .map_err(|error| box_fault(emit_origin.clone(), error))?;
-        let emit_fields = emit_step.fields.clone();
         for obs in &program.observations {
             let _obs_step = find_step(state, &obs.step)
                 .map_err(|error| box_fault(obs.origin.clone(), error))?;
         }
-        let _subject_col = find_column(
-            &emit_fields,
-            ColumnKey(program.emit.subject.as_ref()),
-            state.span,
-        )
-        .map_err(|error| box_fault(emit_origin.clone(), error))?;
-        for key in &program.emit.key {
-            let _key_col = find_column(&emit_fields, ColumnKey(key.as_ref()), state.span)
-                .map_err(|error| box_fault(emit_origin.clone(), error))?;
-        }
-        let headings = emit_fields.into_iter().map(|col| col.name).collect();
+        let headings = self
+            .output
+            .output_headings(
+                &emit_step.fields,
+                &program.emit.subject,
+                &program.emit.key,
+                state.span,
+            )
+            .map_err(|error| box_fault(emit_origin, error))?;
         Ok(TypedQuery {
             steps: StepCount::from(u64::try_from(state.step_count.0).unwrap_or(u64::MAX)),
             headings,

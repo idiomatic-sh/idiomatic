@@ -107,6 +107,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::typing::CallTypesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::typing::ConditionTypesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::typing::SourceTypesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::typing::OutputChecksReplay>(&subject_dir)?;
     suite.finish()
 }
 

@@ -16,6 +16,7 @@ use crate::typing::types::{
     ArgPresence, ArgWord, ColumnKey, ColumnPresence, JoinSideAlias, KindCompat, OpName, SideColumn,
     SlotName, UniqueArgError,
 };
+use instrumentation::Instruments;
 use ryo_operators::{SourceAlias, StepScope};
 use ryo_relations::Vocabulary;
 use ryo_relations::description::types::ColumnDescription;
@@ -25,6 +26,37 @@ use ryo_ryoql::syntax::service::{
 };
 use ryo_ryoql::{Argument, ArgumentValue, Call, ColumnReference, QuerySpan};
 use ryo_table::{CellKind, ColumnName};
+
+/// Check the emitted subject and row identity against a typed step.
+#[derive(Debug)]
+pub(crate) struct OutputChecks<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> OutputChecks<I> {
+    /// Bind emitted column checks to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Return headings in declaration order after all referenced columns resolve.
+    pub(crate) fn output_headings(
+        &self,
+        fields: &[ColumnDescription],
+        subject: &ColumnName,
+        keys: &[ColumnName],
+        span: QuerySpan,
+    ) -> Result<Vec<ColumnName>, TypingError> {
+        let point = concat!(module_path!(), stringify!(::output_headings)).into();
+        self.instruments.measure(point, || {
+            for name in std::iter::once(subject).chain(keys) {
+                let _column = find_column(fields, ColumnKey(name.as_ref()), span)?;
+            }
+            Ok(fields.iter().map(|col| col.name.clone()).collect())
+        })
+    }
+}
 
 /// Resolve a [`ColumnReference`] against single-source fields or join sides.
 pub(crate) fn resolve_col_ref<'f>(

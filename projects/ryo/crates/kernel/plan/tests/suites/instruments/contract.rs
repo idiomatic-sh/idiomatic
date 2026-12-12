@@ -79,6 +79,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
+        "ryo_plan::typing::concepts::checks::service::output_headings",
         "ryo_plan::typing::concepts::resolve::service::resolve_source",
         "ryo_plan::typing::concepts::conditions::service::check_conditions",
         "ryo_plan::typing::concepts::calls::service::type_call",
