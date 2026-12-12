@@ -8,6 +8,9 @@ use crate::domain::links::{interface::Links as _, service::LinksService, types::
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
+use crate::domain::packages::{
+    interface::Packages as _, service::PackagesService, types::PackageReader,
+};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -34,6 +37,8 @@ use ryo_language::{Instruments, RootPath};
 struct NativeProjectPorts<M, P, S, C, N> {
     /// Indexes retained repository files before linking.
     indexer: PackageIndexBuilder<QuietKit>,
+    /// Reads packages once per workspace discovery round.
+    package_reader: PackageReader<QuietKit>,
     /// Serial project link merger.
     merger: LinkMerger<QuietKit>,
     /// Cargo manifest parser.
@@ -64,6 +69,7 @@ where
     type Conditions = C;
     type Notes = N;
     type Indexer = PackageIndexBuilder<QuietKit>;
+    type PackageReader = PackageReader<QuietKit>;
     type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
 
@@ -89,6 +95,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn package_reader(&self) -> &Self::PackageReader {
+        &self.package_reader
     }
 
     fn indexer(&self) -> &Self::Indexer {
@@ -137,6 +147,7 @@ where
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
         indexer: PackageIndexService.builder(QuietKit),
+        package_reader: PackagesService.reader(QuietKit),
         merger: LinksService.merger(QuietKit),
         manifest: toml(QuietKit),
         matching: globset(QuietKit),

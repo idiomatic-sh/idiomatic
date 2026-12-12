@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
 use super::types::{
-    Analysis, Cause, Dependency, Diagnosed, Library, PackageRefusal, Packages, Stage,
-    WorkspacePackageMembership,
+    Analysis, Cause, Dependency, Diagnosed, Library, PackageReader, PackageRefusal, Packages,
+    Stage, WorkspacePackageMembership,
 };
 
 use crate::domain::dependencies::types::{DeclaredDependency, Shared};
@@ -391,8 +391,13 @@ impl super::interface::Packages for PackagesService {
         root_for(looking, candidate, manifest)
     }
 
-    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
-        read(manifests, looking)
+    type Reader<I: ryo_language::Instruments> = PackageReader<I>;
+
+    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        PackageReader { instruments }
     }
 
     fn named(
@@ -441,5 +446,20 @@ impl super::interface::Packages for PackagesService {
 
     fn unanalyzed_cause(&self, dependency: &Dependency) -> Cause {
         unanalyzed_cause(dependency)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::ReadPackages for PackageReader<I> {
+    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackageReader.read)
+            )));
+        let answer = read(manifests, looking);
+        self.instruments.leave(start, &[]);
+        answer
     }
 }

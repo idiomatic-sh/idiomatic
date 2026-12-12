@@ -21,8 +21,12 @@ pub(crate) trait Packages {
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
 
-    /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
-    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
+    /// Reader for one pass over the available repository answers.
+    type Reader<I: ryo_language::Instruments>: ReadPackages;
+    /// Bind a kit to package discovery.
+    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
+    where
+        I: ryo_language::Instruments;
 
     /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
     fn named(
@@ -64,4 +68,10 @@ pub(crate) trait Packages {
 
     /// Why a dependency on a package that no workspace holds leaves the rows partly read.
     fn unanalyzed_cause(&self, dependency: &Dependency) -> Cause;
+}
+
+/// Perform one pass over the supplied paths and the repository answers available so far.
+pub(crate) trait ReadPackages {
+    /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
+    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
 }

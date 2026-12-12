@@ -135,6 +135,7 @@ sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
 
 [components]
 "package_index.build" = "src/domain/package_index/service.rs"
+"packages.read" = "src/domain/packages/service.rs"
 "links.merge" = "src/domain/links/service.rs"
 "project.repository_text" = "src/outbound/repository/adapters/native/adapter.rs"
 "project.match_batch" = "src/outbound/pattern_matching/adapters/globset/adapter.rs"
@@ -150,6 +151,7 @@ sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
 
 [operations]
 "package_index.build" = 1
+"packages.read" = 1
 "links.merge" = 1
 "project.repository_text" = 1
 "project.match_batch" = 1
@@ -165,6 +167,7 @@ sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
 
 [entry_clocks]
 "package_index.build" = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build"
+"packages.read" = "ryo_rust::domain::packages::service::PackageReader.read"
 "links.merge" = "ryo_rust::domain::links::service::LinkMerger.merged"
 "project.repository_text" = "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text"
 "project.match_batch" = "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch"
@@ -246,6 +249,7 @@ counts = {}
 
 [expected_outputs]
 "package_index.build" = ["project-answer"]
+"packages.read" = ["project-answer"]
 "links.merge" = ["project-answer"]
 "parser.toml.valid" = ["project-answer"]
 "parser.toml.invalid" = ["project-answer"]
@@ -268,5 +272,11 @@ counts = {}
 [[points]]
 operation = "package_index.build"
 point = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "packages.read"
+point = "ryo_rust::domain::packages::service::PackageReader.read"
 calls = 1
 counts = {}

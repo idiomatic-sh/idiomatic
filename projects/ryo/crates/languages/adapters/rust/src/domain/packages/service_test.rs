@@ -1,6 +1,6 @@
 //! The `packages` service's cases, over repositories held in memory and read by the real manifest and matching adapters.
 
-use crate::domain::packages::interface::Packages as _;
+use crate::domain::packages::interface::{Packages as _, ReadPackages as _};
 use crate::domain::packages::service::PackagesService;
 use crate::domain::workspaces::interface::Workspaces as _;
 use crate::domain::workspaces::service::WorkspacesService;
@@ -18,6 +18,8 @@ use crate::domain::workspaces::fixtures::{Files, answering};
 /// What a row of the cases asks of a repository.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Rounds needed for workspace discovery.
+    Discovery,
     /// What its manifests declare.
     Read(Files),
     /// The workspace the package at this manifest is in.
@@ -124,6 +126,7 @@ const UNREADABLE: Files = &[
 
 fn subject(asked: Input) -> Result<Value, Failure> {
     let (input, candidate) = match asked {
+        Scenario::Discovery => return Ok(discovery()),
         Scenario::Read(files) => (files, None),
         Scenario::ListIndex(files, candidate) => (files, Some(candidate)),
         Scenario::Number(files, listed) => return Ok(numbers(files, listed)),
@@ -139,7 +142,8 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         return Ok(Box::leak(root.0));
     }
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
+    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let packages = answering(input, |looking| reader.read(&manifests, looking));
     // The answer is leaked: a case compares it with text that lives for the whole run.
     Ok(Box::leak(shown(&packages).into_boxed_str()))
 }
@@ -156,7 +160,8 @@ fn manifests_of(input: Files) -> Vec<RepoPath> {
 /// The number each manifest the manifests name has when the run lists `listed`, in the order of the numbers, one line for each.
 fn numbers(input: Files, listed: &[&str]) -> Value {
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
+    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let packages = answering(input, |looking| reader.read(&manifests, looking));
     let files: Vec<ryo_language::FilePath> = listed
         .iter()
         .map(|path| ryo_language::FilePath::from((*path).to_owned()))
@@ -178,7 +183,8 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
 /// Each manifest refused with its file among the manifests, the stage and what the reader said, one line for each.
 fn diagnoses(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
+    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let packages = answering(input, |looking| reader.read(&manifests, looking));
     let mut files: Vec<ryo_language::FilePath> = manifests
         .iter()
         .map(|manifest| ryo_language::FilePath::from(manifest.0.as_ref().to_owned()))
@@ -203,7 +209,8 @@ fn diagnoses(input: Files) -> Value {
 /// Each manifest refused and whether which workspace holds it was read, one line for each.
 fn memberships(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let packages = answering(input, |looking| PackagesService.read(&manifests, looking));
+    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let packages = answering(input, |looking| reader.read(&manifests, looking));
     let lines: Vec<String> = packages
         .refused
         .iter()
@@ -258,6 +265,12 @@ fn shown(packages: &Packages) -> String {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("each_round_of_glob_discovery_finishes_its_own_package_read"),
+        word: Word::Succeeds,
+        input: || Scenario::Discovery,
+        expect: Expect::Value("5 passes, 3 members"),
+    },
     Case {
         name: CaseName(
             "members_named_by_a_pattern_are_found_and_an_excluded_one_is_a_workspace_of_its_own",
@@ -411,4 +424,36 @@ fn refuses() {
 #[test]
 fn fails() {
     run(CASES, Word::Fails, subject);
+}
+
+/// Count completed package reads, including passes requesting more workspace data.
+#[derive(Clone, Debug, Default)]
+struct Completed(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ryo_language::Instruments for Completed {
+    type Start = ryo_language::PointName;
+
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+
+    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        assert_eq!(
+            start,
+            ryo_language::PointName::from(
+                "ryo_rust::domain::packages::service::PackageReader.read"
+            )
+        );
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
+}
+
+fn discovery() -> Value {
+    let log = Completed::default();
+    let reader = PackagesService.reader(log.clone());
+    let manifests = manifests_of(GLOB_MEMBERS);
+    let packages = answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
+    let count = log.0.load(std::sync::atomic::Ordering::Relaxed);
+    Box::leak(format!("{count} passes, {} members", packages.members.len()).into_boxed_str())
 }
