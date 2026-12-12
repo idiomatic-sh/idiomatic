@@ -50,6 +50,38 @@ struct PointLog {
 }
 
 impl PointLog {
+    /// Checks parser ownership and conditional lexical recovery on the most recent walk.
+    fn assert_parser_passes(&self, recovery: usize) {
+        let guard = match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let parent = Some(
+            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
+        );
+        for (point, calls) in [
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module",
+                1,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module",
+                1,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete",
+                recovery,
+            ),
+        ] {
+            let seen = guard
+                .parents
+                .iter()
+                .filter(|&&(child, owner)| child == point && owner == parent)
+                .count();
+            assert_eq!(seen, calls, "parser adapter calls to {point}");
+        }
+    }
+
     /// Clears recorded history while asserting no unclosed spans or LIFO violations exist.
     fn assert_balanced_and_reset(&self, label: &str) {
         let mut guard = match self.state.lock() {
@@ -213,6 +245,7 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
         log.total_count("strings") >= 1_u64,
         "expected strings count >= 1"
     );
+    log.assert_parser_passes(0);
     log.assert_balanced_and_reset("happy walk");
     exercise_walk_error_points(&mut *reader, &mut tree, &mut symbols, log);
 }
@@ -261,6 +294,7 @@ fn exercise_walk_error_points(
         1_usize,
         "parse-error walk should leave WalkFinished once"
     );
+    log.assert_parser_passes(1);
     log.assert_balanced_and_reset("parse-error walk");
 
     // Error path 2: Unsupported file returns Err(WalkError::Unsupported) before entering any span.

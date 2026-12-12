@@ -230,3 +230,15 @@ pub(super) struct TextAround<'p> {
     /// How its bytes map to the file's.
     pub mapping: ryo_language::EmbeddedMapping,
 }
+
+/// Parser settings and instrumentation shared across all passes on a file.
+#[derive(Debug, Default)]
+pub(super) struct RuffPasses<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(super) instruments: I,
+    /// The settings the factory injects: the target version the parser reads under.
+    pub(super) settings: crate::settings::parser_settings::value::PythonParserSettings,
+    /// Actual whole-file parses, observed per adapter only in tests.
+    #[cfg(test)]
+    pub(super) file_parses: std::sync::atomic::AtomicUsize,
+}

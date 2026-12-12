@@ -11,6 +11,8 @@ use std::path::Path;
 enum Ask {
     /// Empty file produces only the `Module` root node.
     EmptyRoot,
+    /// One module parse per request, including syntax recovery.
+    RecoveredModule,
     /// Every pinned standard file exists under `tests/fixtures/standard` and parses cleanly.
     PinnedStandard,
     /// Negative control: comparing a mismatched tree reports a difference.
@@ -26,6 +28,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("recovery_keeps_the_following_definition_without_reparsing"),
+        word: Word::Succeeds,
+        input: || Ask::RecoveredModule,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("an_empty_file_is_its_module_root"),
         word: Word::Succeeds,
@@ -61,6 +69,27 @@ fn subject(ask: Input) -> Value {
     let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::RecoveredModule => {
+            let parsed = elements_of(&adapter, "def good():\n    pass\n");
+            assert!(parsed.iter().any(|(_, text)| text == "good"));
+            assert_eq!(
+                adapter
+                    .passes
+                    .file_parses
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                1
+            );
+            let recovered = elements_of(&adapter, "x =\ndef kept():\n    pass\n");
+            assert!(recovered.iter().any(|(_, text)| text == "kept"));
+            assert_eq!(
+                adapter
+                    .passes
+                    .file_parses
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                2
+            );
+            String::new()
+        }
         Ask::EmptyRoot => {
             let elements = elements_of(&adapter, "");
             let first = elements

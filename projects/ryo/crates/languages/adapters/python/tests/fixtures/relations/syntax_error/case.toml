@@ -13,9 +13,13 @@ roles = ["expected"]
 sha256 = "c015db34c3896c059bb101771023c47403ac13ba83dd6a03dfecc3824739380d"
 
 [components]
+"ruff.lexical" = "src/outbound/syntax/adapters/ruff_python_parser/lexical/service.rs"
+"ruff.parse_module" = "src/outbound/syntax/adapters/ruff_python_parser/walk/service.rs"
 "fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
 
 [operations]
+"ruff.lexical" = 1
+"ruff.parse_module" = 1
 "fill.syntax_error" = 1
 
 [[points]]
@@ -25,4 +29,22 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"ruff.lexical" = ["decoded-rows"]
+"ruff.parse_module" = ["decoded-rows"]
 "fill.syntax_error" = ["decoded-rows"]
+
+[entry_clocks]
+"ruff.lexical" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete"
+"ruff.parse_module" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module"
+
+[[points]]
+operation = "ruff.parse_module"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ruff.lexical"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete"
+calls = 1
+counts = {}

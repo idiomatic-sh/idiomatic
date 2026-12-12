@@ -295,3 +295,23 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         self.builder.leave_node(end);
     }
 }
+
+/// Emits a parsed module into the native file tree.
+pub(in super::super) trait ModuleWriter {
+    /// Writes the module into its file tree in source order.
+    fn write_module<'t>(&self, walker: &mut Walker<'_, '_, 't>, module: &'t ruff_python_ast::Mod);
+}
+
+impl<I: ryo_language::Instruments> ModuleWriter for super::super::types::RuffPasses<I> {
+    fn write_module<'t>(&self, walker: &mut Walker<'_, '_, 't>, module: &'t ruff_python_ast::Mod) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.write_module)
+            )));
+        walker.visit_mod(module);
+        self.instruments.leave(mark, &[]);
+    }
+}

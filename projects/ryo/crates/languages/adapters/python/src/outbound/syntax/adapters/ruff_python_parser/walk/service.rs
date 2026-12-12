@@ -6,11 +6,13 @@ use super::super::constants::{
 use super::super::declaration::service::semantic_syntax_errors;
 use super::super::embedded::service::embedded;
 use super::super::future::service::module_future_annotations;
-use super::super::lexical::service::{complete, offset, readable};
+use super::super::lexical::service::LexicalRecovery as _;
+use super::super::lexical::service::{offset, readable};
 use super::super::options::service::options;
 use super::super::types::{
     ByteIndex, Depth, EmbeddedDone, FutureAnnotations, Readable, TokenIndex, Walker,
 };
+use super::super::writer::service::ModuleWriter as _;
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
@@ -19,7 +21,6 @@ use crate::domain::node::types::{
 };
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource};
 use crate::settings::parser_settings::value::PythonParserSettings;
-use ruff_python_ast::visitor::source_order::SourceOrderVisitor as _;
 use ruff_python_ast::{Mod, ModExpression};
 use ruff_python_parser::parse_unchecked;
 use ruff_text_size::TextRange;
@@ -125,103 +126,6 @@ struct ModuleWalkDone {
     declarations: crate::domain::model::types::AnnotatedDeclarations,
     /// Syntax and lexical completeness of the module.
     completeness: Wholeness,
-}
-
-/// Walks `input.text` into `builder`'s table, reports diagnostics in order, drops the module's
-/// token stream BEFORE string-annotation embedding and `FileTree` finalization, and lends the
-/// walked AST.
-pub(crate) fn walked<F>(
-    input: &WalkInput<'_>,
-    builder: &mut FileTreeWriter<'_>,
-    buffers: WalkBuffers,
-    read: &mut F,
-) -> WalkBuffers
-where
-    F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
-{
-    let Readable(source) = readable(input.text);
-    let decoded = super::super::types::DecodedSource(source);
-    let parsed = parse_unchecked(&decoded.0, options(input.source_kind, input.settings));
-    let module_done = walk_module(input, builder, buffers, &decoded, &parsed);
-    // Drop the module's token stream and parser diagnostics immediately, before string-annotation
-    // embedding writes into `builder` and before `FileTree` finalization runs inside `Walked::Whole`.
-    let module = parsed.into_syntax();
-    let text = NameText::from(decoded.0.as_ref());
-    let EmbeddedDone {
-        embedded_rounds,
-        node_count,
-        parents,
-        ends,
-        segments,
-        annotations,
-        declarations,
-        completeness,
-        buffers: mut walk_buffers,
-    } = if module_done.strings.is_empty() {
-        let node_count = Count::from(module_done.parents.len());
-        EmbeddedDone {
-            embedded_rounds: Vec::new(),
-            node_count,
-            parents: module_done.parents,
-            ends: module_done.ends,
-            segments: module_done.segments,
-            annotations: module_done.annotations,
-            declarations: module_done.declarations,
-            completeness: module_done.completeness,
-            buffers: WalkBuffers {
-                parents: Vec::new(),
-                ends: Vec::new(),
-                strings: return_bounded(module_done.strings),
-                imports: return_bounded(module_done.imports),
-                segments: Vec::new(),
-                open_ends: return_bounded(module_done.open_ends),
-                hosts: return_bounded(module_done.hosts),
-            },
-        }
-    } else {
-        let mut nodes = Vec::with_capacity(module_done.parents.len());
-        NodeService.collect_mod_nodes(&module, &mut nodes);
-        let tree = WalkedTree {
-            nodes,
-            parents: module_done.parents,
-            ends: module_done.ends,
-            annotations: module_done.annotations,
-            declarations: module_done.declarations,
-            strings: module_done.strings,
-            imports: module_done.imports,
-            segments: module_done.segments,
-            text,
-            completeness: module_done.completeness,
-        };
-        embedded(
-            builder,
-            tree,
-            module_done.open_ends,
-            module_done.hosts,
-            Vec::new(),
-            input.emit_fields,
-            read,
-        )
-    };
-    let embedded_exprs = flatten_embedded_rounds(embedded_rounds);
-    let ast = WalkedAst {
-        module: Some(module),
-        embedded: embedded_exprs,
-        node_count,
-        parents,
-        ends,
-        segments,
-        annotations,
-        declarations,
-        text,
-        completeness,
-    };
-    let mut unused_hosts = Vec::new();
-    read(Walked::Whole(builder, &ast), &mut unused_hosts);
-    walk_buffers.parents = return_bounded(ast.parents);
-    walk_buffers.ends = return_bounded(ast.ends);
-    walk_buffers.segments = return_bounded(ast.segments);
-    walk_buffers
 }
 
 /// Clears `buf` and retains its allocation only if capacity stays within `RETAINED_WALK_NODE_CAP`.
@@ -382,124 +286,249 @@ fn module_walker<'b, 'w, 't>(
     }
 }
 
-/// Computes syntax and lexical completeness after walking `parsed`.
-fn wholeness_of(
-    parsed: &ruff_python_parser::Parsed<Mod>,
-    text: ByteSlice<'_>,
-    utf8: ryo_language::Flag,
-    refused: &[super::super::types::ParserRefusal],
-    unreadable: Count,
-) -> Wholeness {
-    let has_impacting_refusal = refused
-        .iter()
-        .any(|refusal| refusal.metadata.impact != TreeImpact::Preserved);
-    let lexical = if !parsed.errors().is_empty() || has_impacting_refusal {
-        if utf8 == ryo_language::Flag::Raised && complete(parsed, text).0 {
-            SyntaxCompleteness::Complete
-        } else {
-            SyntaxCompleteness::Incomplete
-        }
-    } else if usize::from(unreadable) > 0 {
-        SyntaxCompleteness::Incomplete
-    } else {
-        SyntaxCompleteness::Complete
-    };
-    let syntax =
-        if parsed.errors().is_empty() && !has_impacting_refusal && usize::from(unreadable) == 0 {
-            SyntaxCompleteness::Complete
-        } else {
-            SyntaxCompleteness::Incomplete
-        };
-    Wholeness { syntax, lexical }
-}
+impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
+    /// Parses the complete module under the configured target version.
+    fn parse_module(
+        &self,
+        source: &super::super::types::DecodedSource<'_>,
+        kind: PythonSourceKind,
+    ) -> ruff_python_parser::Parsed<Mod> {
+        #[cfg(test)]
+        let _previous = self
+            .file_parses
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.parse_module)
+            )));
+        let result = parse_unchecked(&source.0, options(kind, self.settings));
+        self.instruments.leave(mark, &[]);
+        result
+    }
 
-/// Walks an already-parsed module into `builder` and emits diagnostics, returning the collected
-/// metadata without retaining any borrow on `parsed`.
-fn walk_module(
-    input: &WalkInput<'_>,
-    builder: &mut FileTreeWriter<'_>,
-    buffers: WalkBuffers,
-    source: &super::super::types::DecodedSource<'_>,
-    parsed: &ruff_python_parser::Parsed<Mod>,
-) -> ModuleWalkDone {
-    let source = &source.0;
-    let WalkInput {
-        text, source_kind, ..
-    } = *input;
-    let utf8 = matches!(source, Cow::Borrowed(_));
-    builder.set_syntax_acceptance(if utf8 && parsed.errors().is_empty() {
-        SyntaxAcceptance::Accepted
-    } else {
-        SyntaxAcceptance::Rejected
-    });
-    let mut future_errors = Vec::new();
-    let future_annotations = if parsed.errors().is_empty()
-        && let Mod::Module(module) = parsed.syntax()
+    /// Walks `input.text` into `builder`'s table, reports diagnostics in order, drops the module's
+    /// token stream BEFORE string-annotation embedding and `FileTree` finalization, and lends the
+    /// walked AST.
+    pub(crate) fn walked<F>(
+        &self,
+        input: &WalkInput<'_>,
+        builder: &mut FileTreeWriter<'_>,
+        buffers: WalkBuffers,
+        read: &mut F,
+    ) -> WalkBuffers
+    where
+        F: FnMut(Walked<'_, '_, '_>, &mut Vec<Position>),
     {
-        module_future_annotations(module, &mut future_errors)
-    } else {
-        FutureAnnotations(false)
-    };
-    let ModuleWalkSetup {
-        mut walker,
-        segments,
-        hosts,
-    } = module_walker(builder, parsed, input, future_annotations, buffers);
-    walker.visit_mod(parsed.syntax());
-    let Walker {
-        builder: walked_builder,
-        ends: open_ends,
-        parents,
-        subtree_ends,
-        refused,
-        literals,
-        imports,
-        ..
-    } = walker;
-    let unreadable = if source.len() == text.0.len() && !utf8 {
-        report_invalid_utf8(walked_builder, ByteSlice::from(text.0))
-    } else {
-        Count::from(0_usize)
-    };
-    let utf8_flag = if utf8 {
-        ryo_language::Flag::Raised
-    } else {
-        ryo_language::Flag::Lowered
-    };
-    let completeness = wholeness_of(
-        parsed,
-        ByteSlice::from(text.0),
-        utf8_flag,
-        &refused,
-        unreadable,
-    );
-    emit_diagnostics(
-        input,
-        walked_builder,
-        parsed,
-        future_annotations,
-        future_errors,
-        &refused,
-        completeness.lexical,
-    );
-    let annotations =
-        if super::super::future::service::annotations_deferred(future_annotations, source_kind)
-            == ryo_language::Flag::Raised
-        {
-            BindingAnnotationTiming::Deferred
+        let Readable(source) = readable(input.text);
+        let decoded = super::super::types::DecodedSource(source);
+        let parsed = self.parse_module(&decoded, input.source_kind);
+        let module_done = self.walk_module(input, builder, buffers, &decoded, &parsed);
+        // Drop the module's token stream and parser diagnostics immediately, before string-annotation
+        // embedding writes into `builder` and before `FileTree` finalization runs inside `Walked::Whole`.
+        let module = parsed.into_syntax();
+        let text = NameText::from(decoded.0.as_ref());
+        let EmbeddedDone {
+            embedded_rounds,
+            node_count,
+            parents,
+            ends,
+            segments,
+            annotations,
+            declarations,
+            completeness,
+            buffers: mut walk_buffers,
+        } = if module_done.strings.is_empty() {
+            let node_count = Count::from(module_done.parents.len());
+            EmbeddedDone {
+                embedded_rounds: Vec::new(),
+                node_count,
+                parents: module_done.parents,
+                ends: module_done.ends,
+                segments: module_done.segments,
+                annotations: module_done.annotations,
+                declarations: module_done.declarations,
+                completeness: module_done.completeness,
+                buffers: WalkBuffers {
+                    parents: Vec::new(),
+                    ends: Vec::new(),
+                    strings: return_bounded(module_done.strings),
+                    imports: return_bounded(module_done.imports),
+                    segments: Vec::new(),
+                    open_ends: return_bounded(module_done.open_ends),
+                    hosts: return_bounded(module_done.hosts),
+                },
+            }
         } else {
-            BindingAnnotationTiming::Immediate
+            let mut nodes = Vec::with_capacity(module_done.parents.len());
+            NodeService.collect_mod_nodes(&module, &mut nodes);
+            let tree = WalkedTree {
+                nodes,
+                parents: module_done.parents,
+                ends: module_done.ends,
+                annotations: module_done.annotations,
+                declarations: module_done.declarations,
+                strings: module_done.strings,
+                imports: module_done.imports,
+                segments: module_done.segments,
+                text,
+                completeness: module_done.completeness,
+            };
+            embedded(
+                builder,
+                tree,
+                module_done.open_ends,
+                module_done.hosts,
+                Vec::new(),
+                input.emit_fields,
+                read,
+            )
         };
-    ModuleWalkDone {
-        parents,
-        ends: subtree_ends,
-        strings: literals,
-        imports,
-        segments,
-        open_ends,
-        hosts,
-        annotations,
-        declarations: super::super::future::service::annotated_declarations(source_kind),
-        completeness,
+        let embedded_exprs = flatten_embedded_rounds(embedded_rounds);
+        let ast = WalkedAst {
+            module: Some(module),
+            embedded: embedded_exprs,
+            node_count,
+            parents,
+            ends,
+            segments,
+            annotations,
+            declarations,
+            text,
+            completeness,
+        };
+        let mut unused_hosts = Vec::new();
+        read(Walked::Whole(builder, &ast), &mut unused_hosts);
+        walk_buffers.parents = return_bounded(ast.parents);
+        walk_buffers.ends = return_bounded(ast.ends);
+        walk_buffers.segments = return_bounded(ast.segments);
+        walk_buffers
+    }
+
+    /// Computes syntax and lexical completeness after walking `parsed`.
+    fn wholeness_of(
+        &self,
+        parsed: &ruff_python_parser::Parsed<Mod>,
+        text: ByteSlice<'_>,
+        utf8: ryo_language::Flag,
+        refused: &[super::super::types::ParserRefusal],
+        unreadable: Count,
+    ) -> Wholeness {
+        let has_impacting_refusal = refused
+            .iter()
+            .any(|refusal| refusal.metadata.impact != TreeImpact::Preserved);
+        let lexical = if !parsed.errors().is_empty() || has_impacting_refusal {
+            if utf8 == ryo_language::Flag::Raised && self.complete(parsed, text).0 {
+                SyntaxCompleteness::Complete
+            } else {
+                SyntaxCompleteness::Incomplete
+            }
+        } else if usize::from(unreadable) > 0 {
+            SyntaxCompleteness::Incomplete
+        } else {
+            SyntaxCompleteness::Complete
+        };
+        let syntax =
+            if parsed.errors().is_empty() && !has_impacting_refusal && usize::from(unreadable) == 0
+            {
+                SyntaxCompleteness::Complete
+            } else {
+                SyntaxCompleteness::Incomplete
+            };
+        Wholeness { syntax, lexical }
+    }
+
+    /// Walks an already-parsed module into `builder` and emits diagnostics, returning the collected
+    /// metadata without retaining any borrow on `parsed`.
+    fn walk_module(
+        &self,
+        input: &WalkInput<'_>,
+        builder: &mut FileTreeWriter<'_>,
+        buffers: WalkBuffers,
+        source: &super::super::types::DecodedSource<'_>,
+        parsed: &ruff_python_parser::Parsed<Mod>,
+    ) -> ModuleWalkDone {
+        let source = &source.0;
+        let WalkInput {
+            text, source_kind, ..
+        } = *input;
+        let utf8 = matches!(source, Cow::Borrowed(_));
+        builder.set_syntax_acceptance(if utf8 && parsed.errors().is_empty() {
+            SyntaxAcceptance::Accepted
+        } else {
+            SyntaxAcceptance::Rejected
+        });
+        let mut future_errors = Vec::new();
+        let future_annotations = if parsed.errors().is_empty()
+            && let Mod::Module(module) = parsed.syntax()
+        {
+            module_future_annotations(module, &mut future_errors)
+        } else {
+            FutureAnnotations(false)
+        };
+        let ModuleWalkSetup {
+            mut walker,
+            segments,
+            hosts,
+        } = module_walker(builder, parsed, input, future_annotations, buffers);
+        self.write_module(&mut walker, parsed.syntax());
+        let Walker {
+            builder: walked_builder,
+            ends: open_ends,
+            parents,
+            subtree_ends,
+            refused,
+            literals,
+            imports,
+            ..
+        } = walker;
+        let unreadable = if source.len() == text.0.len() && !utf8 {
+            report_invalid_utf8(walked_builder, ByteSlice::from(text.0))
+        } else {
+            Count::from(0_usize)
+        };
+        let utf8_flag = if utf8 {
+            ryo_language::Flag::Raised
+        } else {
+            ryo_language::Flag::Lowered
+        };
+        let completeness = self.wholeness_of(
+            parsed,
+            ByteSlice::from(text.0),
+            utf8_flag,
+            &refused,
+            unreadable,
+        );
+        emit_diagnostics(
+            input,
+            walked_builder,
+            parsed,
+            future_annotations,
+            future_errors,
+            &refused,
+            completeness.lexical,
+        );
+        let annotations =
+            if super::super::future::service::annotations_deferred(future_annotations, source_kind)
+                == ryo_language::Flag::Raised
+            {
+                BindingAnnotationTiming::Deferred
+            } else {
+                BindingAnnotationTiming::Immediate
+            };
+        ModuleWalkDone {
+            parents,
+            ends: subtree_ends,
+            strings: literals,
+            imports,
+            segments,
+            open_ends,
+            hosts,
+            annotations,
+            declarations: super::super::future::service::annotated_declarations(source_kind),
+            completeness,
+        }
     }
 }

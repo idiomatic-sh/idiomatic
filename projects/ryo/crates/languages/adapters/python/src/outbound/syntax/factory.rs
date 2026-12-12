@@ -8,10 +8,8 @@ pub(crate) fn ruff_python_parser(
     settings: crate::settings::parser_settings::value::PythonParserSettings,
     instruments: impl ryo_language::Instruments,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort {
-    super::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter {
-        instruments,
+    super::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter::new(
         settings,
-        #[cfg(test)]
-        file_parses: std::sync::Arc::default(),
-    }
+        instruments,
+    )
 }

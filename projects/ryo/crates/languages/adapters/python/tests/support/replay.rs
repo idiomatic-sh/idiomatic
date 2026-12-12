@@ -278,6 +278,30 @@ impl RowProvider for Provider {
     }
 }
 
+/// Replays parser passes through public relation reads.
+fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete" => ("ruff.lexical", "syntax_error", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Function at "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module" => ("ruff.write_module", "function", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module" => ("ruff.parse_module", "syntax_error", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_python::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        EmbeddedExpression at "ryo_python::domain::string_annotations::service::StringAnnotationsService.type_strings" => ("strings.classify", "embedded_expression", "input.py"),
+        Comment at "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read" => ("syntax.read", "comment", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "python.walk.syntax" => ("walk.syntax", "comment", "input.py"),
+    );
+    Ok(())
+}
+
 /// Run one selected demand at the actual Python production entry.
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
@@ -293,16 +317,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_python::domain::language::service::LanguageService.recognizes",
     );
     note_cases(&mut suite, &root)?;
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_python::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.py"),
-    );
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        EmbeddedExpression at "ryo_python::domain::string_annotations::service::StringAnnotationsService.type_strings" => ("strings.classify", "embedded_expression", "input.py"),
-        Comment at "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read" => ("syntax.read", "comment", "input.py"),
-    );
-    ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "python.walk.syntax" => ("walk.syntax", "comment", "input.py"),
-    );
+    register_syntax(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.py"),
         TokenLink => ("fill.token_link", "token_link", "input.py"),

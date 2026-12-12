@@ -9,13 +9,22 @@ use ryo_language::{FileTreeWriter, Position};
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxRuffPythonParserAdapter<I> {
-    /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
-    /// The settings the factory injects: the target version the parser reads under.
-    pub(crate) settings: PythonParserSettings,
-    /// Actual whole-file parses, observed per adapter only in tests.
-    #[cfg(test)]
-    pub(crate) file_parses: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// All native passes share one configured measuring kit.
+    pub(super) passes: super::types::RuffPasses<I>,
+}
+
+impl<I: ryo_language::Instruments> SyntaxRuffPythonParserAdapter<I> {
+    /// Binds the native passes to the provider's settings and measuring kit.
+    pub(crate) const fn new(settings: PythonParserSettings, instruments: I) -> Self {
+        Self {
+            passes: super::types::RuffPasses {
+                instruments,
+                settings,
+                #[cfg(test)]
+                file_parses: std::sync::atomic::AtomicUsize::new(0),
+            },
+        }
+    }
 }
 
 impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRuffPythonParserAdapter<I> {
@@ -28,24 +37,21 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRuffPythonParserAdapter<
         on_walked: &mut impl FnMut(crate::domain::node::types::Walked<'_, '_, '_>, &mut Vec<Position>),
     ) -> WalkBuffers {
         let mark = self
+            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxRuffPythonParserAdapter.read)
             )));
-        #[cfg(test)]
-        let _previous = self
-            .file_parses
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let input = super::walk::service::WalkInput {
-            settings: self.settings,
+            settings: self.passes.settings,
             text,
             source_kind: options.source_kind,
             emit_fields: options.emit_fields,
         };
-        let walked = super::walk::service::walked(&input, builder, buffers, on_walked);
-        self.instruments.leave(mark, &[]);
+        let walked = self.passes.walked(&input, builder, buffers, on_walked);
+        self.passes.instruments.leave(mark, &[]);
         walked
     }
 }

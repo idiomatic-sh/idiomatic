@@ -17,10 +17,7 @@ use std::borrow::Cow;
 /// a synthetic zero-width lexer error there, after all source tokens were read.
 /// Other lexer failures can lose string, interpolation or continuation state and
 /// remain incomplete even when their token ranges happen to cover every byte.
-pub(crate) fn complete(
-    parsed: &Parsed<Mod>,
-    source: ryo_language::ByteSlice<'_>,
-) -> LexicallyComplete {
+fn complete(parsed: &Parsed<Mod>, source: ryo_language::ByteSlice<'_>) -> LexicallyComplete {
     let source_bytes = <&[u8]>::from(source);
     let mut delimiter_eof = DelimiterEof(false);
     for error in parsed.errors() {
@@ -153,5 +150,34 @@ pub(crate) const fn opens(kind: RuffNode) -> Option<Strings> {
         Some(Strings::Formatted)
     } else {
         None
+    }
+}
+
+/// Checks the lexical guarantees of parser recovery.
+pub(in super::super) trait LexicalRecovery {
+    /// Determines whether recovered syntax still supports complete lexical facts.
+    fn complete(
+        &self,
+        parsed: &Parsed<Mod>,
+        source: ryo_language::ByteSlice<'_>,
+    ) -> LexicallyComplete;
+}
+
+impl<I: ryo_language::Instruments> LexicalRecovery for super::super::types::RuffPasses<I> {
+    fn complete(
+        &self,
+        parsed: &Parsed<Mod>,
+        source: ryo_language::ByteSlice<'_>,
+    ) -> LexicallyComplete {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.complete)
+            )));
+        let result = complete(parsed, source);
+        self.instruments.leave(mark, &[]);
+        result
     }
 }
