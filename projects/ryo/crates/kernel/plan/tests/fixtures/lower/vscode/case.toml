@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
@@ -57,6 +58,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
@@ -151,6 +153,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "424a33eafaf92bdf789849392487364cdd60d2799ae90976051e5c6fd7a1325a"
 
+# Map entries follow column names. List cells follow written order.
+[[files]]
+path = "controls/rows.ryoql"
+roles = ["input"]
+sha256 = "ac19bf478033b137277c927e37a27028d83c2ed554771243c2a0753699914a29"
+
 # Distinct names expose reversed start and end outputs.
 [[files]]
 path = "controls/bounds.ryoql"
@@ -222,7 +230,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "00701e0888d8d7cd9fc542017db5bdb3d36e0a8915e0034352776d4a15a1e5b6"
+sha256 = "48532fec9042422669e32f316fc543e5da0e29b2e68eb33ceebc0361e662f5be"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1379,7 +1387,14 @@ point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_c
 calls = 38
 counts = {}
 
+[[points]]
+operation = "plan.expansion.constant-rows"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]

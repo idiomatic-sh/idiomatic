@@ -12,6 +12,7 @@ use crate::expansion::constants::{
     ORDER_NATURAL, ORDER_NATURAL_FOLDED, ORDER_NUMBER, ORDER_TEXT, SORT_ASC, SORT_DESC,
 };
 use crate::lower::types::PlanLoweringError;
+use instrumentation::Instruments;
 use ryo_operators::{
     AsOfBound, CapturedText, ConstantRow, Direction, EdgeArguments, EdgeKeys, ExtendedValue,
     GroupOrderArguments, OrderComparison, OrderKind, OutputColumn, PlanConstant, Side,
@@ -92,45 +93,65 @@ pub(crate) fn take_extended_values(
         .collect())
 }
 
-/// Take `rows`'s `from` list of constant rows (either lists or column-keyed maps).
-pub(crate) fn take_constant_rows(
-    given: &mut GivenArgs<'_>,
-    columns: &[ColumnName],
-) -> Result<Vec<ConstantRow>, PlanLoweringError> {
-    let PlanConstant::List(rows) = take_constant(given, ArgKeyRef(ARG_FROM))? else {
-        return Err(arg_err(given, ArgKeyRef(ARG_FROM)));
-    };
-    let mut table = Vec::with_capacity(rows.len());
-    for row in rows {
-        let cells = match row {
-            PlanConstant::Map(entries) => columns
-                .iter()
-                .map(|col| {
-                    entries
-                        .iter()
-                        .find(|entry| entry.key.as_ref() == col.as_ref())
-                        .and_then(|entry| match &entry.value {
-                            PlanConstant::Text(text) => Some(text.clone()),
-                            PlanConstant::Number(_)
-                            | PlanConstant::List(_)
-                            | PlanConstant::Map(_)
-                            | PlanConstant::Absent => None,
-                        })
-                        .ok_or_else(|| arg_err(given, ArgKeyRef(ARG_FROM)))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-            PlanConstant::List(items) if items.len() == columns.len() => items
-                .into_iter()
-                .map(|item| as_text(item).ok_or_else(|| arg_err(given, ArgKeyRef(ARG_FROM))))
-                .collect::<Result<Vec<_>, _>>()?,
-            PlanConstant::List(_)
-            | PlanConstant::Text(_)
-            | PlanConstant::Number(_)
-            | PlanConstant::Absent => return Err(arg_err(given, ArgKeyRef(ARG_FROM))),
-        };
-        table.push(ConstantRow { cells });
+/// Decode named and positional rows in the requested column order.
+#[derive(Debug)]
+pub(crate) struct ConstantRows<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+
+impl<I: Instruments> ConstantRows<I> {
+    /// Bind this operation to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    Ok(table)
+
+    /// Take `rows`'s `from` list of constant rows (either lists or column-keyed maps).
+    pub(crate) fn take_constant_rows(
+        &self,
+        given: &mut GivenArgs<'_>,
+        columns: &[ColumnName],
+    ) -> Result<Vec<ConstantRow>, PlanLoweringError> {
+        let point = concat!(module_path!(), stringify!(::take_constant_rows)).into();
+        self.instruments.measure(point, || {
+            let PlanConstant::List(rows) = take_constant(given, ArgKeyRef(ARG_FROM))? else {
+                return Err(arg_err(given, ArgKeyRef(ARG_FROM)));
+            };
+            let mut table = Vec::with_capacity(rows.len());
+            for row in rows {
+                let cells = match row {
+                    PlanConstant::Map(entries) => columns
+                        .iter()
+                        .map(|col| {
+                            entries
+                                .iter()
+                                .find(|entry| entry.key.as_ref() == col.as_ref())
+                                .and_then(|entry| match &entry.value {
+                                    PlanConstant::Text(text) => Some(text.clone()),
+                                    PlanConstant::Number(_)
+                                    | PlanConstant::List(_)
+                                    | PlanConstant::Map(_)
+                                    | PlanConstant::Absent => None,
+                                })
+                                .ok_or_else(|| arg_err(given, ArgKeyRef(ARG_FROM)))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    PlanConstant::List(items) if items.len() == columns.len() => items
+                        .into_iter()
+                        .map(|item| {
+                            as_text(item).ok_or_else(|| arg_err(given, ArgKeyRef(ARG_FROM)))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    PlanConstant::List(_)
+                    | PlanConstant::Text(_)
+                    | PlanConstant::Number(_)
+                    | PlanConstant::Absent => return Err(arg_err(given, ArgKeyRef(ARG_FROM))),
+                };
+                table.push(ConstantRow { cells });
+            }
+            Ok(table)
+        })
+    }
 }
 
 /// Take `closure` / `follow` edge arguments.

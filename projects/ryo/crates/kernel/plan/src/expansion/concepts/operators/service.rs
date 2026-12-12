@@ -4,8 +4,8 @@ use crate::expansion::concepts::arguments::service::{
     arg_err, has_arg, take_column, take_columns, take_constant, take_optional_column, take_step,
 };
 use crate::expansion::concepts::parsers::service::{
-    take_bound, take_constant_rows, take_direction, take_edges, take_extended_values,
-    take_group_order, take_order_by, take_output_columns,
+    ConstantRows, take_bound, take_direction, take_edges, take_extended_values, take_group_order,
+    take_order_by, take_output_columns,
 };
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
@@ -36,11 +36,14 @@ pub(crate) struct OperatorCalls<I> {
     instruments: I,
     /// Resolve span, text and tree transformations.
     text: TextCalls<I>,
+    /// Decode all rows in the caller’s column order.
+    rows: ConstantRows<I>,
 }
 impl<I: Instruments> OperatorCalls<I> {
     /// Bind operator construction to the expansion service's instruments.
     pub(crate) fn new(instruments: I) -> Self {
         Self {
+            rows: ConstantRows::new(instruments.clone()),
             text: TextCalls::new(instruments.clone()),
             instruments,
         }
@@ -114,7 +117,7 @@ impl<I: Instruments> OperatorCalls<I> {
                 | OperatorName::Extend
                 | OperatorName::Rows
                 | OperatorName::Rank
-                | OperatorName::Words) => build_group_or_literal_call(&mut given, other)?,
+                | OperatorName::Words) => self.build_group_or_literal_call(&mut given, other)?,
                 other @ (OperatorName::SpanBounds
                 | OperatorName::SpanBetween
                 | OperatorName::Replace
@@ -134,6 +137,95 @@ impl<I: Instruments> OperatorCalls<I> {
                 return Err(arg_err(&given, ArgKeyRef(&extra.name.0)));
             }
             Ok(call)
+        })
+    }
+    /// Build group, order, literal, or word operator calls.
+    fn build_group_or_literal_call(
+        &self,
+        given: &mut GivenArgs<'_>,
+        op_name: OperatorName,
+    ) -> Result<OperatorCall, PlanLoweringError> {
+        Ok(match op_name {
+            OperatorName::GroupCount => OperatorCall::GroupCount(GroupCountArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                count: take_column(given, ArgKeyRef(ARG_COUNT))?,
+                distinct: match take_optional_column(given, ArgKeyRef(ARG_DISTINCT))? {
+                    OptionalColumn::Unwritten => CountedRows::Every,
+                    OptionalColumn::Written(col) => CountedRows::Distinct(col),
+                },
+            }),
+            OperatorName::GroupDigest => OperatorCall::GroupDigest(GroupDigestArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                distinct: take_column(given, ArgKeyRef(ARG_DISTINCT))?,
+                digest: take_column(given, ArgKeyRef(ARG_DIGEST))?,
+                count: take_column(given, ArgKeyRef(ARG_COUNT))?,
+            }),
+            OperatorName::GroupMin => OperatorCall::GroupMin(take_group_order(given)?),
+            OperatorName::GroupMax => OperatorCall::GroupMax(take_group_order(given)?),
+            OperatorName::GroupOrdinal => OperatorCall::GroupOrdinal(GroupOrdinalArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                order: take_column(given, ArgKeyRef(ARG_ORDER))?,
+                output: take_column(given, ArgKeyRef(ARG_OUTPUT))?,
+            }),
+            OperatorName::Order => OperatorCall::Order(OrderArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
+                by: take_order_by(given)?,
+                position: take_column(given, ArgKeyRef(ARG_POSITION))?,
+                rank: take_column(given, ArgKeyRef(ARG_RANK))?,
+                step: take_column(given, ArgKeyRef(ARG_STEP))?,
+            }),
+            OperatorName::Project => OperatorCall::Project(ProjectArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                columns: take_columns(given, ArgKeyRef(ARG_COLUMNS))?,
+            }),
+            OperatorName::Extend => OperatorCall::Extend(ExtendArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                values: take_extended_values(given)?,
+            }),
+            OperatorName::Rows => {
+                let columns = take_columns(given, ArgKeyRef(ARG_COLUMNS))?;
+                let rows = self.rows.take_constant_rows(given, &columns)?;
+                OperatorCall::Rows(SharedRows::from(RowsArguments { rows, columns }))
+            }
+            OperatorName::Rank => OperatorCall::Rank(RankArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                column: take_column(given, ArgKeyRef(ARG_COLUMN))?,
+                sets: take_constant(given, ArgKeyRef(ARG_SETS))?,
+                output: take_column(given, ArgKeyRef(ARG_OUTPUT))?,
+            }),
+            OperatorName::Words => OperatorCall::Words(WordsArguments {
+                from: take_step(given, ArgKeyRef(ARG_FROM))?,
+                text: take_column(given, ArgKeyRef(ARG_TEXT))?,
+                word: take_column(given, ArgKeyRef(ARG_WORD))?,
+            }),
+            OperatorName::Join
+            | OperatorName::Base
+            | OperatorName::Select
+            | OperatorName::Antijoin
+            | OperatorName::AsOf
+            | OperatorName::Axis
+            | OperatorName::Capture
+            | OperatorName::Closure
+            | OperatorName::Cycles
+            | OperatorName::Difference
+            | OperatorName::FitsRendered
+            | OperatorName::Follow
+            | OperatorName::Intersection
+            | OperatorName::OrderedDfs
+            | OperatorName::OrderedMatch
+            | OperatorName::Prefixes
+            | OperatorName::RenderSyntax
+            | OperatorName::Replace
+            | OperatorName::SourceMatches
+            | OperatorName::SpanBetween
+            | OperatorName::SpanBounds
+            | OperatorName::SubtreeClass
+            | OperatorName::Union
+            | OperatorName::Worklist => return Err(unknown_operator(given.operator)),
         })
     }
 }
@@ -212,93 +304,4 @@ fn build_worklist(given: &mut GivenArgs<'_>) -> Result<OperatorCall, PlanLowerin
         edge_keys: keys,
         written_inputs: StepInputs(given.written_inputs.clone()),
     }))
-}
-
-/// Build group, order, literal, or word operator calls.
-fn build_group_or_literal_call(
-    given: &mut GivenArgs<'_>,
-    op_name: OperatorName,
-) -> Result<OperatorCall, PlanLoweringError> {
-    Ok(match op_name {
-        OperatorName::GroupCount => OperatorCall::GroupCount(GroupCountArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
-            count: take_column(given, ArgKeyRef(ARG_COUNT))?,
-            distinct: match take_optional_column(given, ArgKeyRef(ARG_DISTINCT))? {
-                OptionalColumn::Unwritten => CountedRows::Every,
-                OptionalColumn::Written(col) => CountedRows::Distinct(col),
-            },
-        }),
-        OperatorName::GroupDigest => OperatorCall::GroupDigest(GroupDigestArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
-            distinct: take_column(given, ArgKeyRef(ARG_DISTINCT))?,
-            digest: take_column(given, ArgKeyRef(ARG_DIGEST))?,
-            count: take_column(given, ArgKeyRef(ARG_COUNT))?,
-        }),
-        OperatorName::GroupMin => OperatorCall::GroupMin(take_group_order(given)?),
-        OperatorName::GroupMax => OperatorCall::GroupMax(take_group_order(given)?),
-        OperatorName::GroupOrdinal => OperatorCall::GroupOrdinal(GroupOrdinalArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
-            order: take_column(given, ArgKeyRef(ARG_ORDER))?,
-            output: take_column(given, ArgKeyRef(ARG_OUTPUT))?,
-        }),
-        OperatorName::Order => OperatorCall::Order(OrderArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            keys: take_columns(given, ArgKeyRef(ARG_KEYS))?,
-            by: take_order_by(given)?,
-            position: take_column(given, ArgKeyRef(ARG_POSITION))?,
-            rank: take_column(given, ArgKeyRef(ARG_RANK))?,
-            step: take_column(given, ArgKeyRef(ARG_STEP))?,
-        }),
-        OperatorName::Project => OperatorCall::Project(ProjectArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            columns: take_columns(given, ArgKeyRef(ARG_COLUMNS))?,
-        }),
-        OperatorName::Extend => OperatorCall::Extend(ExtendArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            values: take_extended_values(given)?,
-        }),
-        OperatorName::Rows => {
-            let columns = take_columns(given, ArgKeyRef(ARG_COLUMNS))?;
-            let rows = take_constant_rows(given, &columns)?;
-            OperatorCall::Rows(SharedRows::from(RowsArguments { rows, columns }))
-        }
-        OperatorName::Rank => OperatorCall::Rank(RankArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            column: take_column(given, ArgKeyRef(ARG_COLUMN))?,
-            sets: take_constant(given, ArgKeyRef(ARG_SETS))?,
-            output: take_column(given, ArgKeyRef(ARG_OUTPUT))?,
-        }),
-        OperatorName::Words => OperatorCall::Words(WordsArguments {
-            from: take_step(given, ArgKeyRef(ARG_FROM))?,
-            text: take_column(given, ArgKeyRef(ARG_TEXT))?,
-            word: take_column(given, ArgKeyRef(ARG_WORD))?,
-        }),
-        OperatorName::Join
-        | OperatorName::Base
-        | OperatorName::Select
-        | OperatorName::Antijoin
-        | OperatorName::AsOf
-        | OperatorName::Axis
-        | OperatorName::Capture
-        | OperatorName::Closure
-        | OperatorName::Cycles
-        | OperatorName::Difference
-        | OperatorName::FitsRendered
-        | OperatorName::Follow
-        | OperatorName::Intersection
-        | OperatorName::OrderedDfs
-        | OperatorName::OrderedMatch
-        | OperatorName::Prefixes
-        | OperatorName::RenderSyntax
-        | OperatorName::Replace
-        | OperatorName::SourceMatches
-        | OperatorName::SpanBetween
-        | OperatorName::SpanBounds
-        | OperatorName::SubtreeClass
-        | OperatorName::Union
-        | OperatorName::Worklist => return Err(unknown_operator(given.operator)),
-    })
 }

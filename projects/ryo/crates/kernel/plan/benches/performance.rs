@@ -101,6 +101,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::expansion::SelectConditionsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::JoinSelectsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::TextCallsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::expansion::ConstantRowsReplay>(&subject_dir)?;
     suite.finish()
 }
 

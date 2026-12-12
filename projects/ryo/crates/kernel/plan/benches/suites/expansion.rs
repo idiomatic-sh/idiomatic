@@ -635,3 +635,55 @@ impl ReplayCase<RecordingKit> for TextCallsReplay {
         matches_rows(checks, "span-outputs", expected, &found);
     }
 }
+
+/// Decode named and positional rows in the requested column order.
+pub(crate) struct ConstantRowsReplay;
+
+impl ReplayCase<RecordingKit> for ConstantRowsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.constant-rows");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_control(
+            capture,
+            "controls/rows.ryoql",
+            "CONSTANT-ROW\t",
+            kit.at_point("ryo_plan::expansion::concepts::parsers::service::take_constant_rows"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::OperatorCall;
+        let mut found = Vec::new();
+        if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
+            && let [OperatorCall::Rows(rows)] = ryo_plan::expansion::service::calls(&actual.steps)
+        {
+            let args = ryo_operators::operator_catalog::service::arguments(rows);
+            let columns = args
+                .columns
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",");
+            for row in &args.rows {
+                let cells = row
+                    .cells
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                found.push(format!("CONSTANT-ROW\tcolumns={columns}\tcells={cells}"));
+            }
+        }
+        matches_rows(checks, "ordered-cells", expected, &found);
+    }
+}

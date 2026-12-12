@@ -37,3 +37,5 @@ PROJECT	from=1	columns=span,file	emit=2
 CATALOG-INPUT	index=0	name=syntax-tree	shape=id:Node,kind:Symbol,text:Symbol,file:File,span:Span
 JOIN-CALL	sources=0,1	key=l.file=r.file	outputs=id=l.id,file=l.file,span=r.span
 BOUNDS	from=1	span=span	start=lo	end=hi
+CONSTANT-ROW	columns=word,key	cells=module,first
+CONSTANT-ROW	columns=word,key	cells=other,second

@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
@@ -57,6 +58,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
@@ -151,6 +153,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "cca4b39994aaccbad87f07b233b22d3942310782b5cad291a36b5113575ada5b"
 
+# Map entries follow column names. List cells follow written order.
+[[files]]
+path = "controls/rows.ryoql"
+roles = ["input"]
+sha256 = "31c60e586cd04eeedc4c45c9da91216cc7883aa4d1fa323590494729d4310097"
+
 # Distinct names expose reversed start and end outputs.
 [[files]]
 path = "controls/bounds.ryoql"
@@ -222,7 +230,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "ef6a8831b11ff666b3b2a7181ce5598e9c81ed39bd1e3da5856a1318aa578d25"
+sha256 = "0cc35c9e10326a901a6ec1092e50dc1cdb178037c57dbdb0632128f391f9a269"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1394,7 +1402,14 @@ point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_c
 calls = 5
 counts = {}
 
+[[points]]
+operation = "plan.expansion.constant-rows"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]

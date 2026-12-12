@@ -14,6 +14,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
@@ -57,6 +58,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
@@ -152,6 +154,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "511ec0cc71a0397d1d8aafa467a70d4ad384336270af3c11b129d2685139bb9d"
 
+# Map entries follow column names. List cells follow written order.
+[[files]]
+path = "controls/rows.ryoql"
+roles = ["input"]
+sha256 = "2db84abf6edceee9e4ede67549c04be363b36cb198b8c5759c49041b9a36b538"
+
 # Distinct names expose reversed start and end outputs.
 [[files]]
 path = "controls/bounds.ryoql"
@@ -218,7 +226,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "2ce8ea3b24f976420e97f0c9fe2f49fb899d08b6f44f75e91cef92c951bc2277"
+sha256 = "cab53b584759f5201bfb818f8c7d19edd3bd8cb15fa4fba96512dcd88930671b"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -1425,7 +1433,50 @@ point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_c
 calls = 24
 counts = {}
 
+[[points]]
+operation = "plan.expansion.constant-rows"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]

@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
 "plan.expansion.select-condition" = "src/expansion/concepts/filters/service.rs"
@@ -57,6 +58,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
 "plan.expansion.select-condition" = 1
@@ -152,6 +154,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
 
+# Map entries follow column names. List cells follow written order.
+[[files]]
+path = "controls/rows.ryoql"
+roles = ["input"]
+sha256 = "7ae228d32d47bc040f8de513c589cba3d0228f1d138e0016dd6ce2ffb5aa9ab9"
+
 # Distinct names expose reversed start and end outputs.
 [[files]]
 path = "controls/bounds.ryoql"
@@ -218,7 +226,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "328281f6d3b6e0a06952685f006a61e3d0b936d2f2c8b27793addbd4aff8aa80"
+sha256 = "790eb64ae167d84420fb3abc7a7f7840bae68b13a89eba0b100ea99b39f5a25f"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1415,7 +1423,50 @@ point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_c
 calls = 24
 counts = {}
 
+[[points]]
+operation = "plan.expansion.constant-rows"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]
 "plan.expansion.select-condition" = ["written-filter"]

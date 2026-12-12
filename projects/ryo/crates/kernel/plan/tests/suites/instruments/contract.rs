@@ -13,7 +13,7 @@ fn plan_enters_every_point() {
     let service = plan_service(log.clone());
     let kinds = alpha_kinds();
 
-    let valid_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nlet bounds = span-bounds(from=hits, span=\"span\", start-output=\"lo\", end-output=\"hi\");\nlet result = project(from=bounds, columns=[\"file\", \"span\"]);\nemit result subject \"file\" key(\"span\");";
+    let valid_rule = "let data = rows(from=[[\"first\",\"second\"]], columns=[\"one\",\"two\"]);\nlet hits = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nlet bounds = span-bounds(from=hits, span=\"span\", start-output=\"lo\", end-output=\"hi\");\nlet result = project(from=bounds, columns=[\"file\", \"span\"]);\nemit result subject \"file\" key(\"span\");";
     let bad_kind_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"unknown_kind\";\nemit hits subject \"file\" key(\"span\");";
     let pack = mixed_pack(valid_rule, bad_kind_rule);
 
@@ -68,6 +68,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.lower",
         "plan.lower.pack",
         "plan.expansion",
+        "ryo_plan::expansion::concepts::parsers::service::take_constant_rows",
         "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
         "ryo_plan::expansion::concepts::join::service::lower_join_select",
         "ryo_plan::expansion::concepts::filters::service::lower_select_condition",
