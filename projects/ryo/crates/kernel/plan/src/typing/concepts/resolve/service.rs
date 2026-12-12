@@ -6,6 +6,7 @@ use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgumentFault, NativeEdges, RelationLookupKey, SlotName, TypedStep, TypingState,
 };
+use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::{RelationName, Vocabulary};
@@ -116,32 +117,48 @@ pub(crate) fn resolve_relation_step(
     })
 }
 
-/// Resolve a [`QuerySource`] into a [`TypedStep`].
-pub(crate) fn resolve_source(
-    state: &TypingState<'_>,
-    source: &QuerySource,
-) -> Result<TypedStep, TypingError> {
-    match &source.reference {
-        SourceReference::Relation(rel) => {
-            let rel_name: &str = written_relation_text(rel).into();
-            resolve_relation_step(state, RelationLookupKey(rel_name), source.span)
-        }
-        SourceReference::Step(name) => {
-            if let Ok(step) = find_step(state, name) {
-                return Ok(step.clone());
+/// Resolve a select source to its complete typed schema.
+#[derive(Debug)]
+pub(crate) struct SourceTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> SourceTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Resolve a [`QuerySource`] into a [`TypedStep`].
+    pub(crate) fn resolve_source(
+        &self,
+        state: &TypingState<'_>,
+        source: &QuerySource,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::resolve_source)).into();
+        self.instruments.measure(point, || match &source.reference {
+            SourceReference::Relation(rel) => {
+                let rel_name: &str = written_relation_text(rel).into();
+                resolve_relation_step(state, RelationLookupKey(rel_name), source.span)
             }
-            let spelling: &str = step_spelling_text(&name.0).into();
-            if state.query.observations.iter().any(|obs| {
-                let obs_name: &str = observation_binding_name_text(&obs.name).into();
-                obs_name == spelling
-            }) {
-                return resolve_relation_step(state, RelationLookupKey(spelling), source.span);
+            SourceReference::Step(name) => {
+                if let Ok(step) = find_step(state, name) {
+                    return Ok(step.clone());
+                }
+                let spelling: &str = step_spelling_text(&name.0).into();
+                if state.query.observations.iter().any(|obs| {
+                    let obs_name: &str = observation_binding_name_text(&obs.name).into();
+                    obs_name == spelling
+                }) {
+                    return resolve_relation_step(state, RelationLookupKey(spelling), source.span);
+                }
+                Err(TypingError::UnknownStep {
+                    name: WrittenText::from(spelling.to_owned()),
+                    span: state.span,
+                })
             }
-            Err(TypingError::UnknownStep {
-                name: WrittenText::from(spelling.to_owned()),
-                span: state.span,
-            })
-        }
+        })
     }
 }
 

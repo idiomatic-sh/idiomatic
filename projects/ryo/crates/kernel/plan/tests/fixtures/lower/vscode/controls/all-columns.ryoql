@@ -1,0 +1,2 @@
+let hits = select * from "syntax-tree";
+emit hits subject file key(span);

@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.source" = "src/typing/concepts/resolve/service.rs"
 "plan.typing.condition" = "src/typing/concepts/conditions/service.rs"
 "plan.typing.call" = "src/typing/concepts/calls/service.rs"
 "plan.typing.select" = "src/typing/concepts/select/service.rs"
@@ -62,6 +63,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.source" = 1
 "plan.typing.condition" = 1
 "plan.typing.call" = 1
 "plan.typing.select" = 1
@@ -166,6 +168,11 @@ path = "controls/mismatch.ryoql"
 roles = ["input"]
 sha256 = "cdac3353eba2dfda46b1d8823fe79fc3cf905f2064ce49ace2a179d8b63ad791"
 
+[[files]]
+path = "controls/all-columns.ryoql"
+roles = ["input"]
+sha256 = "299a56196dcaf803c8c8eadf36c0f4debf067192c4f03f7d9f5b647a7f8c2a27"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -259,7 +266,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "f6873ad52bb39705b68b99218cae6ced2190e7bd5a0f7c7b7d32dd503f7beaa8"
+sha256 = "178e69a27cf792a2bfcf3ba76112828d98901df8b9f8b74391a20e5ed8c71e0f"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1536,7 +1543,32 @@ point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
 calls = 95
 counts = {}
 
+[[points]]
+operation = "plan.typing.source"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 227
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 228
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::resolve::service::resolve_source"
+calls = 228
+counts = {}
+
 [expected_outputs]
+"plan.typing.source" = ["resolved-heading"]
 "plan.typing.condition" = ["condition-refusal"]
 "plan.typing.call" = ["typed-call"]
 "plan.typing.select" = ["select-headings"]

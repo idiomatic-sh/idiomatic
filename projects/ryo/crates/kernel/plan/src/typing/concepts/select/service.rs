@@ -6,7 +6,7 @@ use crate::typing::concepts::checks::service::{
 };
 use crate::typing::concepts::conditions::service::{ConditionTypes, type_applied, type_operand};
 use crate::typing::concepts::resolve::service::{
-    find_step, resolve_relation_step, resolve_source, step_identity,
+    SourceTypes, find_step, resolve_relation_step, step_identity,
 };
 use crate::typing::constants::{
     MSG_RETURNED_STEP_MISSING, TYPE_FILE, TYPE_FLAG, TYPE_INTEGER, TYPE_NODE, TYPE_NUMBER,
@@ -33,6 +33,8 @@ use ryo_table::{CellKind, ColumnName};
 pub(crate) struct SelectTypes<I> {
     /// Shared with the typing service.
     instruments: I,
+    /// Resolve a select source to its complete typed schema.
+    sources: SourceTypes<I>,
     /// Check all filters of a select against its resolved inputs.
     conditions: ConditionTypes<I>,
 }
@@ -42,6 +44,7 @@ impl<I: Instruments> SelectTypes<I> {
     pub(crate) fn new(instruments: I) -> Self {
         Self {
             conditions: ConditionTypes::new(instruments.clone()),
+            sources: SourceTypes::new(instruments.clone()),
             instruments,
         }
     }
@@ -55,7 +58,7 @@ impl<I: Instruments> SelectTypes<I> {
     ) -> Result<TypedStep, TypingError> {
         let point = concat!(module_path!(), stringify!(::type_select)).into();
         self.instruments.measure(point, || {
-            let left = resolve_source(state, &select.from)?;
+            let left = self.sources.resolve_source(state, &select.from)?;
             match &select.join {
                 Joining::Alone => {
                     self.conditions.check_conditions(
@@ -81,7 +84,7 @@ impl<I: Instruments> SelectTypes<I> {
                     })
                 }
                 Joining::Joined(join) => {
-                    let right = resolve_source(state, &join.source)?;
+                    let right = self.sources.resolve_source(state, &join.source)?;
                     let left_alias = alias_text(&select.from.alias);
                     let right_alias = alias_text(&join.source.alias);
                     let mut combined = left.fields.clone();
