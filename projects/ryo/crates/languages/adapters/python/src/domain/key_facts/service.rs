@@ -1,4 +1,4 @@
-//! The `key_facts` service: free functions over the parser's own constant expressions. Two constants have one key when Python
+//! The `key_facts` service: classification of the parser's own constant expressions. Two constants have one key when Python
 //! holds them equal as dictionary keys: numbers by exact value across `bool`, `int`, `float` and `complex`, a signed number and
 //! `real ± imaginary` folded, strings by their decoded value, bytes, `None`, `...`, and tuples of keyed elements. The key words,
 //! the number keys and the classes are the `constant_keys` and `constant_numbers` concepts'; the keys are interned exactly.
@@ -77,165 +77,6 @@ fn literal(build: &mut KeyBuild<'_>, kind: LiteralKind, value: Option<NameText<'
     }
 }
 
-/// Writes the key of a signed number: the operand's number, negated under a minus.
-fn signed(build: &mut KeyBuild<'_>, operation: &ExprUnaryOp) -> KeyOutcome {
-    let Some(mut number) = number_of(build.index, &operation.operand) else {
-        return KeyOutcome::NotConstant;
-    };
-    match operation.op {
-        UnaryOp::UAdd => {}
-        UnaryOp::USub => {
-            let Some(real_neg) = ConstantNumbersService.negate(number.real) else {
-                return KeyOutcome::NotConstant;
-            };
-            let Some(imag_neg) = ConstantNumbersService.negate(number.imaginary) else {
-                return KeyOutcome::NotConstant;
-            };
-            number.real = real_neg;
-            number.imaginary = imag_neg;
-        }
-        UnaryOp::Invert | UnaryOp::Not => return KeyOutcome::NotConstant,
-    }
-    numbered(build, number)
-}
-
-/// Writes the key of `real ± imaginary`: a real number and an imaginary literal folded into one complex number.
-fn folded(build: &mut KeyBuild<'_>, operation: &ExprBinOp) -> KeyOutcome {
-    let Expr::NumberLiteral(right_literal) = &*operation.right else {
-        return KeyOutcome::NotConstant;
-    };
-    if !matches!(right_literal.value, Number::Complex { .. }) {
-        return KeyOutcome::NotConstant;
-    }
-    let minus = match operation.op {
-        Operator::Add => false,
-        Operator::Sub => true,
-        Operator::Mult
-        | Operator::MatMult
-        | Operator::Div
-        | Operator::Mod
-        | Operator::Pow
-        | Operator::LShift
-        | Operator::RShift
-        | Operator::BitOr
-        | Operator::BitXor
-        | Operator::BitAnd
-        | Operator::FloorDiv => return KeyOutcome::NotConstant,
-    };
-    let Some(left) = number_of(build.index, &operation.left) else {
-        return KeyOutcome::NotConstant;
-    };
-    let Some(right_number) = number_of(build.index, &operation.right) else {
-        return KeyOutcome::NotConstant;
-    };
-    let zero = RealKey::Integer(ExactInteger(0));
-    if left.imaginary != zero || right_number.real != zero {
-        return KeyOutcome::NotConstant;
-    }
-    let imaginary = ConstantNumbersService.to_float(right_number.imaginary);
-    numbered(
-        build,
-        NumberKey {
-            real: ConstantNumbersService.float_key(ConstantNumbersService.to_float(left.real)),
-            imaginary: ConstantNumbersService.float_key(if minus { -imaginary } else { imaginary }),
-        },
-    )
-}
-
-/// Writes the key of `node` into the key in hand and answers the number it stands for, if any;
-/// `KeyOutcome::NotConstant` for a node that is no constant Python compares by value.
-fn key_words(build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome {
-    if let AnyNodeRef::ExprNumberLiteral(literal_number) = node {
-        match &literal_number.value {
-            Number::Int(integer) => {
-                if let Some(value) = integer.as_u64() {
-                    numbered(
-                        build,
-                        real(RealKey::Integer(ExactInteger(i128::from(value)))),
-                    )
-                } else {
-                    build.text.0.clear();
-                    let _written: std::fmt::Result = write!(build.text.0, "{integer}");
-                    let value =
-                        NodeService.word(build.words, NameText::from(build.text.0.as_str()));
-                    if push_pending(build, KeyWord::Literal(LiteralKind::Integer, Some(value)))
-                        .is_none()
-                    {
-                        KeyOutcome::NotConstant
-                    } else {
-                        KeyOutcome::Numeric(NumericState::StructuralInteger)
-                    }
-                }
-            }
-            Number::Float(value) => numbered(
-                build,
-                real(ConstantNumbersService.float_key(Binary64(*value))),
-            ),
-            Number::Complex { real, imag } => numbered(
-                build,
-                NumberKey {
-                    real: ConstantNumbersService.float_key(Binary64(*real)),
-                    imaginary: ConstantNumbersService.float_key(Binary64(*imag)),
-                },
-            ),
-        }
-    } else if let AnyNodeRef::ExprBooleanLiteral(boolean) = node {
-        numbered(
-            build,
-            real(RealKey::Integer(ExactInteger(i128::from(boolean.value)))),
-        )
-    } else if let AnyNodeRef::ExprStringLiteral(string) = node {
-        build.text.0.clear();
-        for part in &string.value {
-            build.text.0.push_str(&part.value);
-        }
-        let value = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
-        if push_pending(build, KeyWord::Literal(LiteralKind::String, Some(value))).is_none() {
-            KeyOutcome::NotConstant
-        } else {
-            KeyOutcome::Constant
-        }
-    } else if let AnyNodeRef::ExprBytesLiteral(bytes) = node {
-        build.text.0.clear();
-        for byte in bytes.value.bytes() {
-            let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
-        }
-        let value = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
-        if push_pending(build, KeyWord::Literal(LiteralKind::Bytes, Some(value))).is_none() {
-            KeyOutcome::NotConstant
-        } else {
-            KeyOutcome::Constant
-        }
-    } else if matches!(node, AnyNodeRef::ExprNoneLiteral(_)) {
-        literal(build, LiteralKind::Null, None)
-    } else if matches!(node, AnyNodeRef::ExprEllipsisLiteral(_)) {
-        literal(build, LiteralKind::Ellipsis, None)
-    } else if let AnyNodeRef::ExprTuple(tuple) = node {
-        if push_pending(build, KeyWord::Tuple).is_none() {
-            return KeyOutcome::NotConstant;
-        }
-        for element in &tuple.elts {
-            let Some(class) = class_of(build.index, element) else {
-                return KeyOutcome::NotConstant;
-            };
-            if push_pending(build, KeyWord::Child(class.representative)).is_none() {
-                return KeyOutcome::NotConstant;
-            }
-        }
-        if push_pending(build, KeyWord::EndTuple).is_none() {
-            KeyOutcome::NotConstant
-        } else {
-            KeyOutcome::Constant
-        }
-    } else if let AnyNodeRef::ExprUnaryOp(operation) = node {
-        signed(build, operation)
-    } else if let AnyNodeRef::ExprBinOp(operation) = node {
-        folded(build, operation)
-    } else {
-        KeyOutcome::NotConstant
-    }
-}
-
 /// The `key_facts` concept's implementation.
 #[derive(Debug)]
 pub(crate) struct KeyFactsService<I> {
@@ -270,7 +111,7 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
         }
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             build.index.pending.clear();
-            let number = match key_words(build, *node) {
+            let number = match self.key_words(build, *node) {
                 KeyOutcome::NotConstant if build.index.state == KeyTableState::Partial => break,
                 KeyOutcome::NotConstant => continue,
                 KeyOutcome::Constant => None,
@@ -299,5 +140,164 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
             }
         }
         self.instruments.leave(mark, &[]);
+    }
+
+    /// Writes the key of a signed number: the operand's number, negated under a minus.
+    fn signed(&self, build: &mut KeyBuild<'_>, operation: &ExprUnaryOp) -> KeyOutcome {
+        let numbers = ConstantNumbersService::new(&self.instruments);
+        let Some(mut number) = number_of(build.index, &operation.operand) else {
+            return KeyOutcome::NotConstant;
+        };
+        match operation.op {
+            UnaryOp::UAdd => {}
+            UnaryOp::USub => {
+                let Some(real_neg) = numbers.negate(number.real) else {
+                    return KeyOutcome::NotConstant;
+                };
+                let Some(imag_neg) = numbers.negate(number.imaginary) else {
+                    return KeyOutcome::NotConstant;
+                };
+                number.real = real_neg;
+                number.imaginary = imag_neg;
+            }
+            UnaryOp::Invert | UnaryOp::Not => return KeyOutcome::NotConstant,
+        }
+        numbered(build, number)
+    }
+
+    /// Writes the key of `real ± imaginary`: a real number and an imaginary literal folded into one complex number.
+    fn folded(&self, build: &mut KeyBuild<'_>, operation: &ExprBinOp) -> KeyOutcome {
+        let numbers = ConstantNumbersService::new(&self.instruments);
+        let Expr::NumberLiteral(right_literal) = &*operation.right else {
+            return KeyOutcome::NotConstant;
+        };
+        if !matches!(right_literal.value, Number::Complex { .. }) {
+            return KeyOutcome::NotConstant;
+        }
+        let minus = match operation.op {
+            Operator::Add => false,
+            Operator::Sub => true,
+            Operator::Mult
+            | Operator::MatMult
+            | Operator::Div
+            | Operator::Mod
+            | Operator::Pow
+            | Operator::LShift
+            | Operator::RShift
+            | Operator::BitOr
+            | Operator::BitXor
+            | Operator::BitAnd
+            | Operator::FloorDiv => return KeyOutcome::NotConstant,
+        };
+        let Some(left) = number_of(build.index, &operation.left) else {
+            return KeyOutcome::NotConstant;
+        };
+        let Some(right_number) = number_of(build.index, &operation.right) else {
+            return KeyOutcome::NotConstant;
+        };
+        let zero = RealKey::Integer(ExactInteger(0));
+        if left.imaginary != zero || right_number.real != zero {
+            return KeyOutcome::NotConstant;
+        }
+        let imaginary = numbers.to_float(right_number.imaginary);
+        numbered(
+            build,
+            NumberKey {
+                real: numbers.float_key(numbers.to_float(left.real)),
+                imaginary: numbers.float_key(if minus { -imaginary } else { imaginary }),
+            },
+        )
+    }
+
+    /// Writes the key of `node` into the key in hand and answers the number it stands for, if any;
+    /// `KeyOutcome::NotConstant` for a node that is no constant Python compares by value.
+    fn key_words(&self, build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome {
+        let numbers = ConstantNumbersService::new(&self.instruments);
+        if let AnyNodeRef::ExprNumberLiteral(literal_number) = node {
+            match &literal_number.value {
+                Number::Int(integer) => {
+                    if let Some(value) = integer.as_u64() {
+                        numbered(
+                            build,
+                            real(RealKey::Integer(ExactInteger(i128::from(value)))),
+                        )
+                    } else {
+                        build.text.0.clear();
+                        let _written: std::fmt::Result = write!(build.text.0, "{integer}");
+                        let value =
+                            NodeService.word(build.words, NameText::from(build.text.0.as_str()));
+                        if push_pending(build, KeyWord::Literal(LiteralKind::Integer, Some(value)))
+                            .is_none()
+                        {
+                            KeyOutcome::NotConstant
+                        } else {
+                            KeyOutcome::Numeric(NumericState::StructuralInteger)
+                        }
+                    }
+                }
+                Number::Float(value) => numbered(build, real(numbers.float_key(Binary64(*value)))),
+                Number::Complex { real, imag } => numbered(
+                    build,
+                    NumberKey {
+                        real: numbers.float_key(Binary64(*real)),
+                        imaginary: numbers.float_key(Binary64(*imag)),
+                    },
+                ),
+            }
+        } else if let AnyNodeRef::ExprBooleanLiteral(boolean) = node {
+            numbered(
+                build,
+                real(RealKey::Integer(ExactInteger(i128::from(boolean.value)))),
+            )
+        } else if let AnyNodeRef::ExprStringLiteral(string) = node {
+            build.text.0.clear();
+            for part in &string.value {
+                build.text.0.push_str(&part.value);
+            }
+            let value = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
+            if push_pending(build, KeyWord::Literal(LiteralKind::String, Some(value))).is_none() {
+                KeyOutcome::NotConstant
+            } else {
+                KeyOutcome::Constant
+            }
+        } else if let AnyNodeRef::ExprBytesLiteral(bytes) = node {
+            build.text.0.clear();
+            for byte in bytes.value.bytes() {
+                let _written: std::fmt::Result = write!(build.text.0, "{byte:02x}");
+            }
+            let value = NodeService.word(build.words, NameText::from(build.text.0.as_str()));
+            if push_pending(build, KeyWord::Literal(LiteralKind::Bytes, Some(value))).is_none() {
+                KeyOutcome::NotConstant
+            } else {
+                KeyOutcome::Constant
+            }
+        } else if matches!(node, AnyNodeRef::ExprNoneLiteral(_)) {
+            literal(build, LiteralKind::Null, None)
+        } else if matches!(node, AnyNodeRef::ExprEllipsisLiteral(_)) {
+            literal(build, LiteralKind::Ellipsis, None)
+        } else if let AnyNodeRef::ExprTuple(tuple) = node {
+            if push_pending(build, KeyWord::Tuple).is_none() {
+                return KeyOutcome::NotConstant;
+            }
+            for element in &tuple.elts {
+                let Some(class) = class_of(build.index, element) else {
+                    return KeyOutcome::NotConstant;
+                };
+                if push_pending(build, KeyWord::Child(class.representative)).is_none() {
+                    return KeyOutcome::NotConstant;
+                }
+            }
+            if push_pending(build, KeyWord::EndTuple).is_none() {
+                KeyOutcome::NotConstant
+            } else {
+                KeyOutcome::Constant
+            }
+        } else if let AnyNodeRef::ExprUnaryOp(operation) = node {
+            self.signed(build, operation)
+        } else if let AnyNodeRef::ExprBinOp(operation) = node {
+            self.folded(build, operation)
+        } else {
+            KeyOutcome::NotConstant
+        }
     }
 }

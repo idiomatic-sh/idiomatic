@@ -61,23 +61,20 @@ fn shown(key: RealKey) -> String {
 
 /// Reads the keys the row asks for.
 fn subject(given: Input) -> &'static str {
+    let numbers = ConstantNumbersService::new(&crate::fixtures::contract::QuietKit);
     let texts: Vec<String> = match given {
         Given::Floats(floats) => floats
             .iter()
             .map(|each| {
-                let key = ConstantNumbersService.float_key(Binary64(*each));
-                format!(
-                    "{}={:?}",
-                    shown(key),
-                    ConstantNumbersService.to_float(key).0
-                )
+                let key = numbers.float_key(Binary64(*each));
+                format!("{}={:?}", shown(key), numbers.to_float(key).0)
             })
             .collect(),
         Given::Negated(floats) => floats
             .iter()
             .map(|each| {
-                ConstantNumbersService
-                    .negate(ConstantNumbersService.float_key(Binary64(*each)))
+                numbers
+                    .negate(numbers.float_key(Binary64(*each)))
                     .map_or_else(|| "none".to_owned(), shown)
             })
             .collect(),

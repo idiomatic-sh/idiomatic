@@ -288,6 +288,11 @@ impl RowProvider for Provider {
             super::conformance::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
+        if (selection, file) == (Relation::ConstantKey, Some("number_keys/input.py")) {
+            let mut rows = super::relations::number_keys_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
             let mut rows = super::relations::format_specs_expected().rows;
             super::conformance::normalize_rows(selection, &mut rows);
@@ -836,6 +841,9 @@ fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayErro
         .run::<ryo_replay::rows::CapturedRows<PercentError>>(fixtures.join("percent/case.toml"))?;
     suite
         .run::<ryo_replay::rows::CapturedRows<PercentFields>>(fixtures.join("percent/case.toml"))?;
+    suite.run::<ryo_replay::rows::CapturedRows<IntegralFloat>>(
+        fixtures.join("number_keys/case.toml"),
+    )?;
     ryo_replay::vocabulary_case!(
         suite,
         fixtures.join("vocabulary/case.toml"),
@@ -889,4 +897,19 @@ impl ryo_replay::rows::RowSelection for PercentFields {
     const SHOWN: &'static str = "percent/fields.py";
     const GROUPED: bool = true;
     const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/percent/expected.rs");
+}
+
+/// One `ConstantKey` request selecting the `number_keys` pass.
+struct IntegralFloat;
+
+impl ryo_replay::rows::RowSelection for IntegralFloat {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("numbers.float_key");
+    const ENTRY_POINT: Option<&'static str> =
+        Some("ryo_python::domain::constant_numbers::service::ConstantNumbersService.float_key");
+    const SELECTION: Relation = Relation::ConstantKey;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "number_keys/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/number_keys/expected.rs");
 }

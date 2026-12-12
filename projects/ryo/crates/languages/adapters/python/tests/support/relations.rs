@@ -13,6 +13,7 @@ macro_rules! fixture_module {
 }
 
 fixture_module!(format_specs, "../fixtures/format_specs/expected.rs");
+fixture_module!(number_keys, "../fixtures/number_keys/expected.rs");
 fixture_module!(percent, "../fixtures/percent/expected.rs");
 fixture_module!(mutations, "../fixtures/mutations/expected.rs");
 fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
@@ -314,4 +315,9 @@ pub(super) fn percent_fields_expected() -> Expected {
 /// The adapter must preserve the diagnostic of the malformed conversion.
 pub(super) fn percent_error_expected() -> Expected {
     percent::malformed()
+}
+
+/// The complete `ConstantKey` answer for the `number_keys` fixture.
+pub(super) fn number_keys_expected() -> Expected {
+    number_keys::expected()
 }

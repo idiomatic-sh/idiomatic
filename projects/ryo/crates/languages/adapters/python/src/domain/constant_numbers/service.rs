@@ -14,25 +14,42 @@ fn integer_as_float(value: ExactInteger) -> Binary64 {
 }
 
 /// The `constant_numbers` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ConstantNumbersService;
-
-impl ConstantNumbers for ConstantNumbersService {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConstantNumbersService<'i, I> {
+    /// The requested key pass's instruments, borrowed without cloning the worker.
+    instruments: &'i I,
+}
+impl<'i, I> ConstantNumbersService<'i, I> {
+    /// Bind the number normalizer to this key pass.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: ryo_language::Instruments> ConstantNumbers for ConstantNumbersService<'_, I> {
     fn float_key(&self, value: Binary64) -> RealKey {
-        let raw = value.0;
-        if raw.partial_cmp(&0.0_f64) == Some(Ordering::Equal) {
-            return RealKey::Integer(ExactInteger(0));
-        }
-        if raw.is_finite()
-            && raw.abs() < U64_LIMIT.0
-            && let Some(integer) = raw.to_i128()
-            && integer
-                .to_f64()
-                .is_some_and(|back| back.partial_cmp(&raw) == Some(Ordering::Equal))
-        {
-            return RealKey::Integer(ExactInteger(integer));
-        }
-        RealKey::Float(FloatPayload(raw.to_bits()))
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ConstantNumbersService.float_key)
+            )),
+            || {
+                let raw = value.0;
+                if raw.partial_cmp(&0.0_f64) == Some(Ordering::Equal) {
+                    return RealKey::Integer(ExactInteger(0));
+                }
+                if raw.is_finite()
+                    && raw.abs() < U64_LIMIT.0
+                    && let Some(integer) = raw.to_i128()
+                    && integer
+                        .to_f64()
+                        .is_some_and(|back| back.partial_cmp(&raw) == Some(Ordering::Equal))
+                {
+                    return RealKey::Integer(ExactInteger(integer));
+                }
+                RealKey::Float(FloatPayload(raw.to_bits()))
+            },
+        )
     }
 
     fn negate(&self, value: RealKey) -> Option<RealKey> {
