@@ -152,6 +152,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         FilePackage, "file_package", "packages",
             "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read";
         SourceDependency, "source_dependency", "packages",
+            "ryo_rust::domain::links::service::LinkMerger.merged" as "links.merge";
+        SourceDependency, "source_dependency", "packages",
             "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
             "ryo_rust::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read";

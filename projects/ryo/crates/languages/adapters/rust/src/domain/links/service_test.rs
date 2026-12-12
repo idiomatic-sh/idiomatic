@@ -1,6 +1,6 @@
 //! The `links` service's cases, on values alone: facts of files go in, and the links between the files come out.
 
-use crate::domain::links::interface::Links as _;
+use crate::domain::links::interface::{Links as _, MergeLinks as _};
 use crate::domain::links::service::LinksService;
 use crate::domain::package_index::interface::PackageIndex as _;
 use crate::domain::package_index::service::PackageIndexService;
@@ -338,7 +338,9 @@ fn link(
             LinksService.examine(run, &packages, &trees, externs, ListIndex(place), file)
         })
         .collect();
-    LinksService.merged(run, LinksService.gaps_in(&trees), examined)
+    LinksService
+        .merger(crate::fixtures::contract::QuietKit)
+        .merged(run, LinksService.gaps_in(&trees), examined)
 }
 
 #[cfg(test)]

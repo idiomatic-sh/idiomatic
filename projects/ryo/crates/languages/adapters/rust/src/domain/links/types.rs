@@ -142,3 +142,10 @@ pub(crate) enum TargetRole {
     /// The build script.
     Build,
 }
+
+/// Project merge bound at provider construction.
+#[derive(Debug)]
+pub(crate) struct LinkMerger<I> {
+    /// Measuring kit selected by the provider root.
+    pub(crate) instruments: I,
+}

@@ -12,6 +12,7 @@ pub use types::RustPoint;
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::file_view::types::RustWalk;
+use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -38,6 +39,8 @@ use ryo_language::{
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
 struct RustProjectPorts<M, P, S, C, N, I> {
+    /// Serial project link merger.
+    merger: LinkMerger<I>,
     /// Cargo manifest parser.
     manifest: M,
     /// Workspace glob matcher.
@@ -66,6 +69,7 @@ where
     type Scheduler = S;
     type Conditions = C;
     type Notes = N;
+    type Merger = LinkMerger<I>;
     type Kit = I;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -90,6 +94,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn merger(&self) -> &Self::Merger {
+        &self.merger
     }
 
     fn instruments(&self) -> &Self::Kit {
@@ -121,6 +129,7 @@ where
     I: Instruments,
 {
     ProjectContract::new(RustProjectPorts {
+        merger: LinksService.merger(instruments.clone()),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),
         scheduler: job_scheduler(instruments.clone()),

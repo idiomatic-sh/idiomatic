@@ -3,6 +3,7 @@
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::file_view::types::RustWalk;
+use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -27,6 +28,8 @@ use ryo_language::{Instruments, RootPath};
 
 /// Test project environment backed by real outbound adapters and `QuietKit`.
 struct NativeProjectPorts<M, P, S, C, N> {
+    /// Serial project link merger.
+    merger: LinkMerger<QuietKit>,
     /// Cargo manifest parser.
     manifest: M,
     /// Workspace glob matcher.
@@ -54,6 +57,7 @@ where
     type Scheduler = S;
     type Conditions = C;
     type Notes = N;
+    type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -78,6 +82,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn merger(&self) -> &Self::Merger {
+        &self.merger
     }
 
     fn instruments(&self) -> &Self::Kit {
@@ -116,6 +124,7 @@ where
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
+        merger: LinksService.merger(QuietKit),
         manifest: toml(QuietKit),
         matching: globset(QuietKit),
         scheduler: job_scheduler(QuietKit),

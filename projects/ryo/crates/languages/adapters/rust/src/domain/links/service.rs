@@ -17,8 +17,8 @@ use crate::domain::rust_targets::service::RustTargetsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
-    BindingKey, Drawn, Examination, ExternCrate, Externs, LinkRun, Linked, Packaged, Placed,
-    SourceDependencyLink, TargetRole, UnplacedLink,
+    BindingKey, Drawn, Examination, ExternCrate, Externs, LinkMerger, LinkRun, Linked, Packaged,
+    Placed, SourceDependencyLink, TargetRole, UnplacedLink,
 };
 
 use crate::domain::fact_notes::types::{Naming, Note};
@@ -445,6 +445,15 @@ fn linked_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
 pub(crate) struct LinksService;
 
 impl super::interface::Links for LinksService {
+    type Merger<I: ryo_language::Instruments> = LinkMerger<I>;
+
+    fn merger<I>(&self, instruments: I) -> Self::Merger<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        LinkMerger { instruments }
+    }
+
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
         file_id(place)
     }
@@ -463,15 +472,6 @@ impl super::interface::Links for LinksService {
 
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed> {
         gaps_in(trees)
-    }
-
-    fn merged(
-        &self,
-        run: LinkRun<'_>,
-        gaps: Vec<Unfollowed>,
-        examined: Vec<Examination>,
-    ) -> Linked {
-        merged(run, gaps, examined)
     }
 
     fn externs_in(&self, packages: &Packages) -> Externs {
@@ -500,5 +500,25 @@ impl super::interface::Links for LinksService {
 
     fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
         linked_in(input)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::MergeLinks for LinkMerger<I> {
+    fn merged(
+        &self,
+        run: LinkRun<'_>,
+        gaps: Vec<Unfollowed>,
+        examined: Vec<Examination>,
+    ) -> Linked {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinkMerger.merged)
+            )));
+        let linked = merged(run, gaps, examined);
+        self.instruments.leave(start, &[]);
+        linked
     }
 }

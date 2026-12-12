@@ -12,6 +12,14 @@ use ryo_language::FilePath;
 
 /// Operations provided by the `links` domain concept.
 pub(crate) trait Links {
+    /// The serial merge that follows per-file examinations.
+    type Merger<I: ryo_language::Instruments>: MergeLinks;
+
+    /// Bind the provider kit for all project merges.
+    fn merger<I>(&self, instruments: I) -> Self::Merger<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The place of a file among the repository's, as the number the rows hold it by.
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId;
 
@@ -27,10 +35,6 @@ pub(crate) trait Links {
 
     /// The modules that could not be followed in any of the trees, each once.
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed>;
-
-    /// What linking came to, from the gaps and the examination of each file, in the order of the files.
-    fn merged(&self, run: LinkRun<'_>, gaps: Vec<Unfollowed>, examined: Vec<Examination>)
-    -> Linked;
 
     /// The libraries of the repository each package depends on, by the name its code writes for each.
     fn externs_in(&self, packages: &Packages) -> Externs;
@@ -54,4 +58,11 @@ pub(crate) trait Links {
 
     /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests.
     fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked;
+}
+
+/// Combines completed per-file work into one project result.
+pub(crate) trait MergeLinks {
+    /// What linking came to, from the gaps and the examination of each file, in the order of the files.
+    fn merged(&self, run: LinkRun<'_>, gaps: Vec<Unfollowed>, examined: Vec<Examination>)
+    -> Linked;
 }
