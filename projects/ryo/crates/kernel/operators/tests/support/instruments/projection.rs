@@ -79,6 +79,13 @@ impl Instruments for ProjectionKit {
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
         self.writer.outcome(point, outcome);
     }
+    fn measure_result<T, E>(
+        &self,
+        point: PointName,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.writer.measure_result(point, operation)
+    }
     fn measure<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         let select = <&str>::from(point) == SELECT;
         let id = thread::current().id();

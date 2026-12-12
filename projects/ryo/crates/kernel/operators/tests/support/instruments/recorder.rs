@@ -218,7 +218,10 @@ fn original_function_file_points() {
         points.keys().copied().collect::<Vec<_>>(),
         names
             .lines()
-            .chain(["ryo_operators::operator_catalog::collections::operators::select::item::run"])
+            .chain([
+                "ryo_operators::kernels::service::kernel",
+                "ryo_operators::operator_catalog::collections::operators::select::item::run"
+            ])
             .collect::<Vec<_>>()
     );
     let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(

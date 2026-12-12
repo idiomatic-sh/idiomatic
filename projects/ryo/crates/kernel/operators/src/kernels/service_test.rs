@@ -54,10 +54,22 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     });
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = test_worker::kernels(kit.clone());
     assert_eq!(
-        test_worker::kernels(Off).kernel(step, &mut run),
+        kernels.kernel(step, &mut run),
         Err(OperatorFault::WrongOperation)
     );
+    for node in [u32::MAX, 0] {
+        run.as_mut().node = node.into();
+        assert_eq!(kernels.kernel(step, &mut run), Err(OperatorFault::NotRun));
+    }
+    let snapshot = kit.snapshot().expect("all refused dispatches closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    let dispatch = &points["ryo_operators::kernels::service::kernel"];
+    assert_eq!(dispatch.calls, 3);
+    assert_eq!(dispatch.outcomes["Failed"], 3);
     assert!(matches!(run.as_ref().output, NodeTable::Absent));
 }
 

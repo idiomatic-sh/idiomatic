@@ -157,6 +157,8 @@ pub(crate) trait WorkerCase {
     const OPERATION: OperationId;
     /// Real registered operator whose arguments must match the historical invocation.
     const KIND: op::OperatorName;
+    /// Select a named service span when replaying an enclosing worker service.
+    const POINT: Option<&'static str> = None;
 }
 
 /// Inputs read from the pre-instrumentation worker.
@@ -263,7 +265,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
             &[(&call, &sources)],
             &shapes,
             tables,
-            kit.component(),
+            T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
             dictionary,
         )
         .map_err(err)?;
@@ -325,9 +327,13 @@ pub(crate) fn historical_worker_replays(
 ) -> Result<(), ReplayError> {
     macro_rules! worker_case {
         ($case:ident, $kind:ident, $capture:literal) => {
+            worker_case!($case, $kind, $capture, concat!("item.", $capture));
+        };
+        ($case:ident, $kind:ident, $capture:literal, $operation:expr $(, $point:literal)?) => {
             struct $case;
             impl WorkerCase for $case {
-                const OPERATION: OperationId = OperationId::new(concat!("item.", $capture));
+                const OPERATION: OperationId = OperationId::new($operation);
+                $(const POINT: Option<&'static str> = Some($point);)?
                 const KIND: op::OperatorName = op::OperatorName::$kind;
             }
             suite.run::<HistoricalWorkerReplay<$case>>(&Capture::manifest(
@@ -344,6 +350,27 @@ pub(crate) fn historical_worker_replays(
     worker_case!(GroupOrdinalReplay, GroupOrdinal, "group-ordinal");
     worker_case!(GroupDigestReplay, GroupDigest, "group-digest");
     worker_case!(PrefixesReplay, Prefixes, "prefixes");
+    worker_case!(
+        DispatchReplay,
+        Words,
+        "words",
+        "kernel.dispatch",
+        "ryo_operators::kernels::service::kernel"
+    );
+    worker_case!(
+        RunUnaryReplay,
+        Words,
+        "words",
+        "kernel.run-unary",
+        "ryo_operators::kernels::concepts::execute::service::run_unary"
+    );
+    worker_case!(
+        ExecuteUnaryReplay,
+        Words,
+        "words",
+        "kernel.execute-unary",
+        "ryo_operators::kernels::concepts::unary::service::execute_unary"
+    );
     worker_case!(WordsReplay, Words, "words");
     worker_case!(RankReplay, Rank, "rank");
     worker_case!(SourceMatchesReplay, SourceMatches, "source-matches");

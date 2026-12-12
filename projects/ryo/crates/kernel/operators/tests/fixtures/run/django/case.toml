@@ -130,3 +130,31 @@ operation = "item.project"
 point = "ryo_operators::operator_catalog::collections::operators::project::item::project"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "project"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "union"
+point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "project"
+point = "ryo_operators::kernels::concepts::execute::service::run_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "project"
+point = "ryo_operators::kernels::concepts::unary::service::execute_unary"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

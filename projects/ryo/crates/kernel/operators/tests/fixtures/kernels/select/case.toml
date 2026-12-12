@@ -42,3 +42,10 @@ operation = "select"
 point = "ryo_operators::operator_catalog::collections::operators::select::item::run"
 calls = 2
 counts = {}
+
+[[points]]
+operation = "select"
+point = "ryo_operators::kernels::service::kernel"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }

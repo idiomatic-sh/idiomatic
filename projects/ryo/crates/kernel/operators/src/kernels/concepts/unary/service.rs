@@ -23,6 +23,7 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
 use crate::run::interface::PlanInputs;
 use crate::run::types::RunPhase;
+use instrumentation::Instruments as _;
 use operators::interface::RenderSyntaxKernel as _;
 use ryo_table::{TableWrite as _, Tables};
 
@@ -275,56 +276,71 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
         S: Tables,
         R: Resources,
     {
-        let shape = ctx.shape;
-        match operation {
-            Call::Project(_) => self.project_bound(source, step, scratch, out),
-            Call::Closure(arguments) => self.closure(arguments, scratch.graph, source, shape, out),
-            Call::Follow(arguments) => self.follow(arguments, scratch.graph, source, shape, out),
-            Call::Cycles(arguments) => self.cycles(arguments, scratch.graph, source, shape, out),
-            Call::GroupCount(arguments) => {
-                self.group_count(source, shape, arguments, ctx.file_domain, out)
-            }
-            Call::GroupMin(arguments) => {
-                self.group_min(source, shape, arguments, ctx.file_domain, out)
-            }
-            Call::GroupMax(arguments) => {
-                self.group_max(source, shape, arguments, ctx.file_domain, out)
-            }
-            Call::GroupOrdinal(arguments) => self.group_ordinal(source, shape, arguments, out),
-            Call::GroupDigest(arguments) => self.group_digest(
-                source,
-                shape,
-                arguments,
-                ctx.resources,
-                digest_file(&ctx.phase),
-                out,
-            ),
-            Call::Capture(_)
-            | Call::SourceMatches(_)
-            | Call::Words(_)
-            | Call::Prefixes(_)
-            | Call::Rank(_)
-            | Call::FitsRendered(_) => self.transform(ctx, operation, step, source, shape, out),
-            Call::Antijoin(_)
-            | Call::AsOf(_)
-            | Call::Axis(_)
-            | Call::Base(_)
-            | Call::Difference(_)
-            | Call::Extend(_)
-            | Call::Intersection(_)
-            | Call::Order(_)
-            | Call::OrderedDfs(_)
-            | Call::OrderedMatch(_)
-            | Call::RenderSyntax(_)
-            | Call::Replace(_)
-            | Call::Rows(_)
-            | Call::Select(_)
-            | Call::SpanBetween(_)
-            | Call::SpanBounds(_)
-            | Call::SubtreeClass(_)
-            | Call::Union(_)
-            | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
-        }
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::execute_unary)).into(),
+            || {
+                let shape = ctx.shape;
+                match operation {
+                    Call::Project(_) => self.project_bound(source, step, scratch, out),
+                    Call::Closure(arguments) => {
+                        self.closure(arguments, scratch.graph, source, shape, out)
+                    }
+                    Call::Follow(arguments) => {
+                        self.follow(arguments, scratch.graph, source, shape, out)
+                    }
+                    Call::Cycles(arguments) => {
+                        self.cycles(arguments, scratch.graph, source, shape, out)
+                    }
+                    Call::GroupCount(arguments) => {
+                        self.group_count(source, shape, arguments, ctx.file_domain, out)
+                    }
+                    Call::GroupMin(arguments) => {
+                        self.group_min(source, shape, arguments, ctx.file_domain, out)
+                    }
+                    Call::GroupMax(arguments) => {
+                        self.group_max(source, shape, arguments, ctx.file_domain, out)
+                    }
+                    Call::GroupOrdinal(arguments) => {
+                        self.group_ordinal(source, shape, arguments, out)
+                    }
+                    Call::GroupDigest(arguments) => self.group_digest(
+                        source,
+                        shape,
+                        arguments,
+                        ctx.resources,
+                        digest_file(&ctx.phase),
+                        out,
+                    ),
+                    Call::Capture(_)
+                    | Call::SourceMatches(_)
+                    | Call::Words(_)
+                    | Call::Prefixes(_)
+                    | Call::Rank(_)
+                    | Call::FitsRendered(_) => {
+                        self.transform(ctx, operation, step, source, shape, out)
+                    }
+                    Call::Antijoin(_)
+                    | Call::AsOf(_)
+                    | Call::Axis(_)
+                    | Call::Base(_)
+                    | Call::Difference(_)
+                    | Call::Extend(_)
+                    | Call::Intersection(_)
+                    | Call::Order(_)
+                    | Call::OrderedDfs(_)
+                    | Call::OrderedMatch(_)
+                    | Call::RenderSyntax(_)
+                    | Call::Replace(_)
+                    | Call::Rows(_)
+                    | Call::Select(_)
+                    | Call::SpanBetween(_)
+                    | Call::SpanBounds(_)
+                    | Call::SubtreeClass(_)
+                    | Call::Union(_)
+                    | Call::Worklist(_) => Err(OperatorFault::WrongOperation),
+                }
+            },
+        )
     }
     /// Use the worker’s project scratch for the bound source columns.
     fn project_bound(
