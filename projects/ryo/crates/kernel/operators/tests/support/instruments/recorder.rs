@@ -232,6 +232,7 @@ fn original_function_file_points() {
                 "ryo_operators::prepare::concepts::binding::service::build_graph",
                 "ryo_operators::prepare::concepts::demands::service::collect_demands",
                 "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata",
+                "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs",
                 "ryo_operators::run::concepts::inputs::service::resolve_input",
                 "ryo_operators::run::concepts::writers::service::finish_lazy",
             ])

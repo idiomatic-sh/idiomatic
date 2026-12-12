@@ -378,10 +378,61 @@ impl<T: BindingTarget> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<T>
     }
 }
 
-/// Verify dependency propagation on the captured three-node filter, join and antijoin.
-pub(crate) struct StopMetadataReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for StopMetadataReplay {
+/// Select one planner operation over the same captured filter, join and antijoin.
+pub(crate) trait SelectionPlanTarget {
+    /// The operation selected by the runner.
+    const OPERATION: OperationId;
+    /// The measured production entry.
+    const POINT: &'static str;
+    /// The source of the captured single-file node table.
+    fn nodes() -> ops::PlanInput<'static>;
+    /// Closed subgraphs permitted by this source's file scope.
+    fn partitions() -> Vec<ops::PartitionSubgraphSnapshot>;
+}
+/// Bound node stop dependencies.
+pub(crate) struct StopMetadata;
+impl SelectionPlanTarget for StopMetadata {
+    fn partitions() -> Vec<ops::PartitionSubgraphSnapshot> {
+        Vec::new()
+    }
+    fn nodes() -> ops::PlanInput<'static> {
+        ops::PlanInput::Supplied(0.into())
+    }
     const OPERATION: OperationId = OperationId::new("prepare.stop-metadata");
+    const POINT: &'static str =
+        "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata";
+}
+/// Closed subgraphs reached through join operands.
+pub(crate) struct Partitions;
+impl SelectionPlanTarget for Partitions {
+    fn partitions() -> Vec<ops::PartitionSubgraphSnapshot> {
+        // The filter projects id as its first column. Its join partner is a supplied table,
+        // so only the filter can receive a file-local probe through the original node id.
+        vec![ops::PartitionSubgraphSnapshot {
+            target_node: 0.into(),
+            target_column: 0.into(),
+            entry_id: 0.into(),
+            keyed_source: 0.into(),
+            keyed_col: 0.into(),
+            external_nodes: Vec::new(),
+            subgraph_nodes: vec![0.into()],
+        }]
+    }
+    fn nodes() -> ops::PlanInput<'static> {
+        ops::PlanInput::Catalog {
+            input: 0.into(),
+            relation: ryo_relations::Relation::SyntaxTree,
+            slot: 0.into(),
+        }
+    }
+    const OPERATION: OperationId = OperationId::new("prepare.partitions");
+    const POINT: &'static str =
+        "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs";
+}
+/// Check the prepared graph and its returned rows after measuring the selected planner entry.
+pub(crate) struct SelectionPlanReplay<T>(std::marker::PhantomData<T>);
+impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionPlanReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
     type Prepared = (crate::kernels::SelectGraph, ryo_replay::ComponentKit);
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<
@@ -397,17 +448,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for StopMetadataReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (graph, expected) = crate::kernels::SelectGraph::decode(capture, Self::OPERATION)?;
         Ok(Preparation {
-            prepared: (
-                graph,
-                kit.at_point(
-                    "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata",
-                ),
-            ),
+            prepared: (graph, kit.at_point(T::POINT)),
             expected,
         })
     }
     fn run((graph, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let mut work = graph.bind(kit.clone())?;
+        let mut work = graph.bind(kit.clone(), T::nodes())?;
         let snapshot = ops::snapshot_prepared(&work.plan);
         crate::builder::execute(&mut work).map(|table| (snapshot, table))
     }
@@ -420,6 +466,16 @@ impl ReplayCase<ryo_replay::RecordingKit> for StopMetadataReplay {
             Ok(answer) => answer,
             Err(fault) => return crate::suites::verify(expected, Err(fault), checks),
         };
+        checks.check(
+            "partition-entries",
+            if snapshot.partition_subgraphs == T::partitions() {
+                Ok(())
+            } else {
+                Err(crate::suites::err(
+                    "unexpected partition target, key or boundary",
+                ))
+            },
+        );
         let dependencies = snapshot.nodes.into_iter().map(|node| node.node_stop_deps);
         checks.check(
             "stop-dependencies",
