@@ -35,6 +35,9 @@ sha256 = "d3a51b37b7187a141b5203ef68d0529b892f0342d1704cde6fb066008fbdcef8"
 "store.tables.pack_short" = "src/tables/concepts/store/service.rs"
 "store.factory.worker" = "src/tables/concepts/stores/service.rs"
 "store.writer.finish" = "src/tables/concepts/worker_writer/service.rs"
+"store.tables.population" = "src/tables/service.rs"
+"store.population.full" = "src/tables/concepts/population/service.rs"
+"store.population.postings" = "src/tables/concepts/worker_room/service.rs"
 
 [operations]
 "store.kept_indexes.build" = 7
@@ -45,6 +48,9 @@ sha256 = "d3a51b37b7187a141b5203ef68d0529b892f0342d1704cde6fb066008fbdcef8"
 "store.tables.pack_short" = 1
 "store.factory.worker" = 1
 "store.writer.finish" = 1
+"store.tables.population" = 1
+"store.population.full" = 1
+"store.population.postings" = 1
 
 [[points]]
 operation = "store.column_pool.round"
@@ -246,6 +252,28 @@ calls = 1
 rows_in = 1043
 rows_out = 1043
 
+[[points]]
+operation = "store.tables.population"
+point = "store.tables.population"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+outcomes = { ok = 1 }
+
+[[points]]
+operation = "store.population.full"
+point = "store.population.full"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
+[[points]]
+operation = "store.population.postings"
+point = "store.population.postings"
+calls = 1
+rows_in = 1043
+rows_out = 1043
+
 [expected_outputs]
 "store.kept_indexes.build" = ["recorded-postings"]
 "store.column_pool.retained" = ["retained-cell-charges"]
@@ -255,3 +283,6 @@ rows_out = 1043
 "store.tables.pack_short" = ["descriptor-width-refusal"]
 "store.factory.worker" = ["file-key-shape", "ordered-file-keys"]
 "store.writer.finish" = ["file-key-shape", "ordered-file-keys"]
+"store.tables.population" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]
+"store.population.full" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]
+"store.population.postings" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]

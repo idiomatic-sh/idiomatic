@@ -218,6 +218,11 @@ impl instrumentation::Instruments for FullPopCounter {
     type Start = ();
     fn enter(&self, point: instrumentation::PointName) -> Self::Start {
         if point == crate::tables::types::StorePoint::PopulationFull.into() {
+            assert!(
+                std::path::Path::new(std::panic::Location::caller().file())
+                    .ends_with("population/service.rs"),
+                "the materialization clock must originate at the population owner"
+            );
             let _prev = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -433,4 +438,31 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
         "column(), cell(), and FilePieces matching()/find() must never trigger PopulationFull"
     );
     store.release(multi);
+}
+
+#[test]
+fn repeated_multi_piece_lookups_materialize_once_in_population_owner() {
+    use ryo_table::TableRead as _;
+    let kit = FullPopCounter::default();
+    let mut store = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())
+        .worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[
+        ("file", CellKind::File),
+        ("node", CellKind::Node),
+        ("seq", CellKind::Number),
+        ("val", CellKind::Number),
+    ]);
+    let step = store.prepare(&shape);
+    let (first, second) = pack_mixed_pieces(&mut store, &step);
+    let table = store
+        .population(&step, &[&first, &second])
+        .expect("mixed pieces");
+    let reader = store.read(&table);
+    for (key, row) in [(7_u64, 4_u32), (100, 0), (7, 4)] {
+        assert_eq!(
+            reader.rows_of(ColumnNumber::from(2), CellWord::from(key)).0,
+            &[RowNumber::from(row)]
+        );
+    }
+    assert_eq!(kit.0.load(std::sync::atomic::Ordering::Relaxed), 1);
 }

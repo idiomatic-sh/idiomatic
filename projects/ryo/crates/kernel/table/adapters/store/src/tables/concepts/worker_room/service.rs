@@ -183,6 +183,7 @@ impl<I> RoomService<I> {
 impl<I: Instruments> RoomService<I> {
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]
+    #[track_caller]
     pub(crate) fn enter(&self, point: StorePoint) -> I::Start {
         self.instruments.enter(point.into())
     }
