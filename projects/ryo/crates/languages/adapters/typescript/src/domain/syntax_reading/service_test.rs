@@ -4,7 +4,9 @@ use super::interface::SyntaxReading as _;
 use super::service::SyntaxReadingService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
-use ryo_language::{ByteSlice, FrozenDictionary, NameText, Offset, layer};
+use ryo_language::{
+    ByteSlice, FrozenDictionary, Intern as _, NameText, Offset, Symbol, TextBytes, layer,
+};
 
 /// Scenarios testing composite name assembly and lookup in `WordSink`.
 #[derive(Clone, Copy, Debug)]
@@ -51,4 +53,19 @@ fn subject(scenario: Scenario) -> String {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let mut words = layer(&FrozenDictionary::default());
+    let bad = Symbol::from(u32::from(
+        words.intern(TextBytes::from(b"part\xff".as_slice())),
+    ));
+    let mut buf = WordBuffer::default();
+    let mut sink = SyntaxReadingService.word_sink(&mut words, &mut buf);
+    let empty = SyntaxReadingService.derived(&mut sink, NameText::from(""));
+    assert_eq!(
+        SyntaxReadingService.text_of(&sink, empty),
+        Some(NameText::from(""))
+    );
+    assert_eq!(SyntaxReadingService.text_of(&sink, bad), None);
+    SyntaxReadingService.push_text(&mut sink, NameText::from("known"));
+    SyntaxReadingService.push_name(&mut sink, bad);
+    assert_eq!(sink.built.0, "known");
 }
