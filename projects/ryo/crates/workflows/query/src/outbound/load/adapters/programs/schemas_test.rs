@@ -153,8 +153,10 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 /// Builds a valid encoded `.ryopack` frame for `(build, key)` and returns its frame bytes.
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
-    super::PackEncoder::new(Off)
-        .encode_pack(build, key, &programs)
+    let payload = super::super::concepts::program_codec::service::ProgramEncoder::new(Off)
+        .encode_programs_payload(&programs)
+        .expect("valid group");
+    super::encode_pack(build, key, payload)
         .expect("refusal-free programs encode")
         .0
 }
