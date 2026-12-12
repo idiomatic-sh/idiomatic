@@ -1,7 +1,8 @@
 //! The filesystem adapter runs the `module_context` port's contract: the shared cases, then the cases specific to it.
 
-use super::adapter::ModuleContextFilesystemAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::module_context::fixtures::contract::{check, request};
 use crate::outbound::module_context::interface::ModuleContextPort as _;
 use ryo_language::{
@@ -59,7 +60,7 @@ fn rows(
     files: &[&str],
 ) -> Result<Vec<crate::domain::module_context::types::ModuleIdentity>, ProjectError> {
     let owned = request(Repository::Given, files);
-    let contexts = ModuleContextFilesystemAdapter.resolve(&owned.as_request())?;
+    let contexts = filesystem(QuietKit).resolve(&owned.as_request())?;
     assert!(!contexts.partial.0);
     Ok(contexts.rows)
 }
@@ -87,7 +88,7 @@ fn disk_root_init_py() -> Result<Value, Failure> {
     let mut owned = request(Repository::Disk, &["pkg/mod.py"]);
     owned.root = RootPath::from(repo.to_string_lossy().into_owned());
     let req = owned.as_request();
-    let contexts = ModuleContextFilesystemAdapter.resolve(&req)?;
+    let contexts = filesystem(QuietKit).resolve(&req)?;
     assert!(
         contexts.partial.0,
         "root __init__.py yields partial/Unknown"
@@ -108,13 +109,13 @@ fn disk_root_init_py() -> Result<Value, Failure> {
         "consulted present markers must carry non-zero content fingerprints"
     );
     assert_eq!(
-        ModuleContextFilesystemAdapter
+        filesystem(QuietKit)
             .directory_presence(&req, &ryo_language::FilePath::from("pkg".to_owned())),
         Some(crate::domain::project_namespace::types::EntryPresence::Present),
         "existing directory on disk must report Present"
     );
     assert_eq!(
-        ModuleContextFilesystemAdapter
+        filesystem(QuietKit)
             .directory_presence(&req, &ryo_language::FilePath::from("absent_dir".to_owned())),
         Some(crate::domain::project_namespace::types::EntryPresence::Absent),
         "missing directory on disk must report Absent for REQ-LANGUAGES-8 child probe pruning"
@@ -182,7 +183,7 @@ fn subject(given: Given) -> Result<Value, Failure> {
                 entries: Vec::new(),
                 completeness: ProjectInventoryCompleteness::Partial,
             };
-            let contexts = ModuleContextFilesystemAdapter.resolve(&owned.as_request())?;
+            let contexts = filesystem(QuietKit).resolve(&owned.as_request())?;
             assert!(
                 contexts.partial.0,
                 "Partial Given inventory must treat unlisted __init__.py as Unknown"
@@ -194,6 +195,6 @@ fn subject(given: Given) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&ModuleContextFilesystemAdapter);
+    check(&filesystem(QuietKit));
     run(CASES, Word::Succeeds, subject);
 }

@@ -60,8 +60,9 @@ impl ReaderFactory for NoProjectionFactory {
 pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_validating() -> String {
     let mut seen: Vec<String> = Vec::new();
     let reads = Arc::new(AtomicUsize::new(0_usize));
-    let (probe, lookups) =
-        ContextProbe::around(crate::outbound::module_context::factory::filesystem());
+    let (probe, lookups) = ContextProbe::around(
+        crate::outbound::module_context::factory::filesystem(QuietKit),
+    );
     let contract = ProjectContract::new(ProjectPorts {
         readers: NoProjectionFactory {
             reads: Arc::clone(&reads),

@@ -184,6 +184,7 @@ roles = ["expected"]
 sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 
 [components]
+"project.module_context" = "src/outbound/module_context/adapters/filesystem/adapter.rs"
 "parser.pep621.valid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
 "parser.pep621.invalid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
 "parser.poetry.valid" = "src/outbound/manifest_reading/adapters/poetry/adapter.rs"
@@ -204,6 +205,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"project.module_context" = 1
 "parser.pep621.valid" = 1
 "parser.pep621.invalid" = 1
 "parser.poetry.valid" = 1
@@ -224,6 +226,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"project.module_context" = "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve"
 "parser.pep621.valid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
 "parser.pep621.invalid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
 "parser.poetry.valid" = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
@@ -351,6 +354,12 @@ point = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::Mani
 calls = 1
 counts = {}
 
+[[points]]
+operation = "project.module_context"
+point = "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "parser.pep621.valid" = ["project-answer"]
 "parser.pep621.invalid" = ["project-answer"]
@@ -370,3 +379,4 @@ counts = {}
 "manifest.project_namespace_membership" = ["project-answer"]
 "manifest.source_dependency" = ["project-answer"]
 "manifest.workspace_member" = ["project-answer"]
+"project.module_context" = ["project-answer"]
