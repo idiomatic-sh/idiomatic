@@ -37,6 +37,9 @@ pub(crate) fn fake_project()
 -> ProjectContract<impl ProjectPorts, crate::fixtures::contract::QuietKit> {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
+        crate::domain::manifests::service::ManifestsService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
         LinksService.resolver(crate::fixtures::contract::QuietKit),
         ModulesService.assembler(crate::fixtures::contract::QuietKit),
         FakeProjectPorts {

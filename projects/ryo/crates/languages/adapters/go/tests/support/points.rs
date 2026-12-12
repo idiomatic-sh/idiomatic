@@ -362,12 +362,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             "go.mod",
             b"module example.com/demo\n\nrequire example.com/lib v1.0.0\n",
         ),
+        ("helper/helper.go", b"package helper\n\nfunc Run() {}\n"),
         (
             "main.go",
             b"package main\n\nimport \"example.com/demo/helper\"\n\nfunc main() { helper.Run() }\n",
         ),
-        ("helper/helper.go", b"package helper\n\nfunc Run() {}\n"),
     ];
+    let mut notes = Vec::new();
     for (idx, (path, bytes)) in sources.iter().enumerate() {
         let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
         let visit = VisitRequest {
@@ -382,10 +383,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         reader
-            .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
+            .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+                notes.push(file.notes.clone());
+            })
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
     }
 
+    check_link_demand(&sources, &notes)?;
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
 
@@ -404,5 +408,76 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert!(declined.is_err(), "non-Go file must return Err from walk");
     let after_error = log.snapshot()?;
     assert_all_points_paired(&after_error);
+    Ok(())
+}
+
+/// Package-only projections must skip source linking, including per-file note decoding.
+fn check_link_demand(
+    sources: &[(&str, &[u8]); 3],
+    notes: &[ryo_language::Bytes],
+) -> Result<(), String> {
+    use ryo_language::{
+        FilePath, ManifestFile, ManifestText, ProjectRequest, Relation, Repository, RootPath,
+    };
+    const DEMAND: &str = "ryo_go::domain::manifests::service::ManifestsService.links_demand";
+    const LINK: &str = "ryo_go::domain::links::service::LinkResolver.linked";
+    let paths: Vec<_> = sources
+        .iter()
+        .map(|(path, _)| FilePath::from((*path).to_owned()))
+        .collect();
+    let manifest = ManifestFile {
+        path: FilePath::from(sources[0].0.to_owned()),
+        text: ManifestText::from(
+            std::str::from_utf8(sources[0].1)
+                .map_err(|err| err.to_string())?
+                .to_owned(),
+        ),
+    };
+    let slices: Vec<_> = notes.iter().map(ryo_language::Bytes::as_slice).collect();
+    for (relation, points) in [
+        (Relation::FilePackage, &[DEMAND][..]),
+        (Relation::SourceDependency, &[DEMAND, LINK][..]),
+        (Relation::AnalyzedSource, &[DEMAND, LINK][..]),
+    ] {
+        let log = PointLog::default();
+        let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+        let req = ProjectRequest {
+            wanted: &[relation],
+            manifests: std::slice::from_ref(&manifest),
+            files: &paths,
+            notes: &slices,
+            root: &RootPath::from(String::new()),
+            repository: Repository::Disk,
+            given_inventory: &ryo_language::GivenProjectInventory::default(),
+            search_scope: &ryo_language::ProjectSearchScope::default(),
+            observed_entries: &ryo_language::ObservedEntries::default(),
+        };
+        let mut out = super::tables_fake::Collect::default();
+        let resolved = linked
+            .project()
+            .project(&req, &mut Symbols::default(), &mut out)
+            .map_err(|err| format!("select {relation:?}: {err}"))?;
+        assert!(
+            resolved.refused.is_empty(),
+            "unexpected project refusal for {relation:?}"
+        );
+        assert!(
+            out.rows.get(&relation).is_some_and(|rows| !rows.is_empty()),
+            "missing {relation:?} rows"
+        );
+        let observed: Vec<_> = log
+            .snapshot()?
+            .into_iter()
+            .filter(|event| {
+                let (Event::Enter(point) | Event::Leave(point, _)) = event;
+                matches!(*point, DEMAND | LINK)
+            })
+            .collect();
+        let expected: Vec<_> = points
+            .iter()
+            .flat_map(|&point| [Event::Enter(point), Event::Leave(point, 0)])
+            .collect();
+        assert_eq!(observed, expected, "project phases for {relation:?}");
+    }
     Ok(())
 }

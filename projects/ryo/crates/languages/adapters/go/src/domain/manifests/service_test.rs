@@ -17,7 +17,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Result<Value, Failure> {
-    let names = ManifestsService.names();
+    let names = ManifestsService::new(crate::fixtures::contract::QuietKit).names();
     if names
         == [
             ManifestName::literal(b"go.mod"),

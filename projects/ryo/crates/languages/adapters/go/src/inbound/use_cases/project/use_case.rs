@@ -11,7 +11,7 @@ use crate::domain::manifests::collections::manifests::manifest_diagnostic::item:
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::Manifests as _;
+use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::modules::interface::{AssembleModules as _, Modules as _};
 use crate::domain::modules::service::ModulesService;
@@ -27,8 +27,8 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files as _, FilesService,
     ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
     PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
-    ProjectNamespaceMembership, ProjectRequest, Refused, Relation, Resolved, SourceDependency,
-    SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    ProjectNamespaceMembership, ProjectRequest, Refused, Resolved, SourceDependency, SourcePath,
+    Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
@@ -47,6 +47,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
 pub(crate) struct ProjectContract<P, I> {
+    /// Source link demand and declared project basenames.
+    manifests: ManifestsService<I>,
     /// Project link resolution over decoded notes.
     links: LinkResolver<I>,
     /// Assembly of ordered manifest lists.
@@ -65,11 +67,13 @@ where
     #[must_use = "returns the constructed Go ProjectContract"]
     pub(crate) const fn new(
         instruments: I,
+        manifests: ManifestsService<I>,
         links: LinkResolver<I>,
         assembler: ModuleAssembler<I>,
         ports: P,
     ) -> Self {
         Self {
+            manifests,
             links,
             assembler,
             instruments,
@@ -132,7 +136,7 @@ where
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        ManifestsService.names()
+        self.manifests.names()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
@@ -160,11 +164,7 @@ where
                 reason: ToolMessage::from(each.reason.0.as_ref().to_owned()),
             })
             .collect();
-        let links_wanted = request
-            .wanted
-            .iter()
-            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
-        let derived = if links_wanted {
+        let derived = if self.manifests.links_demand(request.wanted) == LinksDemand::Needed {
             self.links
                 .linked(request.files, &self.notes_of(request), modules)
         } else {

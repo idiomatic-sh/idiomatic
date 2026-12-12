@@ -166,6 +166,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         PackageDependency, "package_dependency", "workspace",
             "ryo_go::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read";
         SourceDependency, "source_dependency", "workspace",
+            "ryo_go::domain::manifests::service::ManifestsService.links_demand" as "manifests.links_demand";
+        SourceDependency, "source_dependency", "workspace",
             "ryo_go::domain::links::service::LinkResolver.linked" as "links.resolve";
         FilePackage, "file_package", "workspace",
             "ryo_go::domain::modules::service::ModuleAssembler.assemble" as "modules.assemble";

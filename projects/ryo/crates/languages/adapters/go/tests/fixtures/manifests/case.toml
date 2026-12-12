@@ -99,6 +99,7 @@ roles = ["expected"]
 sha256 = "bb7d99e64b509c9db6e46a488116d6c0f5aefd7e54ac08fb70b6bc5cc9270f38"
 
 [components]
+"manifests.links_demand" = "src/domain/manifests/service.rs"
 "links.resolve" = "src/domain/links/service.rs"
 "modules.assemble" = "src/domain/modules/service.rs"
 "parser.gomod.valid" = "src/outbound/manifest_reading/adapters/gomod/adapter.rs"
@@ -110,6 +111,7 @@ sha256 = "bb7d99e64b509c9db6e46a488116d6c0f5aefd7e54ac08fb70b6bc5cc9270f38"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"manifests.links_demand" = 1
 "links.resolve" = 1
 "modules.assemble" = 1
 "parser.gomod.valid" = 1
@@ -121,6 +123,7 @@ sha256 = "bb7d99e64b509c9db6e46a488116d6c0f5aefd7e54ac08fb70b6bc5cc9270f38"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"manifests.links_demand" = "ryo_go::domain::manifests::service::ManifestsService.links_demand"
 "links.resolve" = "ryo_go::domain::links::service::LinkResolver.linked"
 "modules.assemble" = "ryo_go::domain::modules::service::ModuleAssembler.assemble"
 "parser.gomod.valid" = "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared"
@@ -174,6 +177,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"manifests.links_demand" = ["project-answer"]
 "links.resolve" = ["project-answer"]
 "modules.assemble" = ["project-answer"]
 "parser.gomod.valid" = ["project-answer"]
@@ -193,5 +197,11 @@ counts = {}
 [[points]]
 operation = "modules.assemble"
 point = "ryo_go::domain::modules::service::ModuleAssembler.assemble"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifests.links_demand"
+point = "ryo_go::domain::manifests::service::ManifestsService.links_demand"
 calls = 1
 counts = {}

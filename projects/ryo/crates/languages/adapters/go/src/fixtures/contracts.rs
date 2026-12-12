@@ -72,6 +72,7 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
     ProjectContract::new(
         QuietKit,
+        crate::domain::manifests::service::ManifestsService::new(QuietKit),
         LinksService.resolver(QuietKit),
         ModulesService.assembler(QuietKit),
         NativeProjectPorts {

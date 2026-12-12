@@ -86,6 +86,7 @@ where
 {
     ProjectContract::new(
         instruments.clone(),
+        domain::manifests::service::ManifestsService::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),
         GoProjectPorts {
