@@ -63,19 +63,20 @@ pub(crate) fn bind_rules(bencher: divan::Bencher<'_, '_>, size: u32) -> Result<(
     let loaded = run_corpus_load(&service, &generated);
     let binder = build_binder(Off);
     let language = bench_language();
-    bencher.bench_local(|| {
-        let mut dict = ryo_symbols::intern::service::seeded(symbols(&loaded.programs));
-        let bound = binder.bind(
-            &loaded.programs,
-            BindRequest {
-                language: BindLanguage::Claimed(&language),
-                bindings: &generated.workers,
-                kind_words: &[],
-            },
-            &mut dict,
-        );
-        divan::black_box(bound)
-    });
+    bencher
+        .with_inputs(|| ryo_symbols::intern::service::seeded(symbols(&loaded.programs)))
+        .bench_local_refs(|dict| {
+            let bound = binder.bind(
+                &loaded.programs,
+                BindRequest {
+                    language: BindLanguage::Claimed(&language),
+                    bindings: &generated.workers,
+                    kind_words: &[],
+                },
+                dict,
+            );
+            divan::black_box(bound)
+        });
     Ok(())
 }
 
@@ -109,6 +110,8 @@ pub(crate) struct BindReplay<I>(PhantomData<I>);
 pub(crate) struct BindState<I: Instruments> {
     /// Service under replay bound to the active measuring kit.
     binder: BindService<BenchBindEnv<I>>,
+    /// Fresh symbol dictionary seeded outside the measured invocation.
+    dictionary: ryo_symbols::Dictionary,
     /// Preloaded immutable programs prepared outside timing.
     programs: Programs,
     /// Target linked language for the corpus.
@@ -166,6 +169,7 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
         Ok(Preparation {
             prepared: BindState {
                 binder: build_binder(kit),
+                dictionary: ryo_symbols::intern::service::seeded(symbols(&loaded.programs)),
                 programs: loaded.programs,
                 language: inputs.language,
                 workers: inputs.workers,
@@ -175,7 +179,6 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut dict = ryo_symbols::intern::service::seeded(symbols(&state.programs));
         state.binder.bind(
             &state.programs,
             BindRequest {
@@ -183,7 +186,7 @@ impl<I: Instruments> ReplayCase<I> for BindReplay<I> {
                 bindings: &state.workers,
                 kind_words: &[],
             },
-            &mut dict,
+            &mut state.dictionary,
         )
     }
 
