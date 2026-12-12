@@ -23,18 +23,28 @@ fn check_inventory_and_reads(adapter: &impl CorpusPort) {
     let CorpusInventory::Walked(walked_inputs) = walked else {
         panic!("walked request must answer CorpusInventory::Walked");
     };
-    let walked_paths: Vec<&str> = walked_inputs
-        .iter()
-        .filter_map(|input| match input {
-            CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => Some(entry.path.as_ref()),
-            CorpusInput::Available(OwnedCorpusEntry::Listed(path)) => Some(path.as_ref()),
-            CorpusInput::ReadFailed { .. } | CorpusInput::Unreadable { .. } => None,
-        })
-        .collect();
-    assert!(
-        walked_paths.contains(&"a/one.rs") && walked_paths.contains(&"b/two.rs"),
-        "walked inventory must include seeded files, got {walked_paths:?}"
-    );
+    // Both fixtures have 12 bytes. A substituted file must fail even if all counts agree.
+    let expected = [
+        ("a/one.rs", b"fn one() {}\n"),
+        ("b/two.rs", b"fn two() {}\n"),
+    ];
+    assert_eq!(walked_inputs.len(), expected.len());
+    for (input, (path, bytes)) in walked_inputs.iter().zip(expected) {
+        let CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) = input else {
+            panic!("unexpected walked entry {input:?}");
+        };
+        assert_eq!(entry.path.as_ref(), path);
+        let version = adapter
+            .read(CorpusEntry::Listed(&entry.path))
+            .expect("read walked file");
+        assert_eq!(version.bytes.as_ref(), bytes, "wrong bytes at {path}");
+        assert_eq!(version.stamp, entry.stamp);
+        assert_eq!(u64::from(entry.stamp.size), 12_u64);
+        assert_eq!(
+            adapter.stat(&entry.path),
+            Ok(FileStat::Found(entry.clone()))
+        );
+    }
 
     let listed_paths = PathList::from(vec![
         FilePath::from(String::from("b/two.rs")),
@@ -49,21 +59,6 @@ fn check_inventory_and_reads(adapter: &impl CorpusPort) {
     assert_eq!(
         paths, listed_paths,
         "listed inventory must preserve exact caller path order"
-    );
-
-    let one_path = FilePath::from(String::from("a/one.rs"));
-    let version = adapter
-        .read(CorpusEntry::Listed(&one_path))
-        .expect("reading seeded file succeeds");
-    assert_eq!(
-        version.bytes.as_ref(),
-        b"fn one() {}\n",
-        "read must return exact seeded bytes"
-    );
-    assert_eq!(
-        u64::from(version.stamp.size),
-        12_u64,
-        "stamp size must equal observed byte count"
     );
 
     let missing_path = FilePath::from(String::from("no/such.rs"));

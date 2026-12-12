@@ -6,6 +6,10 @@
     reason = "hex-replays and variants-benched place bench modules under benches/{inbound,application,domain,outbound,performance}"
 )]
 
+/// Shared observations for the disk and memory corpus adapters.
+#[path = "../tests/support/corpus/walk.rs"]
+pub(crate) mod corpus_walk;
+
 /// Input counters shared by the two event replay cases.
 #[path = "../tests/support/session_report/captured_round.rs"]
 pub(crate) mod captured_round;

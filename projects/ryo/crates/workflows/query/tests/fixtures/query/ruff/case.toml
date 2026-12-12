@@ -19,6 +19,8 @@ workload = "Replay ruff error and refusal query execution across all 25 query wo
 "query.session_report.off" = "session_report.round"
 
 [components]
+"query.corpus.ignore" = "src/outbound/corpus/adapters/ignore/adapter.rs"
+"query.corpus.memory" = "src/outbound/corpus/adapters/memory/adapter.rs"
 "query.query" = "src/inbound/use_cases/query/use_case.rs"
 "query.rows" = "src/inbound/use_cases/rows/use_case.rs"
 "query.pipeline" = "src/application/pipeline/service.rs"
