@@ -383,3 +383,45 @@ where
 {
     result.expect(description)
 }
+
+/// Build an aliased column expression for captured `Select` and `Band` plans.
+pub(crate) fn col_expr(alias: op::SourceAlias, name: &str) -> op::PlanExpression {
+    op::PlanExpression::Column(op::ExpressionColumn {
+        alias,
+        column: name.to_owned().into(),
+    })
+}
+
+/// Build an aliased `SelectItem` projecting one column under its target output name.
+pub(crate) fn select_item(alias: op::SourceAlias, column: &str, as_name: &str) -> op::SelectItem {
+    op::SelectItem {
+        value: col_expr(alias, column),
+        name: as_name.to_owned().into(),
+    }
+}
+
+/// Build a binary comparison expression.
+pub(crate) fn cmp_expr(
+    comparator: op::Comparator,
+    left: op::PlanExpression,
+    right: op::PlanExpression,
+) -> op::PlanExpression {
+    op::PlanExpression::Compare(op::RowComparison {
+        comparator,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+/// Build a logical conjunction expression.
+pub(crate) fn and_expr(left: op::PlanExpression, right: op::PlanExpression) -> op::PlanExpression {
+    op::PlanExpression::And(op::ExpressionPair {
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+/// Build a whole-number literal expression.
+pub(crate) fn whole_expr(value: i64) -> op::PlanExpression {
+    op::PlanExpression::Number(op::PlanNumber::Whole(op::WholeNumber::from(value)))
+}
