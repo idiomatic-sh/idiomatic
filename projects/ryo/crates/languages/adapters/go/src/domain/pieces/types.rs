@@ -41,3 +41,10 @@ pub(crate) struct AstPieces {
     /// The pointer types read as the `*` of a conversion.
     pub consumed: Vec<Index>,
 }
+
+/// Orders the pieces of a completed file.
+#[derive(Debug)]
+pub(crate) struct PieceArranger<I> {
+    /// Kit selected by the provider.
+    pub(crate) instruments: I,
+}

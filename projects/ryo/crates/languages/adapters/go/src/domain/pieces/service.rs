@@ -39,9 +39,28 @@ impl Pieces for PiecesService {
         });
     }
 
+    type Arranger<I: ryo_language::Instruments> = super::types::PieceArranger<I>;
+    fn arranger<I>(&self, instruments: I) -> Self::Arranger<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::PieceArranger { instruments }
+    }
+}
+impl<I: ryo_language::Instruments> super::interface::ArrangePieces
+    for super::types::PieceArranger<I>
+{
     fn arrange(&self, pieces: &mut AstPieces) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PieceArranger.arrange)
+            )));
         pieces
             .nodes
             .sort_unstable_by_key(|each| (each.start, std::cmp::Reverse(each.end), each.order));
+        self.instruments.leave(mark, &[]);
     }
 }

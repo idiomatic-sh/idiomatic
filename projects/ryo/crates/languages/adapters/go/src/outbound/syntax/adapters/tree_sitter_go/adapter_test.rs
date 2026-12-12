@@ -7,6 +7,7 @@ use super::fixtures::walk::{
 };
 use super::types::TreeSitterScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::pieces::interface::Pieces as _;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
 use crate::fixtures::contract::Walked;
 use crate::outbound::syntax::fixtures::contract::check;
@@ -80,6 +81,11 @@ fn tree_of(bytes: &[u8]) -> FileTree {
     );
     SyntaxTreeSitterGoAdapter {
         instruments: crate::fixtures::contract::QuietKit,
+        shapes: crate::domain::tree_shapes::service::TreeShapesService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
+        order: crate::domain::pieces::service::PiecesService
+            .arranger(crate::fixtures::contract::QuietKit),
     }
     .read(SyntaxSource(bytes), &mut scratch, &mut writer);
     let _built = finished(&mut writer);
@@ -420,6 +426,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
 fn succeeds() {
     check(&SyntaxTreeSitterGoAdapter {
         instruments: crate::fixtures::contract::QuietKit,
+        shapes: crate::domain::tree_shapes::service::TreeShapesService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
+        order: crate::domain::pieces::service::PiecesService
+            .arranger(crate::fixtures::contract::QuietKit),
     });
     run(CASES, Word::Succeeds, subject);
 

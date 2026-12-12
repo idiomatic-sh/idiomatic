@@ -16,9 +16,9 @@ use crate::domain::grammar::types::{
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::Pieces as _;
-use crate::domain::pieces::service::PiecesService;
+use crate::domain::pieces::interface::ArrangePieces as _;
 use crate::domain::pieces::types::AstPieces;
+use crate::domain::pieces::types::PieceArranger;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -39,6 +39,10 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 pub(crate) struct SyntaxTreeSitterGoAdapter<I> {
     /// The instrument kit supplied by the language composition root.
     pub(crate) instruments: I,
+    /// Concrete-to-Go syntax discovery.
+    pub(crate) shapes: TreeShapesService<I>,
+    /// Final nesting order of the completed file.
+    pub(crate) order: PieceArranger<I>,
 }
 
 /// The offset of a byte index of the file.
@@ -420,76 +424,6 @@ fn clear_pieces(pieces: &mut AstPieces) {
     pieces.consumed.clear();
 }
 
-/// Parses `text` using reusable `scratch` buffers and writes the resulting tree and diagnostics through `out`.
-fn walk_with_scratch<O>(text: SyntaxSource<'_>, scratch: &mut TreeSitterScratch, out: &mut O)
-where
-    O: Output,
-{
-    let readable_text = TreesService.readable_text(ByteSlice::from(text.0));
-    let readable = <&str>::from(readable_text.0);
-    let (base, content) = match readable.strip_prefix(BYTE_ORDER_MARK) {
-        Some(rest) => (Base(BYTE_ORDER_MARK.len_utf8()), rest),
-        None => (Base(0), readable),
-    };
-    scratch.reports.clear();
-    clear_pieces(&mut scratch.pieces);
-    let mut refused: Option<String> = None;
-    if scratch.parser.is_none() {
-        match parser() {
-            Ok(initialized) => scratch.parser = Some(initialized),
-            Err(error) => refused = Some(error.to_string()),
-        }
-    }
-    if let Some(go_parser) = scratch.parser.as_mut()
-        && let Some(tree) = go_parser.parse(content, None)
-    {
-        let concrete = concrete_into(
-            &tree,
-            GoText(content),
-            &mut scratch.nodes,
-            &mut scratch.open_concrete,
-            &mut scratch.reports,
-        );
-        drop(tree);
-        TreeShapesService.find_into(&concrete, &mut scratch.pieces, &mut scratch.pending);
-        if concrete.nodes.capacity() <= RETAINED_CONCRETE_CAP {
-            scratch.nodes = concrete.nodes;
-        } else {
-            drop(concrete);
-        }
-        PiecesService.arrange(&mut scratch.pieces);
-    }
-    let readable_len = byte_index(Count::from(readable.len()));
-    write_tree(
-        &scratch.pieces,
-        base,
-        text,
-        readable_len,
-        &mut scratch.open_write,
-        out,
-    );
-    if scratch.pieces.nodes.capacity() > RETAINED_PIECE_CAP
-        || scratch.pieces.lexemes.capacity() > RETAINED_PIECE_CAP
-    {
-        scratch.pieces = AstPieces::default();
-    }
-    if let Some(reason) = &refused {
-        out.diagnose(
-            NameText::from(reason.as_str()),
-            offset(ByteIndex(0)),
-            offset(readable_len),
-        );
-    }
-    if readable.len() < text.0.len() {
-        out.diagnose(
-            NameText::from(NOT_UTF8),
-            offset(readable_len),
-            offset(byte_index(Count::from(text.0.len()))),
-        );
-    }
-    say(out, base, &scratch.reports);
-}
-
 /// Maximum stack capacity retained in `TreeSitterScratch` across files.
 const SOFT_CAP_STACK: usize = 1_024;
 
@@ -541,7 +475,71 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
                 stringify!(::),
                 stringify!(SyntaxTreeSitterGoAdapter.read)
             )));
-        walk_with_scratch(text, scratch, &mut GoTreeWriter { builder });
+        let out = &mut GoTreeWriter { builder };
+        let readable_text = TreesService.readable_text(ByteSlice::from(text.0));
+        let readable = <&str>::from(readable_text.0);
+        let (base, content) = match readable.strip_prefix(BYTE_ORDER_MARK) {
+            Some(rest) => (Base(BYTE_ORDER_MARK.len_utf8()), rest),
+            None => (Base(0), readable),
+        };
+        scratch.reports.clear();
+        clear_pieces(&mut scratch.pieces);
+        let mut refused: Option<String> = None;
+        if scratch.parser.is_none() {
+            match parser() {
+                Ok(initialized) => scratch.parser = Some(initialized),
+                Err(error) => refused = Some(error.to_string()),
+            }
+        }
+        if let Some(go_parser) = scratch.parser.as_mut()
+            && let Some(tree) = go_parser.parse(content, None)
+        {
+            let concrete = concrete_into(
+                &tree,
+                GoText(content),
+                &mut scratch.nodes,
+                &mut scratch.open_concrete,
+                &mut scratch.reports,
+            );
+            drop(tree);
+            self.shapes
+                .find_into(&concrete, &mut scratch.pieces, &mut scratch.pending);
+            if concrete.nodes.capacity() <= RETAINED_CONCRETE_CAP {
+                scratch.nodes = concrete.nodes;
+            } else {
+                drop(concrete);
+            }
+            self.order.arrange(&mut scratch.pieces);
+        }
+        let readable_len = byte_index(Count::from(readable.len()));
+        write_tree(
+            &scratch.pieces,
+            base,
+            text,
+            readable_len,
+            &mut scratch.open_write,
+            out,
+        );
+        if scratch.pieces.nodes.capacity() > RETAINED_PIECE_CAP
+            || scratch.pieces.lexemes.capacity() > RETAINED_PIECE_CAP
+        {
+            scratch.pieces = AstPieces::default();
+        }
+        if let Some(reason) = &refused {
+            out.diagnose(
+                NameText::from(reason.as_str()),
+                offset(ByteIndex(0)),
+                offset(readable_len),
+            );
+        }
+        if readable.len() < text.0.len() {
+            out.diagnose(
+                NameText::from(NOT_UTF8),
+                offset(readable_len),
+                offset(byte_index(Count::from(text.0.len()))),
+            );
+        }
+        say(out, base, &scratch.reports);
         self.instruments.leave(mark, &[]);
     }
 }

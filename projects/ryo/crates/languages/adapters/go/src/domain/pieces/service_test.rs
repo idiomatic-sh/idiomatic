@@ -6,6 +6,7 @@ use super::types::AstPieces;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::grammar::types::ByteIndex;
 use crate::domain::nodes::types::Node;
+use crate::domain::pieces::interface::ArrangePieces as _;
 use crate::domain::tokens::types::Token;
 
 /// What a row finds.
@@ -51,7 +52,9 @@ fn answer(finding: Input) -> String {
             PiecesService.node(&mut pieces, Node::Ident, ByteIndex(5), ByteIndex(7));
             PiecesService.node(&mut pieces, Node::FuncType, ByteIndex(0), ByteIndex(8));
             PiecesService.node(&mut pieces, Node::FuncDecl, ByteIndex(0), ByteIndex(9));
-            PiecesService.arrange(&mut pieces);
+            PiecesService
+                .arranger(crate::fixtures::contract::QuietKit)
+                .arrange(&mut pieces);
             pieces
                 .nodes
                 .iter()

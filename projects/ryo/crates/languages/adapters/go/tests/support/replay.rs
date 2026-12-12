@@ -87,6 +87,12 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::domain::fact_notes::service::FactNotesService.noted"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into" => ("syntax.shapes", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "ryo_go::domain::pieces::service::PieceArranger.arrange" => ("syntax.arrange", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxChild at "ryo_go::domain::roles::service::RoleClassifier.classify" => ("fields.classify", "syntax_child", "input.go"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

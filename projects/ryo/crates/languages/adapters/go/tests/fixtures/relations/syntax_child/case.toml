@@ -13,19 +13,39 @@ roles = ["expected"]
 sha256 = "004b0125ba7f92f5a28788fab3092bc742909c536e5e60174e7d2924c908da2f"
 
 [components]
+"syntax.arrange" = "src/domain/pieces/service.rs"
+"syntax.shapes" = "src/domain/tree_shapes/service.rs"
 "fields.classify" = "src/domain/roles/service.rs"
 
 [operations]
+"syntax.arrange" = 1
+"syntax.shapes" = 1
 "fields.classify" = 1
 
 [entry_clocks]
+"syntax.arrange" = "ryo_go::domain::pieces::service::PieceArranger.arrange"
+"syntax.shapes" = "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into"
 "fields.classify" = "ryo_go::domain::roles::service::RoleClassifier.classify"
 
 [expected_outputs]
+"syntax.arrange" = ["decoded-rows"]
+"syntax.shapes" = ["decoded-rows"]
 "fields.classify" = ["decoded-rows"]
 
 [[points]]
 operation = "fields.classify"
 point = "ryo_go::domain::roles::service::RoleClassifier.classify"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.shapes"
+point = "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "syntax.arrange"
+point = "ryo_go::domain::pieces::service::PieceArranger.arrange"
 calls = 1
 counts = {}

@@ -20,9 +20,20 @@ use crate::domain::statements::service::StatementsService;
 use crate::domain::tokens::constants::LINE_COMMENT;
 use crate::domain::tokens::types::Token;
 
-/// Stateless service implementing `TreeShapes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TreeShapesService;
+/// File-level Go syntax discovery.
+#[derive(Debug)]
+pub(crate) struct TreeShapesService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
+
+impl<I> TreeShapesService<I> {
+    /// Bind the pass once for a linked Go provider.
+    #[must_use = "returns the bound discovery service"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Finds the token of a comment: the comment without the carriage return that ends a line comment on a file with Windows line ends.
 fn comment(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, from: ByteIndex, to: ByteIndex) {
@@ -207,13 +218,20 @@ fn find_at(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, silence: Sile
     }
 }
 
-impl TreeShapes for TreeShapesService {
+impl<I: ryo_language::Instruments> TreeShapes for TreeShapesService<I> {
     fn find_into(
         &self,
         tree: &Concrete<'_>,
         pieces: &mut AstPieces,
         pending: &mut Vec<ShapeVisit>,
     ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TreeShapesService.find_into)
+            )));
         pending.clear();
         pending.push(ShapeVisit {
             at: Index(0),
@@ -229,6 +247,7 @@ impl TreeShapes for TreeShapesService {
                 pending.push(ShapeVisit { at: child, silence });
             }
         }
+        self.instruments.leave(mark, &[]);
     }
 
     #[cfg(test)]

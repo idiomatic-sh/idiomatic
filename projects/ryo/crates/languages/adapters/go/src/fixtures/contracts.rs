@@ -6,6 +6,7 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::modules::{interface::Modules as _, service::ModulesService};
+use crate::domain::pieces::interface::Pieces as _;
 use crate::domain::roles::{interface::Roles as _, service::RolesService};
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -52,7 +53,11 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             modfile: crate::domain::modfile::service::ModfileService::new(QuietKit),
             views: FileViewService.opener(QuietKit),
-            syntax: tree_sitter_go(QuietKit),
+            syntax: tree_sitter_go(
+                QuietKit,
+                crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
+                crate::domain::pieces::service::PiecesService.arranger(QuietKit),
+            ),
             notes: WalkNotes {
                 facts: FactNotesService::new(QuietKit),
                 codec: postcard(QuietKit),

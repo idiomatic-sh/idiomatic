@@ -7,6 +7,7 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
+use domain::pieces::interface::Pieces as _;
 pub use types::GoPoint;
 
 use crate::domain::fact_notes::service::FactNotesService;
@@ -64,7 +65,11 @@ where
             language: domain::language::service::LanguageService::new(instruments.clone()),
             modfile: domain::modfile::service::ModfileService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
-            syntax: tree_sitter_go(instruments.clone()),
+            syntax: tree_sitter_go(
+                instruments.clone(),
+                domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
+                domain::pieces::service::PiecesService.arranger(instruments.clone()),
+            ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone()),
                 codec: postcard(instruments.clone()),
