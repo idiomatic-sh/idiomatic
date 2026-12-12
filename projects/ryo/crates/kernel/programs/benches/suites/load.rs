@@ -315,3 +315,11 @@ impl LoadTarget for Assemble {
     const OPERATION: OperationId = OperationId::new("programs.assemble");
     const POINT: &'static str = "programs.load.assemble";
 }
+
+/// Select the admission stage of the real loader.
+pub(crate) struct AdmitCandidates;
+impl LoadTarget for AdmitCandidates {
+    const OPERATION: OperationId = OperationId::new("programs.admit-candidates");
+    const POINT: &'static str =
+        "ryo_programs::load::concepts::admission::service::classify_load_candidates";
+}

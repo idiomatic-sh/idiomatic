@@ -1,16 +1,23 @@
 //! Admission flags and reverse reachability coverage derived from lowered plans.
 
+use super::types::{CandidateSlot, ClassifiedCandidates};
+use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
 use crate::load::types::{
     Admission, CompactCatalog, CompactPlannedRule, HostFiles, HostSlicing, InventoryNeed,
-    LayoutUse, PoolStepIndex, RuleCoverage,
+    LayoutUse, PoolStepIndex, RuleCoverage, RuleRefusal,
 };
-use ryo_operators::{HostedNumber, OperatorCall, RelationInput, StepNumber, StepScope};
-use ryo_plan::{PlanEmit, RelationSource, RuleSlice};
+use ryo_operators::{
+    HostedNumber, OperatorCall, RelationInput, RuleOrdinal, StepNumber, StepScope,
+};
+use ryo_plan::{
+    BindingNumber, BindingSlice, Plan, PlanEmit, PlanError, RelationSource, RuleEmit, RuleRole,
+    RuleSlice, WorkerRule,
+};
 use ryo_relations::{
     Catalog as _, CatalogService, HostKind, HostedRelation, Relation, RelationName,
 };
 use ryo_table::Count;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Look up one pooled [`OperatorCall`] by its compact [`PoolStepIndex`].
 pub(crate) fn step_call(
@@ -311,5 +318,89 @@ pub(crate) fn compute_coverage(
         reads: canonical_relations(reads_list),
         negative_file: canonical_relations(neg_file_list),
         negative_project: canonical_relations(neg_project_list),
+    }
+}
+
+/// Build the worker descriptor used to include a rule in the load's shared prepared graph.
+fn shared_plan_worker(rule: RuleOrdinal, binding: BindingNumber) -> WorkerRule {
+    WorkerRule {
+        rule,
+        given: Vec::new(),
+        binding,
+        slice: BindingSlice::Ordinary,
+    }
+}
+
+/// Select candidates for the merged load graph, retaining all early refusals.
+#[derive(Debug)]
+pub(crate) struct CandidateAdmission<I> {
+    /// Recorder shared by the loader and its assembly operations.
+    instruments: I,
+}
+impl<I: instrumentation::Instruments> CandidateAdmission<I> {
+    /// Install the recorder for this assembly owner.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Partition non-observed rules in request order into pre-refused slots and shared-plan workers.
+    pub(crate) fn classify_load_candidates(
+        &self,
+        plan: &Plan,
+        order: &[RuleOrderEntry],
+        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
+    ) -> ClassifiedCandidates {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::classify_load_candidates)).into(),
+            || {
+                let mut unplanned_by_rule: HashMap<RuleOrdinal, PlanError> = HashMap::new();
+                for unplanned in &plan.unplanned {
+                    let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
+                }
+
+                let mut slots = Vec::with_capacity(order.len());
+                let mut workers = Vec::new();
+                for item in order {
+                    if item.role == RuleRole::Observed {
+                        continue;
+                    }
+                    if let Some(pre) = pre_refused.get(&item.ordinal) {
+                        slots.push(CandidateSlot::Refused {
+                            rule: item.ordinal,
+                            refusal: pre.clone(),
+                        });
+                    } else if let Some(reason) = unplanned_by_rule.get(&item.ordinal) {
+                        slots.push(CandidateSlot::Refused {
+                            rule: item.ordinal,
+                            refusal: RuleRefusal::Plan(reason.clone()),
+                        });
+                    } else if let Some(&plan_pos) = plan.indices.get(&item.ordinal)
+                        && let Some(planned) = plan.rules.get(usize::from(plan_pos))
+                    {
+                        match &planned.emit {
+                            RuleEmit::Unwritten => slots.push(CandidateSlot::Refused {
+                                rule: item.ordinal,
+                                refusal: RuleRefusal::Plan(PlanError::MissingEmit),
+                            }),
+                            RuleEmit::Written(_) => {
+                                let dense = Count::from(workers.len());
+                                workers
+                                    .push(shared_plan_worker(planned.rule, BindingNumber(dense)));
+                                slots.push(CandidateSlot::Ready {
+                                    rule: item.ordinal,
+                                    plan_pos,
+                                    dense,
+                                });
+                            }
+                        }
+                    } else {
+                        slots.push(CandidateSlot::Refused {
+                            rule: item.ordinal,
+                            refusal: RuleRefusal::Plan(PlanError::MissingEmit),
+                        });
+                    }
+                }
+                ClassifiedCandidates { slots, workers }
+            },
+        )
     }
 }

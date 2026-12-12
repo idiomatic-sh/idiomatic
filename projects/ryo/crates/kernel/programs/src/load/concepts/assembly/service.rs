@@ -1,12 +1,12 @@
 //! Lower compatible packs, classify their rules and assemble a shared prepared program.
 
 use super::types::{
-    AssembledEntry, AssembledLoad, CandidateSlot, ClassifiedCandidates, PreparedRuleAdmission,
-    SharedPlanBuild, SliceRuleCoverage,
+    AssembledEntry, AssembledLoad, PreparedRuleAdmission, SharedPlanBuild, SliceRuleCoverage,
 };
 use crate::load::concepts::admission::service::{
-    compute_admission, compute_coverage, relation_index, step_call,
+    CandidateAdmission, compute_admission, compute_coverage, relation_index, step_call,
 };
+use crate::load::concepts::admission::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::service::merge_declared_shapes;
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
@@ -20,7 +20,7 @@ use ryo_operators::{
 };
 use ryo_plan::{
     BindingNumber, BindingSlice, Crossing, Cut, Lower, LowerRequest, Plan, PlanEmit, PlanError,
-    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleRole, RuleSlice, StepNodes, WorkerRule,
+    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes, WorkerRule,
 };
 use ryo_relations::{DeclaredTerm, HostedRelation, KindVocabularies, Terms};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes, TextId};
@@ -49,16 +49,6 @@ pub(crate) fn seed_dictionary(declared_terms: impl Iterator<Item = DeclaredTerm>
     }
     let absent = dictionary.reserve(TextBytes::from(EMPTY_BYTES));
     SeededWords { dictionary, absent }
-}
-
-/// Build the worker descriptor used to include a rule in the load's shared prepared graph.
-pub(crate) fn shared_plan_worker(rule: RuleOrdinal, binding: BindingNumber) -> WorkerRule {
-    WorkerRule {
-        rule,
-        given: Vec::new(),
-        binding,
-        slice: BindingSlice::Ordinary,
-    }
 }
 
 /// Convert a prepared graph [`PlanNodeId`] into a [`StepNumber`] index for `PlanEmit` and `Crossing`.
@@ -241,57 +231,6 @@ pub(crate) fn admit_shared_rule(
     }
 }
 
-/// Partition non-observed rules in request order into pre-refused slots and shared-plan workers.
-pub(crate) fn classify_load_candidates(
-    plan: &Plan,
-    order: &[RuleOrderEntry],
-    pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
-    unplanned_by_rule: &HashMap<RuleOrdinal, PlanError>,
-) -> ClassifiedCandidates {
-    let mut slots = Vec::with_capacity(order.len());
-    let mut workers = Vec::new();
-    for item in order {
-        if item.role == RuleRole::Observed {
-            continue;
-        }
-        if let Some(pre) = pre_refused.get(&item.ordinal) {
-            slots.push(CandidateSlot::Refused {
-                rule: item.ordinal,
-                refusal: pre.clone(),
-            });
-        } else if let Some(reason) = unplanned_by_rule.get(&item.ordinal) {
-            slots.push(CandidateSlot::Refused {
-                rule: item.ordinal,
-                refusal: RuleRefusal::Plan(reason.clone()),
-            });
-        } else if let Some(&plan_pos) = plan.indices.get(&item.ordinal)
-            && let Some(planned) = plan.rules.get(usize::from(plan_pos))
-        {
-            match &planned.emit {
-                RuleEmit::Unwritten => slots.push(CandidateSlot::Refused {
-                    rule: item.ordinal,
-                    refusal: RuleRefusal::Plan(PlanError::MissingEmit),
-                }),
-                RuleEmit::Written(_) => {
-                    let dense = Count::from(workers.len());
-                    workers.push(shared_plan_worker(planned.rule, BindingNumber(dense)));
-                    slots.push(CandidateSlot::Ready {
-                        rule: item.ordinal,
-                        plan_pos,
-                        dense,
-                    });
-                }
-            }
-        } else {
-            slots.push(CandidateSlot::Refused {
-                rule: item.ordinal,
-                refusal: RuleRefusal::Plan(PlanError::MissingEmit),
-            });
-        }
-    }
-    ClassifiedCandidates { slots, workers }
-}
-
 /// Resolve one classified [`CandidateSlot`] against the shared prepared graph and partial faults.
 pub(crate) fn resolve_candidate_slot(
     catalog: &CompactCatalog,
@@ -349,16 +288,19 @@ pub(crate) struct LoadAssembly<L, P, T, I> {
     prepare: P,
     /// Seeds the load dictionary.
     terms: T,
+    /// Classifies rules for the shared batch in request order.
+    admission: CandidateAdmission<I>,
     /// Receives the loader's measurements.
     instruments: I,
 }
 impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssembly<L, P, T, I> {
     /// Construct the assembly owner when the application creates a loader.
-    pub(crate) const fn new(lower: L, prepare: P, terms: T, instruments: I) -> Self {
+    pub(crate) fn new(lower: L, prepare: P, terms: T, instruments: I) -> Self {
         Self {
             lower,
             prepare,
             terms,
+            admission: CandidateAdmission::new(instruments.clone()),
             instruments,
         }
     }
@@ -435,13 +377,9 @@ impl<L: Lower, P: Prepare, T: Terms, I: instrumentation::Instruments> LoadAssemb
         hosted_declarations: &[HostedRelation],
     ) -> AssembledLoad {
         let mut seeded = seed_dictionary(self.terms.declared_terms());
-        let mut unplanned_by_rule: HashMap<RuleOrdinal, PlanError> = HashMap::new();
-        for unplanned in &plan.unplanned {
-            let _prev = unplanned_by_rule.insert(unplanned.rule, unplanned.reason.clone());
-        }
-
         let ClassifiedCandidates { slots, workers } =
-            classify_load_candidates(&plan, order, pre_refused, &unplanned_by_rule);
+            self.admission
+                .classify_load_candidates(&plan, order, pre_refused);
         // Snapshot the merged LogicalProgram first, then immediately compact `plan` (deduplicating
         // all per-rule OperatorCall vectors) so `Prepare::prepare` runs without 35+ MB of duplicate
         // per-rule plan steps live on the heap simultaneously.

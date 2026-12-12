@@ -4,9 +4,8 @@ use crate::load::types::{
     AdmittedRecord, CompactCatalog, RefusedRule, RuleCoverage, RuleRefusal, SharedLoadedPlan,
 };
 use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, PlanEmit, StepNodes, WorkerRule};
+use ryo_plan::{BindingSlice, PlanEmit, StepNodes};
 use ryo_symbols::{FrozenDictionary, TextId};
-use ryo_table::Count;
 use std::sync::Arc;
 
 /// Output of preparing the shared logical graph for all valid rules inside `Lower::logical`.
@@ -15,34 +14,6 @@ pub(crate) struct SharedPlanBuild {
     pub prepared: Result<Arc<PreparedProgram>, OperatorFault>,
     /// Step-to-node mapping for every candidate rule's binding.
     pub nodes: StepNodes,
-}
-
-/// Pre-preparation classification for one non-observed rule in original request order.
-pub(crate) enum CandidateSlot {
-    /// Already refused before shared preparation (parse, module, unplanned, or missing emit).
-    Refused {
-        /// Original request ordinal.
-        rule: RuleOrdinal,
-        /// Reason the rule was refused.
-        refusal: RuleRefusal,
-    },
-    /// Planned rule with a written emit included in the shared preparation batch.
-    Ready {
-        /// Original request ordinal.
-        rule: RuleOrdinal,
-        /// Index into `Plan::rules`.
-        plan_pos: Count,
-        /// Dense worker ordinal and binding index within the shared batch.
-        dense: Count,
-    },
-}
-
-/// Partitioned request-order candidate slots paired with the dense workers to prepare together.
-pub(crate) struct ClassifiedCandidates {
-    /// Pre-preparation slots in original request order.
-    pub slots: Vec<CandidateSlot>,
-    /// Worker descriptors passed to a single shared `Lower::logical` + `Prepare::prepare` call.
-    pub workers: Vec<WorkerRule>,
 }
 
 /// Coverage record paired with the binding slice it describes.
@@ -63,7 +34,7 @@ pub(crate) struct PreparedRuleAdmission {
     pub emit: PlanEmit,
 }
 
-/// Outcome of one rule in original request order produced by `LoadService::assemble_load`.
+/// Outcome of one rule in original request order produced by `LoadAssembly::assemble_load`.
 pub(crate) struct AssembledEntry {
     /// Original request ordinal used by all rule reads.
     pub rule: RuleOrdinal,

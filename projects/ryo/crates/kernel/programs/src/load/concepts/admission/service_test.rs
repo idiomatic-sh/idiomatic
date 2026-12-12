@@ -398,3 +398,55 @@ fn a_step_of_65536_columns_is_refused_naming_what_was_counted() {
         "step 3: literal row width"
     );
 }
+
+#[test]
+fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
+    use super::types::CandidateSlot;
+    use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+    use crate::load::types::RuleRefusal;
+    use ryo_plan::RuleRole;
+    let kit = instrumentation::recording::Recorder::default();
+    let service = super::service::CandidateAdmission::new(kit.clone());
+    let ids = [0_u32, 1, 2, 3, 4, 5].map(RuleOrdinal::from);
+    let mut unwritten = simple_rule(ids[2], 0, RuleCut::FileLocal);
+    unwritten.emit = RuleEmit::Unwritten;
+    let plan = make_plan(
+        Vec::new(),
+        vec![unwritten, simple_rule(ids[3], 0, RuleCut::FileLocal)],
+        vec![
+            unknown_kind(ids[1], "absent"),
+            unknown_kind(ids[5], "later"),
+        ],
+    );
+    let order = ids.map(|ordinal| RuleOrderEntry {
+        ordinal,
+        role: if ordinal == ids[0] {
+            RuleRole::Observed
+        } else {
+            RuleRole::Emits
+        },
+    });
+    let refused = std::collections::HashMap::from([(ids[5], RuleRefusal::NoEngineSchema)]);
+    let classified = service.classify_load_candidates(&plan, &order, &refused);
+    assert_eq!(classified.workers.len(), 1);
+    assert_eq!(classified.workers[0].rule, ids[3]);
+    let [missing_kind, no_emit, ready, absent, early] = classified.slots.as_slice() else {
+        panic!("expected one result per emitting rule");
+    };
+    assert!(matches!(missing_kind, CandidateSlot::Refused {
+        rule, refusal: RuleRefusal::Plan(PlanError::UnknownKind(kind))
+    } if *rule == ids[1] && kind.word == KindWord::from("absent".to_owned())));
+    for (slot, expected) in [(no_emit, ids[2]), (absent, ids[4])] {
+        assert!(matches!(slot, CandidateSlot::Refused {
+            rule, refusal: RuleRefusal::Plan(PlanError::MissingEmit)
+        } if *rule == expected));
+    }
+    assert!(matches!(ready, CandidateSlot::Ready { rule, dense, .. }
+        if *rule == ids[3] && usize::from(*dense) == 0));
+    assert!(matches!(early, CandidateSlot::Refused {
+        rule, refusal: RuleRefusal::NoEngineSchema
+    } if *rule == ids[5]));
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["ryo_programs::load::concepts::admission::service::classify_load_candidates"];
+    assert_eq!(point.calls, 1);
+}
