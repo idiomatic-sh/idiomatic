@@ -29,8 +29,11 @@ pub(crate) fn walk() -> TypeScriptWalk<
 /// Builds the concrete `ProjectUseCase` with all four TypeScript manifest adapters.
 #[must_use = "caller resolves TypeScript project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
-    ProjectContract::new(ProjectPorts {
-        readers: crate::TypeScriptManifestReaders,
-        notes: postcard(),
-    })
+    ProjectContract::new(
+        QuietKit,
+        ProjectPorts {
+            readers: crate::TypeScriptManifestReaders,
+            notes: postcard(),
+        },
+    )
 }

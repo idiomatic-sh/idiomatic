@@ -374,7 +374,14 @@ where
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        crate::domain::language::service::primary_role(path, self.manifests())
+        self.ports.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContract.primary_role)
+            )),
+            || crate::domain::language::service::primary_role(path, self.manifests()),
+        )
     }
 
     fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {

@@ -53,7 +53,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `ProjectContract` test scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let language = ProjectContract::new();
+    let language = ProjectContract::new(QuietKit);
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();

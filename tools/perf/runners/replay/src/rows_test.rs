@@ -100,3 +100,25 @@ fn selecting_a_nested_point_preserves_its_source_and_counts() {
     };
     assert!(error.to_string().contains("observed 2"), "{error}");
 }
+
+struct Classify;
+impl super::rows::PathQuery for Classify {
+    type Provider = Columns;
+    const OPERATION: OperationId = OperationId::new("classify");
+    const POINT: &'static str = "reader.classify";
+    const REFERENCE: &'static str = "expected.txt";
+
+    fn classify((): &(), _path: &str) -> &'static str {
+        "source"
+    }
+}
+
+#[test]
+fn a_successful_path_query_with_the_wrong_role_fails() {
+    use super::rows::CapturedPath;
+    let mut state = ((), "nested/manifest".to_owned());
+    let actual = CapturedPath::<Classify>::run(&mut state);
+    let mut checks = OracleChecks::default();
+    CapturedPath::<Classify>::verify(&"configuration".to_owned(), actual, &mut checks);
+    assert!(checks.finish().is_err());
+}

@@ -31,9 +31,13 @@ where
 
 /// Builds a `ProjectContract` over `ManifestReadingFake` and `postcard`.
 #[must_use = "constructs a ProjectContract over ManifestReadingFake for unit tests"]
-pub(crate) fn fake_project() -> ProjectContract<impl ProjectPorts> {
-    ProjectContract::new(FakeProjectPorts {
-        manifest: ManifestReadingFake,
-        notes: postcard(),
-    })
+pub(crate) fn fake_project()
+-> ProjectContract<impl ProjectPorts, crate::fixtures::contract::QuietKit> {
+    ProjectContract::new(
+        crate::fixtures::contract::QuietKit,
+        FakeProjectPorts {
+            manifest: ManifestReadingFake,
+            notes: postcard(),
+        },
+    )
 }

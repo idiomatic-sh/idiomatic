@@ -279,9 +279,12 @@ impl RowProvider for Provider {
 }
 
 /// Run one selected demand at the actual Python production entry.
-pub(super) fn run(root: &str) -> Result<(), ReplayError> {
-    let root = Path::new(root).join("tests/fixtures/relations");
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
+        Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
+    )?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_python::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.py"),
     );
@@ -368,4 +371,20 @@ pub(super) fn run(root: &str) -> Result<(), ReplayError> {
         TokenLinkTarget => ("fill.token_link.key.target", TokenLink, TokenLinkColumn::Target, "token_link", "input.py", "token_link/input.py", "key.target.txt"),
     );
     suite.finish()
+}
+
+/// The project reader decides whether an explicit path is source or configuration.
+struct ProjectRole;
+impl ryo_replay::rows::PathQuery for ProjectRole {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("project.primary_role");
+    const POINT: &'static str =
+        "ryo_python::inbound::use_cases::project::use_case::ProjectContract.primary_role";
+    const REFERENCE: &'static str = "primary.txt";
+    fn classify(port: &LanguageConnection, path: &str) -> &'static str {
+        match port.project().primary_role(SourcePath::from(path)) {
+            ryo_language::PrimaryFileRole::Configuration => "configuration",
+            ryo_language::PrimaryFileRole::Source => "source",
+        }
+    }
 }

@@ -15,17 +15,20 @@ use ryo_language::{
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ProjectContract;
+pub(crate) struct ProjectContract<I> {
+    /// The instrument kit supplied by the language composition root.
+    instruments: I,
+}
 
-impl ProjectContract {
+impl<I> ProjectContract<I> {
     /// Builds the TOML project use case, which calls no port.
     #[must_use = "constructs the TOML project contract"]
-    pub(crate) fn new() -> Self {
-        Self
+    pub(crate) fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl ProjectUseCase for ProjectContract {
+impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -38,7 +41,14 @@ impl ProjectUseCase for ProjectContract {
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContract.primary_role)
+            )),
+            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
     }
 
     fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}

@@ -28,7 +28,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Exercises `ProjectContract` on an empty and observed-entry request, and verifies all 8 manifest relations report `NoManifests`.
 fn subject((): Input) -> Result<Value, Failure> {
-    let language = ProjectContract::new();
+    let language = ProjectContract::new(QuietKit);
     assert_eq!(
         language.primary_role(SourcePath::from("index.html")),
         PrimaryFileRole::Source,

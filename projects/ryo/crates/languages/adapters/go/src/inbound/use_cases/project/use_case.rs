@@ -46,19 +46,21 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(crate) struct ProjectContract<P> {
+pub(crate) struct ProjectContract<P, I> {
+    /// The instrument kit supplied by the language composition root.
+    instruments: I,
     /// Injected collaborators for manifest reading and per-file notes decoding.
     ports: P,
 }
 
-impl<P> ProjectContract<P>
+impl<P, I: ryo_language::Instruments> ProjectContract<P, I>
 where
     P: ProjectPorts,
 {
     /// Builds `ProjectContract` over the injected `ports`.
     #[must_use = "returns the constructed Go ProjectContract"]
-    pub(crate) const fn new(ports: P) -> Self {
-        Self { ports }
+    pub(crate) const fn new(instruments: I, ports: P) -> Self {
+        Self { instruments, ports }
     }
 
     /// The notes the parse left of each file of the request, in the order of its files: none for a file it left none of, or whose
@@ -108,7 +110,7 @@ where
     }
 }
 
-impl<P> ProjectUseCase for ProjectContract<P>
+impl<P, I: ryo_language::Instruments> ProjectUseCase for ProjectContract<P, I>
 where
     P: ProjectPorts,
 {
@@ -124,7 +126,14 @@ where
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContract.primary_role)
+            )),
+            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
     }
 
     fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}

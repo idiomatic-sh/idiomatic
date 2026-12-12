@@ -27,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verifies empty project resolution and `AbsenceCause::NoManifests` across all 8 manifest relations.
 fn subject((): Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new();
+    let contract = ProjectContract::new(QuietKit);
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();

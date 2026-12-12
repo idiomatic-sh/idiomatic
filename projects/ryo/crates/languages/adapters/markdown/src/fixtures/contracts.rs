@@ -20,6 +20,6 @@ pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
 
 /// The `project` use case for crate unit tests.
 #[must_use = "builds the concrete Markdown project reader for crate unit tests"]
-pub(crate) const fn project() -> ProjectContract {
-    ProjectContract::new()
+pub(crate) const fn project() -> ProjectContract<QuietKit> {
+    ProjectContract::new(QuietKit)
 }

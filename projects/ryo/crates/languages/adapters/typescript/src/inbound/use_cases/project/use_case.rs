@@ -51,24 +51,26 @@ pub(crate) struct ProjectPorts<R, N> {
 }
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, N> {
+pub(crate) struct ProjectContract<R, N, I> {
+    /// The instrument kit supplied by the language composition root.
+    instruments: I,
     /// Injected collaborators for manifest reading and note decoding.
     ports: ProjectPorts<R, N>,
 }
 
-impl<R, N> ProjectContract<R, N>
+impl<R, N, I: ryo_language::Instruments> ProjectContract<R, N, I>
 where
     R: ManifestReaders,
     N: NotesPort,
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, N>) -> Self {
-        Self { ports }
+    pub(crate) const fn new(instruments: I, ports: ProjectPorts<R, N>) -> Self {
+        Self { instruments, ports }
     }
 }
 
-impl<R, N> ProjectUseCase for ProjectContract<R, N>
+impl<R, N, I: ryo_language::Instruments> ProjectUseCase for ProjectContract<R, N, I>
 where
     R: ManifestReaders,
     N: NotesPort,
@@ -85,7 +87,14 @@ where
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContract.primary_role)
+            )),
+            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
     }
 
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}

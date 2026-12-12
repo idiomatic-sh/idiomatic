@@ -39,7 +39,7 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone());
-    let project = ProjectContract::new();
+    let project = ProjectContract::new(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -59,7 +59,7 @@ where
     R: LanguageRegistration,
 {
     let walk = build_walk(instruments.clone());
-    let project = ProjectContract::new();
+    let project = ProjectContract::new(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,

@@ -50,9 +50,12 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Go project reader for crate unit tests"]
-pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
-    ProjectContract::new(NativeProjectPorts {
-        manifest: gomod(),
-        notes: postcard(),
-    })
+pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
+    ProjectContract::new(
+        QuietKit,
+        NativeProjectPorts {
+            manifest: gomod(),
+            notes: postcard(),
+        },
+    )
 }
