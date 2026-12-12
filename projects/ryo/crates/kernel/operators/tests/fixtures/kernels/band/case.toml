@@ -16,6 +16,7 @@ roles = ["expected"]
 sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 
 [components]
+"kernel.compile-projections" = "src/kernels/concepts/flat_eval/service.rs"
 "compare.bind-select" = "src/compare/concepts/binding/service.rs"
 "kernel.plan-candidates" = "src/operator_catalog/concepts/select_execution/service.rs"
 "kernel.multiplicity" = "src/kernels/concepts/select_uniqueness/service.rs"
@@ -24,6 +25,7 @@ sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"kernel.compile-projections" = 1
 "compare.bind-select" = 1
 "kernel.plan-candidates" = 1
 "kernel.multiplicity" = 1
@@ -124,3 +126,21 @@ point = "ryo_operators::compare::concepts::binding::service::bind_select_step"
 calls = 1
 counts = {}
 outcomes = { Done = 1 }
+
+[[points]]
+operation = "kernel.compile-projections"
+point = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+calls = 1
+counts = { columns = 4 }
+
+[[points]]
+operation = "band"
+point = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+calls = 1
+counts = { columns = 4 }
+
+[[points]]
+operation = "item.select"
+point = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+calls = 1
+counts = { columns = 4 }

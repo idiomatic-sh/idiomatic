@@ -248,29 +248,50 @@ where
     }
 }
 
-/// Choose which input ordinal (`0` or `1`) to evaluate first for `AsOf` / `OrderedMatch`.
-pub(crate) fn choose_paired_first<S>(
-    program: &PreparedProgram,
-    node: &BoundNode,
-    buffers: &FileBuffers<S>,
-) -> SourceOrdinal
-where
-    S: Tables,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PairedOrder for Owner
 {
-    let p0 = producer_profile(program, node, 0.into());
-    let p1 = producer_profile(program, node, 1.into());
-    if p0.subgraph_may_fault == FaultRisk::MayFault || p1.subgraph_may_fault == FaultRisk::MayFault
+    fn choose_paired_first<S>(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        buffers: &FileBuffers<S>,
+    ) -> SourceOrdinal
+    where
+        S: Tables,
     {
-        return 0.into();
-    }
-    let first_unfilled_rel =
-        unfilled_relation_producer(program, node, buffers, 0.into()) == UnfilledRelation::Unfilled;
-    if (p0.heavy_traversal == TraversalCost::Heavy || first_unfilled_rel)
-        && p1.heavy_traversal == TraversalCost::Light
-        && p1.unfiltered_scan == ScanSelectivity::Selective
-    {
-        1.into()
-    } else {
-        0.into()
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::choose_paired_first)).into();
+        let start = kit.enter(point);
+        let first: SourceOrdinal = {
+            let p0 = producer_profile(program, node, 0.into());
+            let p1 = producer_profile(program, node, 1.into());
+            if p0.subgraph_may_fault == FaultRisk::MayFault
+                || p1.subgraph_may_fault == FaultRisk::MayFault
+            {
+                0.into()
+            } else {
+                let first_unfilled_rel =
+                    unfilled_relation_producer(program, node, buffers, 0.into())
+                        == UnfilledRelation::Unfilled;
+                if (p0.heavy_traversal == TraversalCost::Heavy || first_unfilled_rel)
+                    && p1.heavy_traversal == TraversalCost::Light
+                    && p1.unfiltered_scan == ScanSelectivity::Selective
+                {
+                    1.into()
+                } else {
+                    0.into()
+                }
+            }
+        };
+        let outcome = if usize::from(first) == 0 {
+            stringify!(Left)
+        } else {
+            stringify!(Right)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        first
     }
 }

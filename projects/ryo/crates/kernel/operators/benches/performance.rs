@@ -66,12 +66,13 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     suite.run::<run::IsolatedReplay<kernels::AntijoinReplay>>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("antijoin"),
     ))?;
-    suite.run::<run::IsolatedReplay<kernels::AxisReplay, true>>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("axis"),
-    ))?;
-    suite.run::<run::IsolatedReplay<kernels::BandReplay, true>>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("band"),
-    ))?;
+    suite.run::<run::IsolatedReplay<kernels::AxisReplay, run::AxisWalk>>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("axis")),
+    )?;
+    suite.run::<run::IsolatedReplay<kernels::BandReplay, run::Pair>>(
+        &ryo_replay::Capture::manifest(&kernels_dir.join("band")),
+    )?;
+    suite.run::<run::IsolatedReplay<kernels::BandReplay, run::Projection>>(&band)?;
     suite.finish()?;
     Ok(())
 }

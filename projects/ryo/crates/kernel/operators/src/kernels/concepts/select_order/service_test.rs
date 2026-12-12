@@ -1,7 +1,6 @@
 //! Verify join and paired-operator evaluation ordering defers unfilled relations behind selective inputs.
-use super::service::{
-    choose_pair_partner, choose_paired_first, kept_ordinal, order_pair_readers, partner_ordinal,
-};
+use super::interface::PairedOrder as _;
+use super::service::{choose_pair_partner, kept_ordinal, order_pair_readers, partner_ordinal};
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::SelectArguments;
 use crate::operator_catalog::concepts::arguments::types::{
@@ -70,8 +69,7 @@ fn partner_kept_and_reader_order_preserve_schema_positions() {
     );
 }
 
-#[test]
-fn unfilled_relation_yields_to_selective_partner_until_filled() {
+fn unfilled_join() -> crate::test_worker::Work<Off> {
     let semantic_shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -114,7 +112,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         probe: ProbeMark::Unmarked,
     });
     let tree_cols = [0.into(), 1.into()];
-    let mut work = restore_graph(
+    restore_graph(
         &[
             (&semantic_base, &[PlanInput::Relation(0.into())]),
             (
@@ -136,9 +134,16 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         vec![TestTable::from_rows(&semantic_shape, &[])],
         Off,
     )
-    .expect("join graph binds");
+    .expect("join graph binds")
+}
+
+#[test]
+fn unfilled_relation_yields_to_selective_partner_until_filled() {
+    let mut work = unfilled_join();
 
     let join_bound = crate::prepare::service::bound_node(&work.plan, 2.into());
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     assert_eq!(
         usize::from(choose_pair_partner(
@@ -152,7 +157,7 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         "unfilled semantic relation on source 0 should become partner so selective syntax runs first"
     );
     assert_eq!(
-        usize::from(choose_paired_first(&work.plan, join_bound, &work.worker)),
+        usize::from(kernels.choose_paired_first(&work.plan, join_bound, &work.worker)),
         1,
         "paired operator should evaluate selective source 1 before unfilled semantic source 0"
     );
@@ -170,8 +175,34 @@ fn unfilled_relation_yields_to_selective_partner_until_filled() {
         "already-filled relation keeps the default partner ordinal"
     );
     assert_eq!(
-        usize::from(choose_paired_first(&work.plan, join_bound, &work.worker)),
+        usize::from(kernels.choose_paired_first(&work.plan, join_bound, &work.worker)),
         0,
         "already-filled relation keeps the default paired-first ordinal"
     );
+    let snapshot = kit.snapshot().expect("both selection spans closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::select_order::service::choose_paired_first"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Left"], 1);
+    assert_eq!(point.outcomes["Right"], 1);
+}
+
+#[test]
+fn choose_paired_first_preserves_fault_order_on_either_side() {
+    for side in [0, 1] {
+        let mut work = unfilled_join();
+        work.plan.as_mut().nodes[side].profile.subgraph_may_fault =
+            crate::prepare::types::FaultRisk::MayFault;
+        let node = crate::prepare::service::bound_node(&work.plan, 2.into());
+        let kit = instrumentation::recording::Recorder::default();
+        let first = crate::test_worker::kernels(kit.clone()).choose_paired_first(
+            &work.plan,
+            node,
+            &work.worker,
+        );
+        assert_eq!(usize::from(first), 0);
+        let snapshot = kit.snapshot().expect("fault-sensitive choice closed");
+        let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::select_order::service::choose_paired_first"];
+        assert_eq!(point.calls, 1);
+        assert_eq!(point.outcomes["Left"], 1);
+    }
 }

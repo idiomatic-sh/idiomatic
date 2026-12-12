@@ -56,3 +56,9 @@ point = "ryo_operators::kernels::concepts::band::service::run_pair"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "select"
+point = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+calls = 2
+counts = { columns = 5 }

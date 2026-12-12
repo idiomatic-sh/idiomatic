@@ -15,6 +15,7 @@ use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
+use crate::kernels::concepts::flat_eval::interface::ProjectionBinding as _;
 use crate::kernels::concepts::keyed::interface::KeyedKernels as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeTarget, RestrictedTarget,
@@ -24,6 +25,7 @@ use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
+use crate::kernels::concepts::select_order::interface::PairedOrder as _;
 use crate::kernels::concepts::select_order::service as select_order;
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::interface::Kernels;
@@ -660,7 +662,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Store: Tables,
     {
         use crate::kernels::concepts::band::schema::PairContext;
-        use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
+        use crate::kernels::concepts::flat_eval::service::eval_proj;
         let select = spec.select;
         let columns = inputs
             .iter()
@@ -703,7 +705,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     crate::run::concepts::resources::service::clear(seen);
                 }
                 let projs = projections
-                    .get_or_insert_with(|| compile_projections(&select.values, &columns));
+                    .get_or_insert_with(|| self.compile_projections(&select.values, &columns));
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
@@ -760,7 +762,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Store: Tables,
     {
         use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
-        use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
+        use crate::kernels::concepts::flat_eval::service::eval_proj;
         use crate::operator_catalog::collections::operators::select::types::Multiplicity;
         use crate::operator_catalog::concepts::select_execution::service::{
             Fallibility, has_fallible,
@@ -801,7 +803,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     return Ok(());
                 }
                 let projs = projections
-                    .get_or_insert_with(|| compile_projections(&select.values, &columns));
+                    .get_or_insert_with(|| self.compile_projections(&select.values, &columns));
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
@@ -929,7 +931,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         use crate::kernels::concepts::flat_eval::{
             schema::FlatVerdict,
-            service::{compile_projections, eval_checks, eval_proj},
+            service::{eval_checks, eval_proj},
         };
         use crate::operator_catalog::collections::operators::select::types::Multiplicity;
         use crate::run::concepts::row_groups::schema::Occurrence;
@@ -983,7 +985,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     continue;
                 }
                 let projs = projections
-                    .get_or_insert_with(|| compile_projections(&select.values, &columns));
+                    .get_or_insert_with(|| self.compile_projections(&select.values, &columns));
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
@@ -2614,7 +2616,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let first = select_order::choose_paired_first(run.program, node, run.buffers);
+                let first = self.choose_paired_first(run.program, node, run.buffers);
                 let second = select_order::kept_ordinal(first);
                 if let Some(done) = self.ensure_nonempty_primary(run, owner, first, state)? {
                     return Ok(done);

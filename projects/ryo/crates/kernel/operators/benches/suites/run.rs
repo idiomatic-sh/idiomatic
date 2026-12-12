@@ -106,46 +106,55 @@ impl<const PROJECT: bool> ReplayCase<ryo_replay::RecordingKit> for BoundItemRepl
     }
 }
 
-/// Reuse the restored inputs and independent output oracle at either scope.
-pub(crate) trait PhysicalOperation<const SERVICE: bool = false>:
-    ReplayCase<ryo_replay::ComponentKit>
-{
-    /// Individually runnable operation for the private owning source.
+/// Select one production entry in a physical worker workload.
+pub(crate) trait PhysicalOperation<T> {
+    /// Independently runnable operation.
     const ISOLATED: OperationId;
-    /// Name of the worker service when selected separately.
+    /// The named service, or the physical item's own dispatch.
     const POINT: Option<&'static str> = None;
 }
-impl PhysicalOperation for crate::kernels::BandReplay {
+/// Select the item called by the worker.
+pub(crate) struct Item;
+impl PhysicalOperation<crate::kernels::BandReplay> for Item {
     const ISOLATED: OperationId = OperationId::new("item.select");
 }
-impl PhysicalOperation for crate::kernels::AxisReplay {
+impl PhysicalOperation<crate::kernels::AxisReplay> for Item {
     const ISOLATED: OperationId = OperationId::new("item.axis");
 }
-impl PhysicalOperation for crate::kernels::CaptureReplay {
+impl PhysicalOperation<crate::kernels::CaptureReplay> for Item {
     const ISOLATED: OperationId = OperationId::new("item.capture");
 }
-impl PhysicalOperation for crate::kernels::AntijoinReplay {
+impl PhysicalOperation<crate::kernels::AntijoinReplay> for Item {
     const ISOLATED: OperationId = OperationId::new("item.antijoin");
 }
 
-impl PhysicalOperation<true> for crate::kernels::AxisReplay {
+/// Select the materialized edge walk.
+pub(crate) struct AxisWalk;
+impl PhysicalOperation<crate::kernels::AxisReplay> for AxisWalk {
     const ISOLATED: OperationId = OperationId::new("kernel.run-filled");
     const POINT: Option<&'static str> =
         Some("ryo_operators::kernels::concepts::axis::service::run_filled");
 }
-
-impl PhysicalOperation<true> for crate::kernels::BandReplay {
+/// Select two-reader dispatch.
+pub(crate) struct Pair;
+impl PhysicalOperation<crate::kernels::BandReplay> for Pair {
     const ISOLATED: OperationId = OperationId::new("kernel.run-pair");
     const POINT: Option<&'static str> =
         Some("ryo_operators::kernels::concepts::band::service::run_pair");
 }
-
+/// Select the first row's projection compilation.
+pub(crate) struct Projection;
+impl PhysicalOperation<crate::kernels::BandReplay> for Projection {
+    const ISOLATED: OperationId = OperationId::new("kernel.compile-projections");
+    const POINT: Option<&'static str> =
+        Some("ryo_operators::kernels::concepts::flat_eval::service::compile_projections");
+}
 /// Run the measured production body below the regular kernel dispatch.
-pub(crate) struct IsolatedReplay<T, const SERVICE: bool = false>(std::marker::PhantomData<T>);
-impl<T: PhysicalOperation<SERVICE>, const SERVICE: bool> ReplayCase<ryo_replay::RecordingKit>
-    for IsolatedReplay<T, SERVICE>
+pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
+impl<T: ReplayCase<ryo_replay::ComponentKit>, Scope: PhysicalOperation<T>>
+    ReplayCase<ryo_replay::RecordingKit> for IsolatedReplay<T, Scope>
 {
-    const OPERATION: OperationId = T::ISOLATED;
+    const OPERATION: OperationId = Scope::ISOLATED;
     type Prepared = T::Prepared;
     type Expected = T::Expected;
     type Output<'a>
@@ -158,7 +167,7 @@ impl<T: PhysicalOperation<SERVICE>, const SERVICE: bool> ReplayCase<ryo_replay::
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         T::prepare(
             capture,
-            T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
+            Scope::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -406,6 +415,13 @@ pub(crate) fn historical_worker_replays(
         "as-of",
         "kernel.as-of",
         "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
+    );
+    worker_case!(
+        PairedOrderReplay,
+        AsOf,
+        "as-of",
+        "kernel.paired-order",
+        "ryo_operators::kernels::concepts::select_order::service::choose_paired_first"
     );
     worker_case!(AsOfReplay, AsOf, "as-of");
     worker_case!(OrderedMatchReplay, OrderedMatch, "ordered-match");

@@ -1,6 +1,7 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
+use super::interface::ProjectionBinding as _;
 use super::schema::{FlatCheck, FlatProj, FlatVerdict};
-use super::service::{compile_checks, compile_projections, eval_checks, eval_proj};
+use super::service::{compile_checks, eval_checks, eval_proj};
 use crate::compare::schema::ScalarCell;
 use crate::compare::service::build_symbol_set;
 use crate::compare::types::{Comparator, Membership, Scalar};
@@ -214,7 +215,9 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         Scalar::Column(0.into(), 0.into(), CellKind::Node),
         Scalar::Value(CellKind::Number, 42.into()),
     ];
-    let projs = compile_projections(&proj_exprs, &columns);
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
+    let projs = kernels.compile_projections(&proj_exprs, &columns);
     assert!(matches!(projs[0], FlatProj::Column { .. }));
     assert!(matches!(projs[1], FlatProj::Value(_)));
     assert_eq!(
@@ -225,4 +228,21 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
         u64::from(eval_proj(&projs[1], &[1.into()], &mut never_fallback).expect("val")),
         42
     );
+    assert_eq!(
+        eval_proj(&projs[0], &[], &mut never_fallback),
+        Err(OperatorFault::MissingInput)
+    );
+    let fallback = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
+    let invalid = kernels.compile_projections(&fallback, &columns);
+    assert!(matches!(invalid[0], FlatProj::Fallback(_)));
+    assert_eq!(
+        eval_proj(&invalid[0], &[0.into()], &mut |_, _| Err(
+            OperatorFault::WrongBinding
+        )),
+        Err(OperatorFault::WrongBinding)
+    );
+    let snapshot = kit.snapshot().expect("projections closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::flat_eval::service::compile_projections"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.counts["columns"], 3);
 }
