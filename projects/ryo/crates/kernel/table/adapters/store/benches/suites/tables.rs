@@ -220,6 +220,86 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
     }
 }
 
+/// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
+pub(crate) struct IndexPrepared<I: Instruments> {
+    /// Owns the pooled buffers and the injected measuring adapter.
+    store: ryo_store::Store<ColumnPoolService<I>, I>,
+    /// Owned table populated with the captured keys during preparation.
+    table: ryo_store::WorkerTable<ColumnPoolService<I>, I>,
+    /// Probe keys in reference order.
+    probes: Vec<CellWord>,
+}
+
+/// Build one lazy postings index and answer the original probes over that same index.
+pub(crate) struct KeptIndexReplay;
+
+impl<I: Instruments> ReplayCase<I> for KeptIndexReplay {
+    const OPERATION: OperationId = OperationId::new("store.kept_indexes.build");
+    type Prepared = IndexPrepared<I>;
+    type Expected = Vec<Vec<RowNumber>>;
+    type Output<'a> = Vec<Vec<RowNumber>>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture: TablesFixture = decode_capture(capture)?;
+        check_operation_count(
+            capture,
+            <Self as ReplayCase<I>>::OPERATION,
+            fixture.index.probes.len(),
+        )?;
+        let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit);
+        let mut store = factory.worker(WorkerShare(Count::from(1)));
+        let step = store.prepare(&file_word_shape());
+        let mut writer = store.write(&step, RowCount::from(fixture.index.keys.len()));
+        for key in fixture.index.keys {
+            writer.row(&[CellWord::from(1_u64), CellWord::from(key)]);
+        }
+        let table = writer.finish();
+        let (probes, expected) = fixture
+            .index
+            .probes
+            .into_iter()
+            .map(|(key, rows)| {
+                (
+                    CellWord::from(key),
+                    rows.into_iter().map(RowNumber::from).collect(),
+                )
+            })
+            .unzip();
+        Ok(Preparation {
+            prepared: IndexPrepared {
+                store,
+                table,
+                probes,
+            },
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let reader = state.store.read(&state.table);
+        state
+            .probes
+            .iter()
+            .map(|&key| reader.rows_of(ColumnNumber::from(1), key).0.to_vec())
+            .collect()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "recorded-postings",
+            (actual == *expected).then_some(()).ok_or_else(|| {
+                ReplayError::new("index probes differ from the captured ordered row ordinals")
+            }),
+        );
+    }
+}
+
 /// Prescribed Divan benchmark (`tests.tsv:31`): two workers x 50 files x `words` words each.
 /// Retains, packs, assembles, and consumes the joined bucket length inside the timed closure.
 pub(crate) fn read_keep_and_finish(bencher: Bencher<'_, '_>, words: u32) {

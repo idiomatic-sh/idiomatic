@@ -27,6 +27,7 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<column_pool::ColumnPoolReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<column_pool::RetainedPoolReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::KeptIndexReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::TablesReplay>(&subject_dir)?;
     suite.finish()
 }
