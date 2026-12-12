@@ -1,7 +1,8 @@
 //! Relative configuration paths normalize segments before package ownership.
 
-use super::interface::Packages as _;
+use super::interface::{AssemblePackages as _, Packages as _};
 use super::service::PackagesService;
+use super::types::{Declared, Fact, ManifestPath, Package, PackageName};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 type Input = (&'static str, &'static str, &'static str);
@@ -49,4 +50,39 @@ fn subject((base, path, expected): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+
+    // Secondary configuration can precede its package. A configuration alone
+    // must never create a package for a missing manifest.
+    let assembler = PackagesService.assembler(crate::fixtures::contract::QuietKit);
+    let manifest = ManifestPath("app/package.json".into());
+    let reference = ManifestPath("lib/tsconfig.json".into());
+    let name = PackageName("app".into());
+    let config = Fact {
+        manifest: ManifestPath("app/tsconfig.json".into()),
+        about: manifest.clone(),
+        declared: Declared {
+            references: vec![reference.clone()],
+            ..Declared::default()
+        },
+    };
+    assert_eq!(assembler.assembled(vec![config.clone()]), []);
+    let own = Fact {
+        manifest: manifest.clone(),
+        about: manifest.clone(),
+        declared: Declared {
+            name: Some(name.clone()),
+            ..Declared::default()
+        },
+    };
+    assert_eq!(
+        assembler.assembled(vec![config, own]),
+        [Package {
+            manifest,
+            declared: Declared {
+                name: Some(name),
+                references: vec![reference],
+                ..Declared::default()
+            }
+        }]
+    );
 }

@@ -18,6 +18,7 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 mod lib_test;
 
+use crate::domain::catalogs::{interface::Catalogs as _, service::CatalogsService};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
@@ -26,6 +27,7 @@ use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath};
+use crate::domain::packages::{interface::Packages as _, service::PackagesService};
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
@@ -195,8 +197,10 @@ where
 {
     ProjectContract::new(
         instruments.clone(),
-        LinksService.resolver(instruments.clone()),
         ProjectPorts {
+            packages: PackagesService.assembler(instruments.clone()),
+            catalogs: CatalogsService.resolver(instruments.clone()),
+            links: LinksService.resolver(instruments.clone()),
             readers: TypeScriptManifestReaders {
                 instruments: instruments.clone(),
             },

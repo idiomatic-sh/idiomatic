@@ -1,8 +1,8 @@
 //! The `project` use case: resolves package manifests and configuration references, and, when requested,
 //! source dependencies and analyzed sources from per-file notes.
 
-use crate::domain::catalogs::interface::Catalogs as _;
-use crate::domain::catalogs::service::CatalogsService;
+use crate::domain::catalogs::interface::ResolveCatalogs as _;
+use crate::domain::catalogs::types::CatalogResolver;
 use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::links::types::{LinkResolver, Linked};
 use crate::domain::manifests::collections::manifests::{
@@ -13,8 +13,8 @@ use crate::domain::manifests::collections::manifests::{
 };
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::manifests::service::ManifestsService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::AssemblePackages as _;
+use crate::domain::packages::types::PackageAssembler;
 use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
@@ -42,7 +42,13 @@ pub(crate) trait ManifestReaders: Send + Sync + 'static {
 
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N> {
+pub(crate) struct ProjectPorts<R, N, I> {
+    /// Assembles package facts from all manifest readers.
+    pub(crate) packages: PackageAssembler<I>,
+    /// Resolves dependencies against workspace catalogs.
+    pub(crate) catalogs: CatalogResolver<I>,
+    /// Links import notes against the assembled packages.
+    pub(crate) links: LinkResolver<I>,
     /// Manifest readers factory.
     pub(crate) readers: R,
     /// Per-file note codec.
@@ -51,12 +57,10 @@ pub(crate) struct ProjectPorts<R, N> {
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 pub(crate) struct ProjectContract<R, N, I> {
-    /// Project link resolution over decoded notes.
-    links: LinkResolver<I>,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and note decoding.
-    ports: ProjectPorts<R, N>,
+    ports: ProjectPorts<R, N, I>,
 }
 
 impl<R, N, I: ryo_language::Instruments> ProjectContract<R, N, I>
@@ -66,16 +70,8 @@ where
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(
-        instruments: I,
-        links: LinkResolver<I>,
-        ports: ProjectPorts<R, N>,
-    ) -> Self {
-        Self {
-            links,
-            instruments,
-            ports,
-        }
+    pub(crate) const fn new(instruments: I, ports: ProjectPorts<R, N, I>) -> Self {
+        Self { instruments, ports }
     }
 }
 
@@ -122,8 +118,8 @@ where
             &mut facts,
             &mut packages.refused,
         );
-        packages.entries = PackagesService.assembled(facts);
-        let unresolved = CatalogsService.resolved(&mut packages);
+        packages.entries = self.ports.packages.assembled(facts);
+        let unresolved = self.ports.catalogs.resolved(&mut packages);
         packages.refused.extend(unresolved);
         packages
             .entries
@@ -141,7 +137,7 @@ where
                     notes.push(None);
                 }
             }
-            self.links.linked(request.files, &notes, packages)
+            self.ports.links.linked(request.files, &notes, packages)
         } else {
             Linked {
                 packages,

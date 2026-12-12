@@ -4,7 +4,8 @@ use super::constants::{
     ALIAS_PREFIX, ANYWHERE, CATALOG_PREFIX, DEFAULT, FILE_MANIFEST, FILE_PREFIX, GIT_PREFIXES,
     GIT_SUFFIX, LINK_PREFIX, PATH_STARTS, SEMVER_PREFIX, URL_PREFIXES, WORKSPACE_PREFIX,
 };
-use super::interface::Catalogs;
+use super::interface::{Catalogs, ResolveCatalogs};
+use super::types::CatalogResolver;
 use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
@@ -81,6 +82,15 @@ fn spec_of<'a>(
 }
 
 impl Catalogs for CatalogsService {
+    type CatalogResolver<I: ryo_language::Instruments> = CatalogResolver<I>;
+
+    fn resolver<I>(&self, instruments: I) -> Self::CatalogResolver<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        CatalogResolver { instruments }
+    }
+
     fn requirement(
         &self,
         base: Directory<'_>,
@@ -197,8 +207,17 @@ impl Catalogs for CatalogsService {
                 .collect(),
         )
     }
+}
 
+impl<I: ryo_language::Instruments> ResolveCatalogs for CatalogResolver<I> {
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(CatalogResolver.resolved)
+            )));
         let roots: Vec<(ManifestPath, CatalogTable)> = packages
             .entries
             .iter()
@@ -226,7 +245,7 @@ impl Catalogs for CatalogsService {
                 });
                 if let Some((root, version)) = version {
                     let written = requirement.written_catalog.clone();
-                    *requirement = self.requirement(
+                    *requirement = CatalogsService.requirement(
                         PackagesService.directory(RepositoryPath(&root.0)),
                         Binding(&requirement.binding.0),
                         Spec(&version.0),
@@ -246,6 +265,7 @@ impl Catalogs for CatalogsService {
                 }
             }
         }
+        self.instruments.leave(start, &[]);
         refused
     }
 }

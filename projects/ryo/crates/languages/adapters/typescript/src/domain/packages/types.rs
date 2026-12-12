@@ -200,3 +200,10 @@ pub(crate) enum Containment {
     /// The path is somewhere else.
     Outside,
 }
+
+/// Assemble the package facts of a project.
+#[derive(Debug)]
+pub(crate) struct PackageAssembler<I> {
+    /// Measuring kit supplied at provider construction.
+    pub(crate) instruments: I,
+}

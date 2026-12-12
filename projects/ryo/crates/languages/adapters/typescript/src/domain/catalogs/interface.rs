@@ -8,6 +8,14 @@ use std::collections::BTreeMap;
 
 /// Operations over npm/pnpm/Bun dependency specs and workspace catalogs.
 pub(crate) trait Catalogs {
+    /// Project operation bound to the provider's measuring kit.
+    type CatalogResolver<I: ryo_language::Instruments>: ResolveCatalogs;
+
+    /// Bind the project operation once when linking the provider.
+    fn resolver<I>(&self, instruments: I) -> Self::CatalogResolver<I>
+    where
+        I: ryo_language::Instruments;
+
     /// Parses one manifest requirement entry.
     fn requirement(
         &self,
@@ -32,7 +40,10 @@ pub(crate) trait Catalogs {
     where
         Name: Into<Box<str>>,
         Range: Into<Box<str>>;
+}
 
+/// Resolve a project’s workspace catalog references.
+pub(crate) trait ResolveCatalogs {
     /// Resolves `catalog:` requirements across `packages`, returning any unresolved refusals.
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused>;
 }

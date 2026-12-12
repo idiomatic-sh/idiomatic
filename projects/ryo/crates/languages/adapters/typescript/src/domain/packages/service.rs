@@ -1,7 +1,8 @@
 //! Implementation of `Packages`: pure repository package edges and nearest-package file ownership.
 
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
-use super::interface::Packages;
+use super::interface::{AssemblePackages, Packages};
+use super::types::PackageAssembler;
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
     Package, PackageName, PackageProjection, PackageSet, ReadAs, RepositoryPath, Requirement,
@@ -36,6 +37,15 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
 }
 
 impl Packages for PackagesService {
+    type PackageAssembler<I: ryo_language::Instruments> = PackageAssembler<I>;
+
+    fn assembler<I>(&self, instruments: I) -> Self::PackageAssembler<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        PackageAssembler { instruments }
+    }
+
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
         Directory(
             path.0
@@ -266,30 +276,6 @@ impl Packages for PackagesService {
         left
     }
 
-    fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
-        let (own, foreign): (Vec<_>, Vec<_>) = facts
-            .into_iter()
-            .partition(|fact| fact.manifest == fact.about);
-        let mut packages: Vec<Package> = Vec::new();
-        for fact in own.into_iter().chain(foreign) {
-            match packages
-                .iter_mut()
-                .find(|package| package.manifest == fact.about)
-            {
-                Some(package) => {
-                    package.declared =
-                        self.combined(std::mem::take(&mut package.declared), fact.declared);
-                }
-                None if fact.manifest == fact.about => packages.push(Package {
-                    manifest: fact.about,
-                    declared: fact.declared,
-                }),
-                None => {}
-            }
-        }
-        packages
-    }
-
     fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow> {
         files
             .iter()
@@ -320,5 +306,39 @@ impl Packages for PackagesService {
             rows,
             refused: packages.refused.clone(),
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> AssemblePackages for PackageAssembler<I> {
+    fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackageAssembler.assembled)
+            )));
+        let (own, foreign): (Vec<_>, Vec<_>) = facts
+            .into_iter()
+            .partition(|fact| fact.manifest == fact.about);
+        let mut packages: Vec<Package> = Vec::new();
+        for fact in own.into_iter().chain(foreign) {
+            match packages
+                .iter_mut()
+                .find(|package| package.manifest == fact.about)
+            {
+                Some(package) => {
+                    package.declared = PackagesService
+                        .combined(std::mem::take(&mut package.declared), fact.declared);
+                }
+                None if fact.manifest == fact.about => packages.push(Package {
+                    manifest: fact.about,
+                    declared: fact.declared,
+                }),
+                None => {}
+            }
+        }
+        self.instruments.leave(start, &[]);
+        packages
     }
 }
