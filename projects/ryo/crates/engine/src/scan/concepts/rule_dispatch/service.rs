@@ -8,6 +8,7 @@ use super::types::{
 };
 use crate::scan::concepts::answers::service::{CertifiedLocationContext, LocationPublisher};
 use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
+use crate::scan::concepts::completeness::service::CoverageService;
 use crate::scan::concepts::crossing_origins::service::{
     FilteredCrossing, ancestors_of, descendants_of, extent_limit, extract_filtered_node_ids,
     filter_crossing_table, find_node_column,
@@ -165,46 +166,6 @@ where
     );
 }
 
-/// Collects project-layout and declared named partial reads relevant to one enabled binding.
-///
-/// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
-/// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
-/// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
-fn collect_rule_partials<S, P, O>(
-    key: GroupKey,
-    layout: BindingLayout,
-    group: &crate::scan::concepts::file_visit::types::PreparedGroup,
-    binding_num: ryo_plan::BindingNumber,
-    loop_ctx: &RuleLoopContext<'_, S, P, O>,
-) -> Vec<PartialRead>
-where
-    S: Tables,
-{
-    let mut partials = Vec::new();
-    if let BindingLayout::Selected(layout_idx) = layout
-        && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
-            group: key,
-            layout: layout_idx,
-        })
-    {
-        partials.extend(extra.iter().cloned());
-    }
-    if let Some(named_res) = loop_ctx.group_named.get(&key)
-        && !named_res.partials.is_empty()
-    {
-        if let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) {
-            for entry in &named_res.partials {
-                if reads.declared.contains(&entry.relation) {
-                    partials.push(entry.value.clone());
-                }
-            }
-        } else {
-            partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
-        }
-    }
-    partials
-}
-
 /// Resolves `enabled`'s prepared group, worker group, layout, and dense binding ordinal.
 fn resolve_rule_group<'a, 's, S, H>(
     enabled: &EnabledRule,
@@ -270,6 +231,8 @@ enum ResolvedBound {
 pub(crate) struct RuleDispatchService<Runner, Op, I> {
     /// Publishes exact screen candidates.
     publisher: LocationPublisher<I>,
+    /// Determines partial reads before dispatch.
+    coverage: CoverageService<I>,
     /// Split frontier publication and accounting.
     frontiers: FrontierPublisher<I>,
     /// Per-rule operator evaluation sub-service.
@@ -296,6 +259,7 @@ where
         let eval = RuleEvalService::new(runner, operators, instruments.clone());
         Self {
             frontiers: FrontierPublisher::new(instruments.clone()),
+            coverage: CoverageService::new(instruments.clone()),
             publisher: LocationPublisher::new(instruments.clone()),
             eval,
             instruments,
@@ -351,9 +315,9 @@ where
             }
         };
 
-        let cov_start = self.instruments.enter(ScanPoint::RuleCoverage.into());
-        let partials = collect_rule_partials(key, layout, group, binding_num, loop_ctx);
-        self.instruments.leave(cov_start, &[]);
+        let partials =
+            self.coverage
+                .collect_rule_partials(key, layout, group, binding_num, loop_ctx);
 
         let is_cut = if matches!(
             ryo_programs::bound_cut(&group.bound, binding_num),

@@ -57,6 +57,7 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.scan.scan.reset_facts" = "src/scan/concepts/file_inputs/service.rs"
 "engine.screen.checks.row_guards" = "src/screen/concepts/probe/service.rs"
 "engine.scan.rule.frontier" = "src/scan/concepts/outcomes/service.rs"
+"engine.scan.rule.coverage" = "src/scan/concepts/completeness/service.rs"
 
 [operations]
 "engine.scan.demand" = 1
@@ -101,6 +102,7 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.scan.scan.reset_facts" = 1
 "engine.screen.checks.row_guards" = 1
 "engine.scan.rule.frontier" = 1
+"engine.scan.rule.coverage" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -772,6 +774,12 @@ point = "execute.rule.frontier"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "engine.scan.rule.coverage"
+point = "execute.rule.coverage"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "engine.scan.demand" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
@@ -815,3 +823,4 @@ counts = {}
 "engine.scan.scan.reset_facts" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.checks.row_guards" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.scan.rule.frontier" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.scan.rule.coverage" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]

@@ -2,7 +2,11 @@
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
 
 use super::types::{IncompleteRead, IncompleteScope};
+use crate::scan::concepts::file_visit::types::GroupKey;
+use crate::scan::concepts::outcomes::types::PartialRead;
+use crate::scan::concepts::rule_dispatch::types::{GroupLayoutKey, RuleLoopContext};
 use crate::scan::constants::NULL_WORD;
+use crate::scan::types::BindingLayout;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(test)]
 use ryo_operators::Gate;
@@ -406,4 +410,63 @@ pub(crate) fn reachable_partials(
         }
     }
     reached
+}
+
+/// Determines the completeness of each binding's inputs before evaluation.
+#[derive(Debug)]
+pub(crate) struct CoverageService<I> {
+    /// Recorder bound by rule dispatch.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> CoverageService<I> {
+    /// Bind the recorder once for all files.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Collects project-layout and declared named partial reads relevant to one enabled binding.
+    ///
+    /// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
+    /// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
+    /// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
+    pub(crate) fn collect_rule_partials<S, P, O>(
+        &self,
+        key: GroupKey,
+        layout: BindingLayout,
+        group: &crate::scan::concepts::file_visit::types::PreparedGroup,
+        binding_num: ryo_plan::BindingNumber,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+    ) -> Vec<PartialRead>
+    where
+        S: Tables,
+    {
+        let start = self
+            .instruments
+            .enter(crate::scan::types::ScanPoint::RuleCoverage.into());
+        let mut partials = Vec::new();
+        if let BindingLayout::Selected(layout_idx) = layout
+            && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
+                group: key,
+                layout: layout_idx,
+            })
+        {
+            partials.extend(extra.iter().cloned());
+        }
+        if let Some(named_res) = loop_ctx.group_named.get(&key)
+            && !named_res.partials.is_empty()
+        {
+            if let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) {
+                for entry in &named_res.partials {
+                    if reads.declared.contains(&entry.relation) {
+                        partials.push(entry.value.clone());
+                    }
+                }
+            } else {
+                partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
+            }
+        }
+        self.instruments.leave(start, &[]);
+        partials
+    }
 }

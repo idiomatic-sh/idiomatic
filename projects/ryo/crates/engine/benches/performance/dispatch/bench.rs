@@ -267,3 +267,10 @@ single_dispatch!(
     "execute.rule.frontier",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
+single_dispatch!(
+    RuleCoverage,
+    scan::ScanReplay<1>,
+    "engine.scan.rule.coverage",
+    "execute.rule.coverage",
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit>>::prepare
+);
