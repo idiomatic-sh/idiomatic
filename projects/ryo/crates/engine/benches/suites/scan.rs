@@ -144,7 +144,7 @@ fn verify_rows(
                             && usize::from(rows.rows()) == rows_expected.len()
                             && rows_expected.iter().zip(0_u32..).all(|(wanted, index)| {
                                 matches!(dictionary.path(rows.cell(RowNumber::from(index), ColumnNumber::from(1))),ryo_engine::AnswerWord::Known(text) if text.as_ref()==path) && *wanted
-                                    == [0_u32, 1, 2].map(|column| {
+                                    == [0_u32, 1, 2, 3, 4].map(|column| {
                                         u64::from(rows.cell(
                                             RowNumber::from(index),
                                             ColumnNumber::from(column),
@@ -176,14 +176,13 @@ where
 
 /// Builds a [`ScanPrepared`] harness from decoded corpus files and measuring kit `kit`.
 fn build_scan_state<I>(
-    present: &str,
+    programs: Programs,
     raw: Vec<FixtureFile>,
     kit: I,
 ) -> Result<ScanPrepared<I>, ReplayError>
 where
     I: Instruments,
 {
-    let programs = build_engine_programs(present);
     let (mut map, mut files) = (
         HashMap::with_capacity(raw.len()),
         Vec::with_capacity(raw.len()),
@@ -293,7 +292,7 @@ pub(crate) fn carry_files_into_handovers(
     raw: &[FixtureFile],
     programs: &Programs,
 ) -> Result<Vec<Handover<BenchStore>>, ReplayError> {
-    let state = build_scan_state(present, raw.to_vec(), Off)?;
+    let state = build_scan_state(build_engine_programs(present), raw.to_vec(), Off)?;
     let place = BindingPlace(Count::from(0));
     let enabled = [0_u32, 1].map(|req| EnabledRule {
         binding: place,
@@ -420,7 +419,11 @@ where
             })
             .collect::<Result<_, _>>()?;
         Ok(Preparation {
-            prepared: build_scan_state(&fixture.present_word, fixture.files, kit)?,
+            prepared: build_scan_state(
+                build_engine_programs(&fixture.present_word),
+                fixture.files,
+                kit,
+            )?,
             expected: (
                 [exp[5], exp[6], exp[7], exp[8], exp[9], exp[10], exp[11]],
                 rows,
@@ -453,7 +456,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
-    if let Ok(state) = build_scan_state("target", raw, Off) {
+    if let Ok(state) = build_scan_state(build_engine_programs("target"), raw, Off) {
         let _ignored = run_scan_all(&state, Some(bencher));
     }
 }
@@ -462,7 +465,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
 pub(crate) type ScanExpected = ([u64; 7], Vec<(String, PublishedRows)>);
 
 /// One file with both local projections certified or the filtered projection skipped.
-pub(super) fn branch_case(
+pub(crate) fn branch_case(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
     branch: Branch,
@@ -480,7 +483,29 @@ pub(super) fn branch_case(
     };
     let expected = (counts, vec![(file.path.clone(), rows)]);
     Ok(Preparation {
-        prepared: build_scan_state(&word, vec![file], kit)?,
+        prepared: build_scan_state(build_engine_programs(&word), vec![file], kit)?,
         expected,
+    })
+}
+
+/// Replay the non-certifiable lower(name) expression, including real row location.
+pub(crate) fn folded_case(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<ScanPrepared<ryo_replay::ComponentKit>, ScanExpected>, ReplayError> {
+    let (word, file) = crate::corpus::select_file(capture, Branch::Match)?;
+    let mut folded = file.clone();
+    folded.source.make_ascii_lowercase();
+    let rows = expected_rows(&folded, 0, word.to_ascii_lowercase().as_bytes())?;
+    let published = u64::try_from(rows[0].len() + rows[1].len())
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let counts = [1, published, 1, 3, 0, 1, 1];
+    Ok(Preparation {
+        expected: (counts, vec![(file.path.clone(), rows)]),
+        prepared: build_scan_state(
+            crate::programs::build_folded_programs(&word),
+            vec![file],
+            kit,
+        )?,
     })
 }

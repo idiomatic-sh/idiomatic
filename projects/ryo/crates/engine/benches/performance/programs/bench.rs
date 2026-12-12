@@ -60,8 +60,8 @@ fn single_project(cols: &[&str]) -> OperatorCall {
     })
 }
 
-/// Builds a single-source `OperatorCall::Select` over step 0, filtering `name` when `glob_word` is given.
-fn single_select(cols: &[&str], glob_word: Option<&str>) -> OperatorCall {
+/// Builds a single-source `OperatorCall::Select` over step 0, testing the supplied name expression.
+fn single_select(cols: &[&str], name: PlanExpression, word: &str) -> OperatorCall {
     let items: Vec<_> = cols
         .iter()
         .map(|col| SelectItem {
@@ -69,14 +69,14 @@ fn single_select(cols: &[&str], glob_word: Option<&str>) -> OperatorCall {
             value: col_expr(col, None),
         })
         .collect();
-    let condition = glob_word.map_or(RowCondition::Every, |word| {
+    let condition = {
         let lit = PlanExpression::Literal(PlanConstant::Text(LiteralText::from(word.to_owned())));
         let call = FunctionCall {
             function: Function::GlobAny,
-            arguments: vec![col_expr("name", None), PlanExpression::List(vec![lit])],
+            arguments: vec![name, PlanExpression::List(vec![lit])],
         };
         RowCondition::Tested(SharedExpression::from(PlanExpression::Call(call)))
-    });
+    };
     let src = SelectSource {
         step: StepNumber::from(0),
         alias: SourceAlias::Unwritten,
@@ -283,6 +283,22 @@ fn admit_local_rule(
 /// Rule 1 (`function` literal-filtering `Select` with guarded exact provenance), and Rule 2 (split
 /// `token-link` joined with `workspace-member`).
 pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
+    programs_with_filter(present_word, col_expr("name", None))
+}
+
+/// A derived string expression must execute the local rule instead of certifying a literal input.
+pub(crate) fn build_folded_programs(present_word: &str) -> Programs {
+    programs_with_filter(
+        &present_word.to_ascii_lowercase(),
+        PlanExpression::Call(FunctionCall {
+            function: Function::Lower,
+            arguments: vec![col_expr("name", None)],
+        }),
+    )
+}
+
+/// Bind the local projection, filtered projection and split join together.
+fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Programs {
     let (lower, prepare) = (
         build_lower(),
         PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
@@ -319,7 +335,7 @@ pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
             mk_local(
                 1,
                 1,
-                single_select(&["id", "file", "span"], Some(present_word)),
+                single_select(&["id", "file", "span"], filter_name, present_word),
                 "id",
             ),
             split_rule,

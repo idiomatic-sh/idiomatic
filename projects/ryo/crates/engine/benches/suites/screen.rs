@@ -451,7 +451,7 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Independent single-file decisions for a literal match, a miss, or recovered syntax.
-pub(super) fn branch_case(
+pub(crate) fn branch_case(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
     branch: Branch,
