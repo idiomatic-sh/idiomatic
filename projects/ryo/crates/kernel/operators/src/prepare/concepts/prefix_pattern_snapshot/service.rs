@@ -343,92 +343,102 @@ fn snap_anchors(anchors: &[AnchorPlan]) -> Vec<AnchorPlanSnapshot> {
         .collect()
 }
 
-/// Convert a [`TreePattern`] into its snapshot form.
-pub(crate) fn snap_tree_pattern(pat: &TreePattern) -> TreePatternSnapshot {
-    TreePatternSnapshot {
-        reg_nodes: pat.nodes.iter().map(snap_node_check).collect(),
-        axis_specs: pat
-            .axes
-            .iter()
-            .map(|axis| PatternAxisSpecSnapshot {
-                axis_dir: snap_axis_dir(axis.direction),
-                domain_check: snap_node_check(&axis.domain),
-                exists_mark: axis.exists,
-            })
-            .collect(),
-        pattern_guards: pat
-            .guards
-            .iter()
-            .map(|guard| match *guard {
-                PatternGuard::RegNe(left, right) => {
-                    PatternGuardSnapshot::RegNe(PatternRegIndex(left.0), PatternRegIndex(right.0))
-                }
-                PatternGuard::OrdinalCmp(left, right, op) => PatternGuardSnapshot::OrdinalCmp(
-                    PatternRegIndex(left.0),
-                    PatternRegIndex(right.0),
-                    op,
-                ),
-                PatternGuard::OrdinalLit(reg, op, lit) => PatternGuardSnapshot::OrdinalLit(
-                    PatternRegIndex(reg.0),
-                    op,
-                    OrdinalValue(lit.0),
-                ),
-                PatternGuard::ChildCountLit(reg, idx, op, lit) => {
-                    PatternGuardSnapshot::ChildCountLit(
-                        PatternRegIndex(reg.0),
-                        ChildCountIndex(idx.0),
-                        op,
-                        SignedCount(lit.0),
-                    )
-                }
-            })
-            .collect(),
-        witness_checks: pat.checks.iter().map(snap_check).collect(),
-        count_specs: pat
-            .child_counts
-            .iter()
-            .map(|spec| ChildCountSpecSnapshot {
-                child_check: snap_node_check(&spec.child_check),
-                child_ordinals: spec
-                    .child_ordinals
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PatternSnapshots for Owner
+{
+    fn snap_tree_pattern(&self, pat: &TreePattern) -> TreePatternSnapshot {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::snap_tree_pattern)).into(),
+            || TreePatternSnapshot {
+                reg_nodes: pat.nodes.iter().map(snap_node_check).collect(),
+                axis_specs: pat
+                    .axes
                     .iter()
-                    .map(|guard| ChildOrdinalGuardSnapshot {
-                        op: guard.op,
-                        ordinal: OrdinalValue(guard.ordinal.0),
+                    .map(|axis| PatternAxisSpecSnapshot {
+                        axis_dir: snap_axis_dir(axis.direction),
+                        domain_check: snap_node_check(&axis.domain),
+                        exists_mark: axis.exists,
                     })
                     .collect(),
-            })
-            .collect(),
-        anchor_plans: snap_anchors(&pat.anchors),
-        emitted_regs: pat
-            .emit_regs
-            .iter()
-            .map(|reg| PatternRegIndex(reg.0))
-            .collect(),
-        demands: PatternDemandSnapshot {
-            upstream_text_kinds: pat
-                .upstream_text_kinds
-                .iter()
-                .map(|word| SnapshotWord(word.0))
-                .collect(),
-            upstream_text_fields: pat
-                .upstream_text_fields
-                .iter()
-                .map(|word| SnapshotWord(word.0))
-                .collect(),
-            rhs_text_kinds: pat
-                .rhs_text_kinds
-                .iter()
-                .map(|word| SnapshotWord(word.0))
-                .collect(),
-            rhs_text_fields: pat
-                .rhs_text_fields
-                .iter()
-                .map(|word| SnapshotWord(word.0))
-                .collect(),
-            upstream_all_spans: pat.upstream_all_spans,
-            rhs_all_spans: pat.rhs_all_spans,
-        },
+                pattern_guards: pat
+                    .guards
+                    .iter()
+                    .map(|guard| match *guard {
+                        PatternGuard::RegNe(left, right) => PatternGuardSnapshot::RegNe(
+                            PatternRegIndex(left.0),
+                            PatternRegIndex(right.0),
+                        ),
+                        PatternGuard::OrdinalCmp(left, right, op) => {
+                            PatternGuardSnapshot::OrdinalCmp(
+                                PatternRegIndex(left.0),
+                                PatternRegIndex(right.0),
+                                op,
+                            )
+                        }
+                        PatternGuard::OrdinalLit(reg, op, lit) => PatternGuardSnapshot::OrdinalLit(
+                            PatternRegIndex(reg.0),
+                            op,
+                            OrdinalValue(lit.0),
+                        ),
+                        PatternGuard::ChildCountLit(reg, idx, op, lit) => {
+                            PatternGuardSnapshot::ChildCountLit(
+                                PatternRegIndex(reg.0),
+                                ChildCountIndex(idx.0),
+                                op,
+                                SignedCount(lit.0),
+                            )
+                        }
+                    })
+                    .collect(),
+                witness_checks: pat.checks.iter().map(snap_check).collect(),
+                count_specs: pat
+                    .child_counts
+                    .iter()
+                    .map(|spec| ChildCountSpecSnapshot {
+                        child_check: snap_node_check(&spec.child_check),
+                        child_ordinals: spec
+                            .child_ordinals
+                            .iter()
+                            .map(|guard| ChildOrdinalGuardSnapshot {
+                                op: guard.op,
+                                ordinal: OrdinalValue(guard.ordinal.0),
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+                anchor_plans: snap_anchors(&pat.anchors),
+                emitted_regs: pat
+                    .emit_regs
+                    .iter()
+                    .map(|reg| PatternRegIndex(reg.0))
+                    .collect(),
+                demands: PatternDemandSnapshot {
+                    upstream_text_kinds: pat
+                        .upstream_text_kinds
+                        .iter()
+                        .map(|word| SnapshotWord(word.0))
+                        .collect(),
+                    upstream_text_fields: pat
+                        .upstream_text_fields
+                        .iter()
+                        .map(|word| SnapshotWord(word.0))
+                        .collect(),
+                    rhs_text_kinds: pat
+                        .rhs_text_kinds
+                        .iter()
+                        .map(|word| SnapshotWord(word.0))
+                        .collect(),
+                    rhs_text_fields: pat
+                        .rhs_text_fields
+                        .iter()
+                        .map(|word| SnapshotWord(word.0))
+                        .collect(),
+                    upstream_all_spans: pat.upstream_all_spans,
+                    rhs_all_spans: pat.rhs_all_spans,
+                },
+            },
+        )
     }
 }
 
