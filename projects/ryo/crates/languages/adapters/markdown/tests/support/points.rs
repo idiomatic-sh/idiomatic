@@ -242,6 +242,7 @@ fn assert_writer_order(
     writers: &[(ryo_language::Relation, &str); 4],
 ) {
     const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
+    const RUNS: &str = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs";
     const ANCHORS: &str = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors";
     assert_lifo_and_paired(events, 1);
     assert_eq!(
@@ -256,7 +257,9 @@ fn assert_writer_order(
         .iter()
         .filter_map(|event| match event {
             Event::Enter(name)
-                if *name == SETTLE || writers.iter().any(|(_, point)| point == name) =>
+                if *name == SETTLE
+                    || *name == RUNS
+                    || writers.iter().any(|(_, point)| point == name) =>
             {
                 Some(*name)
             }
@@ -272,7 +275,9 @@ fn assert_writer_order(
         definitions,
         definitions,
         prose,
+        RUNS,
         prose,
+        RUNS,
         scopes,
         scopes,
     ];

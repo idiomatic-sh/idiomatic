@@ -4,6 +4,7 @@ use super::super::interface::WalkedProse as _;
 use super::WalkedProseService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{Decodings, MarkdownSyntax, RowText, WalkBuffers};
+use crate::domain::inline_prose::{interface::InlineProse as _, service::InlineProseService};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -76,6 +77,7 @@ fn parse(source: &[u8]) -> (FileTree, Decodings) {
 /// Runs one `WalkedProseService` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let prose = WalkedProseService::new(&crate::fixtures::contract::QuietKit);
+    let inline = InlineProseService::new(&crate::fixtures::contract::QuietKit);
     let mut out = RowText::default();
     match scenario {
         Scenario::ParagraphRun => {
@@ -92,7 +94,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 .ids_of_kind(kind_bits(Kind::Node(Node::Paragraph)))
                 .first()
                 .ok_or(())?;
-            prose.run_text(&syntax, para, &mut out);
+            inline.run_text(&syntax, para, &mut out);
         }
         Scenario::HeadingTitle => {
             let source = b"# Using `ryo_markdown`\n";
@@ -108,7 +110,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 .ids_of_kind(kind_bits(Kind::Node(Node::Heading)))
                 .first()
                 .ok_or(())?;
-            prose.section_text(&syntax, heading, &mut out);
+            inline.section_text(&syntax, heading, &mut out);
         }
         Scenario::FencedCode => {
             let source = b"```rust\nlet x = 1;\n```\n";

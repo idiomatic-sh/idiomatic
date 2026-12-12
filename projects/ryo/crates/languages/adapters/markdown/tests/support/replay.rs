@@ -79,6 +79,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Scope at "ryo_markdown::domain::model::service::ModelService.visit_scopes" => ("sections.scopes", "scope", "input.md"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Prose at "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs" => ("inline.runs", "prose", "input.md"),
+    );
     suite.finish()
 }
 

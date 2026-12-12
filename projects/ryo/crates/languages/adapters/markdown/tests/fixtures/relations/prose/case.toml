@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "47ee32995d5440371f5ec38c7cca96d3f10c6e2182c3474f23d304cdcf4e99fa"
 
 [components]
+"inline.runs" = "src/domain/inline_prose/service.rs"
 "rows.prose" = "src/domain/walked_prose/service.rs"
 "fill.prose" = "src/domain/relations/collections/relations/prose/item.rs"
 
 [operations]
+"inline.runs" = 1
 "rows.prose" = 1
 "fill.prose" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"inline.runs" = ["decoded-rows"]
 "rows.prose" = ["decoded-rows"]
 "fill.prose" = ["decoded-rows"]
 
@@ -37,6 +40,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"inline.runs" = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
 "rows.prose" = "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows"
 
 [[points]]
@@ -48,5 +52,17 @@ counts = {}
 [[points]]
 operation = "fill.prose"
 point = "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "inline.runs"
+point = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.prose"
+point = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs"
 calls = 1
 counts = {}
