@@ -68,15 +68,15 @@ fn execute(
     )?);
     run(
         &declaration,
-        super::item::Input {
+        crate::operator_catalog::concepts::columns::schema::ShapedInput {
             rows: &TestTable::from_rows(&root_shape, roots).reader(),
             shape: &root_shape,
         },
-        super::item::Input {
+        crate::operator_catalog::concepts::columns::schema::ShapedInput {
             rows: &TestTable::from_rows(&edge_shape, edges).reader(),
             shape: &edge_shape,
         },
-        super::item::Input {
+        crate::operator_catalog::concepts::columns::schema::ShapedInput {
             rows: &TestTable::from_rows(&lattice_shape, lattice).reader(),
             shape: &lattice_shape,
         },

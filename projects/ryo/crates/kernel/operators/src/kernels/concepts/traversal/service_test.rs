@@ -25,3 +25,13 @@ fn runs_traversal_kernels_end_to_end() {
         assert_eq!(actual, expected, "{name:?}");
     }
 }
+
+#[test]
+fn malformed_graph_reports_a_shape_mismatch() {
+    assert_eq!(
+        super::service::graph_fault(
+            crate::kernels::concepts::storage::schema::GraphFault::ShapeMismatch
+        ),
+        crate::OperatorFault::ShapeMismatch
+    );
+}

@@ -588,31 +588,35 @@ pub(crate) trait SubtreeClassKernel {
 
 /// Visit roots and edges in the requested depth-first order.
 pub(crate) trait OrderedDfsKernel {
+    /// Reusable storage owned by this worker.
+    type Scratch;
     /// Authored traversal arguments.
     type Arguments;
     /// Visit roots and edges in the requested depth-first order.
     fn write_ordered_dfs(
         &self,
         arguments: &Self::Arguments,
-        roots: (&impl TableColumns, &Shape),
-        edges: (&impl TableColumns, &Shape),
+        roots: ShapedInput<'_, impl TableColumns>,
+        edges: ShapedInput<'_, impl TableColumns>,
         out: &mut impl ryo_table::TableWrite,
-        walk: &mut super::ordered_dfs::item::Walk,
+        walk: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }
 
 /// Propagate state transitions from roots over the supplied lattice.
 pub(crate) trait WorklistKernel {
+    /// Reusable storage owned by this worker.
+    type Scratch;
     /// Authored traversal arguments.
     type Arguments;
     /// Propagate state transitions from roots over the supplied lattice.
     fn write_worklist(
         &self,
         arguments: &Self::Arguments,
-        roots: super::worklist::item::Input<'_, impl TableColumns>,
-        edges: super::worklist::item::Input<'_, impl TableColumns>,
-        lattice: super::worklist::item::Input<'_, impl TableColumns>,
+        roots: ShapedInput<'_, impl TableColumns>,
+        edges: ShapedInput<'_, impl TableColumns>,
+        lattice: ShapedInput<'_, impl TableColumns>,
         out: &mut impl ryo_table::TableWrite,
-        scratch: &mut super::worklist::item::WorkQueue,
+        scratch: &mut Self::Scratch,
     ) -> Result<(), OperatorFault>;
 }

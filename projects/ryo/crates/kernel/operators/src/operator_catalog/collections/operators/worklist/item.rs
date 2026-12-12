@@ -100,14 +100,7 @@ use crate::operator_catalog::concepts::worklist_lattice::schema::{
     BoundRow, Bounds, Lattice, Order, Reach, StateId,
 };
 
-/// A borrowed input relation together with the schema used to bind its columns.
-pub(crate) struct Input<'a, T> {
-    /// Borrowed physical relation supplied by the worker.
-    pub rows: &'a T,
-    /// Logical columns bound at preparation.
-    pub shape: &'a Shape,
-}
-
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::worklist_traversal::schema::{
     Scheduled, Transition, TransitionOutput, Traversal,
 };
@@ -593,18 +586,18 @@ where
 /// Execute the monotone worklist in partition, root and signed edge order.
 pub(super) fn run(
     arguments: &WorklistArguments,
-    Input {
+    ShapedInput {
         rows: roots,
         shape: root_shape,
-    }: Input<'_, impl TableColumns>,
-    Input {
+    }: ShapedInput<'_, impl TableColumns>,
+    ShapedInput {
         rows: edges,
         shape: edge_shape,
-    }: Input<'_, impl TableColumns>,
-    Input {
+    }: ShapedInput<'_, impl TableColumns>,
+    ShapedInput {
         rows: order,
         shape: lattice_shape,
-    }: Input<'_, impl TableColumns>,
+    }: ShapedInput<'_, impl TableColumns>,
     output: &mut impl TableWrite,
     scratch: &mut WorkQueue,
 ) -> Result<(), OperatorFault> {
@@ -708,13 +701,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     super::super::interface::WorklistKernel for Owner
 {
     type Arguments = WorklistArguments;
+    type Scratch = WorkQueue;
     /// Propagate state transitions from roots over the supplied lattice.
     fn write_worklist(
         &self,
         arguments: &WorklistArguments,
-        roots: Input<'_, impl TableColumns>,
-        edges: Input<'_, impl TableColumns>,
-        lattice: Input<'_, impl TableColumns>,
+        roots: ShapedInput<'_, impl TableColumns>,
+        edges: ShapedInput<'_, impl TableColumns>,
+        lattice: ShapedInput<'_, impl TableColumns>,
         out: &mut impl TableWrite,
         scratch: &mut WorkQueue,
     ) -> Result<(), OperatorFault> {

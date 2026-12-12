@@ -76,8 +76,14 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
             let mut out = writer(run.buffers, run.node, roots.rows())?;
             self.write_ordered_dfs(
                 arguments,
-                (roots, shapes.first().ok_or(OperatorFault::MissingInput)?),
-                (edges, shapes.get(1).ok_or(OperatorFault::MissingInput)?),
+                ShapedInput {
+                    rows: roots,
+                    shape: shapes.first().ok_or(OperatorFault::MissingInput)?,
+                },
+                ShapedInput {
+                    rows: edges,
+                    shape: shapes.get(1).ok_or(OperatorFault::MissingInput)?,
+                },
                 &mut out,
                 &mut run.buffers.as_mut().ordered_walk,
             )?;
@@ -106,19 +112,19 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
             let mut out = writer(run.buffers, run.node, roots.rows())?;
             self.write_worklist(
                 arguments,
-                operators::worklist::item::Input {
+                ShapedInput {
                     rows: roots,
                     shape: shapes
                         .get(usize::from(roots_position))
                         .ok_or(OperatorFault::ShapeMismatch)?,
                 },
-                operators::worklist::item::Input {
+                ShapedInput {
                     rows: edges,
                     shape: shapes
                         .get(usize::from(edges_position))
                         .ok_or(OperatorFault::ShapeMismatch)?,
                 },
-                operators::worklist::item::Input {
+                ShapedInput {
                     rows: lattice,
                     shape: shapes
                         .get(usize::from(lattice_position))
@@ -576,9 +582,7 @@ pub(crate) fn graph_fault(fault: GraphFault) -> OperatorFault {
 }
 
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    operators::interface::GraphTraversal for Owner
-{
+impl<Owner: OperationInstruments> operators::interface::GraphTraversal for Owner {
     fn reach(
         &self,
         scratch: &mut GraphScratch,
