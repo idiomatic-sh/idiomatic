@@ -101,3 +101,16 @@ fn natural_order_corpus_and_laws() {
         &CORPUS.len(),
     );
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &super::item::NaturalLessItem,
+        crate::Function::NaturalLess,
+        &crate::cases::ScalarCase::Predicate {
+            right: b"node10",
+            accepted: &[b"node2"],
+            rejected: &[b"node11"],
+        },
+    );
+}

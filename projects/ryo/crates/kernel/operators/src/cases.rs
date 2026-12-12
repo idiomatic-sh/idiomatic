@@ -264,3 +264,121 @@ fn union_rejects_the_right_sources_in_the_wrong_order() {
             .contains("ordered producer references")
     );
 }
+
+use crate::compare::collections::functions::interface::{
+    FunctionKind, FunctionOperation, FunctionsItem,
+};
+use crate::compare::service::{ScalarFunctions, function_kind, holds};
+use crate::compare::types::MadeText;
+use crate::run::types::OperatorsPoint;
+use crate::{Function, PredicateOutcome};
+
+/// Independent arguments and expected answers supplied by the member test.
+pub(crate) enum ScalarCase<'a> {
+    /// The predicate must accept and reject distinct subjects for one bound value.
+    Predicate {
+        /// Right-hand operand to bind once.
+        right: &'a [u8],
+        /// Matching subjects.
+        accepted: &'a [&'a [u8]],
+        /// Nonmatching subjects.
+        rejected: &'a [&'a [u8]],
+    },
+    /// Exact bytes expected after writing over a reused buffer.
+    Text {
+        /// Actual operands in authored order.
+        operands: &'a [&'a [u8]],
+        /// Required output bytes.
+        expected: &'a [u8],
+    },
+}
+
+/// Exercise the member directly and via the production scalar dispatch table.
+pub(crate) fn check_function<T>(subject: &T, name: Function, case: &ScalarCase<'_>)
+where
+    T: FunctionsItem,
+{
+    use instrumentation::recording::Recorder;
+    assert_eq!(T::NAME, name);
+    assert_eq!(T::POINT, OperatorsPoint::Bind(name));
+    assert!(T::KIND == function_kind(name));
+    let registered = ScalarFunctions::<Recorder>::scalar_function(name);
+    assert_eq!(registered.name, name);
+    assert_eq!(registered.point, T::POINT);
+    let (module, _) = std::any::type_name::<T>()
+        .rsplit_once("::")
+        .expect("scalar owner");
+    for operation in [T::operation(), registered.operation] {
+        let kit = Recorder::default();
+        let functions = ScalarFunctions::new(kit.clone());
+        let (method, calls) = match (case, operation, T::KIND) {
+            (
+                ScalarCase::Predicate {
+                    right,
+                    accepted,
+                    rejected,
+                },
+                FunctionOperation::Predicate(bind),
+                FunctionKind::Predicate,
+            ) => {
+                let comparison = bind(&functions, (*right).into()).expect("valid predicate");
+                assert!(!accepted.is_empty() && !rejected.is_empty());
+                for (inputs, expected) in [
+                    (accepted, PredicateOutcome::Holds),
+                    (rejected, PredicateOutcome::Fails),
+                ] {
+                    for &input in *inputs {
+                        assert_eq!(
+                            holds(&comparison, input.into()),
+                            expected,
+                            "{name:?} on {input:?}"
+                        );
+                    }
+                }
+                if name == Function::Matches {
+                    let error =
+                        bind(&functions, b"[".as_slice().into()).expect_err("unterminated pattern");
+                    assert!(matches!(
+                        error,
+                        OperatorFault::InvalidPattern(fault) if fault.pattern.as_ref() == "["
+                    ));
+                    ("bind", 2)
+                } else {
+                    ("bind", 1)
+                }
+            }
+            (
+                ScalarCase::Text { operands, expected },
+                FunctionOperation::MakeText(write),
+                FunctionKind::MakeText,
+            ) => {
+                let mut scratch = MadeText(b"previous value".to_vec());
+                let input = operands.iter().copied().map(Into::into).collect::<Vec<_>>();
+                write(&functions, &input, &mut scratch).expect("text operands");
+                assert_eq!(scratch.0, *expected);
+                if name == Function::Concat {
+                    write(&functions, &[], &mut scratch).expect("empty concatenation");
+                    assert_eq!(scratch.0, Vec::<u8>::new());
+                } else {
+                    assert_eq!(
+                        write(&functions, &[], &mut scratch),
+                        Err(OperatorFault::WrongBinding)
+                    );
+                }
+                assert_eq!(
+                    functions
+                        .bind_literal(name, b"x".as_slice().into())
+                        .expect_err("a writer is not a predicate"),
+                    OperatorFault::WrongTest
+                );
+                ("write", 2)
+            }
+            _ => panic!("unexpected scalar capability for {name:?}"),
+        };
+        let snapshot = kit.snapshot().expect("balanced scalar calls");
+        let points = &snapshot.threads[&std::thread::current().id()].points;
+        let key = format!("{module}::{method}");
+        assert_eq!(points[key.as_str()].calls, calls);
+    }
+    ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_function::<T>), subject);
+}

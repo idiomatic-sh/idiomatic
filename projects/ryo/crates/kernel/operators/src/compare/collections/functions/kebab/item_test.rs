@@ -14,3 +14,15 @@ fn domain_functions_service_test_succeeds() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &super::item::KebabItem,
+        crate::Function::Kebab,
+        &crate::cases::ScalarCase::Text {
+            operands: &[b"TodoLists"],
+            expected: b"todo-lists",
+        },
+    );
+}

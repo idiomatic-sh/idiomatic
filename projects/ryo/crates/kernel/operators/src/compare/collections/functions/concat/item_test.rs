@@ -39,3 +39,15 @@ fn domain_functions_service_test_succeeds() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &super::item::ConcatItem,
+        crate::Function::Concat,
+        &crate::cases::ScalarCase::Text {
+            operands: &[b"left", b"-", b"right"],
+            expected: b"left-right",
+        },
+    );
+}

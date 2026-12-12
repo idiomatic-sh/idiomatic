@@ -231,3 +231,16 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &GlobAnyItem,
+        crate::Function::GlobAny,
+        &crate::cases::ScalarCase::Predicate {
+            right: b"src/*.rs",
+            accepted: &[b"src/items.rs"],
+            rejected: &[b"src/items.js"],
+        },
+    );
+}

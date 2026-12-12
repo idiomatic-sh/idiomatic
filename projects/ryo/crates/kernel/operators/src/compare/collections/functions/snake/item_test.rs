@@ -26,3 +26,15 @@ fn domain_functions_service_test_succeeds() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &super::item::SnakeItem,
+        crate::Function::Snake,
+        &crate::cases::ScalarCase::Text {
+            operands: &[b"TodoLists"],
+            expected: b"todo_lists",
+        },
+    );
+}

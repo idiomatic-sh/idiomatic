@@ -59,3 +59,16 @@ fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &NumericGreaterOrEqualItem,
+        crate::Function::NumericGreaterOrEqual,
+        &crate::cases::ScalarCase::Predicate {
+            right: b"1_000",
+            accepted: &[b"1000", b"1001"],
+            rejected: &[b"999"],
+        },
+    );
+}

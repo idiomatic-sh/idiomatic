@@ -117,3 +117,8 @@ params = { required = [
 spec = "idiomatic.ryo/collection-contracts"
 include = ["crates/kernel/operators/src/operator_catalog/collections/operators"]
 params = { checker = "crate::cases::check_operator", entry = "operator_contract" }
+
+[[specs]]
+spec = "idiomatic.ryo/collection-contracts"
+include = ["crates/kernel/operators/src/compare/collections/functions"]
+params = { checker = "crate::cases::check_function", entry = "function_contract" }

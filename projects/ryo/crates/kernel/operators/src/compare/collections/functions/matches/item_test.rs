@@ -75,3 +75,16 @@ fn regex_refusal() {
         &actual,
     );
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &super::item::MatchesItem,
+        Function::Matches,
+        &crate::cases::ScalarCase::Predicate {
+            right: b"^a[0-9]+$",
+            accepted: &[b"a17"],
+            rejected: &[b"xa17"],
+        },
+    );
+}

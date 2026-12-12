@@ -44,3 +44,16 @@ fn domain_comparing_collections_comparisons_affix_item_test_rows() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &super::item::EndsWithItem,
+        Function::EndsWith,
+        &crate::cases::ScalarCase::Predicate {
+            right: b"arc",
+            accepted: &[b"xarc"],
+            rejected: &[b"arcx"],
+        },
+    );
+}

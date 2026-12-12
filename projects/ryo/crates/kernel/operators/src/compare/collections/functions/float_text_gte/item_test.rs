@@ -34,3 +34,16 @@ fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
         );
     }
 }
+
+#[test]
+fn function_contract() {
+    crate::cases::check_function(
+        &FloatTextGreaterOrEqualItem,
+        crate::Function::FloatTextGreaterOrEqual,
+        &crate::cases::ScalarCase::Predicate {
+            right: b" 2.5 ",
+            accepted: &[b" 2.5 ", b"3"],
+            rejected: &[b"2", b"inf"],
+        },
+    );
+}
