@@ -53,6 +53,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<dispatch::BindClauses>(&dir)?;
     suite.run_corpus_matrix::<dispatch::CompactWitness>(&dir)?;
     suite.run_corpus_matrix::<dispatch::CompilePattern>(&dir)?;
+    suite.run_corpus_matrix::<dispatch::RecoveredGuards>(&dir)?;
     suite.run_corpus_matrix::<dispatch::ScreenOrder>(&dir)?;
     suite.run_corpus_matrix::<dispatch::CaptureCatalog>(&dir)?;
     suite.run_corpus_matrix::<dispatch::UpfrontIndex>(&dir)?;

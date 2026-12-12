@@ -253,3 +253,10 @@ single_dispatch!(
     "execute.scan.demand",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
+single_dispatch!(
+    RecoveredGuards,
+    screen::ScreenReplay,
+    "engine.screen.checks.row_guards",
+    "screen.checks.row_guards",
+    |capture, kit| screen::branch_case(capture, kit, Branch::Recovered)
+);

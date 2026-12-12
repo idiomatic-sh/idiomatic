@@ -1,5 +1,6 @@
 //! Fact existence probes, lazy column value-to-position indexing, and cached pattern tests.
 
+use super::types::{GuardContext, GuardDecision};
 use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
     WitnessProgram,
@@ -14,9 +15,14 @@ use crate::screen::concepts::evaluate::types::{
 use crate::screen::concepts::patterns::service::test_pattern;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::interface::ScreenFile;
-use crate::screen::types::{Facts, PositionWords, ProjectionCoverage, RowsKnown, WordMatch};
+use crate::screen::types::{
+    Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown, ScreenCount, ScreenPoint,
+    ScreenScratch, Screens, Verdict, WordMatch,
+};
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::Comparator;
+use ryo_plan::BindingNumber;
 use ryo_symbols::TextId;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, DirectSlice, Position, RowCount,
@@ -667,5 +673,113 @@ pub(crate) fn for_each_position(mask: &WitnessBitMask, mut visit: impl FnMut(Pos
                 visit(Position::from(pos));
             }
         }
+    }
+}
+
+/// Evaluates pre-witness row guards (deferred exclusion, recovered parse, partial reads, plan presence).
+pub(crate) fn evaluate_binding_guard<'a>(
+    screens: &'a Screens,
+    binding: BindingNumber,
+    verdict: Verdict,
+    guard_ctx: &GuardContext<'_>,
+    scratch: &ScreenScratch,
+) -> GuardDecision<'a> {
+    if verdict == Verdict::Skip {
+        return GuardDecision::Resolved(Verdict::Skip);
+    }
+    let partials = guard_ctx.partials;
+    let recovered = guard_ctx.parse == ParseRecovery::Recovered;
+    let clause_plan = screens.clauses.by_binding.get(&binding);
+    let witness_plan = screens.program.by_binding.get(&binding);
+    let reads_partial = witness_plan
+        .is_some_and(|plan| plan.filled_reads.iter().any(|rel| partials.contains(rel)))
+        || clause_plan
+            .is_some_and(|plan| plan.filled_reads.iter().any(|rel| partials.contains(rel)));
+    let has_late_reads = witness_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present)
+        || clause_plan.is_some_and(|plan| plan.has_late_reads == Presence::Present);
+
+    if scratch.clauses.deferred_excluded.contains(&binding) {
+        let resolved = if reads_partial || (has_late_reads && !partials.is_empty()) {
+            Verdict::Run
+        } else if has_late_reads {
+            Verdict::DeferredEmpty
+        } else if recovered {
+            Verdict::Run
+        } else {
+            Verdict::DeferredEmpty
+        };
+        return GuardDecision::Resolved(resolved);
+    }
+    if recovered || reads_partial {
+        return GuardDecision::Resolved(Verdict::Run);
+    }
+    let Some(plan) = witness_plan else {
+        return GuardDecision::Resolved(Verdict::Run);
+    };
+    if plan.roots.is_empty() {
+        return GuardDecision::Resolved(Verdict::Run);
+    }
+    GuardDecision::Evaluate(plan)
+}
+
+/// Resolve deferred exclusions and check partial or recovered input before exact screening.
+#[derive(Clone, Debug)]
+pub(crate) struct RowGuardProbe<I> {
+    /// Measuring adapter shared with the witness pass.
+    instruments: I,
+}
+impl<I> RowGuardProbe<I>
+where
+    I: Instruments,
+{
+    /// Bind the recorder once when constructing the witness pass.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Queue unresolved bindings and return the number already known to require evaluation.
+    pub(crate) fn resolve<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) -> Count
+    where
+        F: ScreenFile,
+    {
+        let mut survivors = 0_usize;
+        let mut guards_tried = 0_usize;
+
+        let guard_start = self.instruments.enter(ScreenPoint::ChecksRowGuards.into());
+        let partials_cow = file.read_in_part();
+        let guard_ctx = GuardContext {
+            partials: partials_cow.as_ref(),
+            parse: file.parse(),
+        };
+        for (idx, (&binding, verdict)) in bindings.iter().zip(verdicts.iter_mut()).enumerate() {
+            if *verdict != Verdict::Skip {
+                guards_tried = guards_tried.saturating_add(1_usize);
+            }
+            match evaluate_binding_guard(screens, binding, *verdict, &guard_ctx, scratch) {
+                GuardDecision::Resolved(resolved) => {
+                    *verdict = resolved;
+                    if resolved == Verdict::Run {
+                        survivors = survivors.saturating_add(1_usize);
+                    }
+                }
+                GuardDecision::Evaluate(_) => scratch.eval.active_bindings.push(Count::from(idx)),
+            }
+        }
+        self.instruments.leave(
+            guard_start,
+            &[MeasurementCount {
+                name: ScreenCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(guards_tried).unwrap_or(u64::MAX)),
+            }],
+        );
+
+        Count::from(survivors)
     }
 }

@@ -55,6 +55,7 @@ sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 "engine.scan.share.crossings" = "src/scan/concepts/crossing_origins/service.rs"
 "engine.scan.scan.group_entries" = "src/scan/concepts/word_projection/service.rs"
 "engine.scan.scan.reset_facts" = "src/scan/concepts/file_inputs/service.rs"
+"engine.screen.checks.row_guards" = "src/screen/concepts/probe/service.rs"
 
 [operations]
 "engine.scan.demand" = 1
@@ -97,6 +98,7 @@ sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 "engine.scan.share.crossings" = 1
 "engine.scan.scan.group_entries" = 1
 "engine.scan.scan.reset_facts" = 1
+"engine.screen.checks.row_guards" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -750,6 +752,12 @@ calls = 1
 counts = {}
 outcomes = { computed = 1 }
 
+[[points]]
+operation = "engine.screen.checks.row_guards"
+point = "screen.checks.row_guards"
+calls = 1
+counts = { rows_in = 2 }
+
 [expected_outputs]
 "engine.scan.demand" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
@@ -791,3 +799,4 @@ outcomes = { computed = 1 }
 "engine.scan.share.crossings" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.scan.group_entries" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.scan.reset_facts" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.screen.checks.row_guards" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
