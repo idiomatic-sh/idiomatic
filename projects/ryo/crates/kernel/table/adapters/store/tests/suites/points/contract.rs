@@ -12,10 +12,11 @@ use ryo_table::{
     WordRenumbering, WorkerShare,
 };
 
-/// All 28 `StorePoint` variants that must record balanced positive enters and leaves.
-const ALL_STORE_POINTS: [StorePoint; 28] = [
+/// All 29 `StorePoint` variants that must record balanced positive enters and leaves.
+const ALL_STORE_POINTS: [StorePoint; 29] = [
     StorePoint::TableOwned,
     StorePoint::PackSlice,
+    StorePoint::ReaderMatching,
     StorePoint::FactoryWorker,
     StorePoint::TablesPrepare,
     StorePoint::TablesWrite,
@@ -99,6 +100,9 @@ fn exercise_pack_population_and_answers(
     let _hit = piece.find(ColumnNumber::from(1), CellWord::from(10_u64), |_| {
         RowHit::Hit
     });
+    let mut found = vec![RowNumber::from(99)];
+    piece.matching(ColumnNumber::from(1), CellWord::from(10_u64), &mut found);
+    assert_eq!(found, [RowNumber::from(1)]);
     let _full_col = store.read(&pop_ok).column(ColumnNumber::from(0));
     let _full_rows = store
         .read(&pop_ok)

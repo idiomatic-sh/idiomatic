@@ -45,6 +45,7 @@ sha256 = "d3a51b37b7187a141b5203ef68d0529b892f0342d1704cde6fb066008fbdcef8"
 "store.tables.renumber" = "src/tables/concepts/packed_table/service.rs"
 "store.table.owned" = "src/tables/concepts/worker_table/service.rs"
 "store.pack.slice" = "src/tables/concepts/packed_words/service.rs"
+"store.reader.matching" = "src/tables/concepts/worker_reader/service.rs"
 
 [operations]
 "store.kept_indexes.build" = 7
@@ -65,6 +66,7 @@ sha256 = "d3a51b37b7187a141b5203ef68d0529b892f0342d1704cde6fb066008fbdcef8"
 "store.tables.renumber" = 1
 "store.table.owned" = 1
 "store.pack.slice" = 1
+"store.reader.matching" = 1
 
 [[points]]
 operation = "store.column_pool.round"
@@ -346,6 +348,18 @@ point = "store.pack.slice"
 calls = 1
 counts = {  }
 
+[[points]]
+operation = "store.tables.pack_and_probe"
+point = "store.reader.matching"
+calls = 7
+counts = { rows_out = 764 }
+
+[[points]]
+operation = "store.reader.matching"
+point = "store.reader.matching"
+calls = 1
+counts = { rows_out = 44 }
+
 [expected_outputs]
 "store.kept_indexes.build" = ["recorded-postings"]
 "store.column_pool.retained" = ["retained-cell-charges"]
@@ -365,3 +379,4 @@ counts = {  }
 "store.tables.renumber" = ["file-key-shape", "ordered-file-keys", "remapped-home"]
 "store.table.owned" = ["file-key-shape", "ordered-file-keys"]
 "store.pack.slice" = ["file-key-shape", "ordered-file-keys"]
+"store.reader.matching" = ["matched-row-ordinals"]

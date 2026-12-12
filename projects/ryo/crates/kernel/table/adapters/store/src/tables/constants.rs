@@ -155,3 +155,6 @@ pub(crate) const POINT_TABLE_OWNED: &[u8] = b"store.table.owned";
 
 /// Compact one borrowed column for a worker handover.
 pub(crate) const POINT_PACK_SLICE: &[u8] = b"store.pack.slice";
+
+/// Collect matching row ordinals for a keyed probe.
+pub(crate) const POINT_READER_MATCHING: &[u8] = b"store.reader.matching";

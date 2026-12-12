@@ -60,6 +60,8 @@ pub enum StorePoint {
     PoolGive,
     /// `store.tables.filled`.
     TablesFilled,
+    /// Collect matching row ordinals for a keyed probe.
+    ReaderMatching,
     /// Compact one borrowed column for a worker handover.
     PackSlice,
     /// Allocate the worker table handle, identity and lazy index slots for completed columns.
@@ -71,6 +73,7 @@ impl From<StorePoint> for PointName {
         match point {
             StorePoint::TableOwned => const { point_literal(constants::POINT_TABLE_OWNED) },
             StorePoint::PackSlice => const { point_literal(constants::POINT_PACK_SLICE) },
+            StorePoint::ReaderMatching => const { point_literal(constants::POINT_READER_MATCHING) },
             StorePoint::FactoryWorker => const { point_literal(constants::POINT_FACTORY_WORKER) },
             StorePoint::TablesPrepare => const { point_literal(constants::POINT_TABLES_PREPARE) },
             StorePoint::TablesWrite => const { point_literal(constants::POINT_TABLES_WRITE) },

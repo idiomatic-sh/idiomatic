@@ -199,24 +199,38 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
         match self.source() {
             ReaderSource::Empty => into.clear(),
             ReaderSource::Piece { block, rooms, .. } => {
+                let start = rooms.enter(crate::tables::types::StorePoint::ReaderMatching);
                 into.clear();
                 let _hit: RowHit = rooms.find_in_piece(block, column, key, |row| {
                     into.push(row);
                     RowHit::Miss
                 });
+                rooms.leave_matches(start, RowCount::from(into.len()));
             }
-            ReaderSource::Table(inner) => match &inner.storage {
-                TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
-                    inner
-                        .context
-                        .population
-                        .matching_rows(pop, column, key, into);
+            ReaderSource::Table(inner) => {
+                let start = inner
+                    .context
+                    .rooms
+                    .enter(crate::tables::types::StorePoint::ReaderMatching);
+                match &inner.storage {
+                    TableStorage::Population(pop) if reach(pop, column) == KeyReach::FilePieces => {
+                        inner
+                            .context
+                            .population
+                            .matching_rows(pop, column, key, into);
+                    }
+                    TableStorage::Owned(_)
+                    | TableStorage::Filled(_)
+                    | TableStorage::Population(_) => {
+                        into.clear();
+                        into.extend_from_slice(self.rows_of(column, key).0);
+                    }
                 }
-                TableStorage::Owned(_) | TableStorage::Filled(_) | TableStorage::Population(_) => {
-                    into.clear();
-                    into.extend_from_slice(self.rows_of(column, key).0);
-                }
-            },
+                inner
+                    .context
+                    .rooms
+                    .leave_matches(start, RowCount::from(into.len()));
+            }
         }
     }
 
