@@ -12,6 +12,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expand-pack" = "src/expansion/service.rs"
 "plan.lower" = "src/lower/service.rs"
 "plan.query-pack" = "src/lower/concepts/judge/service.rs"
 "plan.reachable-steps" = "src/lower/concepts/split/service.rs"
@@ -20,6 +21,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expand-pack" = 1
 "plan.query-pack" = 1
 "plan.reachable-steps" = 1
 "plan.passes.semijoins" = 1
@@ -456,7 +458,14 @@ point = "ryo_plan::lower::concepts::judge::service::build_judge_pack"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.expand-pack"
+point = "plan.expansion"
+calls = 1
+counts = { rows_in = 2, rows_out = 180 }
+
 [expected_outputs]
+"plan.expand-pack" = ["expanded-roots", "expanded-declarations", "expanded-emit-columns"]
 "plan.query-pack" = ["judge-steps-and-headings"]
 "plan.reachable-steps" = ["judge-steps-and-headings"]
 "plan.passes.semijoins" = ["archived-mark-counts", "semijoin-probe-sides"]

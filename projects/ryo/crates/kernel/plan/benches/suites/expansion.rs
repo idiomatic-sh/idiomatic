@@ -3,11 +3,15 @@
 use crate::suites::kind_check::{
     CorpusInputs, Environment, expected_lines, load_inputs, matches_rows, service,
 };
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
+use ryo_operators::OperatorCatalogService;
+use ryo_plan::ExpansionService;
 use ryo_plan::{
     BindingNumber, BindingSlice, Lower as _, LowerRequest, LowerService, Plan, RelationSource,
     RuleCut, RuleEmit, RuleSlice, WorkerRule,
 };
+use ryo_relations::CatalogService;
+use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::Count;
 use std::marker::PhantomData;
@@ -79,14 +83,23 @@ pub(crate) fn lower_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
             format_slice(&rule.slice),
         ));
     }
-    for (index, relation) in plan.relations.iter().enumerate() {
-        rows.push(format!(
-            "RELATION\t{index}\t{}\t{}",
-            relation.name.as_ref(),
-            format_relation_source(relation.source),
-        ));
-    }
+    rows.extend(relation_rows(&plan.relations));
     rows
+}
+
+/// Render the same ordered declarations before and after lowering.
+fn relation_rows(relations: &[ryo_plan::lower::types::PlanRelation]) -> Vec<String> {
+    relations
+        .iter()
+        .enumerate()
+        .map(|(index, relation)| {
+            format!(
+                "RELATION\t{index}\t{}\t{}",
+                relation.name.as_ref(),
+                format_relation_source(relation.source),
+            )
+        })
+        .collect()
 }
 
 /// Replay case verifying expanded rule steps and relation declarations through [`LowerService`].
@@ -154,5 +167,124 @@ where
             actual.relations.len(),
         )];
         matches_rows(checks, "expansion-steps-and-relations", expected, &found);
+    }
+}
+
+/// Expand the complete corpus pack before planner rewrites or partitioning.
+pub(crate) struct ExpandPackReplay;
+
+/// The pack, both roots, and their linked modules are prepared before timing.
+pub(crate) struct PackInput {
+    /// Public expansion service with the selected recorder.
+    expander: ExpansionService<CatalogService, OperatorCatalogService<Off>, RecordingKit>,
+    /// Corpus declarations and compiled modules.
+    inputs: CorpusInputs,
+}
+
+/// The archives describe the ordered declarations and each query's output.
+pub(crate) struct PackExpected {
+    /// Admitted and refused root counts.
+    summary: Vec<String>,
+    /// Name, ordinal and source of every relation.
+    relations: Vec<String>,
+    /// Ordered output columns from each standalone judgment.
+    headings: Vec<String>,
+    /// Source names indexed by their original pack positions.
+    rule_ids: Vec<String>,
+}
+
+impl ReplayCase<RecordingKit> for ExpandPackReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expand-pack");
+    type Prepared = PackInput;
+    type Expected = PackExpected;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = load_inputs(capture)?;
+        let headings = expected_lines(capture, "JUDGE\t")?
+            .into_iter()
+            .map(|line| {
+                line.split('\t')
+                    .filter(|field| !field.starts_with("steps="))
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect();
+        Ok(Preparation {
+            expected: PackExpected {
+                summary: expected_lines(capture, "SUMMARY\t")?,
+                relations: expected_lines(capture, "RELATION\t")?,
+                headings,
+                rule_ids: inputs.rule_ids.clone(),
+            },
+            prepared: PackInput {
+                expander: ExpansionService::new(
+                    CatalogService,
+                    OperatorCatalogService::new(Off),
+                    kit,
+                ),
+                inputs,
+            },
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+        state.expander.expand(ExpandRequest {
+            pack: &state.inputs.pack,
+            hosted: &[],
+            declared: &state.inputs.declared,
+            bound_observations: &[],
+        })
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let summary = [format!(
+            "SUMMARY\tplanned={}\tunplanned={}\trelations={}",
+            actual.rules.len(),
+            actual.unplanned.len(),
+            actual.relations.len()
+        )];
+        matches_rows(checks, "expanded-roots", &expected.summary, &summary);
+        let relations = relation_rows(&actual.relations);
+        matches_rows(
+            checks,
+            "expanded-declarations",
+            &expected.relations,
+            &relations,
+        );
+        let headings = actual
+            .rules
+            .iter()
+            .map(|rule| {
+                let ordinal = usize::try_from(u32::from(rule.ordinal)).unwrap_or(usize::MAX);
+                let id = expected
+                    .rule_ids
+                    .get(ordinal)
+                    .map_or("unknown", String::as_str);
+                let RuleEmit::Written(emit) = &rule.emit else {
+                    return format!("missing emit for {id}");
+                };
+                let shape = ryo_plan::expansion::service::shape(&actual.steps, emit.step);
+                let names = ryo_table::table::service::columns(shape)
+                    .iter()
+                    .map(|column| column.name.as_ref())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("JUDGE\t{id}\theadings={names}")
+            })
+            .collect::<Vec<_>>();
+        matches_rows(
+            checks,
+            "expanded-emit-columns",
+            &expected.headings,
+            &headings,
+        );
     }
 }

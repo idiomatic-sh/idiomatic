@@ -254,3 +254,51 @@ emit r subject \"a\" key(\"z\");";
     });
     assert_eq!(plan_scalar.unplanned.len(), 1);
 }
+
+#[test]
+fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
+    use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog};
+    use crate::expansion::interface::{Expand as _, ExpandRequest};
+    use crate::expansion::service::{ExpansionService, calls};
+    use crate::expansion::types::ExpandedFailure;
+    use crate::lower::types::PlanLoweringError;
+    use instrumentation::Off;
+    use ryo_operators::OperatorCatalogService;
+    use ryo_relations::CatalogService;
+    let pack = PackPrograms {
+        rules: vec![
+            pack_rule(8, "broken", "let x = ;"),
+            pack_rule(16, "known", ALPHA_ROOT_QUERY),
+        ],
+        fragments: parse_modules(&[]),
+    };
+    let log = TestEventLog::default();
+    let service = ExpansionService::new(
+        CatalogService,
+        OperatorCatalogService::new(Off),
+        log.clone(),
+    );
+    let expanded = service.expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let [accepted] = expanded.rules.as_slice() else {
+        panic!("expected a single admitted root")
+    };
+    let [refused] = expanded.unplanned.as_slice() else {
+        panic!("expected a single refusal")
+    };
+    assert_eq!(u32::from(accepted.ordinal), 16);
+    assert_eq!(u32::from(refused.ordinal), 8);
+    assert!(matches!(
+        refused.failure,
+        ExpandedFailure::Lowering(PlanLoweringError::Unread(_))
+    ));
+    assert_eq!(calls(&expanded.steps).len(), 2);
+    assert!(
+        matches!(log.events().as_slice(), [LogEvent::Enter(name), LogEvent::Leave {point, counts}]
+        if name == "plan.expansion" && point == name && counts == &[("rows_in".to_owned(),2),("rows_out".to_owned(),2)])
+    );
+}
