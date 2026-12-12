@@ -15,8 +15,8 @@ rules = [
   { rule = "idiomatic.arch/operator-meaning-once@0.2.0", include = ["crates/kernel/operators/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/acceptance.rs"], params = { calls = ["{OperatorCall,*::OperatorCall}::*"], engine = ["crates/engine/src/**"], kinds = ["crates/kernel/operators/src/operator_catalog/types.rs"], modules = ["crates/engine/src/**"], functions = ["crates/engine/src/**"], engine-calls = ["{OperatorCall,*::OperatorCall}::{Evaluate,OrderedExistence,ReduceCount,ReduceDigest}"] }, description = "Each operator's execution meaning lives in one place." },
   { alias = "query-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/workflows/query/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "Query workflow never depends on concrete language providers or edges." },
   { alias = "validate-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/workflows/validate/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-language", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "Validate workflow never depends on concrete language providers, engine, or edges." },
-  { alias = "sdk-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/edges/sdk/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-tree", "idiomatic-instrumentation"], dev-packages = [] }, description = "SDK never links language provider crates or the CLI." },
-  { alias = "cli-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/edges/cli/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-tree", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-sdk"] }, description = "CLI is the sole edge that links language providers." },
+  { alias = "sdk-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/edges/sdk/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-tree", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-replay"] }, description = "SDK never links language provider crates or the CLI." },
+  { alias = "cli-internal-deps", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["crates/edges/cli/Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-query", "idiomatic-sh-ryo-validate", "idiomatic-sh-ryo-engine", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-tree", "idiomatic-instrumentation"], dev-packages = ["idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-replay"] }, description = "CLI is the sole edge that links language providers." },
   { rule = "idiomatic.arch/item-fixtures@0.1.0", include = ["crates/kernel/operators/**", "crates/languages/adapters/**"], description = "Collection items declare their fixtures consistently." },
   { rule = "idiomatic.arch/no-cell-copies@0.1.4", include = ["crates/kernel/operators/src/**/*.rs", "crates/kernel/operators/tests/**/*.rs", "crates/kernel/operators/benches/**/*.rs", "crates/kernel/ryoql/src/**/*.rs", "crates/kernel/plan/src/**/*.rs", "crates/kernel/programs/src/**/*.rs", "crates/languages/interface/src/**/*.rs", "crates/languages/interface/tests/**/*.rs", "crates/languages/interface/benches/**/*.rs", "crates/languages/adapters/**/src/**/*.rs", "crates/languages/adapters/**/tests/**/*.rs", "crates/engine/src/**/*.rs", "crates/engine/tests/**/*.rs", "crates/engine/benches/**/*.rs", "crates/workflows/**/src/**/*.rs", "crates/workflows/**/tests/**/*.rs", "crates/workflows/**/benches/**/*.rs", "crates/edges/**/src/**/*.rs"], params = { test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine", "**/workflows/query", "crates/workflows/query"], cell-types = ["CellWord", "*::CellWord"], lent-methods = ["read", "column", "cell", "at", "facts", "frontier", "hosted", "observation", "rows"], lent-types = ["AdmittedSubjects", "*::AdmittedSubjects"], sink-methods = ["column", "row"], fill-methods = ["take"] }, description = "Cell values stay lent through tables without unnecessary copies." },
   { alias = "engine-and-store-service-instruments", rule = "idiomatic.ryo/service-takes-instruments@0.1.2", include = ["crates/engine/src/*/service.rs", "crates/kernel/table/adapters/store/src/*/service.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Engine and store services receive instruments through their constructors." },
@@ -60,6 +60,7 @@ files.'Cargo.toml' = '''
 resolver = "3"
 members = [
   "crates/edges/sdk",
+  "crates/edges/cli",
   "crates/workflows/query",
   "crates/engine",
   "crates/languages/adapters/rust",
@@ -74,6 +75,13 @@ version = "0.1.0"
 edition = "2024"
 '''
 files.'crates/edges/sdk/src/lib.rs' = ''
+files.'crates/edges/cli/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'crates/edges/cli/src/main.rs' = 'fn main() {}'
 files.'crates/workflows/query/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-query"
@@ -223,4 +231,54 @@ other = 1
 then.only = ['idiomatic.arch/replay-expected-outputs']
 then.findings = [
   { rule = 'idiomatic.arch/replay-expected-outputs', path = 'crates/kernel/table/adapters/store/tests/fixtures/suite/nested/case.toml' },
+]
+
+[[scenarios]]
+id = 'edge-replay-development'
+scenario = 'Both SDK and CLI may use the replay runner in tests.'
+given.files.'crates/edges/sdk/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+runner = { package = "idiomatic-sh-ryo-replay", version = "0.1" }
+'''
+given.files.'crates/edges/cli/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+runner = { package = "idiomatic-sh-ryo-replay", version = "0.1" }
+'''
+then.only = ['idiomatic.arch/internal-package-allowlist']
+
+[[scenarios]]
+id = 'edge-replay-production'
+scenario = 'Both SDK and CLI reject the replay runner in production.'
+given.files.'crates/edges/sdk/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-sdk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+runner = { package = "idiomatic-sh-ryo-replay", version = "0.1" }
+'''
+given.files.'crates/edges/cli/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+runner = { package = "idiomatic-sh-ryo-replay", version = "0.1" }
+'''
+then.only = ['idiomatic.arch/internal-package-allowlist']
+then.findings = [
+  { rule = 'idiomatic.arch/internal-package-allowlist', path = 'crates/edges/sdk/Cargo.toml', line = 1 },
+  { rule = 'idiomatic.arch/internal-package-allowlist', path = 'crates/edges/cli/Cargo.toml', line = 1 },
 ]
