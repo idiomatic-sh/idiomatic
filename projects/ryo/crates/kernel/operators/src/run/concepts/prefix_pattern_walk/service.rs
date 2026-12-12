@@ -567,39 +567,49 @@ fn words_match(stored: &[LiteralWord], runtime: &[CellWord]) -> Presence {
     }
 }
 
-/// Borrow the pre-resolved [`PatternKindDispatch`] matching `kind_words`, rebuilding worker cache if needed.
-pub(crate) fn resolve_pattern_dispatch<'a>(
-    program: &'a SyntaxPrefixProgram,
-    kind_words: &[CellWord],
-    cache: &'a mut PrefixKindDispatch,
-) -> &'a PatternKindDispatch {
-    if !program.pattern_dispatch.matcher_node_base.is_empty()
-        && words_match(&program.kind_words_snapshot, kind_words) == Presence::Present
-    {
-        return &program.pattern_dispatch;
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PatternDispatch for Owner
+{
+    fn resolve_pattern_dispatch<'a>(
+        &self,
+        program: &'a SyntaxPrefixProgram,
+        kind_words: &[CellWord],
+        cache: &'a mut PrefixKindDispatch,
+    ) -> &'a PatternKindDispatch {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::resolve_pattern_dispatch)).into(),
+            || {
+                if !program.pattern_dispatch.matcher_node_base.is_empty()
+                    && words_match(&program.kind_words_snapshot, kind_words) == Presence::Present
+                {
+                    return &program.pattern_dispatch;
+                }
+                if cache.fingerprint != program.fingerprint
+                    || words_match(&cache.kind_words, kind_words) == Presence::Absent
+                    || cache.pattern_dispatch.matcher_node_base.is_empty()
+                {
+                    if cache.fingerprint != program.fingerprint
+                        || words_match(&cache.kind_words, kind_words) == Presence::Absent
+                    {
+                        cache.fingerprint = program.fingerprint;
+                        cache.kind_words.clear();
+                        cache
+                            .kind_words
+                            .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
+                        build_kind_dispatch(
+                            &program.matchers,
+                            kind_words,
+                            &mut cache.kind_offsets,
+                            &mut cache.kind_entries,
+                        );
+                    }
+                    cache.pattern_dispatch = build_pattern_dispatch(&program.matchers, kind_words);
+                }
+                &cache.pattern_dispatch
+            },
+        )
     }
-    if cache.fingerprint != program.fingerprint
-        || words_match(&cache.kind_words, kind_words) == Presence::Absent
-        || cache.pattern_dispatch.matcher_node_base.is_empty()
-    {
-        if cache.fingerprint != program.fingerprint
-            || words_match(&cache.kind_words, kind_words) == Presence::Absent
-        {
-            cache.fingerprint = program.fingerprint;
-            cache.kind_words.clear();
-            cache
-                .kind_words
-                .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-            build_kind_dispatch(
-                &program.matchers,
-                kind_words,
-                &mut cache.kind_offsets,
-                &mut cache.kind_entries,
-            );
-        }
-        cache.pattern_dispatch = build_pattern_dispatch(&program.matchers, kind_words);
-    }
-    &cache.pattern_dispatch
 }
 
 /// Count visible positions across a pre-resolved `KindBits` slice in O(codes.len()).

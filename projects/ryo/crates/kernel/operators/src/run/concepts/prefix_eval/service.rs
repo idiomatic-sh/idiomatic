@@ -15,6 +15,7 @@ use crate::run::concepts::prefix::types::{
 use crate::run::concepts::prefix_match::service::{
     EvalOutcome, SpanBytes, eval_condition, resolve_span, resolve_text,
 };
+use crate::run::concepts::prefix_pattern_eval::interface::PatternEvaluation as _;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
 use ryo_symbols::TextBytes;
@@ -775,13 +776,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     scan_kind_buckets(program, input, own_end, has_embedded, scratch);
                 }
                 if usize::from(seeded.patterns) > 0 {
-                    crate::run::concepts::prefix_pattern_eval::service::prescreen_pattern_matchers(
-                        program,
-                        input,
-                        own_end,
-                        has_embedded,
-                        scratch,
-                    );
+                    self.prescreen_pattern_matchers(program, input, own_end, has_embedded, scratch);
                 }
                 if usize::from(seeded.unions) > 0 {
                     crate::run::concepts::prefix_union::service::prescreen_union_matchers(

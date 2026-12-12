@@ -337,6 +337,13 @@ fn edge_replays(
 ) -> Result<(), ReplayError> {
     let edge = ryo_replay::Capture::manifest(&directory.join("prefix-edge"));
     syntax_case!(suite;
+        HitReplay,
+        PatternDispatch,
+        edge,
+        "run.pattern-dispatch",
+        "ryo_operators::run::concepts::prefix_pattern_walk::service::resolve_pattern_dispatch"
+    );
+    syntax_case!(suite;
         SnapshotReplay,
         SnapshotSteps,
         edge,

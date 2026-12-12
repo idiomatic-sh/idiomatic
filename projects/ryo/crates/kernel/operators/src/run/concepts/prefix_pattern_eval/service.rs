@@ -9,10 +9,11 @@ use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
 use crate::run::concepts::prefix_match::service::{EvalOutcome, eval_node_check};
+use crate::run::concepts::prefix_pattern_walk::interface::PatternDispatch as _;
 use crate::run::concepts::prefix_pattern_walk::service::{
     PatternEvalCtx, WalkOutcome, count_codes_postings, eval_existential_check, eval_guards,
-    for_each_child, pattern_node_codes, pattern_text_codes, resolve_pattern_dispatch,
-    slice_for_extent, validate_all_spans, validate_text_buckets, walk_axis,
+    for_each_child, pattern_node_codes, pattern_text_codes, slice_for_extent, validate_all_spans,
+    validate_text_buckets, walk_axis,
 };
 use crate::run::types::PrefixPassInput;
 use ryo_table::{Count, Position};
@@ -490,143 +491,6 @@ fn commit_pattern_outcome(
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PatternEvaluation for Owner
-{
-    fn eval_pending_matcher<T>(
-        &self,
-        program: &SyntaxPrefixProgram,
-        mid: PrefixMatcherId,
-        input: &PrefixPassInput<'_, T>,
-        max_anchor_count: Option<Count>,
-        scratch: &mut PrefixScratch,
-    ) where
-        T: TreeRead,
-    {
-        use instrumentation::Instruments as _;
-        let kit = self.operation_observer();
-        let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
-        let start = kit.enter(point);
-        let previous = scratch.hit_positions.len();
-        evaluate_pattern(program, mid, input, max_anchor_count, scratch);
-        let added = scratch.hit_positions.len().saturating_sub(previous);
-        kit.leave(
-            start,
-            &[instrumentation::MeasurementCount {
-                name: stringify!(positions_out).into(),
-                value: u64::try_from(added).unwrap_or(u64::MAX).into(),
-            }],
-        );
-    }
-}
-
-/// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
-/// when invoked speculatively from `StopsService::known`).
-fn evaluate_pattern<T>(
-    program: &SyntaxPrefixProgram,
-    mid: PrefixMatcherId,
-    input: &PrefixPassInput<'_, T>,
-    max_anchor_count: Option<Count>,
-    scratch: &mut PrefixScratch,
-) where
-    T: TreeRead,
-{
-    let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-    let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx)) else {
-        return;
-    };
-    let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
-        return;
-    };
-    let own_end = input.tree.own_end();
-    let elem_limit =
-        Position::from(u32::try_from(usize::from(input.tree.element_count())).unwrap_or(u32::MAX));
-    let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(input.tree.element_count())
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    };
-    let (is_own, limit) = match state.status {
-        MatcherEvalStatus::PendingOwn => (Presence::Present, own_end),
-        MatcherEvalStatus::PendingWhole => (Presence::Absent, elem_limit),
-        MatcherEvalStatus::Unevaluated
-        | MatcherEvalStatus::Fallback
-        | MatcherEvalStatus::EmptyOwn
-        | MatcherEvalStatus::EmptyWhole
-        | MatcherEvalStatus::HitsOwn
-        | MatcherEvalStatus::HitsWhole
-        | MatcherEvalStatus::MultiOwn
-        | MatcherEvalStatus::MultiWhole
-        | MatcherEvalStatus::AllKindsOwn
-        | MatcherEvalStatus::AllKindsWhole => return,
-    };
-    let ctx = PatternEvalCtx {
-        predicates: &program.predicates,
-        input,
-        is_own,
-        limit,
-        has_embedded,
-        file_epoch: scratch.file_epoch,
-    };
-    let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
-    {
-        let pat_dispatch = resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
-        let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
-        let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
-        if let Some(choice) =
-            select_rarest_anchor(&ctx, pattern, pat_dispatch, mid, &scratch.states)
-            && max_anchor_count
-                .is_none_or(|budget| usize::from(choice.count) <= usize::from(budget))
-        {
-            if (pattern.upstream_all_spans == Presence::Present
-                || !up_codes.is_empty()
-                || !pattern.upstream_text_fields.is_empty())
-                && validate_text_buckets(
-                    &ctx,
-                    up_codes,
-                    &pattern.upstream_text_fields,
-                    pattern.upstream_all_spans,
-                    scratch,
-                ) == WalkOutcome::Fallback
-            {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    slot.status = MatcherEvalStatus::Fallback;
-                }
-            } else {
-                let any_empty_reg = usize::from(choice.count) == 0
-                    || pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
-                        matches!(
-                            inspect_seed(node.seed, &scratch.states, ctx.file_epoch, ctx.is_own),
-                            SeedStatus::Empty
-                        ) || (!node.required_kinds.is_empty()
-                            && u8::try_from(reg_idx).is_ok_and(|raw| {
-                                usize::from(count_codes_postings(
-                                    &ctx,
-                                    pattern_node_codes(pat_dispatch, mid, PrefixReg(raw)),
-                                )) == 0
-                            }))
-                    });
-                let hit_start = scratch.hit_positions.len();
-                let outcome = if any_empty_reg {
-                    WalkOutcome::Done
-                } else {
-                    let anchor_codes = pattern_node_codes(pat_dispatch, mid, choice.plan.anchor);
-                    let mut exec = HopExecState {
-                        rhs_validated: Presence::Absent,
-                        rhs_kind_codes: rhs_codes,
-                        scratch,
-                    };
-                    scan_chosen_anchor(&ctx, pattern, &choice, anchor_codes, &mut exec)
-                };
-                commit_pattern_outcome(scratch, mid, Count::from(hit_start), is_own, outcome);
-            }
-        }
-    }
-    scratch.dispatch_cache = dispatch_cache;
-}
-
 /// Check whether any register of `pattern` is proved empty by an empty `seed` or absent kind.
 fn pattern_proved_empty<T>(
     pattern: &TreePattern,
@@ -671,86 +535,256 @@ where
     Presence::Absent
 }
 
-/// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.
-/// Immediately settles absent-kind or empty-seed `TreePattern`s to `EmptyOwn`/`EmptyWhole` with
-/// zero tree walks; leaves remaining active patterns `Pending*` for lazy on-demand evaluation.
-pub(crate) fn prescreen_pattern_matchers<T>(
-    program: &SyntaxPrefixProgram,
-    input: &PrefixPassInput<'_, T>,
-    own_end: Position,
-    has_embedded: Presence,
-    scratch: &mut PrefixScratch,
-) where
+/// Resolve the visibility limit for the pending extent, declining already settled matchers.
+fn pending_context<'a, T>(
+    program: &'a SyntaxPrefixProgram,
+    input: &'a PrefixPassInput<'a, T>,
+    status: MatcherEvalStatus,
+    file_epoch: PrefixEpoch,
+) -> Option<PatternEvalCtx<'a, T>>
+where
     T: TreeRead,
 {
-    if scratch.pattern_active.is_empty() {
-        return;
-    }
+    let own_end = input.tree.own_end();
     let elem_limit =
         Position::from(u32::try_from(usize::from(input.tree.element_count())).unwrap_or(u32::MAX));
-    let active = std::mem::take(&mut scratch.pattern_active);
-    let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
+    let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
+        < usize::from(input.tree.element_count())
     {
-        let pat_dispatch = resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
-        for &mid in &active {
-            let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
-            let (Some(matcher), Some(&state)) =
-                (program.matchers.get(idx), scratch.states.get(idx))
-            else {
-                continue;
-            };
-            let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
-                continue;
-            };
-            let (is_own, limit, empty_status) = match state.status {
-                MatcherEvalStatus::PendingOwn => {
-                    (Presence::Present, own_end, MatcherEvalStatus::EmptyOwn)
-                }
-                MatcherEvalStatus::PendingWhole => {
-                    (Presence::Absent, elem_limit, MatcherEvalStatus::EmptyWhole)
-                }
-                MatcherEvalStatus::Unevaluated
-                | MatcherEvalStatus::Fallback
-                | MatcherEvalStatus::EmptyOwn
-                | MatcherEvalStatus::EmptyWhole
-                | MatcherEvalStatus::HitsOwn
-                | MatcherEvalStatus::HitsWhole
-                | MatcherEvalStatus::MultiOwn
-                | MatcherEvalStatus::MultiWhole
-                | MatcherEvalStatus::AllKindsOwn
-                | MatcherEvalStatus::AllKindsWhole => continue,
-            };
-            let ctx = PatternEvalCtx {
-                predicates: &program.predicates,
-                input,
-                is_own,
-                limit,
-                has_embedded,
-                file_epoch: scratch.file_epoch,
-            };
-            if pattern.upstream_all_spans == Presence::Present {
-                if validate_all_spans(&ctx, scratch) == WalkOutcome::Fallback {
+        Presence::Present
+    } else {
+        Presence::Absent
+    };
+    let (is_own, limit) = match status {
+        MatcherEvalStatus::PendingOwn => (Presence::Present, own_end),
+        MatcherEvalStatus::PendingWhole => (Presence::Absent, elem_limit),
+        MatcherEvalStatus::Unevaluated
+        | MatcherEvalStatus::Fallback
+        | MatcherEvalStatus::EmptyOwn
+        | MatcherEvalStatus::EmptyWhole
+        | MatcherEvalStatus::HitsOwn
+        | MatcherEvalStatus::HitsWhole
+        | MatcherEvalStatus::MultiOwn
+        | MatcherEvalStatus::MultiWhole
+        | MatcherEvalStatus::AllKindsOwn
+        | MatcherEvalStatus::AllKindsWhole => return None,
+    };
+    Some(PatternEvalCtx {
+        predicates: &program.predicates,
+        input,
+        is_own,
+        limit,
+        has_embedded,
+        file_epoch,
+    })
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PatternEvaluation for Owner
+{
+    fn eval_pending_matcher<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_, T>,
+        max_anchor_count: Option<Count>,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead,
+    {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::eval_pending_matcher)).into();
+        let start = kit.enter(point);
+        let previous = scratch.hit_positions.len();
+        self.evaluate_pattern(program, mid, input, max_anchor_count, scratch);
+        let added = scratch.hit_positions.len().saturating_sub(previous);
+        kit.leave(
+            start,
+            &[instrumentation::MeasurementCount {
+                name: stringify!(positions_out).into(),
+                value: u64::try_from(added).unwrap_or(u64::MAX).into(),
+            }],
+        );
+    }
+
+    /// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
+    /// when invoked speculatively from `StopsService::known`).
+    fn evaluate_pattern<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        mid: PrefixMatcherId,
+        input: &PrefixPassInput<'_, T>,
+        max_anchor_count: Option<Count>,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead,
+    {
+        let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+        let (Some(matcher), Some(&state)) = (program.matchers.get(idx), scratch.states.get(idx))
+        else {
+            return;
+        };
+        let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
+            return;
+        };
+        let Some(ctx) = pending_context(program, input, state.status, scratch.file_epoch) else {
+            return;
+        };
+        let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
+        {
+            let pat_dispatch =
+                self.resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
+            let up_codes = pattern_text_codes(pat_dispatch, mid, Presence::Absent);
+            let rhs_codes = pattern_text_codes(pat_dispatch, mid, Presence::Present);
+            if let Some(choice) =
+                select_rarest_anchor(&ctx, pattern, pat_dispatch, mid, &scratch.states)
+                && max_anchor_count
+                    .is_none_or(|budget| usize::from(choice.count) <= usize::from(budget))
+            {
+                if (pattern.upstream_all_spans == Presence::Present
+                    || !up_codes.is_empty()
+                    || !pattern.upstream_text_fields.is_empty())
+                    && validate_text_buckets(
+                        &ctx,
+                        up_codes,
+                        &pattern.upstream_text_fields,
+                        pattern.upstream_all_spans,
+                        scratch,
+                    ) == WalkOutcome::Fallback
+                {
                     if let Some(slot) = scratch.states.get_mut(idx) {
                         slot.status = MatcherEvalStatus::Fallback;
                     }
-                    continue;
+                } else {
+                    let any_empty_reg = usize::from(choice.count) == 0
+                        || pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
+                            matches!(
+                                inspect_seed(
+                                    node.seed,
+                                    &scratch.states,
+                                    ctx.file_epoch,
+                                    ctx.is_own
+                                ),
+                                SeedStatus::Empty
+                            ) || (!node.required_kinds.is_empty()
+                                && u8::try_from(reg_idx).is_ok_and(|raw| {
+                                    usize::from(count_codes_postings(
+                                        &ctx,
+                                        pattern_node_codes(pat_dispatch, mid, PrefixReg(raw)),
+                                    )) == 0
+                                }))
+                        });
+                    let hit_start = scratch.hit_positions.len();
+                    let outcome = if any_empty_reg {
+                        WalkOutcome::Done
+                    } else {
+                        let anchor_codes =
+                            pattern_node_codes(pat_dispatch, mid, choice.plan.anchor);
+                        let mut exec = HopExecState {
+                            rhs_validated: Presence::Absent,
+                            rhs_kind_codes: rhs_codes,
+                            scratch,
+                        };
+                        scan_chosen_anchor(&ctx, pattern, &choice, anchor_codes, &mut exec)
+                    };
+                    commit_pattern_outcome(
+                        scratch,
+                        mid,
+                        Count::from(hit_start),
+                        ctx.is_own,
+                        outcome,
+                    );
                 }
-            } else if !pattern.upstream_text_kinds.is_empty()
-                || !pattern.upstream_text_fields.is_empty()
-            {
-                continue;
-            } else {
-                // No upstream span validation required before O(1) emptiness prescreening.
-            }
-            if pattern_proved_empty(pattern, mid, pat_dispatch, &ctx, &scratch.states)
-                == Presence::Present
-                && let Some(slot) = scratch.states.get_mut(idx)
-            {
-                slot.status = empty_status;
             }
         }
+        scratch.dispatch_cache = dispatch_cache;
     }
-    scratch.dispatch_cache = dispatch_cache;
-    scratch.pattern_active = active;
-    scratch.pattern_active.clear();
+
+    /// Fast O(1) per-matcher kind-presence prescreen run at the end of `run_active_pass`.
+    /// Immediately settles absent-kind or empty-seed `TreePattern`s to `EmptyOwn`/`EmptyWhole` with
+    /// zero tree walks; leaves remaining active patterns `Pending*` for lazy on-demand evaluation.
+    fn prescreen_pattern_matchers<T>(
+        &self,
+        program: &SyntaxPrefixProgram,
+        input: &PrefixPassInput<'_, T>,
+        own_end: Position,
+        has_embedded: Presence,
+        scratch: &mut PrefixScratch,
+    ) where
+        T: TreeRead,
+    {
+        if scratch.pattern_active.is_empty() {
+            return;
+        }
+        let elem_limit = Position::from(
+            u32::try_from(usize::from(input.tree.element_count())).unwrap_or(u32::MAX),
+        );
+        let active = std::mem::take(&mut scratch.pattern_active);
+        let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
+        {
+            let pat_dispatch =
+                self.resolve_pattern_dispatch(program, input.kind_words, &mut dispatch_cache);
+            for &mid in &active {
+                let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
+                let (Some(matcher), Some(&state)) =
+                    (program.matchers.get(idx), scratch.states.get(idx))
+                else {
+                    continue;
+                };
+                let MatcherPlan::TreePattern(pattern) = &matcher.plan else {
+                    continue;
+                };
+                let (is_own, limit, empty_status) = match state.status {
+                    MatcherEvalStatus::PendingOwn => {
+                        (Presence::Present, own_end, MatcherEvalStatus::EmptyOwn)
+                    }
+                    MatcherEvalStatus::PendingWhole => {
+                        (Presence::Absent, elem_limit, MatcherEvalStatus::EmptyWhole)
+                    }
+                    MatcherEvalStatus::Unevaluated
+                    | MatcherEvalStatus::Fallback
+                    | MatcherEvalStatus::EmptyOwn
+                    | MatcherEvalStatus::EmptyWhole
+                    | MatcherEvalStatus::HitsOwn
+                    | MatcherEvalStatus::HitsWhole
+                    | MatcherEvalStatus::MultiOwn
+                    | MatcherEvalStatus::MultiWhole
+                    | MatcherEvalStatus::AllKindsOwn
+                    | MatcherEvalStatus::AllKindsWhole => continue,
+                };
+                let ctx = PatternEvalCtx {
+                    predicates: &program.predicates,
+                    input,
+                    is_own,
+                    limit,
+                    has_embedded,
+                    file_epoch: scratch.file_epoch,
+                };
+                if pattern.upstream_all_spans == Presence::Present {
+                    if validate_all_spans(&ctx, scratch) == WalkOutcome::Fallback {
+                        if let Some(slot) = scratch.states.get_mut(idx) {
+                            slot.status = MatcherEvalStatus::Fallback;
+                        }
+                        continue;
+                    }
+                } else if !pattern.upstream_text_kinds.is_empty()
+                    || !pattern.upstream_text_fields.is_empty()
+                {
+                    continue;
+                } else {
+                    // No upstream span validation required before O(1) emptiness prescreening.
+                }
+                if pattern_proved_empty(pattern, mid, pat_dispatch, &ctx, &scratch.states)
+                    == Presence::Present
+                    && let Some(slot) = scratch.states.get_mut(idx)
+                {
+                    slot.status = empty_status;
+                }
+            }
+        }
+        scratch.dispatch_cache = dispatch_cache;
+        scratch.pattern_active = active;
+        scratch.pattern_active.clear();
+    }
 }
