@@ -24,3 +24,4 @@ SLICE	relation=ModuleIdentity
 CLASS-LOCAL	scope=PerFile	cut=file-local
 CLASS-ESCAPED	scope=CrossFile	cut=split:3
 SCAN	source=0	alias=$0	columns=id,file,span	kind=identifier-token
+SHARED	columns=id,file,span	predicate=shared

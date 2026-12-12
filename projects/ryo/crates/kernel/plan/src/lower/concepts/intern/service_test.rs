@@ -1,8 +1,9 @@
 //! Unit tests for load-wide literal interning, placeholders, and relation remapping.
 
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::concepts::intern::service::{
-    failure_to_plan_error, intern_steps, placeholder_value,
+    StepInterner, failure_to_plan_error, placeholder_value,
 };
 use crate::lower::concepts::intern::types::SharedPlanData;
 use crate::lower::errors::PlanError;
@@ -24,7 +25,13 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         captures: vec![ColumnName::from(String::from("a"))],
         separator: CaptureSeparator::Unwritten,
     })];
-    intern_steps(&mut shared, &mut calls, &[]);
+    let log = TestEventLog::default();
+    let owner = StepInterner::new(log.clone());
+    let point = "ryo_plan::lower::concepts::intern::service::intern_steps";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    owner.intern_steps(&mut shared, &mut calls, &[]);
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     let OperatorCall::Capture(capture) = &calls[0] else {
         panic!("expected capture call");
     };

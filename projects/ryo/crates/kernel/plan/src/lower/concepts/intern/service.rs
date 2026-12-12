@@ -12,6 +12,7 @@ use crate::lower::types::{
     PackAlias, PackPrograms, Plan, PlanLoweringError, PlanRelation, RuleRole, UnplannedLine,
     UnplannedPack, UnplannedRule, WrittenText,
 };
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{
     CaptureSeparator, LiteralText, OperatorCall, PlanConstant, PlanNumber, RelationInput,
@@ -20,69 +21,88 @@ use ryo_operators::{
 use ryo_ryoql::ParameterType;
 use ryo_table::{Count, Shape};
 
-/// Intern `Capture` separators and shared literal payloads across `steps`.
-pub(crate) fn intern_steps(
-    shared: &mut SharedPlanData,
-    steps: &mut [OperatorCall],
-    shapes: &[Shape],
-) {
-    for call in steps {
-        match call {
-            OperatorCall::Capture(capture) => {
-                if matches!(capture.separator, CaptureSeparator::Unwritten) {
-                    capture.separator =
-                        CaptureSeparator::Written(LiteralText::from(CAPTURE_SEPARATOR.to_owned()));
+/// Intern literals and normalize select aliases for a batch of steps.
+#[derive(Debug)]
+pub(crate) struct StepInterner<I> {
+    /// Shared with the enclosing lowering service.
+    instruments: I,
+}
+
+impl<I: Instruments> StepInterner<I> {
+    /// Bind the adapter once at construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Intern `Capture` separators and shared literal payloads across `steps`.
+    pub(crate) fn intern_steps(
+        &self,
+        shared: &mut SharedPlanData,
+        steps: &mut [OperatorCall],
+        shapes: &[Shape],
+    ) {
+        let point = concat!(module_path!(), stringify!(::intern_steps)).into();
+        self.instruments.measure(point, || {
+            for call in steps {
+                match call {
+                    OperatorCall::Capture(capture) => {
+                        if matches!(capture.separator, CaptureSeparator::Unwritten) {
+                            capture.separator = CaptureSeparator::Written(LiteralText::from(
+                                CAPTURE_SEPARATOR.to_owned(),
+                            ));
+                        }
+                    }
+                    OperatorCall::Rows(rows) => intern_set(&mut shared.rows, rows),
+                    OperatorCall::Select(select) => {
+                        let mode = if let [src] = select.sources.as_slice()
+                            && let Some(shape) = shapes.get(usize::from(src.step))
+                        {
+                            UnwrittenMode::CheckedShape(shape)
+                        } else {
+                            UnwrittenMode::PreserveAll
+                        };
+                        canonicalize_select_in_place(select, mode);
+                        if let RowCondition::Tested(cond) = &mut select.condition {
+                            intern_set(&mut shared.conditions, cond);
+                        }
+                        if let SelectedColumns::Items(items) = &mut select.columns {
+                            intern_set(&mut shared.projections, items);
+                        }
+                    }
+                    OperatorCall::Base(_)
+                    | OperatorCall::Union(_)
+                    | OperatorCall::Antijoin(_)
+                    | OperatorCall::AsOf(_)
+                    | OperatorCall::OrderedMatch(_)
+                    | OperatorCall::Axis(_)
+                    | OperatorCall::Closure(_)
+                    | OperatorCall::Follow(_)
+                    | OperatorCall::Cycles(_)
+                    | OperatorCall::OrderedDfs(_)
+                    | OperatorCall::Worklist(_)
+                    | OperatorCall::GroupCount(_)
+                    | OperatorCall::GroupDigest(_)
+                    | OperatorCall::GroupMin(_)
+                    | OperatorCall::GroupMax(_)
+                    | OperatorCall::GroupOrdinal(_)
+                    | OperatorCall::Order(_)
+                    | OperatorCall::Project(_)
+                    | OperatorCall::Extend(_)
+                    | OperatorCall::Difference(_)
+                    | OperatorCall::Intersection(_)
+                    | OperatorCall::Rank(_)
+                    | OperatorCall::Words(_)
+                    | OperatorCall::SpanBounds(_)
+                    | OperatorCall::SpanBetween(_)
+                    | OperatorCall::Replace(_)
+                    | OperatorCall::SourceMatches(_)
+                    | OperatorCall::FitsRendered(_)
+                    | OperatorCall::RenderSyntax(_)
+                    | OperatorCall::Prefixes(_)
+                    | OperatorCall::SubtreeClass(_) => {}
                 }
             }
-            OperatorCall::Rows(rows) => intern_set(&mut shared.rows, rows),
-            OperatorCall::Select(select) => {
-                let mode = if let [src] = select.sources.as_slice()
-                    && let Some(shape) = shapes.get(usize::from(src.step))
-                {
-                    UnwrittenMode::CheckedShape(shape)
-                } else {
-                    UnwrittenMode::PreserveAll
-                };
-                canonicalize_select_in_place(select, mode);
-                if let RowCondition::Tested(cond) = &mut select.condition {
-                    intern_set(&mut shared.conditions, cond);
-                }
-                if let SelectedColumns::Items(items) = &mut select.columns {
-                    intern_set(&mut shared.projections, items);
-                }
-            }
-            OperatorCall::Base(_)
-            | OperatorCall::Union(_)
-            | OperatorCall::Antijoin(_)
-            | OperatorCall::AsOf(_)
-            | OperatorCall::OrderedMatch(_)
-            | OperatorCall::Axis(_)
-            | OperatorCall::Closure(_)
-            | OperatorCall::Follow(_)
-            | OperatorCall::Cycles(_)
-            | OperatorCall::OrderedDfs(_)
-            | OperatorCall::Worklist(_)
-            | OperatorCall::GroupCount(_)
-            | OperatorCall::GroupDigest(_)
-            | OperatorCall::GroupMin(_)
-            | OperatorCall::GroupMax(_)
-            | OperatorCall::GroupOrdinal(_)
-            | OperatorCall::Order(_)
-            | OperatorCall::Project(_)
-            | OperatorCall::Extend(_)
-            | OperatorCall::Difference(_)
-            | OperatorCall::Intersection(_)
-            | OperatorCall::Rank(_)
-            | OperatorCall::Words(_)
-            | OperatorCall::SpanBounds(_)
-            | OperatorCall::SpanBetween(_)
-            | OperatorCall::Replace(_)
-            | OperatorCall::SourceMatches(_)
-            | OperatorCall::FitsRendered(_)
-            | OperatorCall::RenderSyntax(_)
-            | OperatorCall::Prefixes(_)
-            | OperatorCall::SubtreeClass(_) => {}
-        }
+        });
     }
 }
 

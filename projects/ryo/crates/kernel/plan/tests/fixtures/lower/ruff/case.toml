@@ -12,6 +12,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.intern" = "src/lower/concepts/intern/service.rs"
 "plan.unfold" = "src/lower/concepts/unfold/service.rs"
 "plan.class-escaped" = "src/partition/concepts/subtree/service.rs"
 "plan.class-local" = "src/partition/concepts/subtree/service.rs"
@@ -38,6 +39,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.intern" = 1
 "plan.unfold" = 1
 "plan.class-escaped" = 1
 "plan.class-local" = 1
@@ -98,6 +100,12 @@ path = "controls/projection.ryoql"
 roles = ["input"]
 sha256 = "122527487166ecaddd438c65a3c7d3984eda345a67697a2940459be2e2256f05"
 
+# This direct scan and the unfolded projection have identical columns and predicates.
+[[files]]
+path = "controls/direct.ryoql"
+roles = ["input"]
+sha256 = "3f13600f90bff8a92ca3c28c4afc6a6514d9d55f7d87669e031e401a71c35817"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -122,7 +130,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "69ecc4451e197eaa8dce3d00dfc1fe28f4cf3533eb7e45d7bb8f63917d2e012b"
+sha256 = "fdd8eb1ed26c891e2f918398b8a487995745ced94289b814c71a2a3ee2546391"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -767,7 +775,32 @@ point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.intern"
+point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.intern" = ["shared-payloads"]
 "plan.unfold" = ["normalized-scan"]
 "plan.class-escaped" = ["class-confinement"]
 "plan.class-local" = ["class-confinement"]

@@ -655,3 +655,62 @@ impl ReplayCase<ryo_replay::RecordingKit> for BaseProjectionsReplay {
         verify_scan(expected, &actual, checks);
     }
 }
+
+/// Intern literals and normalize select aliases for a batch of steps.
+pub(crate) struct StepInternerReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for StepInternerReplay {
+    const OPERATION: OperationId = OperationId::new("plan.intern");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        Ok(Preparation {
+            prepared: LowerInput {
+                inputs: crate::suites::kind_check::control_pack(
+                    capture,
+                    &["controls/projection.ryoql", "controls/direct.ryoql"],
+                )?,
+                service: service(
+                    kit.at_point("ryo_plan::lower::concepts::intern::service::intern_steps"),
+                ),
+            },
+            expected: expected_lines(capture, "SHARED\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::compare::service::expression;
+        use ryo_operators::operator_catalog::service::items;
+        use ryo_operators::{OperatorCall, RowCondition, SelectedColumns};
+        let mut found = Vec::new();
+        if let [left, right] = actual.rules.as_slice()
+            && let [OperatorCall::Base(_), OperatorCall::Select(unfolded)] = left.steps.as_slice()
+            && let [OperatorCall::Base(_), OperatorCall::Select(direct)] = right.steps.as_slice()
+            && let (RowCondition::Tested(unfolded_test), RowCondition::Tested(direct_test)) =
+                (&unfolded.condition, &direct.condition)
+            && let (
+                SelectedColumns::Items(unfolded_columns),
+                SelectedColumns::Items(direct_columns),
+            ) = (&unfolded.columns, &direct.columns)
+            && std::ptr::eq(expression(unfolded_test), expression(direct_test))
+            && std::ptr::eq(items(unfolded_columns), items(direct_columns))
+        {
+            let names = items(unfolded_columns)
+                .iter()
+                .map(|item| item.name.as_ref())
+                .collect::<Vec<_>>()
+                .join(",");
+            found.push(format!("SHARED\tcolumns={names}\tpredicate=shared"));
+        }
+        matches_rows(checks, "shared-payloads", expected, &found);
+    }
+}

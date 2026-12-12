@@ -73,6 +73,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::partition::concepts::anchors::service::project_catalog_relations",
         "ryo_plan::partition::concepts::classify::service::classify",
         "ryo_plan::lower::concepts::unfold::service::unfold_base_projections",
+        "ryo_plan::lower::concepts::intern::service::intern_steps",
         "plan.partition",
         "ryo_plan::partition::concepts::crossings::service::compute_rule_cut",
         "ryo_plan::partition::concepts::locality::service::classify_scopes",

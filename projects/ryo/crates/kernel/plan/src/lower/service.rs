@@ -16,7 +16,7 @@ use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
 };
 use crate::lower::concepts::intern::service::{
-    failure_to_plan_error, intern_steps, record_observing_pack_refusal, remap_pack_relations,
+    StepInterner, failure_to_plan_error, record_observing_pack_refusal, remap_pack_relations,
 };
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::concepts::judge::service::QueryPacks;
@@ -130,6 +130,8 @@ pub struct LowerService<E: LowerEnv> {
     partition: E::Partition,
     /// Unfold one-to-one projections before interning each batch of steps.
     projections: BaseProjections<E::Instruments>,
+    /// Intern literals and normalize select aliases for a batch of steps.
+    interner: StepInterner<E::Instruments>,
     /// Push file-local filters before partitioning.
     cut_filters: CutFilters<E::Instruments>,
     /// Count the distinct dependencies of each emitted result.
@@ -164,6 +166,7 @@ impl<E: LowerEnv> LowerService<E> {
             passes,
             partition,
             projections: BaseProjections::new(instruments.clone()),
+            interner: StepInterner::new(instruments.clone()),
             cut_filters: CutFilters::new(instruments.clone()),
             reachability: StepReachability::new(instruments.clone()),
             query_packs: QueryPacks::new(instruments.clone()),
@@ -182,7 +185,8 @@ impl<E: LowerEnv> LowerService<E> {
         self.projections
             .unfold_base_projections(steps, &plan.relations, keys);
         let inner = steps.as_mut();
-        intern_steps(shared, &mut inner.calls, &inner.shapes);
+        self.interner
+            .intern_steps(shared, &mut inner.calls, &inner.shapes);
     }
 
     /// Split, kind-check, push cut filters, and partition every emitting rule of a pack.

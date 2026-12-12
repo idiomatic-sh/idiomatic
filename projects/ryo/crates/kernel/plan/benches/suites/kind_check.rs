@@ -446,13 +446,27 @@ impl ReplayCase<ryo_replay::RecordingKit> for UnknownKindReplay {
 
 /// Replace only the primary root, preserving all linked fragments and declarations.
 pub(crate) fn control_inputs(capture: &Capture, path: &str) -> Result<CorpusInputs, ReplayError> {
+    control_pack(capture, &[path])
+}
+
+/// Replace the captured roots in order, keeping the corpus fragments and vocabulary.
+pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusInputs, ReplayError> {
     let mut inputs = load_inputs(capture)?;
+    if inputs.pack.rules.len() < paths.len() {
+        return Err(ReplayError::new(
+            "control pack exceeds the captured root count",
+        ));
+    }
     let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
-    let source = text(capture, path)?;
-    let root = RuleText::Written(QueryText::from(source.to_owned()));
-    let programs = parser.rules(&[&root]);
-    inputs.pack.rules.truncate(1);
-    inputs.rule_ids.truncate(1);
+    let roots = paths
+        .iter()
+        .map(|path| {
+            text(capture, path).map(|source| RuleText::Written(QueryText::from(source.to_owned())))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let programs = parser.rules(&roots.iter().collect::<Vec<_>>());
+    inputs.pack.rules.truncate(paths.len());
+    inputs.rule_ids.truncate(paths.len());
     for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
         rule.program = program;
     }
