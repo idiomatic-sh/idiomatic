@@ -1,7 +1,7 @@
 format = 1
 corpus = "dagster-io/dagster"
 corpus_revision = "176cae912b6531813f718d44bb7f2a1e06aed52f"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "83814f2ccd5adb699a68863ccb0858a214dd853f"
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 source_sha256 = "8dc3144162c304fe5db8d4aa73bc3568874dbd700289120c69b196ce23dcf179"
 workload = "dagster multi-file engine replay (screen, scan, cross_file)."
@@ -12,7 +12,7 @@ corpus_matrix = true
 [[files]]
 path = "capture.bin"
 roles = ["input", "expected"]
-sha256 = "e7d0bce2ef1792c7d8b3be57d4be7b2a9266848b273219a6faf4226e707ac57f"
+sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 
 [operations]
 "engine.screen.contents_and_checks" = 10
@@ -23,7 +23,7 @@ sha256 = "e7d0bce2ef1792c7d8b3be57d4be7b2a9266848b273219a6faf4226e707ac57f"
 operation = "engine.screen.contents_and_checks"
 point = "screen.checks.exact"
 calls = 17
-counts = { rows_out = 9 }
+counts = { rows_out = 17 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -65,7 +65,7 @@ counts = { rows_in = 2 }
 operation = "engine.screen.contents_and_checks"
 point = "screen.prepare.proof"
 calls = 1
-counts = { rows_out = 1 }
+counts = { rows_out = 2 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -89,8 +89,8 @@ counts = { rows_in = 2, rows_out = 2 }
 operation = "engine.screen.contents_and_checks"
 point = "screen.screen.checks"
 calls = 10
-counts = { rows_in = 20, rows_out = 10 }
-outcomes = { exact_candidate = 9, run = 10, skip = 1 }
+counts = { rows_in = 20, rows_out = 2 }
+outcomes = { exact_candidate = 17, run = 2, skip = 1 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -149,21 +149,8 @@ counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
-point = "execute.rule.evaluate"
-calls = 9
-counts = {}
-outcomes = { productive = 9 }
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
 point = "execute.rule.frame"
 calls = 30
-counts = {}
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
-point = "execute.rule.locate"
-calls = 9
 counts = {}
 
 [[points]]
@@ -242,9 +229,9 @@ counts = {}
 [[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.scan.publish"
-calls = 10
+calls = 19
 counts = {}
-outcomes = { certified = 10 }
+outcomes = { certified = 19 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"

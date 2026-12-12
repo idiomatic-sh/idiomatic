@@ -394,6 +394,10 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
 
     let w_reordered = compiler.compile_node(&mut state, input, n_reordered);
     assert!(
+        w_reordered.exact.is_some(),
+        "a captured literal filter preserving id, span and file retains exact provenance"
+    );
+    assert!(
         matches!(
             state.program.domains.get(w_reordered.domain.0),
             Some(ScreenDomain::Text(pat)) if pat.0.as_ref() == "target_fn"
