@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.fragment-scope" = "src/expansion/concepts/statements/service.rs"
 "plan.expansion.constant-rows" = "src/expansion/concepts/parsers/service.rs"
 "plan.expansion.text-call" = "src/expansion/concepts/text_ops/service.rs"
 "plan.expansion.join-call" = "src/expansion/concepts/join/service.rs"
@@ -58,6 +59,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.fragment-scope" = 1
 "plan.expansion.constant-rows" = 1
 "plan.expansion.text-call" = 1
 "plan.expansion.join-call" = 1
@@ -153,6 +155,22 @@ sha256 = "01a781fe8d7b7593d92985854e7b96936e6ec53e279fdaf4f91076d2320e8016"
 path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
+
+# The module receives the same source and literal as the direct control.
+[[files]]
+path = "controls/invoke.ryoql"
+roles = ["input"]
+sha256 = "e5642786406c13661fa71e02be418c485c7ab9a8dab3e3672f44b723d5992514"
+
+[[files]]
+path = "controls/keep.ryoql"
+roles = ["input"]
+sha256 = "b16046defcbd0ebcb3394b8e495dfa05993db6b7848625a249d96e5ebb1cb412"
+
+[[files]]
+path = "controls/module.list"
+roles = ["input"]
+sha256 = "46a08c59cd2c96a717d0356185cd2b2abbf1c58a0d802fbf012e62dfd5dfffec"
 
 # Map entries follow column names. List cells follow written order.
 [[files]]
@@ -1465,7 +1483,50 @@ point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.expansion.fragment-scope"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope"
+calls = 12
+counts = {}
+
 [expected_outputs]
+"plan.expansion.fragment-scope" = ["fragment-scan"]
 "plan.expansion.constant-rows" = ["ordered-cells"]
 "plan.expansion.text-call" = ["span-outputs"]
 "plan.expansion.join-call" = ["join-sides"]

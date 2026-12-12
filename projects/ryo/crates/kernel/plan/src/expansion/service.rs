@@ -21,7 +21,7 @@ use crate::expansion::concepts::state::types::{
     RelationLen, RollbackMark, StepBinding, StepLen, UnboundStepKind,
 };
 use crate::expansion::concepts::statements::service::{
-    build_fragment_scope, lookup_fragment, lower_fragment_parameters, require_named_arg,
+    FragmentScopes, lookup_fragment, lower_fragment_parameters, require_named_arg,
 };
 use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
 use crate::expansion::interface::{Expand, ExpandRequest};
@@ -152,6 +152,8 @@ pub struct ExpansionService<C, O, I> {
     operators: O,
     /// Resolve observations and written output columns.
     outputs: PackOutputs<I>,
+    /// Build the scope for each uncached fragment.
+    fragments: FragmentScopes<I>,
     /// Translate named join arguments into two-source select expressions.
     joins: JoinSelects<I>,
     /// Lower join keys and scalar filters into a single row condition.
@@ -182,6 +184,7 @@ where
             scopes: RuleScopes::new(instruments.clone()),
             conditions: SelectConditions::new(instruments.clone()),
             joins: JoinSelects::new(instruments.clone()),
+            fragments: FragmentScopes::new(instruments.clone()),
             outputs: PackOutputs::new(instruments.clone()),
             operators,
             instruments,
@@ -657,7 +660,7 @@ where
         if shareable && let Some(&cached) = expander.instances.get(&instance) {
             return Ok(cached);
         }
-        let mut inner_scope = build_fragment_scope(fragment, &instance);
+        let mut inner_scope = self.fragments.build_fragment_scope(fragment, &instance);
         self.lower_lets(
             expander,
             &mut inner_scope,

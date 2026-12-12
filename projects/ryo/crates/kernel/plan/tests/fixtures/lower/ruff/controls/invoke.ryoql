@@ -1,0 +1,3 @@
+import keep from "shared/filter";
+let hits = keep(nodes="syntax-tree", wanted="bin-expr");
+emit hits subject file key(span);

@@ -452,3 +452,14 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
     }
     Ok(inputs)
 }
+
+/// Load the control module in isolation so the root has a single fragment instance.
+pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError> {
+    let mut inputs = control_inputs(capture, "controls/invoke.ryoql")?;
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let catalog = catalog_from(capture, "controls/module.list")?;
+    inputs.pack.fragments = parser
+        .modules(&catalog)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    Ok(inputs)
+}

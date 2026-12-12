@@ -14,7 +14,9 @@ use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
     TermsService,
 };
-use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
+use ryo_ryoql::syntax::service::{
+    query_module_catalog_try_new, query_module_source_try_new, with_modules,
+};
 use ryo_ryoql::{
     Check as _, CheckEnv, CheckService, CheckedQuery, Parse as _, ParseService, QueryRequest,
     QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
@@ -92,10 +94,21 @@ pub(crate) fn alpha_kinds() -> KindVocabularies {
 
 /// Build a two-rule pack containing one accepted rule and one unknown-kind refused rule.
 pub(crate) fn mixed_pack(valid_rule: &str, bad_kind_rule: &str) -> PackPrograms {
-    let empty_catalog = query_module_catalog_try_new([]).expect("empty catalog");
-    let empty_modules = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(Off), Off)
-        .modules(&empty_catalog)
-        .expect("empty parsed modules");
+    let fragment = query_module_source_try_new(
+        "shared/filter".into(),
+        "input nodes: relation<id: node, kind: symbol, file: file, span: span>;
+param wanted: string;
+output relation<id: node, file: file, span: span>;
+let hits = select d.id, d.file, d.span from nodes as d where d.kind = $wanted;
+return hits;
+"
+        .into(),
+    )
+    .expect("filter module");
+    let catalog = query_module_catalog_try_new([fragment]).expect("filter catalog");
+    let modules = ParseService::new(SyntaxService::<RyoqlSyntaxEnv>::new(Off), Off)
+        .modules(&catalog)
+        .expect("parsed filter module");
     PackPrograms {
         rules: vec![
             PackRule {
@@ -117,7 +130,7 @@ pub(crate) fn mixed_pack(valid_rule: &str, bad_kind_rule: &str) -> PackPrograms 
                 context: RuleContext::default(),
             },
         ],
-        fragments: empty_modules,
+        fragments: modules,
     }
 }
 

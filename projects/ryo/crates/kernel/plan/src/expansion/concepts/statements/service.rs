@@ -1,4 +1,4 @@
-//! Pure statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
+//! Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
 
 use crate::expansion::concepts::filters::service::lower_constant;
 use crate::expansion::concepts::state::service::{
@@ -9,6 +9,7 @@ use crate::expansion::concepts::state::types::{
 };
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use instrumentation::Instruments;
 use ryo_operators::PlanConstant;
 use ryo_ryoql::syntax::service::{argument_name_text, written_name_text, written_parameter_text};
 use ryo_ryoql::{Argument, ArgumentValue, FragmentProgram, QuerySourceId, QueryView};
@@ -78,26 +79,44 @@ pub(crate) fn lookup_fragment<'f>(
     ))
 }
 
-/// Build the inner [`ProgramScope`] for an instantiated fragment.
-pub(crate) fn build_fragment_scope<'p>(
-    fragment: &'p FragmentProgram,
-    instance: &FragmentInstance,
-) -> ProgramScope<'p> {
-    let mut inner_scope = ProgramScope {
-        imports: collect_imports(&fragment.imports),
-        steps: hashbrown::HashMap::new(),
-        parameters: hashbrown::HashMap::new(),
-    };
-    for (input, &step_num) in fragment.inputs.iter().zip(&instance.inputs) {
-        let _prev = inner_scope
-            .steps
-            .insert(step_binding(written_name_text(&input.name)), step_num);
+/// Bind a fragment instance's imports, step inputs and parameter values.
+#[derive(Debug)]
+pub(crate) struct FragmentScopes<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+
+impl<I: Instruments> FragmentScopes<I> {
+    /// Bind scope construction to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    for (declared, value) in fragment.parameters.iter().zip(&instance.values) {
-        drop(inner_scope.parameters.insert(
-            parameter_name(written_parameter_text(&declared.parameter)),
-            value.clone(),
-        ));
+
+    /// Build the inner [`ProgramScope`] for an instantiated fragment.
+    pub(crate) fn build_fragment_scope<'p>(
+        &self,
+        fragment: &'p FragmentProgram,
+        instance: &FragmentInstance,
+    ) -> ProgramScope<'p> {
+        let point = concat!(module_path!(), stringify!(::build_fragment_scope)).into();
+        self.instruments.measure(point, || {
+            let mut inner_scope = ProgramScope {
+                imports: collect_imports(&fragment.imports),
+                steps: hashbrown::HashMap::new(),
+                parameters: hashbrown::HashMap::new(),
+            };
+            for (input, &step_num) in fragment.inputs.iter().zip(&instance.inputs) {
+                let _prev = inner_scope
+                    .steps
+                    .insert(step_binding(written_name_text(&input.name)), step_num);
+            }
+            for (declared, value) in fragment.parameters.iter().zip(&instance.values) {
+                drop(inner_scope.parameters.insert(
+                    parameter_name(written_parameter_text(&declared.parameter)),
+                    value.clone(),
+                ));
+            }
+            inner_scope
+        })
     }
-    inner_scope
 }

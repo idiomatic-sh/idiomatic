@@ -1,6 +1,6 @@
 //! Unit tests for statement and memoized fragment lowering.
 
-use crate::cases::{pack_rule, parse_modules};
+use crate::cases::{TestEventLog, count_enters, count_leaves, pack_rule, parse_modules};
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::statements::service::lookup_fragment;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
@@ -32,12 +32,22 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
         fragments,
     };
     let ops = OperatorCatalogService::new(Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let log = TestEventLog::default();
+    let owner = ExpansionService::new(CatalogService, ops, log.clone());
+    let point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    let expanded = owner.expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
+    assert_eq!(
+        count_enters(&log.events(), point),
+        1,
+        "the repeated invocation must hit the memoized step"
+    );
+    assert_eq!(count_leaves(&log.events(), point), 1);
     assert!(expanded.unplanned.is_empty());
     assert!(calls(&expanded.steps).len() >= 3);
 }

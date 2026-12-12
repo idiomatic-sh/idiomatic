@@ -687,3 +687,44 @@ impl ReplayCase<RecordingKit> for ConstantRowsReplay {
         matches_rows(checks, "ordered-cells", expected, &found);
     }
 }
+
+/// Binding the input and parameter must reproduce the direct scan.
+pub(crate) struct FragmentScopesReplay;
+
+impl ReplayCase<RecordingKit> for FragmentScopesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.fragment-scope");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        Ok(Preparation {
+            prepared: PackInput {
+                inputs: crate::suites::kind_check::fragment_inputs(capture)?,
+                expander: ExpansionService::new(
+                    CatalogService,
+                    OperatorCatalogService::new(Off),
+                    kit.at_point(
+                        "ryo_plan::expansion::concepts::statements::service::build_fragment_scope",
+                    ),
+                ),
+            },
+            expected: expected_lines(capture, "DIRECT-INPUT\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
+            ([_], []) => ryo_plan::expansion::service::calls(&actual.steps),
+            _ => &[],
+        };
+        verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);
+    }
+}
