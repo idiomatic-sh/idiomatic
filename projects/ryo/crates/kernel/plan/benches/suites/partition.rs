@@ -1,12 +1,13 @@
 //! Replay file/cross-file cut analysis directly over real captured rule steps.
 
-use crate::suites::expansion::{format_cut, format_slice};
+use crate::suites::expansion::partition_rows;
 use crate::suites::kind_check::{
-    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows,
+    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows, service, text,
 };
+use crate::suites::lower::{LowerInput, LowerReplay};
 use crate::suites::passes::capture_steps;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal, StepScope};
+use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal};
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::interface::Partition;
@@ -158,30 +159,6 @@ fn verify_partition(
     matches_rows(checks, check_name, &expected.rows, &found);
 }
 
-/// Format the admitted rule's cut, slicing decision and observed step scopes.
-pub(crate) fn partition_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
-    let mut found = Vec::with_capacity(plan.rules.len());
-    for rule in &plan.rules {
-        let ordinal = u32::from(rule.rule);
-        let index = usize::try_from(ordinal).unwrap_or(usize::MAX);
-        let name = rule_ids.get(index).map_or("unknown", String::as_str);
-        let mut per_file = 0_usize;
-        let mut cross_file = 0_usize;
-        for scope in &rule.scopes {
-            match scope {
-                StepScope::PerFile => per_file += 1_usize,
-                StepScope::CrossFile => cross_file += 1_usize,
-            }
-        }
-        found.push(format!(
-            "PARTITION\t{ordinal}\t{name}\tcut={}\tslice={}\tscopes={per_file}:{cross_file}",
-            format_cut(&rule.cut),
-            format_slice(&rule.slice),
-        ));
-    }
-    found
-}
-
 impl<I> ReplayCase<I> for PartitionReplay<I>
 where
     I: Instruments,
@@ -228,4 +205,120 @@ pub(crate) fn partition_cut(
         }
     });
     Ok(())
+}
+
+/// Restore inputs and independent archive rows for the crossing workload.
+fn prepare_crossing(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    use crate::suites::kind_check::PrepSyntaxEnv;
+    use ryo_ryoql::{Parse as _, ParseService, QueryText, RuleText, SyntaxService};
+    let mut inputs = load_inputs(capture)?;
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let source = text(capture, "controls/dependency.ryoql")?;
+    let root = RuleText::Written(QueryText::from(source.to_owned()));
+    let programs = parser.rules(&[&root]);
+    inputs.pack.rules.truncate(1);
+    for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
+        rule.program = program;
+    }
+    Ok(Preparation {
+        prepared: LowerInput {
+            service: service(kit),
+            inputs,
+        },
+        expected: expected_lines(capture, "CROSSING\t")?,
+    })
+}
+
+/// Check the crossing workload outside the measured call.
+fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+    let mut found = Vec::new();
+    if let [rule] = actual.rules.as_slice()
+        && let ryo_plan::RuleCut::Split(cut) = &rule.cut
+        && cut.emit == ryo_operators::StepScope::CrossFile
+        && cut.steps == rule.scopes
+        && let [crossing] = cut.crossing.as_slice()
+        && crossing.keys.is_empty()
+        && crossing.bound == ryo_plan::CrossingBound::All
+        && let ryo_operators::SubjectScope::AdmittedBy(subject) = crossing.subject
+    {
+        let names = ryo_table::table::service::columns(&crossing.shape)
+            .iter()
+            .map(|column| column.name.as_ref())
+            .collect::<Vec<_>>()
+            .join(",");
+        let retained = crossing
+            .columns
+            .0
+            .iter()
+            .map(|number| u32::from(*number).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        found.push(format!(
+            "CROSSING\tstep={}\tshape={names}\tretained={retained}\tsubject={}",
+            usize::from(crossing.step),
+            u32::from(subject)
+        ));
+    }
+    matches_rows(checks, "dependency-crossing", expected, &found);
+}
+
+/// Cut a corpus query whose emitted rows feed a project dependency join.
+pub(crate) struct DependencyCutReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for DependencyCutReplay {
+    const OPERATION: OperationId = OperationId::new("plan.dependency-cut");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_crossing(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::crossings::service::compute_rule_cut"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_crossing(expected, &actual, checks);
+    }
+}
+
+/// Collect just the columns and key predicates that cross the cut.
+pub(crate) struct ProjectCrossingReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for ProjectCrossingReplay {
+    const OPERATION: OperationId = OperationId::new("plan.project-crossing");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_crossing(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::filters::service::project_crossing"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_crossing(expected, &actual, checks);
+    }
 }

@@ -72,7 +72,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::kind_check::UnknownKindReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::lower::ClassifyScopesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::lower::RuleCutReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::lower::CrossingReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::DependencyCutReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::ProjectCrossingReplay>(&subject_dir)?;
     suite.finish()
 }
 

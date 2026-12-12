@@ -13,7 +13,7 @@ use crate::partition::concepts::crossings::types::SubjectUse;
 use crate::partition::concepts::demand::service::{
     collect_ancestor_domains, collect_keyed_domains, collect_reach_domains,
 };
-use crate::partition::concepts::filters::service::{crossing_columns, crossing_keys};
+use crate::partition::concepts::filters::service::CrossingFilters;
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope, SubjectScope};
@@ -23,14 +23,19 @@ use std::collections::BTreeSet;
 /// Determine the cut and the dependencies that cross the file boundary.
 #[derive(Debug)]
 pub(crate) struct RuleCuts<I> {
+    /// Projection and key analysis for each crossing.
+    filters: CrossingFilters<I>,
     /// Shared with the enclosing partition service.
     instruments: I,
 }
 
 impl<I: Instruments> RuleCuts<I> {
     /// Bind the recorder once for the lifetime of the planner.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            filters: CrossingFilters::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Compute `RuleCut::{FileLocal, ProjectOnly, Split}` and all crossings for one rule.
@@ -88,8 +93,9 @@ impl<I: Instruments> RuleCuts<I> {
                         let source_idx = usize::from(source);
                         let reader_slice =
                             cross_readers.get(source_idx).map_or(&[][..], Vec::as_slice);
-                        let columns = crossing_columns(steps, rule, source, reader_slice);
-                        let keys = crossing_keys(steps, rule, source, reader_slice);
+                        let projection =
+                            self.filters
+                                .project_crossing(steps, rule, source, reader_slice);
                         let bound = if let Some(&domain) = ancestor.get(&source) {
                             CrossingBound::BelowAncestorDomain(domain)
                         } else if let Some(demand) = keyed.get(&source) {
@@ -112,8 +118,8 @@ impl<I: Instruments> RuleCuts<I> {
                         };
                         Crossing {
                             step: source,
-                            columns,
-                            keys,
+                            columns: projection.columns,
+                            keys: projection.keys,
                             bound,
                             subject,
                             shape: shape(steps, source).clone(),

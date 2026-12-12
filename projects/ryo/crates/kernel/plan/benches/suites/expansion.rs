@@ -4,7 +4,7 @@ use crate::suites::kind_check::{
     CorpusInputs, Environment, expected_lines, load_inputs, matches_rows, service,
 };
 use instrumentation::{Instruments, Off};
-use ryo_operators::OperatorCatalogService;
+use ryo_operators::{OperatorCatalogService, StepScope};
 use ryo_plan::ExpansionService;
 use ryo_plan::{
     BindingNumber, BindingSlice, Lower as _, LowerRequest, LowerService, Plan, RelationSource,
@@ -287,4 +287,28 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
             &headings,
         );
     }
+}
+
+/// Format the admitted rule's cut, slicing decision and observed step scopes.
+pub(crate) fn partition_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
+    let mut found = Vec::with_capacity(plan.rules.len());
+    for rule in &plan.rules {
+        let ordinal = u32::from(rule.rule);
+        let index = usize::try_from(ordinal).unwrap_or(usize::MAX);
+        let name = rule_ids.get(index).map_or("unknown", String::as_str);
+        let mut per_file = 0_usize;
+        let mut cross_file = 0_usize;
+        for scope in &rule.scopes {
+            match scope {
+                StepScope::PerFile => per_file += 1_usize,
+                StepScope::CrossFile => cross_file += 1_usize,
+            }
+        }
+        found.push(format!(
+            "PARTITION\t{ordinal}\t{name}\tcut={}\tslice={}\tscopes={per_file}:{cross_file}",
+            format_cut(&rule.cut),
+            format_slice(&rule.slice),
+        ));
+    }
+    found
 }

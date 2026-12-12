@@ -12,6 +12,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.project-crossing" = "src/partition/concepts/filters/service.rs"
 "plan.dependency-cut" = "src/partition/concepts/crossings/service.rs"
 "plan.rule-cut" = "src/partition/concepts/crossings/service.rs"
 "plan.classify-scopes" = "src/partition/concepts/locality/service.rs"
@@ -28,6 +29,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.project-crossing" = 1
 "plan.dependency-cut" = 1
 "plan.rule-cut" = 1
 "plan.classify-scopes" = 1
@@ -586,8 +588,15 @@ point = "ryo_plan::partition::concepts::crossings::service::compute_rule_cut"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.project-crossing"
+point = "ryo_plan::partition::concepts::filters::service::project_crossing"
+calls = 1
+counts = {}
+
 # The dependency join reads columns 1 and 2 from the original primary emit and preserves file (1) as subject.
 [expected_outputs]
+"plan.project-crossing" = ["dependency-crossing"]
 "plan.dependency-cut" = ["dependency-crossing"]
 "plan.rule-cut" = ["primary-rule", "primary-partition"]
 "plan.classify-scopes" = ["primary-rule", "primary-partition"]

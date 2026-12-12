@@ -9,6 +9,7 @@ use crate::partition::concepts::columns::service::{
 };
 use crate::partition::constants::{CHILD_COLUMN, PARENT_COLUMN};
 use crate::partition::types::{CrossingKey, KeyBytes};
+use instrumentation::Instruments;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
@@ -45,8 +46,47 @@ struct OrderedKey {
     text: KeyBytes,
 }
 
+/// Data and literal filters shared by the readers of one crossing.
+pub(crate) struct CrossingProjection {
+    /// Columns to retain in the per-file output.
+    pub columns: ColumnSet,
+    /// Literal equalities that can restrict the transferred rows.
+    pub keys: Vec<CrossingKey>,
+}
+
+/// Identify the rows and columns needed after a file boundary.
+#[derive(Debug)]
+pub(crate) struct CrossingFilters<I> {
+    /// Inherited from the rule cut owner.
+    instruments: I,
+}
+
+impl<I: Instruments> CrossingFilters<I> {
+    /// Bind the measuring adapter once per planner.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Inspect the same set of cross-file consumers for projection and literal filters.
+    pub(crate) fn project_crossing(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        source: StepNumber,
+        readers: &[StepNumber],
+    ) -> CrossingProjection {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::project_crossing)).into(),
+            || CrossingProjection {
+                columns: crossing_columns(steps, rule, source, readers),
+                keys: crossing_keys(steps, rule, source, readers),
+            },
+        )
+    }
+}
+
 /// Collect the normalized set of columns cross-file readers inspect on `source`.
-pub(crate) fn crossing_columns(
+fn crossing_columns(
     steps: &Steps,
     rule: RuleOrdinal,
     source: StepNumber,
@@ -198,7 +238,7 @@ fn mark_expr_columns(
 }
 
 /// Collect literal symbol equality filters shared across every cross-file reader of `source`.
-pub(crate) fn crossing_keys(
+fn crossing_keys(
     steps: &Steps,
     rule: RuleOrdinal,
     source: StepNumber,
