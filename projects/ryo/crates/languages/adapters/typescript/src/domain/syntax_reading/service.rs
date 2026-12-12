@@ -165,9 +165,10 @@ impl SyntaxReading for SyntaxReadingService {
 
     fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>> {
         let bytes = words.words.text(TextId::from(u32::from(symbol)));
-        Some(NameText::from(
-            std::str::from_utf8(<&[u8]>::from(bytes)).unwrap_or_default(),
-        ))
+        match std::str::from_utf8(<&[u8]>::from(bytes)) {
+            Ok(spelling) => Some(NameText::from(spelling)),
+            Err(_invalid_utf8) => None,
+        }
     }
 
     fn begin_name(&self, words: &mut WordSink<'_>) -> NameMark {
@@ -190,10 +191,9 @@ impl SyntaxReading for SyntaxReadingService {
 
     fn push_name(&self, words: &mut WordSink<'_>, symbol: Symbol) {
         let bytes = words.words.text(TextId::from(u32::from(symbol)));
-        words
-            .built
-            .0
-            .push_str(std::str::from_utf8(<&[u8]>::from(bytes)).unwrap_or_default());
+        if let Ok(spelling) = std::str::from_utf8(<&[u8]>::from(bytes)) {
+            words.built.0.push_str(spelling);
+        }
     }
 
     fn end_name(&self, words: &mut WordSink<'_>, from: NameMark) -> Symbol {
