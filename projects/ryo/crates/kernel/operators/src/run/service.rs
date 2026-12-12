@@ -92,6 +92,7 @@ where
     #[cfg(debug_assertions)]
     state.released_nodes.clear();
     clear_known(&mut state.known, &mut state.known_epoch);
+    crate::run::concepts::prefix::service::clear_file(&mut state.prefix);
     let target_len = match &coloring {
         FrameColoring::Identity => 0_usize,
         FrameColoring::Colored(table) => usize::from(table.slot_count),
@@ -157,6 +158,7 @@ where
         graph_cap,
     );
     clear_known(&mut state.known, &mut state.known_epoch);
+    crate::run::concepts::prefix::service::end_file_and_shrink(&mut state.prefix);
     crate::compare::service::clear_local(&mut state.answers);
     state.counts = RunCounts {
         nodes_made: 0.into(),
@@ -176,6 +178,7 @@ where
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
     clear_known(&mut state.known, &mut state.known_epoch);
+    crate::run::concepts::prefix::service::clear_file(&mut state.prefix);
 }
 /// Release request-wide seeded and constant results, plus per-program node bindings.
 /// Deduplicated `prepared_shapes` and `shape_index` stay cached across requests.
@@ -188,6 +191,7 @@ where
     state.protected.clear();
     state.prepared.clear();
     state.steps.clear();
+    crate::run::concepts::prefix::service::clear_request(&mut state.prefix);
     crate::compare::service::clear_local(&mut state.answers);
 }
 /// Protect carried nodes before deciding any keyed shortcuts.
@@ -295,8 +299,10 @@ where
     let known = std::mem::take(&mut state.known);
     let known_epoch = state.known_epoch;
     clear_known(&mut state.known, &mut state.known_epoch);
+    state.prefix.suspended_depth.0 = state.prefix.suspended_depth.0.saturating_add(1);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| visit(buffers)));
     let restored = buffers.as_mut();
+    restored.prefix.suspended_depth.0 = restored.prefix.suspended_depth.0.saturating_sub(1);
     clear_dirty(
         &mut restored.store,
         &mut restored.frame,
@@ -538,6 +544,7 @@ where
         shape_index: rustc_hash::FxHashMap::default(),
         prepared: rustc_hash::FxHashMap::default(),
         temporaries: Vec::new(),
+        prefix: crate::run::concepts::prefix::types::PrefixScratch::default(),
         worklist:
             crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),
         ordered_walk:

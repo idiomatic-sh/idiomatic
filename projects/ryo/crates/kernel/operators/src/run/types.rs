@@ -97,6 +97,19 @@ pub enum TextCarriage {
     Omitted,
 }
 
+/// Borrowed per-file inputs supplied to one single-pass syntax prefix execution.
+#[derive(Clone, Copy, Debug)]
+pub struct PrefixPassInput<'a, T> {
+    /// Finished syntax tree for the open file.
+    pub tree: &'a T,
+    /// Raw UTF-8 source bytes of the open file.
+    pub source: OpenFileBytes<'a>,
+    /// Dictionary words indexed by grammar `KindBits`.
+    pub kind_words: &'a [ryo_table::CellWord],
+    /// Per-kind text carriage flags indexed by `KindBits`.
+    pub text_kinds: &'a [TextCarriage],
+}
+
 /// Result of asking the engine for a fact table.
 #[derive(Debug)]
 pub enum FactRows<R> {
@@ -279,6 +292,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
         rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
+    /// Reusable worker-local scratch for fused single-pass syntax prefix execution.
+    pub prefix: crate::run::concepts::prefix::types::PrefixScratch,
 }
 
 impl<S: ryo_table::Tables> From<WorkerStorage<S>> for FileBuffers<S> {

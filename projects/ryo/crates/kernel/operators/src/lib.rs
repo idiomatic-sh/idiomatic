@@ -53,8 +53,8 @@ pub use run::interface::{PlanInputs, RenderRows, Resources, Run};
 pub use run::types::FileBuffers;
 pub use run::types::{
     AdmittedSubjects, CapturePath, ColoringFingerprint, FactRows, FieldWords, FrameColoring,
-    FrameSlot, HeldRows, NativeExtent, NodeRows, NodeTable, OpenFileBytes, RenderOutcome,
-    RenderRequest, RunCounts, RunPhase, SlotColoring, StepCount, TextCarriage,
+    FrameSlot, HeldRows, NativeExtent, NodeRows, NodeTable, OpenFileBytes, PrefixPassInput,
+    RenderOutcome, RenderRequest, RunCounts, RunPhase, SlotColoring, StepCount, TextCarriage,
 };
 pub use stops::types::StopAnswer;
 /// Bind and execute operator kernels.
@@ -65,6 +65,7 @@ pub use kernels::service::KernelsService;
 pub use kernels::types::{KernelRun, PreparedStep, Swapped};
 pub use operator_catalog::service::OperatorCatalogService;
 pub use prepare::service::{PrepareService, emit, input, logical_program, node};
+pub use run::concepts::prefix::service as prefix;
 pub use run::concepts::resources::service::{bytes, capture_path};
 pub use run::service::RunService;
 #[cfg(test)]

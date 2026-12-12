@@ -249,6 +249,15 @@ macro_rules! evaluate_demanded {
                 install($buffers, $node, NodeTable::Empty, lifetime);
                 return Ok(());
             }
+            if excluded.is_none()
+                && let Some(output) = crate::run::concepts::prefix::service::try_materialize(
+                    $program, $node, $buffers, $inputs, $resources,
+                )?
+            {
+                install($buffers, $node, output, lifetime);
+                counted($buffers, $node);
+                return Ok(());
+            }
             let frame_slots = [const { std::cell::OnceCell::new() }; 2];
             let primary_reader = if let Some(producer) =
                 crate::stops::service::frame_gate($program, $node)
