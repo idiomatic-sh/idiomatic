@@ -255,3 +255,48 @@ fn verifier_cannot_supply_evidence_for_an_empty_measured_operation() {
     assert!(output.contains("FAIL\tverifier-only\tcomponent-entry"));
     assert!(output.contains("FAIL\tverifier-only\tpoint.verifier.read.present"));
 }
+
+#[test]
+fn one_selector_cannot_register_different_case_types() {
+    struct AnotherRead;
+
+    impl ReplayCase<RecordingKit> for AnotherRead {
+        const OPERATION: OperationId = Read::OPERATION;
+        type Prepared = ();
+        type Expected = ();
+        type Output<'a> = ();
+
+        fn prepare(
+            capture: &Capture,
+            kit: RecordingKit,
+        ) -> Result<Preparation<(), ()>, ReplayError> {
+            Read::prepare(capture, kit)
+        }
+
+        fn run(state: &mut ()) {
+            Read::run(state);
+        }
+
+        fn verify<'a>(expected: &(), actual: (), checks: &mut crate::OracleChecks)
+        where
+            Self::Prepared: 'a,
+        {
+            Read::verify(expected, actual, checks);
+        }
+    }
+
+    let mut output = Vec::new();
+    let mut suite = Suite::from_args(["--list"], &mut output).expect("valid list mode");
+    suite.run::<Read>("first").expect("first capture");
+    suite
+        .run_corpus_matrix::<Read>("more")
+        .expect("same case across corpora");
+    let error = suite
+        .run_corpus_matrix::<AnotherRead>("other")
+        .expect_err("ambiguous selector");
+    assert!(
+        error
+            .to_string()
+            .contains("multiple replay implementations registered for sample")
+    );
+}
