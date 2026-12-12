@@ -45,3 +45,12 @@ pub(crate) enum Category {
     /// A component value: a function or a simple block (the preserved tokens are tokens).
     ComponentValue,
 }
+
+/// Emit decoded strings with their enclosing owners in one file batch.
+#[derive(Debug)]
+pub(crate) struct StringBatch<'i, I> {
+    /// Worker instruments borrowed from the enclosing row writer.
+    pub(crate) instruments: &'i I,
+    /// Syntax positions of the selected string tokens.
+    pub(crate) selected: &'i [ryo_language::Position],
+}

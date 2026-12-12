@@ -1,6 +1,6 @@
 //! Unit tests for `WalkedTargetsService`.
 
-use super::interface::WalkedTargets as _;
+use super::interface::{WalkedTargets as _, WriteTargets as _};
 use super::service::WalkedTargetsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{CssScratch, Syntax};
@@ -73,10 +73,13 @@ fn subject(scenario: Input) -> Value {
                 .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
                 .iter()
                 .any(|&at| WalkedTargetsService.import_token(&syntax, at).is_some());
-            let has_specifier = built
-                .ids_of_kind(kind_bits(Kind::Token(Token::String)))
-                .iter()
-                .any(|&at| WalkedTargetsService.specifier(&syntax, at) == Flag::Raised);
+            let mut has_specifier = false;
+            WalkedTargetsService
+                .writer(&crate::fixtures::contract::QuietKit)
+                .string_owners(&syntax, |at, rule, _| {
+                    has_specifier |=
+                        WalkedTargetsService.specifier(&syntax, at, rule) == Flag::Raised;
+                });
             has_import && has_specifier
         }
         Scenario::NamespaceVsReference => {

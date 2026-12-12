@@ -162,6 +162,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 fn check_writer_rounds() -> Result<(), String> {
     use super::{contract::all_columns, tables_fake::ColumnSink};
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
+    const OWNERS: &str = "ryo_css::domain::nodes::service::emit_owned_string_rows";
     let writers = [
         (
             Relation::StaticImport,
@@ -232,6 +233,14 @@ fn check_writer_rounds() -> Result<(), String> {
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
         assert_lifo_and_points_paired(&events, 1);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|ev| matches!(ev, Event::Enter(OWNERS)))
+                .count(),
+            2,
+            "one owner pass per string request on {source}"
+        );
         let actual: Vec<_> = events
             .iter()
             .filter_map(|event| match event {

@@ -72,6 +72,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         StaticImport at "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows" => ("rows.static_import", "static_import", "input.css"),
         StringLiteral at "ryo_css::domain::walked_targets::service::TargetWriter.string_literal_rows" => ("rows.string_literal", "string_literal", "input.css"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        StringLiteral at "ryo_css::domain::nodes::service::emit_owned_string_rows" => ("nodes.owned_string_rows", "string_literal", "input.css"),
+    );
     suite.finish()
 }
 

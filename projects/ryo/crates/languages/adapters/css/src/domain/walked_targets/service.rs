@@ -6,8 +6,8 @@ use super::types::TargetWriter;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
-use crate::domain::nodes::service::category;
-use crate::domain::nodes::types::{Category, Node};
+use crate::domain::nodes::service as nodes;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -16,6 +16,23 @@ use ryo_language::{
     WrittenTarget,
 };
 use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Terms as _, TermsService};
+
+/// Read one parent category without making the grammar depend on the file reader.
+fn node_at(syntax: &Syntax<'_>, at: Position) -> Option<Node> {
+    match FileViewService.kind(syntax, at) {
+        Kind::Node(node) => Some(node),
+        Kind::Token(_) | Kind::Extra(_) => None,
+    }
+}
+
+/// Resolve one non-string target's containing rule.
+fn owner(syntax: &Syntax<'_>, at: Position) -> Position {
+    nodes::owner(
+        at,
+        |id| FileViewService.parent(syntax, id),
+        |id| node_at(syntax, id),
+    )
+}
 
 /// Stateless service implementing `WalkedTargets`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -109,20 +126,7 @@ impl WalkedTargets for WalkedTargetsService {
         if excluded { None } else { Some(at) }
     }
 
-    fn owner(&self, syntax: &Syntax<'_>, at: Position) -> Position {
-        let mut place = FileViewService.parent(syntax, at);
-        while matches!(
-            FileViewService.kind(syntax, place),
-            Kind::Node(node) if category(node) == Category::ComponentValue
-        ) && FileViewService.parent(syntax, place) != place
-        {
-            place = FileViewService.parent(syntax, place);
-        }
-        place
-    }
-
-    fn specifier(&self, syntax: &Syntax<'_>, at: Position) -> Flag {
-        let rule = self.owner(syntax, at);
+    fn specifier(&self, syntax: &Syntax<'_>, at: Position, rule: Position) -> Flag {
         let is_import = self.import_token(syntax, rule).is_some();
         let first = !is_import
             || !syntax
@@ -182,6 +186,25 @@ impl WalkedTargets for WalkedTargetsService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWriter<'_, I> {
+    fn string_owners<'a>(
+        &self,
+        syntax: &Syntax<'a>,
+        visit: impl FnMut(Position, Position, NameText<'a>),
+    ) {
+        nodes::emit_owned_string_rows(
+            &crate::domain::nodes::types::StringBatch {
+                instruments: self.instruments,
+                selected: syntax
+                    .table
+                    .ids_of_kind(kind_bits(Kind::Token(Token::String))),
+            },
+            |at| FileViewService.decoded(syntax, at),
+            |at| FileViewService.parent(syntax, at),
+            |at| node_at(syntax, at),
+            visit,
+        );
+    }
+
     fn reference_rows(
         &self,
         syntax: Syntax<'_>,
@@ -208,8 +231,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
                 };
                 rows.write(ReferenceRow {
                     occurrence: FileViewService.node_cell(&syntax, url),
-                    owner: FileViewService
-                        .node_cell(&syntax, WalkedTargetsService.owner(&syntax, url)),
+                    owner: FileViewService.node_cell(&syntax, owner(&syntax, url)),
                     target: FileViewService.word(words, target),
                     file: syntax.file,
                     span: FileViewService.span_at(&syntax, url),
@@ -243,7 +265,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
             };
             rows.write(StaticImportRow {
                 occurrence: FileViewService.node_cell(&syntax, at),
-                owner: FileViewService.node_cell(&syntax, WalkedTargetsService.owner(&syntax, at)),
+                owner: FileViewService.node_cell(&syntax, owner(&syntax, at)),
                 binding: TermsService.unknown_symbol(EVERY_RULE),
                 target: FileViewService.word(words, target),
                 file: syntax.file,
@@ -265,22 +287,16 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
                 stringify!(::),
                 stringify!(TargetWriter.string_literal_rows)
             )));
-        for &id in syntax
-            .table
-            .ids_of_kind(kind_bits(Kind::Token(Token::String)))
-        {
-            let Some(value) = FileViewService.decoded(&syntax, id) else {
-                continue;
-            };
+        self.string_owners(&syntax, |id, rule, value| {
             rows.write(StringLiteralRow {
                 occurrence: FileViewService.node_cell(&syntax, id),
-                owner: FileViewService.node_cell(&syntax, WalkedTargetsService.owner(&syntax, id)),
+                owner: FileViewService.node_cell(&syntax, rule),
                 value: FileViewService.word(words, value),
                 file: syntax.file,
                 span: FileViewService.span_at(&syntax, id),
-                import: WalkedTargetsService.specifier(&syntax, id),
+                import: WalkedTargetsService.specifier(&syntax, id, rule),
             });
-        }
+        });
         self.instruments.leave(start, &[]);
     }
 }

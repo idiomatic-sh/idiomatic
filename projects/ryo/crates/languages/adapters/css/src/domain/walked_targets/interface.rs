@@ -21,11 +21,8 @@ pub(crate) trait WalkedTargets {
     /// Returns `Some(at)` if the `url()` at `at` is a reference outside `@import` and `@namespace`.
     fn reference(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
 
-    /// Returns the nearest rule or declaration owning `at`, or the stylesheet root.
-    fn owner(&self, syntax: &Syntax<'_>, at: Position) -> Position;
-
     /// Reports whether the string token at `at` is the import specifier of an `@import` rule.
-    fn specifier(&self, syntax: &Syntax<'_>, at: Position) -> Flag;
+    fn specifier(&self, syntax: &Syntax<'_>, at: Position, rule: Position) -> Flag;
 
     /// Resolves `written` relative to `located` into `out`, reusing scratch buffers with zero allocations.
     fn resolve_target_into(
@@ -40,6 +37,12 @@ pub(crate) trait WalkedTargets {
 
 /// Stream the targets of one requested CSS relation.
 pub(crate) trait WriteTargets {
+    /// Emit decoded strings with their enclosing owners in one file batch.
+    fn string_owners<'a>(
+        &self,
+        syntax: &Syntax<'a>,
+        visit: impl FnMut(Position, Position, NameText<'a>),
+    );
     /// Write reference rows from the walked stylesheet.
     fn reference_rows(
         &self,
