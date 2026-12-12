@@ -32,7 +32,7 @@ use crate::domain::{
 use crate::inbound::use_cases::walk::readers::brace_format::composition::{
     BraceFormatReader, parent_ordinal,
 };
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::outbound::brace_format::interface::BraceFormatPort;
 
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::TreeRead as _;
@@ -161,7 +161,7 @@ fn fill_fstring_specs(
 
 impl<B> FormatSpecificationReader<'_, B>
 where
-    B: BraceFormatSyntaxPort,
+    B: BraceFormatPort,
 {
     /// Writes `format-specification` rows for `file` into `rows`.
     pub(crate) fn fill_spec(

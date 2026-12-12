@@ -5,5 +5,5 @@ use super::interface::FormatSyntaxPort;
 /// The `ruff_literal_cformat` percent-format parser adapter.
 #[must_use = "returns the percent-format syntax parser adapter"]
 pub(crate) fn ruff_literal_cformat() -> impl FormatSyntaxPort {
-    super::adapters::ruff_literal_cformat::grammar::service::RuffLiteralCFormat
+    super::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter
 }

@@ -9,11 +9,11 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
-use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
+use crate::outbound::brace_format::interface::BraceFormatPort;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::factory::ruff_string_annotation;
-use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
@@ -75,9 +75,9 @@ pub(crate) fn walk() -> PythonWalk<
         impl SyntaxPort,
         impl NotesPort,
         QuietKit,
-        impl BraceFormatSyntaxPort,
+        impl BraceFormatPort,
         impl FormatSyntaxPort,
-        impl LiteralExpressionSyntaxPort,
+        impl LiteralExpressionPort,
     >,
 > {
     let settings = PythonParserSettings::default();

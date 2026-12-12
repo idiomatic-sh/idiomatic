@@ -5,15 +5,15 @@
 //! keeps only decoded string parsing and the fields needed to describe argument consumption;
 //! parser-library types and lint policy do not cross this boundary.
 
-use super::super::service::parse_percent_string;
-use super::super::types::Failure;
+use super::service::parse_percent_string;
+use super::types::Failure;
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// The parser used by the Python language composition.
-pub(crate) struct RuffLiteralCFormat;
+pub(crate) struct FormatSyntaxRuffLiteralCformatAdapter;
 
-impl FormatSyntaxPort for RuffLiteralCFormat {
+impl FormatSyntaxPort for FormatSyntaxRuffLiteralCformatAdapter {
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {
         match dialect {
             FormatDialect::PercentString => match parse_percent_string(input) {
