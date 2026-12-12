@@ -111,7 +111,7 @@ where
     let walk = PythonWalk {
         ports: WalkPorts {
             settings,
-            syntax: ruff_python_parser(settings),
+            syntax: ruff_python_parser(settings, instruments.clone()),
             notes: postcard(),
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(),
@@ -163,7 +163,7 @@ where
     let walk = PythonWalk {
         ports: WalkPorts {
             settings,
-            syntax: ruff_python_parser(settings),
+            syntax: ruff_python_parser(settings, instruments.clone()),
             notes: postcard(),
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(),

@@ -82,7 +82,7 @@ pub(crate) fn walk() -> PythonWalk<
     PythonWalk {
         ports: WalkPorts {
             settings,
-            syntax: ruff_python_parser(settings),
+            syntax: ruff_python_parser(settings, QuietKit),
             notes: postcard(),
             instruments: QuietKit,
             brace_format: ruff_literal_braceformat(),

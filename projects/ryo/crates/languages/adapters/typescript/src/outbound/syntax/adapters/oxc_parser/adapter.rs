@@ -53,7 +53,10 @@ use ryo_language::{
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxOxcParserAdapter;
+pub(crate) struct SyntaxOxcParserAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 /// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
 struct TypeScriptIdentifierTest;
@@ -283,7 +286,7 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
     }
 }
 
-impl SyntaxPort for SyntaxOxcParserAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
     type Scratch = OxcWalkScratch;
 
     fn read(
@@ -294,8 +297,16 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
         buffers: &mut WalkBuffers,
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxOxcParserAdapter.read)
+            )));
         let mut out = NumberedWriter::new(builder, buffers);
         project(text, dialect, &mut out, scratch);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 

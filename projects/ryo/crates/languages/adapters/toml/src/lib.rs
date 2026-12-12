@@ -21,7 +21,7 @@ where
 {
     TomlWalk {
         ports: WalkPorts {
-            syntax: toml_parser(),
+            syntax: toml_parser(instruments.clone()),
             instruments,
         },
     }

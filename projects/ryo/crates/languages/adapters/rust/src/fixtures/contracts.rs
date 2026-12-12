@@ -98,7 +98,7 @@ where
 {
     RustWalk {
         ports: WalkPorts {
-            syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS)),
+            syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: postcard(),
             instruments,
         },

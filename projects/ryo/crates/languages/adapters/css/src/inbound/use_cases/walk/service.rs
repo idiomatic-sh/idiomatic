@@ -29,7 +29,12 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                ConnectionService.filled::<$item>(instruments, file, words, demand, rows)
+                let start = instruments.enter(ryo_language::PointName::from(concat!(
+                    module_path!(), stringify!(::), stringify!($module)
+                )));
+                let answer = ConnectionService.filled::<$item>(instruments, file, words, demand, rows);
+                instruments.leave(start, &[]);
+                answer
             }
         )*
     };

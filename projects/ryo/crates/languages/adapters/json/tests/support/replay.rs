@@ -36,6 +36,12 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_json::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.jsonc"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::SyntaxJsoncParserAdapter.read" => ("syntax.read", "comment", "input.jsonc"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "json.walk.syntax" => ("walk.syntax", "comment", "input.jsonc"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

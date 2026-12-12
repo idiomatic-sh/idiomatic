@@ -199,12 +199,19 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, s
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxPulldownCmarkAdapter);
-            let shown = elements_of(&SyntaxPulldownCmarkAdapter, text)
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            check(&SyntaxPulldownCmarkAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+            });
+            let shown = elements_of(
+                &SyntaxPulldownCmarkAdapter {
+                    instruments: crate::fixtures::contract::QuietKit,
+                },
+                text,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
         Given::Nesting(text) => {
@@ -259,6 +266,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&SyntaxPulldownCmarkAdapter);
+    check(&SyntaxPulldownCmarkAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }

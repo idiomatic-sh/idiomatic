@@ -21,7 +21,7 @@ where
 {
     MarkdownWalk {
         ports: WalkPorts {
-            syntax: pulldown_cmark(),
+            syntax: pulldown_cmark(instruments.clone()),
             instruments,
         },
     }

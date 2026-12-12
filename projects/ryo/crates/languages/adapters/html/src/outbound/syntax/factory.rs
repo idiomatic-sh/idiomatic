@@ -6,6 +6,6 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `swc_html_parser` syntax adapter: the parser library the language reads with.
 #[must_use = "returns the SWC HTML parser adapter implementing SyntaxPort"]
-pub(crate) fn swc_html_parser() -> impl SyntaxPort {
-    super::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserAdapter
+pub(crate) fn swc_html_parser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
+    super::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserAdapter { instruments }
 }

@@ -23,7 +23,7 @@ where
 {
     JsonWalk {
         ports: WalkPorts {
-            syntax: jsonc_parser(),
+            syntax: jsonc_parser(instruments.clone()),
             instruments,
         },
     }

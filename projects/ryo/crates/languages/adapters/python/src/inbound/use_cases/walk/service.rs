@@ -104,9 +104,14 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                $with(file, |target| {
+                let start = instruments.enter(ryo_language::PointName::from(concat!(
+                    module_path!(), stringify!(::), stringify!($module)
+                )));
+                let answer = $with(file, |target| {
                     ConnectionService.filled::<$item>(instruments, target, words, demand, rows)
-                })
+                });
+                instruments.leave(start, &[]);
+                answer
             }
         )*
     };
@@ -123,9 +128,14 @@ macro_rules! keyed {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                $with(file, |target| {
+                let start = instruments.enter(ryo_language::PointName::from(concat!(
+                    module_path!(), stringify!(::), stringify!($module)
+                )));
+                let answer = $with(file, |target| {
                     ConnectionService.filled_keyed::<$item>(instruments, target, words, demand, rows)
-                })
+                });
+                instruments.leave(start, &[]);
+                answer
             }
         )*
     };

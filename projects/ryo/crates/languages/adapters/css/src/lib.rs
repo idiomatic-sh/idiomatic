@@ -21,7 +21,7 @@ where
 {
     CssWalk {
         ports: WalkPorts {
-            syntax: cssparser(),
+            syntax: cssparser(instruments.clone()),
             instruments,
         },
     }

@@ -36,15 +36,20 @@ impl IdentifierTest for RustIdentifierTest {
 
 /// The `ra_ap_syntax` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxRaApSyntaxAdapter {
+pub(crate) struct SyntaxRaApSyntaxAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
     /// The built-in macros whose arguments are never read again.
     opaque: OpaqueMacros<'static>,
 }
 
-impl SyntaxRaApSyntaxAdapter {
+impl<I> SyntaxRaApSyntaxAdapter<I> {
     /// The adapter, reading again the arguments of every macro call but those of the macros `opaque` names.
-    pub(crate) const fn new(opaque: OpaqueMacros<'static>) -> Self {
-        Self { opaque }
+    pub(crate) const fn new(opaque: OpaqueMacros<'static>, instruments: I) -> Self {
+        Self {
+            instruments,
+            opaque,
+        }
     }
 
     /// Walks Rust source text into any concrete `Output` writer without dynamic dispatch.
@@ -124,7 +129,7 @@ impl SyntaxRaApSyntaxAdapter {
     }
 }
 
-impl SyntaxPort for SyntaxRaApSyntaxAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
     fn source_words(&self) -> SourceWords {
         const IDENTIFIER: RustIdentifierTest = RustIdentifierTest;
         SourceWords::Declared {
@@ -134,7 +139,15 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
     }
 
     fn read(&self, text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxRaApSyntaxAdapter.read)
+            )));
         self.walk_into(text, out);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 }

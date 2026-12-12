@@ -11,7 +11,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> TomlWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     TomlWalk {
         ports: WalkPorts {
-            syntax: toml_parser(),
+            syntax: toml_parser(QuietKit),
             instruments: QuietKit,
         },
     }

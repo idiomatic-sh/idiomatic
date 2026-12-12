@@ -11,7 +11,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> CssWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     CssWalk {
         ports: WalkPorts {
-            syntax: cssparser(),
+            syntax: cssparser(QuietKit),
             instruments: QuietKit,
         },
     }

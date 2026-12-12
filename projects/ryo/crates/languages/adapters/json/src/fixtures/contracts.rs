@@ -12,7 +12,7 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort, QuietKit>> {
     JsonWalk {
         ports: WalkPorts {
-            syntax: jsonc_parser(),
+            syntax: jsonc_parser(QuietKit),
             instruments: QuietKit,
         },
     }

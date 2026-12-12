@@ -18,7 +18,7 @@ pub(crate) fn walk() -> TypeScriptWalk<
 > {
     TypeScriptWalk {
         ports: WalkPorts {
-            syntax: oxc_parser(),
+            syntax: oxc_parser(QuietKit),
             embedded: crate::TypeScriptEmbeddedReaders,
             notes: postcard(),
             instruments: QuietKit,

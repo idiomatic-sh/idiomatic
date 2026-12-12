@@ -53,7 +53,7 @@ fn subject(scenario: Scenario) -> Value {
         Scenario::WalkAndRead => {
             let mut tree = FileTree::default();
             let mut writer = ryo_language::writer(&mut tree, Count::from(32_usize));
-            let walked = swc_html_parser().read(
+            let walked = swc_html_parser(crate::fixtures::contract::QuietKit).read(
                 SyntaxSource(b"<!-- hi --><p id=\"x\">ok</p>"),
                 SourcePath::from("sample.html"),
                 &mut writer,

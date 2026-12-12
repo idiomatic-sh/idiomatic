@@ -6,6 +6,6 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `cssparser` syntax adapter: Servo's CSS parser.
 #[must_use = "discarding the constructed adapter drops the parser"]
-pub(crate) fn cssparser() -> impl SyntaxPort {
-    super::adapters::cssparser::adapter::SyntaxCssparserAdapter
+pub(crate) fn cssparser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
+    super::adapters::cssparser::adapter::SyntaxCssparserAdapter { instruments }
 }

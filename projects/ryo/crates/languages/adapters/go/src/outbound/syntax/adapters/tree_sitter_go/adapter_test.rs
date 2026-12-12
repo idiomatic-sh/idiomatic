@@ -78,7 +78,10 @@ fn tree_of(bytes: &[u8]) -> FileTree {
         &mut tree,
         count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
     );
-    SyntaxTreeSitterGoAdapter.read(SyntaxSource(bytes), &mut scratch, &mut writer);
+    SyntaxTreeSitterGoAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read(SyntaxSource(bytes), &mut scratch, &mut writer);
     let _built = finished(&mut writer);
     tree
 }
@@ -415,6 +418,8 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&SyntaxTreeSitterGoAdapter);
+    check(&SyntaxTreeSitterGoAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }

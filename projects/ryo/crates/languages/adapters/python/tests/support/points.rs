@@ -93,9 +93,7 @@ impl PointLog {
     }
 
     /// Returns whether `child` was entered directly inside `parent`.
-    fn entered_inside(&self, child: PythonPoint, parent: PythonPoint) -> bool {
-        let child_name = <&str>::from(PointName::from(child));
-        let parent_name = <&str>::from(PointName::from(parent));
+    fn entered_inside(&self, child_name: &str, parent_name: &str) -> bool {
         let guard = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -194,7 +192,13 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
     });
     assert!(walked.is_ok(), "walk should succeed: {walked:?}");
     assert!(
-        log.entered_inside(PythonPoint::WalkFinished, PythonPoint::WalkSyntax),
+        log.entered_inside(
+            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
+            <&str>::from(PointName::from(PythonPoint::WalkSyntax))
+        ) && log.entered_inside(
+            <&str>::from(PointName::from(PythonPoint::WalkFinished)),
+            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read"
+        ),
         "WalkFinished must nest strictly inside WalkSyntax"
     );
     assert!(

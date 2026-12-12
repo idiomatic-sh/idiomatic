@@ -47,12 +47,17 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
+                let start = instruments.enter(ryo_language::PointName::from(concat!(
+                    module_path!(), stringify!(::), stringify!($module)
+                )));
                 ensure_elements(file);
                 FileViewService.fill_relation::<$item>(instruments, &mut file.view, words, rows);
-                Fill::Written(match demand {
+                let answer = Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
                     Demand::Key { .. } => FillExtent::Whole,
-                })
+                });
+                instruments.leave(start, &[]);
+                answer
             }
         )*
     };

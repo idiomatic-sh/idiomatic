@@ -124,7 +124,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Walks `source` with `SyntaxRaApSyntaxAdapter` into `Elements`.
 fn own_tree(source: &str) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let adapter = SyntaxRaApSyntaxAdapter::new(OpaqueMacros(&OPAQUE_MACROS));
+    let adapter = SyntaxRaApSyntaxAdapter::new(
+        OpaqueMacros(&OPAQUE_MACROS),
+        crate::fixtures::contract::QuietKit,
+    );
     {
         let mut builder = BuildersService.table_builder(
             &mut elements,
@@ -271,7 +274,9 @@ fn check_pinned_standard() -> String {
 fn subject(scenario: Scenario) -> &'static str {
     match scenario {
         Scenario::Contract => {
-            check(SyntaxRaApSyntaxAdapter::new);
+            check(|opaque| {
+                SyntaxRaApSyntaxAdapter::new(opaque, crate::fixtures::contract::QuietKit)
+            });
             "ok"
         }
         Scenario::Pinned => {

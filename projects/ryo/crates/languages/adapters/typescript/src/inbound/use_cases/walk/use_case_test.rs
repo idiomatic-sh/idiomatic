@@ -509,7 +509,7 @@ impl FileVisit for FillListVisit<'_> {
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
 fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
     let syntax = CountingSyntax {
-        inner: oxc_parser(),
+        inner: oxc_parser(QuietKit),
         reads: AtomicUsize::new(0_usize),
         semantics: AtomicUsize::new(0_usize),
         flow_graphs: AtomicUsize::new(0_usize),

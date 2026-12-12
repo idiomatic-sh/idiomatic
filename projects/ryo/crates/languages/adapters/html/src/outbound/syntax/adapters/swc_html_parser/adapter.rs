@@ -37,7 +37,10 @@ use swc_html_parser::{
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
-pub(crate) struct SyntaxSwcHtmlParserAdapter;
+pub(crate) struct SyntaxSwcHtmlParserAdapter<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}
 
 impl<I: ParserInput> Iterator for Recording<'_, I> {
     type Item = TokenAndSpan;
@@ -414,14 +417,22 @@ fn reading(out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
     out.leave(offset(SourceLength(text.0.len())));
 }
 
-impl SyntaxPort for SyntaxSwcHtmlParserAdapter {
+impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
         builder: &mut FileTreeWriter<'_>,
     ) -> Result<(), WalkError> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxSwcHtmlParserAdapter.read)
+            )));
         reading(&mut Numbered(builder), text, at);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 }

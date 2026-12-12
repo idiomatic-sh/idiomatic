@@ -9,6 +9,7 @@ use super::types::OpaqueMacros;
 #[must_use = "a syntax adapter built by the factory must be wired into a use case"]
 pub(crate) fn ra_ap_syntax(
     opaque: OpaqueMacros<'static>,
+    instruments: impl ryo_language::Instruments,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort {
-    super::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter::new(opaque)
+    super::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter::new(opaque, instruments)
 }
