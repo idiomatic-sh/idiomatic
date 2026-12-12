@@ -53,10 +53,9 @@ use crate::run::concepts::inputs::service::{
     count_input, fill_and_read_fact, open_node_input, read_filled_fact,
 };
 use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::writers::interface::LazyOutput as _;
 use crate::run::concepts::writers::schema::LazyWriter;
-use crate::run::concepts::writers::service::{
-    finish_lazy, finish_lazy_table, lazy_writer_from, open_lazy,
-};
+use crate::run::concepts::writers::service::{finish_lazy_table, lazy_writer_from, open_lazy};
 use crate::run::interface::{PlanInputs, Run as _};
 use crate::run::schema::ResolvedInput;
 use crate::run::service::{RunService, publish_optional};
@@ -1184,7 +1183,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             if let Some(start) = band {
                 self.functions.instruments().leave(start, &[]);
             }
-            finish_lazy(out, answer)?
+            self.finish_lazy(out, answer)?
         };
         publish_optional(run, result);
         Ok(KernelProgress::Done)
@@ -1696,7 +1695,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 &mut out,
                 &mut scratch,
             );
-            finish_lazy(out, outcome)
+            self.finish_lazy(out, outcome)
         }
     }
 

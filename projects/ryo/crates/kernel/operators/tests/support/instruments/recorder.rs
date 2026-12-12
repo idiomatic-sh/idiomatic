@@ -231,6 +231,7 @@ fn original_function_file_points() {
                 "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
                 "ryo_operators::prepare::concepts::binding::service::build_graph",
                 "ryo_operators::run::concepts::inputs::service::resolve_input",
+                "ryo_operators::run::concepts::writers::service::finish_lazy",
             ])
             .collect::<Vec<_>>()
     );

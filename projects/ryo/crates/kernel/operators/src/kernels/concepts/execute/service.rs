@@ -19,7 +19,8 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, PlanNodeId, PreparedProgram, Producer};
 use crate::run::concepts::inputs::service::{lent_relation, stored};
 use crate::run::concepts::resources::interface::Resources;
-use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, lazy_writer_from};
+use crate::run::concepts::writers::interface::LazyOutput as _;
+use crate::run::concepts::writers::service::{lazy_writer, lazy_writer_from};
 use crate::run::interface::PlanInputs;
 use crate::run::service::{publish, publish_optional};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
@@ -525,7 +526,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                 }
                 Ok(())
             });
-            finish_lazy(out, outcome)?
+            self.finish_lazy(out, outcome)?
         };
         publish_optional(run, result);
         Ok(())
@@ -600,7 +601,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                         source,
                         &mut out,
                     );
-                    finish_lazy(out, outcome)?
+                    self.finish_lazy(out, outcome)?
                 };
                 publish_optional(run, result);
                 Ok(())

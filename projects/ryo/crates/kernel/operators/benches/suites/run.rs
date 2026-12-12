@@ -417,6 +417,13 @@ pub(crate) fn historical_worker_replays(
         "kernel.execute-unary",
         "ryo_operators::kernels::concepts::unary::service::execute_unary"
     );
+    worker_case!(
+        FinishLazyReplay,
+        Words,
+        "words",
+        "run.finish-lazy",
+        "ryo_operators::run::concepts::writers::service::finish_lazy"
+    );
     worker_case!(WordsReplay, Words, "words");
     worker_case!(RankReplay, Rank, "rank");
     worker_case!(SourceMatchesReplay, SourceMatches, "source-matches");
