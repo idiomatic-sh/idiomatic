@@ -15,5 +15,5 @@ pub(crate) trait Prologues {
     ) -> Option<Symbol>;
 
     /// Empty argument symbol for a prologue directive.
-    fn argument(&self, tree: &TypeScriptFile<'_>, symbols: &mut WordSink<'_>) -> Symbol;
+    fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol;
 }

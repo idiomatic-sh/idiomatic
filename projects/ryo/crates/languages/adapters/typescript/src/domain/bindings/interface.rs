@@ -60,10 +60,5 @@ pub(crate) trait Bindings {
     fn phase(&self, tree: &TypeScriptFile<'_>, at: Position) -> Position;
 
     /// Certainty word symbol (`unique` or `alternative`) for `candidates`.
-    fn certainty(
-        &self,
-        tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
-        candidates: &[BoundName],
-    ) -> Symbol;
+    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol;
 }

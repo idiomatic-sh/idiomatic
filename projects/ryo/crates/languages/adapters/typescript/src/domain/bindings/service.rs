@@ -211,12 +211,7 @@ impl Bindings for BindingsService {
         above
     }
 
-    fn certainty(
-        &self,
-        _tree: &TypeScriptFile<'_>,
-        symbols: &mut WordSink<'_>,
-        candidates: &[BoundName],
-    ) -> Symbol {
+    fn certainty(&self, symbols: &mut WordSink<'_>, candidates: &[BoundName]) -> Symbol {
         let word = if candidates.len() > 1 {
             ALTERNATIVE
         } else {

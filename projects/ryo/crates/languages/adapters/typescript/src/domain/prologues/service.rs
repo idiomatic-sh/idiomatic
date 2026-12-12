@@ -80,7 +80,7 @@ impl Prologues for ProloguesService {
         written(tree, symbols, literal)
     }
 
-    fn argument(&self, _tree: &TypeScriptFile<'_>, symbols: &mut WordSink<'_>) -> Symbol {
+    fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol {
         SyntaxReadingService.derived(symbols, NameText::from(NO_ARGUMENT))
     }
 }
