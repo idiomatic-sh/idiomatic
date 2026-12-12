@@ -1,0 +1,38 @@
+//! Adapter-local data types for `.ryopack` key framing, encoding, and decoding.
+
+use super::constants::GROUP_KEY_BYTES;
+use crate::outbound::load::types::{PackBuildIdentity, PackCacheDirectory};
+
+/// Canonical 32-byte `blake3` key uniquely identifying one `(BuildIdentity, LoadGroup)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PackGroupKey(pub [u8; GROUP_KEY_BYTES]);
+
+/// Lowercase 64-character hex filename stem derived from a [`PackGroupKey`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackFileName(pub String);
+
+/// Borrowed raw on-disk `.ryopack` frame bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PackFrameBytes<'a>(pub &'a [u8]);
+
+/// Owned encoded `.ryopack` frame bytes ready for atomic persistence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EncodedPack(pub Vec<u8>);
+
+/// Active on-disk pack cache state resolved once at adapter construction.
+#[derive(Clone, Debug)]
+pub(crate) struct PackCacheState {
+    /// Root cache directory whose `packs/` subdirectory stores `.ryopack` files.
+    pub directory: PackCacheDirectory,
+    /// Resolved binary build identity scoping cached packs.
+    pub build: PackBuildIdentity,
+}
+
+/// Why a `.ryopack` binary payload failed decoding before domain restoration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PackDecodeFault {
+    /// Encoded payload failed to deserialize or left trailing unconsumed bytes.
+    InvalidPayload,
+    /// Deserialized payload failed domain validation (`Relation`, ordinal overflow, etc.).
+    InvalidDomain,
+}

@@ -2,6 +2,7 @@
 
 use ryo_language::RootPath;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
+use ryo_query::outbound::load::types::PackCachePolicy;
 use ryo_query::{CacheError, CachePort, Message, SkippedDirectories, WorkerCount};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -74,6 +75,9 @@ pub trait KeptRun: CachePort {
 
     /// Returns the worker count permitted for closed cross-file project spreads.
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount;
+
+    /// Returns the on-disk rule pack cache policy backed by this store.
+    fn pack_cache(&self) -> PackCachePolicy;
 }
 
 /// Findings store that keeps nothing or keeps in memory, skipping no repository directory and
@@ -113,6 +117,10 @@ impl<C: CachePort> KeptRun for InProcessStore<C> {
 
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
         workers
+    }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        PackCachePolicy::Disabled
     }
 }
 
@@ -190,5 +198,9 @@ impl<C: KeptRun> KeptRun for SharedKeptRun<C> {
 
     fn closed_workers(&self, workers: WorkerCount) -> WorkerCount {
         self.inner.closed_workers(workers)
+    }
+
+    fn pack_cache(&self) -> PackCachePolicy {
+        self.inner.pack_cache()
     }
 }

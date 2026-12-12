@@ -1,30 +1,103 @@
-//! [`LoadPort`] adapter forwarding each group in order to `ryo_programs::Load`.
+//! [`LoadPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
+//! fail-closed on-disk `.ryopack` caching.
 
+use super::concepts::pack_key::service::compute_group_key;
+use super::schemas::{decode_pack, encode_pack};
+use super::types::{PackCacheState, PackFrameBytes};
+use super::writer::{read_pack_bytes, remove_pack_file, resolve_pack_build, write_pack_atomic};
 use crate::outbound::load::interface::LoadPort;
-use crate::outbound::load::types::{LoadCount, LoadGroups, LoadOutcome, LoadPoint};
+use crate::outbound::load::types::{
+    LoadCount, LoadGroup, LoadGroups, LoadOutcome, LoadPoint, PackCachePolicy,
+};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_programs::{Load, LoadRequest, LoadedRules, PackSource, RuleSource};
 
-/// Adapter wrapping `ryo_programs::Load` to lower each missing compatible group in order.
+/// Adapter wrapping `ryo_programs::Load` to lower each compatible group in order, optionally
+/// caching refusal-free compiled [`ryo_programs::Programs`] on disk as `.ryopack` files.
 #[derive(Debug)]
 pub(crate) struct LoadProgramsAdapter<L, I> {
     /// Underlying `ryo_programs::Load` collaborator.
     loader: L,
+    /// Optional resolved on-disk pack cache state.
+    cache: Option<PackCacheState>,
     /// Injected measurement kit.
     instruments: I,
 }
 
 impl<L, I> LoadProgramsAdapter<L, I> {
-    /// Builds a `programs` load adapter over `loader` and `instruments`.
+    /// Builds a `programs` load adapter over `loader` and `instruments` with on-disk caching disabled.
     #[must_use = "use the constructed programs load adapter as a LoadPort"]
     pub(crate) const fn new(loader: L, instruments: I) -> Self {
         Self {
             loader,
+            cache: None,
             instruments,
         }
     }
+
+    /// Builds a `programs` load adapter with a configurable on-disk `.ryopack` cache policy.
+    ///
+    /// When `policy` is `Disabled`, or when its build identity cannot be resolved, caching degrades
+    /// cleanly to uncached loading.
+    #[must_use = "use the constructed programs load adapter as a LoadPort"]
+    pub(crate) fn with_cache(loader: L, policy: PackCachePolicy, instruments: I) -> Self {
+        let cache = match policy {
+            PackCachePolicy::Disabled => None,
+            PackCachePolicy::Enabled(loc) => {
+                resolve_pack_build(&loc.build).map(|build| PackCacheState {
+                    directory: loc.directory,
+                    build,
+                })
+            }
+        };
+        Self {
+            loader,
+            cache,
+            instruments,
+        }
+    }
+}
+
+/// Lowers one [`LoadGroup`] through `loader`.
+fn load_uncached<L>(loader: &L, group: &LoadGroup<'_>) -> LoadedRules
+where
+    L: Load,
+{
+    let per_pack_rules: Vec<Vec<RuleSource<'_>>> = group
+        .packs
+        .iter()
+        .map(|pack| {
+            pack.rules
+                .iter()
+                .map(|rule| RuleSource {
+                    rule: rule.rule,
+                    role: rule.role,
+                    text: rule.text,
+                    parameters: rule.parameters,
+                    observes: rule.observes,
+                    ordinal: rule.ordinal,
+                    tables: rule.tables,
+                })
+                .collect()
+        })
+        .collect();
+    let packs: Vec<PackSource<'_>> = group
+        .packs
+        .iter()
+        .zip(per_pack_rules.iter())
+        .map(|(pack, rules)| PackSource {
+            modules: pack.modules,
+            rules: rules.as_slice(),
+        })
+        .collect();
+    let request = LoadRequest {
+        packs: packs.as_slice(),
+        hosted: group.hosted,
+        languages: group.languages,
+    };
+    loader.load(request)
 }
 
 impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
@@ -36,41 +109,45 @@ impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
         let group_point = PointName::from(LoadPoint::Group);
 
         for group in groups.groups {
-            let per_pack_rules: Vec<Vec<RuleSource<'_>>> = group
-                .packs
-                .iter()
-                .map(|pack| {
-                    pack.rules
-                        .iter()
-                        .map(|rule| RuleSource {
-                            rule: rule.rule,
-                            role: rule.role,
-                            text: rule.text,
-                            parameters: rule.parameters,
-                            observes: rule.observes,
-                            ordinal: rule.ordinal,
-                            tables: rule.tables,
-                        })
-                        .collect()
-                })
-                .collect();
-            let packs: Vec<PackSource<'_>> = group
-                .packs
-                .iter()
-                .zip(per_pack_rules.iter())
-                .map(|(pack, rules)| PackSource {
-                    modules: pack.modules,
-                    rules: rules.as_slice(),
-                })
-                .collect();
-            let request = LoadRequest {
-                packs: packs.as_slice(),
-                hosted: group.hosted,
-                languages: group.languages,
-            };
-
             let group_start = self.instruments.enter(group_point);
-            let loaded = self.loader.load(request);
+            let loaded = if let Some(cache) = &self.cache {
+                let key = compute_group_key(&cache.build, group);
+                let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
+                    Ok(raw) => match decode_pack(raw, &cache.build, key) {
+                        Ok(programs) => (Some(programs), false),
+                        Err(_err) => (None, true),
+                    },
+                    Err(_err) => (None, false),
+                };
+                if let Some(programs) = hit {
+                    self.instruments
+                        .outcome(group_point, OutcomeName::from(LoadOutcome::Hit));
+                    LoadedRules {
+                        programs,
+                        refused: Vec::new(),
+                    }
+                } else {
+                    let compiled = load_uncached(&self.loader, group);
+                    if compiled.refused.is_empty()
+                        && let Some(encoded) = encode_pack(&cache.build, key, &compiled.programs)
+                    {
+                        write_pack_atomic(
+                            &cache.directory,
+                            key,
+                            PackFrameBytes(encoded.0.as_slice()),
+                        );
+                    } else if corrupt_on_disk {
+                        remove_pack_file(&cache.directory, key);
+                    } else {
+                        // Refused groups are not persisted and had no stale pack file to remove.
+                    }
+                    self.instruments
+                        .outcome(group_point, OutcomeName::from(LoadOutcome::Miss));
+                    compiled
+                }
+            } else {
+                load_uncached(&self.loader, group)
+            };
             self.instruments.leave(group_start, &[]);
             results.push(loaded);
         }

@@ -75,6 +75,9 @@ mod cache;
 /// Corpus provider variant benchmark.
 #[path = "performance/corpus/bench.rs"]
 mod corpus;
+/// Load provider variant benchmark.
+#[path = "performance/load/bench.rs"]
+mod load;
 /// Scheduler provider variant benchmark.
 #[path = "performance/scheduler/bench.rs"]
 mod scheduler;

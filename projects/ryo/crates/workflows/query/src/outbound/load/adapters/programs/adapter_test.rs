@@ -1,21 +1,47 @@
-//! Contract, group-order forwarding, and instrumentation proofs for [`LoadProgramsAdapter`].
+//! Contract, group-order forwarding, on-disk `.ryopack` cache, and instrumentation proofs for
+//! [`LoadProgramsAdapter`].
 
 use super::adapter::LoadProgramsAdapter;
+use super::concepts::pack_key::service::compute_group_key;
+use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
+use super::writer::{pack_file_path, packs_dir};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::load::factory::programs as programs_factory;
+use crate::outbound::load::factory::{programs as programs_factory, programs_with_cache};
 use crate::outbound::load::fixtures::contract::check;
 use crate::outbound::load::fixtures::fake::empty_loaded_rules;
 use crate::outbound::load::interface::LoadPort as _;
-use crate::outbound::load::types::{LoadGroup, LoadGroups, LoadPack, LoadPoint, LoadRule};
-use instrumentation::PointName;
+use crate::outbound::load::types::{
+    LoadGroup, LoadGroups, LoadOutcome, LoadPack, LoadPoint, LoadRule, PackBuild,
+    PackBuildIdentity, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
 use instrumentation::recording::Recorder;
-use ryo_operators::RuleOrdinal;
-use ryo_plan::{RuleId, RuleRole, WrittenText};
-use ryo_programs::{Load, LoadRequest, LoadedRules};
-use ryo_relations::{HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation};
-use ryo_ryoql::syntax::service::modules;
-use ryo_ryoql::{QueryView, RuleText, RyoQlQuery};
+use instrumentation::{Off, OutcomeName, PointName};
+use ryo_operators::{
+    CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
+};
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{
+    ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
+    TypingService, WrittenText,
+};
+use ryo_programs::{
+    LinkedLanguage, Load, LoadEnv, LoadRequest, LoadService, LoadedRules, RelationSupply, Supply,
+    admission, bases, program_emit,
+};
+use ryo_relations::{
+    CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
+    HostedRelation, KindVocabulary, KindWord, LanguageName, Relation, TermsService,
+};
+use ryo_ryoql::syntax::service::{modules, query_module_catalog_try_new};
+use ryo_ryoql::{
+    ParseService, QueryText, QueryView, RuleText, RyoQlQuery, SyntaxEnv, SyntaxService,
+};
+use std::fs::{OpenOptions, metadata, read, read_dir, write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+use tempfile::tempdir;
 
 /// Captured hosted relation names and rule ordinals from one forwarded `LoadRequest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +79,79 @@ impl Load for MockLoad {
     }
 }
 
+/// Concrete `SyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
+struct RealTestEnv;
+
+impl SyntaxEnv for RealTestEnv {
+    type Instruments = Off;
+}
+
+impl LowerEnv for RealTestEnv {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Expand = ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type KindCheck = KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Passes = PassesService<Off>;
+    type Partition = PartitionService<Off>;
+    type Instruments = Off;
+}
+
+/// Concrete `LoadEnv` for real-loader adapter cache tests.
+struct RealLoadEnv;
+
+impl LoadEnv for RealLoadEnv {
+    type Parse = ParseService<SyntaxService<RealTestEnv>, Off>;
+    type Lower = LowerService<RealTestEnv>;
+    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Terms = TermsService;
+    type Instruments = Off;
+}
+
+/// Counting wrapper around a real [`LoadService`] to prove cache hits skip compilation.
+struct CountingRealLoad {
+    /// Underlying real compiler.
+    inner: LoadService<RealLoadEnv>,
+    /// Number of times `Load::load` was invoked.
+    calls: Arc<AtomicUsize>,
+}
+
+impl CountingRealLoad {
+    /// Creates a new counting real loader.
+    fn new() -> (Self, Arc<AtomicUsize>) {
+        let syntax = SyntaxService::<RealTestEnv>::new(Off);
+        let parse = ParseService::new(syntax, Off);
+        let compare = CompareService::new(Off);
+        let operators = OperatorCatalogService::new(Off);
+        let lower = LowerService::<RealTestEnv>::new(LowerParts {
+            catalog: CatalogService,
+            operators: operators.clone(),
+            expand: ExpansionService::new(CatalogService, operators, Off),
+            kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
+            typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+            passes: PassesService::new(Off),
+            partition: PartitionService::new(Off),
+            instruments: Off,
+        });
+        let prepare = PrepareService::new(KernelsService::new(compare, Off), Off);
+        let calls = Arc::new(AtomicUsize::new(0_usize));
+        (
+            Self {
+                inner: LoadService::new(parse, lower, prepare, TermsService, Off),
+                calls: Arc::clone(&calls),
+            },
+            calls,
+        )
+    }
+}
+
+impl Load for CountingRealLoad {
+    fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
+        let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
+        self.inner.load(request)
+    }
+}
+
 /// Builds one single-column [`HostedRelation`] for forwarding tests.
 fn hosted_relation(name: &str, kind: HostKind) -> HostedRelation {
     HostedRelation {
@@ -64,6 +163,40 @@ fn hosted_relation(name: &str, kind: HostKind) -> HostedRelation {
     }
 }
 
+/// Builds a minimal linked language supporting `syntax-tree` with `entry` and `comment` kinds.
+fn sample_language() -> LinkedLanguage {
+    LinkedLanguage {
+        vocabulary: KindVocabulary {
+            language: LanguageName::from(String::from("sample")),
+            kinds: vec![
+                KindWord::from(String::from("entry")),
+                KindWord::from(String::from("comment")),
+            ],
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        },
+        supplies: vec![RelationSupply {
+            relation: Relation::SyntaxTree,
+            supply: Supply::Tree,
+        }],
+        declares: Vec::new(),
+    }
+}
+
+/// Counts recorded occurrences of one outcome at `LoadPoint::Group`.
+fn group_outcome_count(recorder: &Recorder, outcome: LoadOutcome) -> u64 {
+    let snapshot = recorder.snapshot().expect("snapshot succeeds");
+    let point_name: &str = PointName::from(LoadPoint::Group).into();
+    let outcome_name: &str = OutcomeName::from(outcome).into();
+    snapshot
+        .threads
+        .values()
+        .filter_map(|thread| thread.points.get(point_name))
+        .filter_map(|point| point.outcomes.get(outcome_name))
+        .copied()
+        .sum()
+}
+
 #[test]
 fn passes_contract() {
     let adapter = LoadProgramsAdapter::new(MockLoad::default(), NoopInstruments);
@@ -71,6 +204,17 @@ fn passes_contract() {
 
     let built = programs_factory(MockLoad::default(), NoopInstruments);
     check(&built);
+
+    let dir = tempdir().expect("tempdir");
+    let cached = programs_with_cache(
+        MockLoad::default(),
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: PackCacheDirectory::from(dir.path().to_path_buf()),
+            build: PackBuild::Explicit(PackBuildIdentity::from(String::from("test-build"))),
+        }),
+        NoopInstruments,
+    );
+    check(&cached);
 }
 
 #[test]
@@ -169,4 +313,323 @@ fn forwards_groups_in_order_and_records_points() {
     };
     assert!(has_point(LoadPoint::Groups));
     assert!(has_point(LoadPoint::Group));
+}
+
+/// Builds a single-rule `LoadRule` selecting `kind = kind_word` from `syntax-tree`.
+fn single_kind_rule<'a>(rule_id: &'a RuleId, rule_text: &'a RuleText) -> [LoadRule<'a>; 1] {
+    [LoadRule {
+        rule: rule_id,
+        role: RuleRole::Emits,
+        text: rule_text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    }]
+}
+
+#[test]
+fn miss_writes_pack_and_hit_restores_without_recompiling() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
+    let build = PackBuildIdentity::from(String::from("build-v1"));
+    let (loader, calls) = CountingRealLoad::new();
+    let recorder = Recorder::default();
+    let adapter = LoadProgramsAdapter::with_cache(
+        loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: cache_dir.clone(),
+            build: PackBuild::Explicit(build.clone()),
+        }),
+        recorder.clone(),
+    );
+
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let rule_id = RuleId::try_from(WrittenText::from(String::from("rule_a"))).expect("rule id");
+    let rule_text = RuleText::Written(QueryText::from(String::from(
+        "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"entry\";\nemit items subject \"file\" key(\"span\");",
+    )));
+    let rules = single_kind_rule(&rule_id, &rule_text);
+    let packs = [LoadPack {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let languages = [sample_language()];
+    let group = LoadGroup {
+        packs: &packs,
+        hosted: &[],
+        languages: &languages,
+    };
+
+    let first = adapter.load(LoadGroups { groups: &[group] });
+    assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
+    assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);
+    assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 0_u64);
+
+    let key = compute_group_key(&build, &group);
+    let pack_path = pack_file_path(&cache_dir, key);
+    assert!(pack_path.exists(), "miss must persist .ryopack file");
+
+    let second = adapter.load(LoadGroups { groups: &[group] });
+    assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
+    assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 1_u64);
+
+    let ord = RuleOrdinal::from(0_u32);
+    assert_eq!(
+        admission(&second[0].programs, ord),
+        admission(&first[0].programs, ord)
+    );
+    assert_eq!(
+        bases(&second[0].programs, ord),
+        bases(&first[0].programs, ord)
+    );
+    assert_eq!(
+        program_emit(&second[0].programs, ord),
+        program_emit(&first[0].programs, ord)
+    );
+
+    // Corrupting the on-disk pack fails closed, recompiles, and atomically overwrites.
+    write(&pack_path, b"corrupted bytes").expect("corrupt pack file");
+    let third = adapter.load(LoadGroups { groups: &[group] });
+    assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
+    assert!(third[0].refused.is_empty());
+
+    // Subsequent load hits the freshly overwritten pack.
+    let _fourth = adapter.load(LoadGroups { groups: &[group] });
+    assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
+
+    // Changing rule text changes group_key and causes a cache miss.
+    let changed_text = RuleText::Written(QueryText::from(String::from(
+        "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"comment\";\nemit items subject \"file\" key(\"span\");",
+    )));
+    let changed_rules = single_kind_rule(&rule_id, &changed_text);
+    let changed_packs = [LoadPack {
+        modules: &catalog,
+        rules: &changed_rules,
+    }];
+    let changed_group = LoadGroup {
+        packs: &changed_packs,
+        hosted: &[],
+        languages: &languages,
+    };
+    let _fifth = adapter.load(LoadGroups {
+        groups: &[changed_group],
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 3_usize);
+
+    // Different build identity misses even in the same cache directory.
+    let (other_loader, other_calls) = CountingRealLoad::new();
+    let other_adapter = LoadProgramsAdapter::with_cache(
+        other_loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: cache_dir,
+            build: PackBuild::Explicit(PackBuildIdentity::from(String::from("build-v2"))),
+        }),
+        NoopInstruments,
+    );
+    let _sixth = other_adapter.load(LoadGroups { groups: &[group] });
+    assert_eq!(other_calls.load(Ordering::SeqCst), 1_usize);
+}
+
+#[test]
+fn refused_rules_are_never_cached() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
+    let build = PackBuildIdentity::from(String::from("build-v1"));
+    let (loader, calls) = CountingRealLoad::new();
+    let adapter = LoadProgramsAdapter::with_cache(
+        loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: cache_dir.clone(),
+            build: PackBuild::Explicit(build.clone()),
+        }),
+        NoopInstruments,
+    );
+
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let bad_id = RuleId::try_from(WrittenText::from(String::from("bad_rule"))).expect("rule id");
+    let bad_text = RuleText::Missing;
+    let bad_rules = [LoadRule {
+        rule: &bad_id,
+        role: RuleRole::Emits,
+        text: &bad_text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    }];
+    let bad_packs = [LoadPack {
+        modules: &catalog,
+        rules: &bad_rules,
+    }];
+    let languages = [sample_language()];
+    let bad_group = LoadGroup {
+        packs: &bad_packs,
+        hosted: &[],
+        languages: &languages,
+    };
+
+    let res = adapter.load(LoadGroups {
+        groups: &[bad_group],
+    });
+    assert!(
+        !res[0].refused.is_empty(),
+        "missing rule text must be refused"
+    );
+    assert!(
+        !pack_file_path(&cache_dir, compute_group_key(&build, &bad_group)).exists(),
+        "refused group must never be written to disk"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
+}
+
+#[test]
+fn eviction_caps_packs_dir() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
+    let build = PackBuildIdentity::from(String::from("build-v1"));
+    let (loader, _calls) = CountingRealLoad::new();
+    let adapter = LoadProgramsAdapter::with_cache(
+        loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: cache_dir.clone(),
+            build: PackBuild::Explicit(build.clone()),
+        }),
+        NoopInstruments,
+    );
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let languages = [sample_language()];
+
+    // Write MAX_CACHED_PACKS + 3 distinct valid groups with explicit ascending mtimes; verify cap.
+    let mut base_time = None;
+    let total = MAX_CACHED_PACKS + 3_usize;
+    let mut keys = Vec::with_capacity(total);
+    for idx in 0..total {
+        let id = RuleId::try_from(WrittenText::from(format!("rule_{idx}"))).expect("rule id");
+        let text = RuleText::Written(QueryText::from(String::from(
+            "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"entry\";\nemit items subject \"file\" key(\"span\");",
+        )));
+        let rules = [LoadRule {
+            rule: &id,
+            role: RuleRole::Emits,
+            text: &text,
+            parameters: &[],
+            observes: &[],
+            ordinal: RuleOrdinal::from(0_u32),
+            tables: &[],
+        }];
+        let packs = [LoadPack {
+            modules: &catalog,
+            rules: &rules,
+        }];
+        let group = LoadGroup {
+            packs: &packs,
+            hosted: &[],
+            languages: &languages,
+        };
+        let key = compute_group_key(&build, &group);
+        let _loaded = adapter.load(LoadGroups { groups: &[group] });
+        let path = pack_file_path(&cache_dir, key);
+        let anchor = *base_time.get_or_insert_with(|| {
+            metadata(&path)
+                .expect("pack metadata")
+                .modified()
+                .expect("pack mtime")
+        });
+        if let Ok(file) = OpenOptions::new().write(true).open(&path) {
+            let offset = u64::try_from(idx).unwrap_or(0_u64).saturating_mul(10_u64);
+            drop(file.set_modified(anchor + Duration::from_secs(offset)));
+        }
+        keys.push(key);
+    }
+
+    let kept_count = read_dir(packs_dir(&cache_dir))
+        .expect("packs dir exists")
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(PACK_FILE_EXTENSION))
+        })
+        .count();
+    assert_eq!(kept_count, MAX_CACHED_PACKS);
+    assert!(
+        !pack_file_path(&cache_dir, keys[0]).exists(),
+        "oldest pack should be evicted"
+    );
+    assert!(
+        pack_file_path(&cache_dir, keys[total - 1]).exists(),
+        "newest pack should be retained"
+    );
+}
+
+#[test]
+fn rechecksummed_payload_truncations_and_mutations_never_panic() {
+    let dir = tempdir().expect("tempdir");
+    let cache_dir = PackCacheDirectory::from(dir.path().to_path_buf());
+    let build = PackBuildIdentity::from(String::from("build-fuzz"));
+    let (loader, calls) = CountingRealLoad::new();
+    let adapter = LoadProgramsAdapter::with_cache(
+        loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: cache_dir.clone(),
+            build: PackBuild::Explicit(build.clone()),
+        }),
+        NoopInstruments,
+    );
+    let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
+    let rule_id = RuleId::try_from(WrittenText::from(String::from("fuzz_r0"))).expect("rule id");
+    let text = RuleText::Written(QueryText::from(String::from(
+        "let items = select id, kind, text, file, span from \"syntax-tree\" where kind = \"entry\";\nemit items subject \"file\" key(\"span\");",
+    )));
+    let rules = single_kind_rule(&rule_id, &text);
+    let packs = [LoadPack {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let languages = [sample_language()];
+    let group = LoadGroup {
+        packs: &packs,
+        hosted: &[],
+        languages: &languages,
+    };
+    let key = compute_group_key(&build, &group);
+    let path = pack_file_path(&cache_dir, key);
+
+    let initial = adapter.load(LoadGroups { groups: &[group] });
+    assert!(initial[0].refused.is_empty());
+    let valid_bytes = read(&path).expect("initial pack written");
+    let body = &valid_bytes[PACK_CHECKSUM_BYTES..];
+
+    let reframe = |mutated_body: &[u8]| -> Vec<u8> {
+        let mut frame = blake3::hash(mutated_body).as_bytes().to_vec();
+        frame.extend_from_slice(mutated_body);
+        frame
+    };
+
+    // Every strict prefix of the body with a valid checksum must fail closed and trigger a miss.
+    let step = (body.len() / 24_usize).max(1_usize);
+    let mut expected_calls = calls.load(Ordering::SeqCst);
+    for len in (0..body.len()).step_by(step) {
+        write(&path, reframe(&body[..len])).expect("write truncated pack");
+        let reloaded = adapter.load(LoadGroups { groups: &[group] });
+        expected_calls += 1_usize;
+        assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
+        assert!(reloaded[0].refused.is_empty());
+    }
+
+    // Sweeping byte-flips across payload offsets with valid checksums must never panic.
+    let before_flips = calls.load(Ordering::SeqCst);
+    for offset in (0..body.len()).step_by(step) {
+        let mut flipped = body.to_vec();
+        flipped[offset] ^= 0xFF_u8;
+        write(&path, reframe(&flipped)).expect("write mutated pack");
+        let reloaded = adapter.load(LoadGroups { groups: &[group] });
+        assert!(reloaded[0].refused.is_empty());
+    }
+    assert!(
+        calls.load(Ordering::SeqCst) > before_flips,
+        "mutated payload offsets should trigger fail-closed recompilation"
+    );
 }

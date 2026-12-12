@@ -64,7 +64,35 @@ pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;
 pub use kernels::types::{KernelRun, PreparedStep, Swapped};
 pub use operator_catalog::service::OperatorCatalogService;
-pub use prepare::service::{PrepareService, emit, input, logical_program, node};
+pub use prepare::concepts::prefix_snapshot::types::{
+    AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, BytePredicateSnapshot,
+    CheckPolaritySnapshot, ChildCountIndex, ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot,
+    ExistentialCheckSnapshot, FieldConditionSnapshot, GlobPoolId, HopOpSnapshot, MatcherIndex,
+    MatcherPlanSnapshot, NodeCheckFlags, NodeCheckSnapshot, OptionalComparator, OptionalEdges,
+    OptionalMatcherIndex, OptionalNodeBinding, OptionalSeed, OrdinalValue, PatternAxisSpecSnapshot,
+    PatternDemandSnapshot, PatternGuardSnapshot, PatternRegIndex, PredicateIndex,
+    PrefixAtomSnapshot, PrefixConditionSnapshot, PrefixDedupSnapshot, PrefixExprSnapshot,
+    PrefixFingerprintValue, PrefixMatcherSnapshot, PrefixMaterializeModeSnapshot,
+    PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
+    ProbeStepSnapshot, RegexPoolId, SignedCount, SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
+    TreePatternSnapshot, UnionBranchSnapshot,
+};
+pub use prepare::concepts::snapshot::types::{
+    BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
+    CandidatesSnapshot, ConsumersSnapshot, EmissionModeSnapshot, FaultRiskSnapshot,
+    FileDomainSnapshot, FloatBitPattern, GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot,
+    MembershipSnapshot, MultiplicityBlindnessSnapshot, MultiplicitySnapshot, NodeProfileSnapshot,
+    OptionalAdmission, OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep,
+    OptionalSuccessor, PartitionSubgraphSnapshot, PatternString, PreparedRestoreFault,
+    PreparedSnapshot, PreparedStepSnapshot, ProbeReachabilitySnapshot, ProducerSnapshot,
+    RankMappingSnapshot, RecipeScopeSnapshot, RelationDepsMask, RelationOverflowSnapshot,
+    RuleDemandSnapshot, ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot, ShapePoolId,
+    StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, SuccessorValue, SymbolSetPoolId,
+    TraversalCostSnapshot, WordList,
+};
+pub use prepare::service::{
+    PrepareService, emit, input, logical_program, node, restore_prepared, snapshot_prepared,
+};
 pub use run::concepts::prefix::service as prefix;
 pub use run::concepts::resources::service::{bytes, capture_path};
 pub use run::service::RunService;

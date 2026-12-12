@@ -14,3 +14,9 @@ pub(crate) const LOAD_LOADED_OUTCOME: &[u8] = b"loaded";
 
 /// Outcome recorded when an empty admission envelope needed zero loads.
 pub(crate) const LOAD_EMPTY_OUTCOME: &[u8] = b"empty";
+
+/// Outcome recorded when a precompiled rule pack was restored from the on-disk `.ryopack` cache.
+pub(crate) const LOAD_HIT_OUTCOME: &[u8] = b"hit";
+
+/// Outcome recorded when a rule group missed the on-disk `.ryopack` cache and compiled fresh.
+pub(crate) const LOAD_MISS_OUTCOME: &[u8] = b"miss";

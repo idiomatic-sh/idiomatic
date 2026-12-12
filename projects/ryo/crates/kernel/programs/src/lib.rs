@@ -18,10 +18,17 @@ pub use crate::bind::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundKey, BoundPrograms,
     BoundRule, FilledRead, GateReads, InputSource, RuleReads, TreeNeed,
 };
+pub use crate::load::concepts::snapshot::types::{
+    AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
+    LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
+    PlanPoolId, ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault, RuleIndexEntry,
+    SharedLoadedPlanSnapshot, SnapshotStepIndex,
+};
 pub use crate::load::interface::Load;
 pub use crate::load::service::{
-    LoadService, absent_word, admission, bases, coverage, cut as program_cut, emit as program_emit,
-    hosted, plan as program_plan, programs, symbols,
+    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut as program_cut,
+    emit as program_emit, hosted, plan as program_plan, programs, restore_programs,
+    snapshot_programs, symbols,
 };
 pub use crate::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LinkedLanguage,

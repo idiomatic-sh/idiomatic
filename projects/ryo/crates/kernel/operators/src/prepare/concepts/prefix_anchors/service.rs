@@ -4,12 +4,12 @@ use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, PredKey};
 use crate::prepare::concepts::prefix::types::{
-    AnchorPlan, AnchorWeight, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx, PatternAxisSpec,
-    PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
-    PrefixOutCol, PrefixReg, TreePattern,
+    AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
+    PatternAxisSpec, PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher,
+    PrefixMatcherId, PrefixOutCol, PrefixPatternBytes, PrefixReg, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service::build_node_check;
-use crate::prepare::types::BoundGraph;
+use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_table::{CellWord, Count};
 use ryo_tree::{KindBits, Presence};
 
@@ -351,28 +351,11 @@ fn push_resolved_codes(
     out.extend_from_slice(&local);
 }
 
-/// Build the flat CSR [`PatternKindDispatch`] resolving every `TreePattern` kind word to `KindBits` once.
-pub(crate) fn build_pattern_dispatch(
+/// Build [`PatternKindDispatch`] from a pre-computed kind-word-to-codes map.
+fn build_pattern_dispatch_from_map(
     matchers: &[PrefixMatcher],
-    kind_words: &[CellWord],
+    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
 ) -> PatternKindDispatch {
-    if kind_words.is_empty()
-        || !matchers
-            .iter()
-            .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
-    {
-        return PatternKindDispatch::default();
-    }
-    let mut word_to_codes: rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> =
-        rustc_hash::FxHashMap::default();
-    for (code_idx, &word) in kind_words.iter().enumerate() {
-        if let Ok(code) = u16::try_from(code_idx) {
-            word_to_codes
-                .entry(LiteralWord(u64::from(word)))
-                .or_default()
-                .push(KindBits::from(code));
-        }
-    }
     let mut matcher_node_base = Vec::with_capacity(matchers.len());
     let mut matcher_text_base = Vec::with_capacity(matchers.len());
     let mut node_offsets: Vec<PrefixDispatchOffset> = Vec::new();
@@ -394,20 +377,16 @@ pub(crate) fn build_pattern_dispatch(
             node_offsets.push(PrefixDispatchOffset(
                 u32::try_from(node_codes.len()).unwrap_or(u32::MAX),
             ));
-            push_resolved_codes(&node.required_kinds, &word_to_codes, &mut node_codes);
+            push_resolved_codes(&node.required_kinds, word_to_codes, &mut node_codes);
         }
         text_offsets.push(PrefixDispatchOffset(
             u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
         ));
-        push_resolved_codes(
-            &pattern.upstream_text_kinds,
-            &word_to_codes,
-            &mut text_codes,
-        );
+        push_resolved_codes(&pattern.upstream_text_kinds, word_to_codes, &mut text_codes);
         text_offsets.push(PrefixDispatchOffset(
             u32::try_from(text_codes.len()).unwrap_or(u32::MAX),
         ));
-        push_resolved_codes(&pattern.rhs_text_kinds, &word_to_codes, &mut text_codes);
+        push_resolved_codes(&pattern.rhs_text_kinds, word_to_codes, &mut text_codes);
     }
     node_offsets.push(PrefixDispatchOffset(
         u32::try_from(node_codes.len()).unwrap_or(u32::MAX),
@@ -423,6 +402,55 @@ pub(crate) fn build_pattern_dispatch(
         text_offsets: text_offsets.into_boxed_slice(),
         text_codes: text_codes.into_boxed_slice(),
     }
+}
+
+/// Build the flat CSR [`PatternKindDispatch`] resolving every `TreePattern` kind word to `KindBits` once.
+pub(crate) fn build_pattern_dispatch(
+    matchers: &[PrefixMatcher],
+    kind_words: &[CellWord],
+) -> PatternKindDispatch {
+    if kind_words.is_empty()
+        || !matchers
+            .iter()
+            .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
+    {
+        return PatternKindDispatch::default();
+    }
+    let word_to_codes = map_kind_word_codes(kind_words);
+    build_pattern_dispatch_from_map(matchers, &word_to_codes)
+}
+
+/// Build the flat CSR [`PatternKindDispatch`] directly from interned [`LiteralWord`] kind words.
+pub(crate) fn build_pattern_dispatch_words(
+    matchers: &[PrefixMatcher],
+    kind_words: &[LiteralWord],
+) -> PatternKindDispatch {
+    if kind_words.is_empty()
+        || !matchers
+            .iter()
+            .any(|matcher| matches!(matcher.plan, MatcherPlan::TreePattern(_)))
+    {
+        return PatternKindDispatch::default();
+    }
+    let word_to_codes = map_literal_word_codes(kind_words);
+    build_pattern_dispatch_from_map(matchers, &word_to_codes)
+}
+
+/// Map each interned [`LiteralWord`] kind word to the grammar codes that carry it.
+fn map_literal_word_codes(
+    kind_words: &[LiteralWord],
+) -> rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> {
+    let mut word_to_codes: rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>> =
+        rustc_hash::FxHashMap::default();
+    for (code_idx, &word) in kind_words.iter().enumerate() {
+        if let Ok(code) = u16::try_from(code_idx) {
+            word_to_codes
+                .entry(word)
+                .or_default()
+                .push(KindBits::from(code));
+        }
+    }
+    word_to_codes
 }
 
 /// Map each dictionary kind word in `kind_words` to the grammar codes that carry it.
@@ -467,21 +495,16 @@ fn scatter_matcher(
     }
 }
 
-/// Build the flat CSR `(kind_offsets, kind_entries)` indexed by `u16 KindBits` for single-node matchers.
-pub(crate) fn build_kind_dispatch(
+/// Build the flat CSR `(kind_offsets, kind_entries)` from a pre-computed kind-word map.
+fn build_kind_dispatch_from_map(
     matchers: &[PrefixMatcher],
-    kind_words: &[CellWord],
+    kind_count: Count,
+    word_to_codes: &rustc_hash::FxHashMap<LiteralWord, Vec<KindBits>>,
     offsets: &mut Vec<PrefixDispatchOffset>,
     entries: &mut Vec<PrefixMatcherId>,
 ) {
-    offsets.clear();
-    entries.clear();
-    if kind_words.is_empty() || matchers.is_empty() {
-        return;
-    }
-    let word_to_codes = map_kind_word_codes(kind_words);
-    let kind_count = kind_words.len();
-    let mut counts = vec![0_u32; kind_count];
+    let raw_count = usize::from(kind_count);
+    let mut counts = vec![0_u32; raw_count];
     for matcher in matchers {
         let MatcherPlan::SingleNode { required_kinds, .. } = &matcher.plan else {
             continue;
@@ -496,7 +519,7 @@ pub(crate) fn build_kind_dispatch(
             }
         }
     }
-    offsets.resize(kind_count + 1, PrefixDispatchOffset(0));
+    offsets.resize(raw_count + 1, PrefixDispatchOffset(0));
     let mut total = 0_u32;
     for (idx, count) in counts.iter().enumerate() {
         if let Some(slot) = offsets.get_mut(idx) {
@@ -523,10 +546,108 @@ pub(crate) fn build_kind_dispatch(
         scatter_matcher(
             PrefixMatcherId(mid),
             required_kinds,
-            &word_to_codes,
+            word_to_codes,
             &mut cursor,
             entries,
         );
+    }
+}
+
+/// Build the flat CSR `(kind_offsets, kind_entries)` indexed by `u16 KindBits` for single-node matchers.
+pub(crate) fn build_kind_dispatch(
+    matchers: &[PrefixMatcher],
+    kind_words: &[CellWord],
+    offsets: &mut Vec<PrefixDispatchOffset>,
+    entries: &mut Vec<PrefixMatcherId>,
+) {
+    offsets.clear();
+    entries.clear();
+    if kind_words.is_empty() || matchers.is_empty() {
+        return;
+    }
+    let word_to_codes = map_kind_word_codes(kind_words);
+    build_kind_dispatch_from_map(
+        matchers,
+        Count::from(kind_words.len()),
+        &word_to_codes,
+        offsets,
+        entries,
+    );
+}
+
+/// Build the flat CSR `(kind_offsets, kind_entries)` directly from interned [`LiteralWord`] kind words.
+pub(crate) fn build_kind_dispatch_words(
+    matchers: &[PrefixMatcher],
+    kind_words: &[LiteralWord],
+    offsets: &mut Vec<PrefixDispatchOffset>,
+    entries: &mut Vec<PrefixMatcherId>,
+) {
+    offsets.clear();
+    entries.clear();
+    if kind_words.is_empty() || matchers.is_empty() {
+        return;
+    }
+    let word_to_codes = map_literal_word_codes(kind_words);
+    build_kind_dispatch_from_map(
+        matchers,
+        Count::from(kind_words.len()),
+        &word_to_codes,
+        offsets,
+        entries,
+    );
+}
+
+/// Hash the shared texts, matchers, and node topology tail of a prefix fingerprint.
+fn hash_fingerprint_tail(
+    hasher: &mut rustc_hash::FxHasher,
+    nodes: &[BoundNode],
+    texts: &[PrefixPatternBytes],
+    matchers: &[PrefixMatcher],
+    node_to_matcher: &[Option<PrefixMatcherId>],
+) -> PrefixFingerprint {
+    use std::hash::{Hash as _, Hasher as _};
+
+    texts.len().hash(hasher);
+    for text in texts {
+        text.hash(hasher);
+    }
+    matchers.len().hash(hasher);
+    for matcher in matchers {
+        matcher.hash(hasher);
+    }
+    nodes.len().hash(hasher);
+    for (node, entry) in nodes.iter().zip(node_to_matcher) {
+        entry.map_or(u64::MAX, |id| u64::from(id.0)).hash(hasher);
+        node.inputs.len().hash(hasher);
+        for &input in &node.inputs {
+            u32::from(input).hash(hasher);
+        }
+    }
+    let finished = hasher.finish();
+    PrefixFingerprint(if finished == 0 { 1 } else { finished })
+}
+
+/// Reconstruct the canonical [`PredKey`] from a restored [`BytePredicate`].
+fn byte_predicate_key(predicate: &BytePredicate) -> PredKey {
+    match predicate {
+        BytePredicate::Eq(bytes) => PredKey::Eq(bytes.clone()),
+        BytePredicate::Ne(bytes) => PredKey::Ne(bytes.clone()),
+        BytePredicate::InSet(set) => PredKey::InSet(set.clone()),
+        BytePredicate::NotInSet(set) => PredKey::NotInSet(set.clone()),
+        BytePredicate::StartsWith(bytes) => PredKey::StartsWith(bytes.clone()),
+        BytePredicate::EndsWith(bytes) => PredKey::EndsWith(bytes.clone()),
+        BytePredicate::Regex(re) => PredKey::Regex(re.as_str().into()),
+        BytePredicate::Glob(glob) => PredKey::Glob(
+            glob.compiled
+                .patterns()
+                .iter()
+                .map(|pat| pat.as_str().into())
+                .collect(),
+            glob.interpreted
+                .iter()
+                .map(|entry| entry.pattern.0.clone())
+                .collect(),
+        ),
     }
 }
 
@@ -537,11 +658,11 @@ pub(crate) fn compute_fingerprint(
         PredKey,
         crate::prepare::concepts::prefix::types::PrefixPredicateId,
     >,
-    texts: &[crate::prepare::concepts::prefix::types::PrefixPatternBytes],
+    texts: &[PrefixPatternBytes],
     matchers: &[PrefixMatcher],
     node_to_matcher: &[Option<PrefixMatcherId>],
 ) -> PrefixFingerprint {
-    use std::hash::{Hash as _, Hasher as _};
+    use std::hash::Hash as _;
 
     let mut hasher = rustc_hash::FxHasher::default();
     pred_keys.len().hash(&mut hasher);
@@ -552,24 +673,29 @@ pub(crate) fn compute_fingerprint(
         id.hash(&mut hasher);
         key.hash(&mut hasher);
     }
-    texts.len().hash(&mut hasher);
-    for text in texts {
-        text.hash(&mut hasher);
+    hash_fingerprint_tail(&mut hasher, &graph.nodes, texts, matchers, node_to_matcher)
+}
+
+/// Deterministically recompute the exact 64-bit prefix fingerprint from restored parts so
+/// deserialization never trusts a persisted fingerprint value.
+pub(crate) fn compute_fingerprint_from_parts(
+    nodes: &[BoundNode],
+    predicates: &[BytePredicate],
+    texts: &[PrefixPatternBytes],
+    matchers: &[PrefixMatcher],
+    node_to_matcher: &[Option<PrefixMatcherId>],
+) -> PrefixFingerprint {
+    use std::hash::Hash as _;
+
+    if matchers.is_empty() {
+        return PrefixFingerprint(0);
     }
-    matchers.len().hash(&mut hasher);
-    for matcher in matchers {
-        matcher.hash(&mut hasher);
+    let mut hasher = rustc_hash::FxHasher::default();
+    predicates.len().hash(&mut hasher);
+    for (idx, pred) in predicates.iter().enumerate() {
+        let id = u32::try_from(idx).unwrap_or(u32::MAX);
+        id.hash(&mut hasher);
+        byte_predicate_key(pred).hash(&mut hasher);
     }
-    graph.nodes.len().hash(&mut hasher);
-    for (node, entry) in graph.nodes.iter().zip(node_to_matcher) {
-        entry
-            .map_or(u64::MAX, |id| u64::from(id.0))
-            .hash(&mut hasher);
-        node.inputs.len().hash(&mut hasher);
-        for &input in &node.inputs {
-            u32::from(input).hash(&mut hasher);
-        }
-    }
-    let finished = hasher.finish();
-    PrefixFingerprint(if finished == 0 { 1 } else { finished })
+    hash_fingerprint_tail(&mut hasher, nodes, texts, matchers, node_to_matcher)
 }

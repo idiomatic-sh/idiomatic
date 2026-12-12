@@ -104,6 +104,10 @@ emit n subject \"file\" key(\"span\");";
         super::service::binding_nodes(&constructed, b0),
         super::types::BindingNodes::Present([custom_node].as_slice())
     );
+    assert_eq!(
+        super::service::step_nodes_map(&constructed).get(&b0),
+        Some(&vec![custom_node])
+    );
 }
 
 #[test]
