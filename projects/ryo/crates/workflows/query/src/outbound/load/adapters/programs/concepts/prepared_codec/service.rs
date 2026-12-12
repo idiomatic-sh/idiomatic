@@ -13,7 +13,8 @@ use super::super::pack_wire::service::{
 use super::super::pack_wire::types::{
     WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
 };
-use super::super::prefix_codec::service::{dec_prefix, enc_prefix};
+use super::super::prefix_codec::service::PrefixEncoder;
+use super::super::prefix_codec::service::dec_prefix;
 use super::super::step_codec::service::{dec_prepared_step, enc_prepared_step};
 use ryo_operators::{
     BoundNodeSnapshot, BoundObservationPlace, BoundSource, CallPoolId, ColumnOrigin, ColumnSet,
@@ -567,12 +568,17 @@ fn dec_node(reader: &mut WireReader<'_>) -> Result<BoundNodeSnapshot, PackDecode
 pub(crate) struct PreparedEncoder<I> {
     /// Root load recorder.
     instruments: I,
+    /// Encoder for prefixes.
+    prefixes: PrefixEncoder<I>,
 }
 
 impl<I: instrumentation::Instruments> PreparedEncoder<I> {
     /// Bind the load recorder once at cache construction.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            prefixes: PrefixEncoder::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Write [`PreparedSnapshot`].
@@ -631,7 +637,7 @@ impl<I: instrumentation::Instruments> PreparedEncoder<I> {
                         write_u32(inner, WireU32(u32::from(id)));
                     });
                 });
-                enc_prefix(writer, &snap.prefix);
+                self.prefixes.enc_prefix(writer, &snap.prefix);
             },
         );
     }
