@@ -132,3 +132,14 @@ fn source_not_text_before_rows() {
         "a source that is no text"
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::FitsRendered,
+        crate::OperatorName::FitsRendered,
+        &[0],
+        crate::test_operations::schema(),
+        crate::cases::Recipe::Read,
+    );
+}

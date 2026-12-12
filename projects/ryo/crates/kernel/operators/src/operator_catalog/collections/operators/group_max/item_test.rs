@@ -30,3 +30,14 @@ fn maximum_keeps_all_signed_ties_in_input_order() {
         Vec::<Vec<u64>>::new()
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::GroupMax,
+        crate::OperatorName::GroupMax,
+        &[0],
+        crate::test_operations::schema(),
+        crate::cases::Recipe::Read,
+    );
+}

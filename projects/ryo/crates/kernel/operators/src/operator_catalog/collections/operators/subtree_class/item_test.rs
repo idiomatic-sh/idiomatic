@@ -197,3 +197,14 @@ fn subtree_fixture() -> ([Shape; 4], [TestTable; 4]) {
     ];
     (shapes, rows)
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::SubtreeClass,
+        crate::OperatorName::SubtreeClass,
+        &[0, 1, 2, 3],
+        crate::cases::appended(&[("output", CellKind::Number)]),
+        crate::cases::Recipe::Read,
+    );
+}

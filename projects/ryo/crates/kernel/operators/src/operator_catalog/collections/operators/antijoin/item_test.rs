@@ -738,3 +738,14 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Antijoin,
+        crate::OperatorName::Antijoin,
+        &[0, 1],
+        crate::test_operations::schema(),
+        crate::cases::Recipe::Read,
+    );
+}

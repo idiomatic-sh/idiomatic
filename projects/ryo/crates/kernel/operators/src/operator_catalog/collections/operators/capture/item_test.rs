@@ -123,3 +123,14 @@ fn capture_resident_dictionary() {
     assert_eq!(output.rows_as_words().len(), 3);
     assert_eq!(<&[u8]>::from(words.text(seed)), resident.as_slice());
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Capture,
+        crate::OperatorName::Capture,
+        &[0],
+        crate::cases::appended(&[("part", ryo_table::CellKind::Symbol)]),
+        crate::cases::Recipe::Read,
+    );
+}

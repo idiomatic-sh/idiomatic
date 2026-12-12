@@ -206,3 +206,14 @@ fn refuses() {
         &subject((vec![span(3, 2), number(1)], 0, 1, 3)),
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::SpanBetween,
+        crate::OperatorName::SpanBetween,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Span)]),
+        crate::cases::Recipe::Read,
+    );
+}

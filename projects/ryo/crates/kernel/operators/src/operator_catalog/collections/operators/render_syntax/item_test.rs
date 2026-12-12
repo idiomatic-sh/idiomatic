@@ -33,3 +33,14 @@ fn physical_render() -> Result<(), crate::OperatorFault> {
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::RenderSyntax,
+        crate::OperatorName::RenderSyntax,
+        &[0],
+        crate::cases::appended(&[("output", ryo_table::CellKind::Symbol)]),
+        crate::cases::Recipe::Read,
+    );
+}

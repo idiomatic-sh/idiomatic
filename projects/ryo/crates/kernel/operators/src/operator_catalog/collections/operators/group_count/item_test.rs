@@ -102,3 +102,17 @@ fn physical_hash_index() -> Result<(), OperatorFault> {
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::GroupCount,
+        crate::OperatorName::GroupCount,
+        &[0],
+        crate::cases::projected(&[
+            ("key", ryo_table::CellKind::Number),
+            ("count", ryo_table::CellKind::Number),
+        ]),
+        crate::cases::Recipe::Read,
+    );
+}

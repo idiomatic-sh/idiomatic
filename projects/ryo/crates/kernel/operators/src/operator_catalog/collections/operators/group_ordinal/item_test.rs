@@ -38,3 +38,14 @@ fn ordinal_counts_strictly_lower_distinct_rows() {
         Vec::<Vec<u64>>::new()
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::GroupOrdinal,
+        crate::OperatorName::GroupOrdinal,
+        &[0],
+        crate::cases::appended(&[("output", ryo_table::CellKind::Number)]),
+        crate::cases::Recipe::Read,
+    );
+}

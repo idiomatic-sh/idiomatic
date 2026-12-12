@@ -392,3 +392,14 @@ fn domain_physical_plan_collections_kernels_ordered_match_item_test_succeeds()
 -> Result<(), OperatorFault> {
     dispatch::test::check()
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::OrderedMatch,
+        crate::OperatorName::OrderedMatch,
+        &[0, 1],
+        crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),
+        crate::cases::Recipe::Read,
+    );
+}

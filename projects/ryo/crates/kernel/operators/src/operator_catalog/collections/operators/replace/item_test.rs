@@ -141,3 +141,14 @@ fn replacement_distinguishes_a_reserved_empty_spelling_from_a_missing_identity()
         );
     }
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Replace,
+        crate::OperatorName::Replace,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Symbol)]),
+        crate::cases::Recipe::Pattern,
+    );
+}

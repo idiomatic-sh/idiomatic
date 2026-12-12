@@ -125,3 +125,14 @@ fn extend_refuses() {
         &result,
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Extend,
+        crate::OperatorName::Extend,
+        &[0],
+        crate::cases::appended(&[("extra", ryo_table::CellKind::Symbol)]),
+        crate::cases::Recipe::Read,
+    );
+}

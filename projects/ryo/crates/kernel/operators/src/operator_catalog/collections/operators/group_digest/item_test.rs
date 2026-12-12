@@ -219,3 +219,18 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::GroupDigest,
+        crate::OperatorName::GroupDigest,
+        &[0],
+        crate::cases::projected(&[
+            ("key", CellKind::Number),
+            ("digest", CellKind::Number),
+            ("count", CellKind::Number),
+        ]),
+        crate::cases::Recipe::Read,
+    );
+}

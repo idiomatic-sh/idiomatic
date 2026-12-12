@@ -378,3 +378,21 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
         assert_eq!(opened, expected_columns);
     }
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::OrderedDfs,
+        crate::OperatorName::OrderedDfs,
+        &[0, 1],
+        crate::cases::projected(&[
+            ("key", CellKind::Number),
+            ("node", CellKind::Node),
+            ("parent", CellKind::Node),
+            ("child", CellKind::Node),
+            ("key", CellKind::Number),
+            ("output", CellKind::Number),
+        ]),
+        crate::cases::Recipe::Read,
+    );
+}

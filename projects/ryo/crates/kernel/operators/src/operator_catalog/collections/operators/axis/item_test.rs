@@ -395,3 +395,14 @@ fn domain_physical_plan_collections_kernels_directed_walk_item_test_succeeds() {
 }
 #[cfg(test)]
 mod graph;
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Axis,
+        crate::OperatorName::Axis,
+        &[0, 1, 2],
+        crate::cases::appended(&[("related", CellKind::Node)]),
+        crate::cases::Recipe::Read,
+    );
+}

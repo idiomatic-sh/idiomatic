@@ -101,3 +101,14 @@ fn scenario_follow_answers_each_source_s_fixed_points_and_no_row_for_a_dead_end(
         Vec::<Vec<u64>>::new()
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Follow,
+        crate::OperatorName::Follow,
+        &[0],
+        crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),
+        crate::cases::Recipe::Read,
+    );
+}

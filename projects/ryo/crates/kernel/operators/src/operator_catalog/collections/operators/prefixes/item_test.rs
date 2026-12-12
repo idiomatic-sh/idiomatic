@@ -90,3 +90,14 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
     ));
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Prefixes,
+        crate::OperatorName::Prefixes,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Symbol)]),
+        crate::cases::Recipe::Read,
+    );
+}

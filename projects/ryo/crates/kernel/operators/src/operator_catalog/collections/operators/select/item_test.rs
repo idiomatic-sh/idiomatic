@@ -358,3 +358,14 @@ fn domain_select_service_test_succeeds() -> Result<(), OperatorFault> {
 }
 
 mod native;
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Select,
+        crate::OperatorName::Select,
+        &[0],
+        crate::test_operations::schema(),
+        crate::cases::Recipe::Read,
+    );
+}

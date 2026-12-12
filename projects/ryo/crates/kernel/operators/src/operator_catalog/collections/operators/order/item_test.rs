@@ -135,3 +135,14 @@ fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Order,
+        crate::OperatorName::Order,
+        &[0],
+        crate::cases::appended(&[("rank", CellKind::Number), ("step", CellKind::Number)]),
+        crate::cases::Recipe::Read,
+    );
+}

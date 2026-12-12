@@ -183,3 +183,21 @@ fn cycles_and_multiple_minimal_upper_bounds_are_refused() {
     );
     assert_eq!(diamond, Ok(vec![vec![7, 1, 1, 2, 0, 3, 3]]));
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Worklist,
+        crate::OperatorName::Worklist,
+        &[0, 1, 2],
+        crate::cases::projected(&[
+            ("node", CellKind::Node),
+            ("parent", CellKind::Node),
+            ("child", CellKind::Node),
+            ("order", CellKind::Number),
+            ("state", CellKind::Number),
+            ("output", CellKind::Number),
+        ]),
+        crate::cases::Recipe::Read,
+    );
+}

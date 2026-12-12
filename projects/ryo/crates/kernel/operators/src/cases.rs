@@ -49,3 +49,218 @@ fn historical_receipts_follow_the_assertion() {
     }
     assert_eq!(emitted, ["value", "refusal"]);
 }
+
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem;
+use crate::{
+    OperatorCall, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorName,
+};
+use ryo_table::{CellKind, Shape, ShapeColumn, table::service::columns};
+
+/// Expected new columns following the entire input schema, in declaration order.
+pub(crate) fn appended(fields: &[(&str, CellKind)]) -> Shape {
+    let input = crate::test_operations::schema();
+    columns(&input)
+        .iter()
+        .cloned()
+        .chain(fields.iter().map(|(name, kind)| ShapeColumn {
+            name: (*name).to_owned().into(),
+            kind: *kind,
+        }))
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// An output with no implicit input columns.
+pub(crate) fn projected(fields: &[(&str, CellKind)]) -> Shape {
+    fields
+        .iter()
+        .map(|(name, kind)| ShapeColumn {
+            name: (*name).to_owned().into(),
+            kind: *kind,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// The result of binding the authored fixture before reading a row.
+pub(crate) enum Recipe {
+    /// No additional state.
+    Read,
+    /// Ordered input ordinals.
+    Columns(&'static [u32]),
+    /// Compiled lowercase matcher.
+    Pattern,
+    /// One layer containing the fixture's spelling.
+    Ranks,
+    /// A single interned literal.
+    Rows,
+}
+
+/// Select a typed fixture by its call variant, independently of the catalog's dispatch.
+pub(crate) trait OperatorFixture: OperatorsItem {
+    /// The variant's authored arguments, only for its own implementation.
+    fn sample(call: &OperatorCall) -> Option<&Self::Arguments>;
+}
+
+/// The closed collection binds each concrete type to exactly one variant.
+/// No separate list can pair an item with its sibling's input.
+macro_rules! fixture_arguments {
+    ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
+        $(
+            impl OperatorFixture for crate::operator_catalog::collections::operators::$module::item::$variant {
+                fn sample(call: &OperatorCall) -> Option<&Self::Arguments> {
+                    if let OperatorCall::$variant(args) = call {
+                        Some(args)
+                    } else {
+                        None
+                    }
+                }
+            }
+        )+
+    };
+}
+crate::operator_catalog::schema::collection!(fixture_arguments);
+
+/// Exercise the concrete item's entire typed interface before issuing a test receipt.
+pub(crate) fn check_operator<T>(
+    subject: &T,
+    expected: OperatorName,
+    sources: &[usize],
+    output: Shape,
+    recipe: Recipe,
+) where
+    T: OperatorFixture,
+{
+    let mut calls = crate::test_operations::calls();
+    // Preserve the repeated first input after the reordered right-hand side.
+    for call in &mut calls {
+        if let OperatorCall::Union(union) = call {
+            union.extra.push(union.left);
+        }
+    }
+    let mut selected = calls
+        .iter()
+        .filter_map(|call| T::sample(call).map(|args| (call, args)));
+    let (call, args) = selected
+        .next()
+        .expect("one authored fixture for this member");
+    assert!(selected.next().is_none(), "ambiguous authored fixture");
+    let kit = instrumentation::recording::Recorder::default();
+    let catalog = OperatorCatalogService::new(kit.clone());
+    assert_eq!(T::NAME, expected, "concrete operator identity");
+    assert_eq!(catalog.name(call), expected);
+    let ids = crate::StepInputs(sources.iter().copied().map(Into::into).collect());
+    assert_eq!(T::inputs(args), ids, "ordered producer references");
+    assert_eq!(catalog.inputs(call), ids);
+    let input = crate::test_operations::schema();
+    let count = if expected == OperatorName::Base {
+        1
+    } else {
+        sources.len()
+    };
+    let reversed = Shape::from(columns(&input).iter().rev().cloned().collect::<Vec<_>>());
+    let mut shapes = vec![&input; count];
+    if let Some(right) = shapes.get_mut(1) {
+        *right = &reversed;
+    }
+    assert_eq!(T::shape(args, &shapes).as_ref(), Ok(&output));
+    assert_eq!(catalog.shape(call, &shapes), Ok(output));
+    let mut symbols =
+        ryo_symbols::Dictionary::new(&ryo_symbols::FrozenDictionary::default(), kit.clone());
+    let bound = T::prepare(args, &shapes, &mut symbols).expect("valid operator binding");
+    check_recipe(recipe, bound, &symbols);
+    if expected == OperatorName::Rows {
+        let invalid = OperatorCall::Rows(
+            crate::RowsArguments {
+                columns: vec!["key".to_owned().into()],
+                rows: vec![crate::ConstantRow { cells: Vec::new() }],
+            }
+            .into(),
+        );
+        let bad_args = T::sample(&invalid).expect("literal rows");
+        assert_eq!(
+            T::prepare(bad_args, &[], &mut symbols).expect_err("short row"),
+            OperatorFault::LiteralRowWidth
+        );
+    } else {
+        assert_eq!(T::shape(args, &[]), Err(OperatorFault::MissingInput));
+        assert_eq!(catalog.shape(call, &[]), Err(OperatorFault::MissingInput));
+    }
+    let snapshot = kit.snapshot().expect("balanced schema requests");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let requests = if expected == OperatorName::Rows { 1 } else { 2 };
+    assert_eq!(points["operators.catalog.shape"].calls, requests);
+    ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_operator::<T>), subject);
+}
+
+/// Inspect prepared values independently of catalog dispatch and execution.
+fn check_recipe(expected: Recipe, bound: BoundOperation, symbols: &impl ryo_symbols::Lookup) {
+    match (expected, bound) {
+        (Recipe::Read, BoundOperation::Read) => {}
+        (Recipe::Columns(indices), BoundOperation::Columns(actual)) => {
+            assert_eq!(
+                actual.iter().copied().map(u32::from).collect::<Vec<_>>(),
+                indices
+            );
+        }
+        (Recipe::Pattern, BoundOperation::Pattern(Ok(pattern))) => {
+            assert_eq!(pattern.as_str(), "[a-z]+");
+            assert!(pattern.is_match(b"42name"));
+            assert!(!pattern.is_match(b"AB12"));
+        }
+        (Recipe::Ranks, BoundOperation::Ranks(Ok(layers))) => {
+            assert_eq!(layers.0.len(), 1);
+            assert_eq!(
+                layers.0.get(b"django/ModelQuery".as_slice()),
+                Some(&0_u64.into())
+            );
+        }
+        (Recipe::Rows, BoundOperation::Rows(rows)) => {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].len(), 1);
+            assert_eq!(<&[u8]>::from(symbols.text(rows[0][0])), b"key");
+        }
+        (_, other) => panic!("unexpected prepared recipe {other:?}"),
+    }
+}
+
+#[test]
+fn compatible_arguments_cannot_substitute_another_operator() {
+    let failure = std::panic::catch_unwind(|| {
+        check_operator(
+            &crate::operator_catalog::collections::operators::group_max::item::GroupMax,
+            OperatorName::GroupMin,
+            &[0],
+            crate::test_operations::schema(),
+            Recipe::Read,
+        );
+    })
+    .expect_err("GroupMax cannot witness GroupMin");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .expect("identity mismatch")
+            .contains("concrete operator identity")
+    );
+}
+
+#[test]
+fn union_rejects_the_right_sources_in_the_wrong_order() {
+    let failure = std::panic::catch_unwind(|| {
+        check_operator(
+            &crate::operator_catalog::collections::operators::union::item::Union,
+            OperatorName::Union,
+            &[1, 0, 0],
+            crate::test_operations::schema(),
+            Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        );
+    })
+    .expect_err("written order must be preserved");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .expect("source order mismatch")
+            .contains("ordered producer references")
+    );
+}

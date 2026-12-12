@@ -216,3 +216,14 @@ fn domain_physical_plan_collections_kernels_components_item_test_succeeds() {
         &crate::test_dispatch::union_entered("operators.kernel.cycles"),
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Cycles,
+        crate::OperatorName::Cycles,
+        &[0],
+        crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),
+        crate::cases::Recipe::Read,
+    );
+}

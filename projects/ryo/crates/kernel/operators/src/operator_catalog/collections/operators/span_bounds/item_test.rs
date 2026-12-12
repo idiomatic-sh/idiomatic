@@ -165,3 +165,17 @@ fn physical_text_map_dispatch() {
         );
     }
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::SpanBounds,
+        crate::OperatorName::SpanBounds,
+        &[0],
+        crate::cases::appended(&[
+            ("start_output", CellKind::Number),
+            ("end_output", CellKind::Number),
+        ]),
+        crate::cases::Recipe::Read,
+    );
+}

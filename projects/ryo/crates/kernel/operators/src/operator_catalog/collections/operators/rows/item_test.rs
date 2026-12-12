@@ -124,3 +124,14 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &Rows,
+        crate::OperatorName::Rows,
+        &[],
+        crate::cases::projected(&[("name", ryo_table::CellKind::Symbol)]),
+        crate::cases::Recipe::Rows,
+    );
+}

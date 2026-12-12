@@ -136,3 +136,14 @@ fn refuses() {
     }
     assert_eq!(ranked(&[], PlanConstant::Absent), Ok(vec![]));
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Rank,
+        crate::OperatorName::Rank,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Number)]),
+        crate::cases::Recipe::Ranks,
+    );
+}

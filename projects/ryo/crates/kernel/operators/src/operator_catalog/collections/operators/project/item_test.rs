@@ -300,3 +300,14 @@ fn physical_project() -> Result<(), OperatorFault> {
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Project,
+        crate::OperatorName::Project,
+        &[0],
+        crate::cases::projected(&[("key", CellKind::Number), ("node", CellKind::Node)]),
+        crate::cases::Recipe::Columns(&[3, 0]),
+    );
+}

@@ -207,3 +207,14 @@ fn refuses() {
         );
     }
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Words,
+        crate::OperatorName::Words,
+        &[0],
+        crate::cases::appended(&[("word", CellKind::Symbol)]),
+        crate::cases::Recipe::Read,
+    );
+}

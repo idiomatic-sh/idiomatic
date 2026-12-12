@@ -14,3 +14,14 @@ fn difference_case_table() -> Result<(), crate::OperatorFault> {
     );
     Ok(())
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Difference,
+        crate::OperatorName::Difference,
+        &[0, 1],
+        crate::test_operations::schema(),
+        crate::cases::Recipe::Columns(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]),
+    );
+}

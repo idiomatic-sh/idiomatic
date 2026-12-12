@@ -88,3 +88,14 @@ fn restricted_reads_require_a_file_key_and_ignore_absent_or_excluded_file_words(
         Ok(vec![(2, 1)])
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::AsOf,
+        crate::OperatorName::AsOf,
+        &[0, 1],
+        crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),
+        crate::cases::Recipe::Read,
+    );
+}

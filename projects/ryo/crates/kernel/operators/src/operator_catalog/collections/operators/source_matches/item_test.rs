@@ -394,3 +394,14 @@ fn physical_captures() {
         );
     }
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::SourceMatches,
+        crate::OperatorName::SourceMatches,
+        &[0],
+        crate::cases::appended(&[("output", CellKind::Span)]),
+        crate::cases::Recipe::Pattern,
+    );
+}

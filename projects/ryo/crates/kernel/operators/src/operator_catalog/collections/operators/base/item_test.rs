@@ -133,3 +133,14 @@ fn domain_tree_cells_service_test_succeeds() {
         &node_tables,
     );
 }
+
+#[test]
+fn operator_contract() {
+    crate::cases::check_operator(
+        &super::item::Base,
+        crate::OperatorName::Base,
+        &[],
+        crate::test_operations::schema(),
+        crate::cases::Recipe::Read,
+    );
+}
