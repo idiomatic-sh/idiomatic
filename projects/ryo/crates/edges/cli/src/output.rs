@@ -16,8 +16,8 @@ pub(crate) mod schemas;
 #[path = "output_test.rs"]
 mod tests;
 
+use crate::output::render::types::Held;
 use std::io::Write as _;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::outcome::Outcome;
 use crate::outcome::remedy::Remedy;
@@ -70,48 +70,57 @@ where
     schemas::write_rows(out, document, report)
 }
 
-/// Prints `answer` through `render` and ends the command as `outcome`, or as
-/// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
-/// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
-pub(crate) fn present(render: &dyn Render, answer: &impl Encoded, outcome: Outcome) -> Outcome {
-    render.settle();
-    match render.answer(answer) {
-        Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
-        Ok(()) | Err(_) => outcome,
-    }
-}
-
-/// Streams the answer `body` writes through `render`: through the pager on a terminal, to stdout
-/// otherwise, and nowhere under `--quiet`. Ends as [`Outcome::Error`] when the pager cannot be
-/// spawned or waited for, and as `outcome` otherwise.
-pub(crate) fn stream(
-    render: &dyn Render,
-    outcome: Outcome,
-    body: impl FnOnce(Box<dyn std::io::Write + Send>),
-) -> Outcome {
-    render.settle();
-    match render.write_with(Box::new(body)) {
-        Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
-        Ok(()) | Err(_) => outcome,
-    }
-}
-
-/// The bytes a run writes while it works, held to be written when it ends well: a run that stops on
-/// the way leaves stdout without a prefix of a document.
-#[derive(Clone, Debug, Default)]
-struct Held(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Held {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
+impl dyn Render + '_ {
+    /// Prints `answer` through `render` and ends the command as `outcome`, or as
+    /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
+    /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.
+    pub(crate) fn present(&self, answer: &impl Encoded, outcome: Outcome) -> Outcome {
+        self.settle();
+        match self.answer(answer) {
+            Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
+            Ok(()) | Err(_) => outcome,
+        }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+    /// Streams the answer `body` writes through `render`: through the pager on a terminal, to stdout
+    /// otherwise, and nowhere under `--quiet`. Ends as [`Outcome::Error`] when the pager cannot be
+    /// spawned or waited for, and as `outcome` otherwise.
+    pub(crate) fn stream(
+        &self,
+        outcome: Outcome,
+        body: impl FnOnce(Box<dyn std::io::Write + Send>),
+    ) -> Outcome {
+        self.settle();
+        match self.write_with(Box::new(body)) {
+            Err(failed) if failed.kind() != std::io::ErrorKind::BrokenPipe => unwritten(&failed),
+            Ok(()) | Err(_) => outcome,
+        }
+    }
+
+    /// Says why the command could not answer, `error` with each cause beneath it once
+    /// (`error: cause: cause`), then what to do next (`help: …`), on stderr in every format,
+    /// and ends the command as `outcome`, unless stderr refuses delivery.
+    pub(crate) fn fail(
+        &self,
+        error: &(impl std::error::Error + Remedy),
+        outcome: Outcome,
+    ) -> Outcome {
+        self.settle();
+        let mut message = error.to_string();
+        let mut cause = error.source();
+        while let Some(source) = cause {
+            message.push_str(": ");
+            message.push_str(&source.to_string());
+            cause = source.source();
+        }
+        match writeln!(
+            anstream::stderr().lock(),
+            "error: {message}\nhelp: {}",
+            error.next()
+        ) {
+            Ok(()) => outcome,
+            Err(_) => Outcome::Error,
+        }
     }
 }
 
@@ -123,18 +132,17 @@ impl std::io::Write for Held {
 ///
 /// `body`'s own failure, or `unwritable` of the error `out` refused the document with.
 pub(crate) fn written<E>(
-    render: &dyn Render,
+    document: Document,
     mut out: Box<dyn std::io::Write + Send>,
     body: impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>,
     unwritable: impl FnOnce(&std::io::Error) -> E,
 ) -> Result<(), E> {
-    if render.document() != Document::Whole {
+    if document != Document::Whole {
         return body(out);
     }
     let held = Held::default();
     body(Box::new(held.clone()))?;
-    let document = std::mem::take(&mut *held.0.lock().unwrap_or_else(PoisonError::into_inner));
-    out.write_all(&document)
+    out.write_all(&held.take())
         .and_then(|()| out.flush())
         .map_err(|error| unwritable(&error))
 }
@@ -148,32 +156,6 @@ pub(crate) fn unwritten(failed: &std::io::Error) -> Outcome {
         "error: could not write the answer to stdout: {failed}\nhelp: give the command a stdout that takes its answer (a full disk or a closed file refuses it), or pass `--quiet`"
     );
     Outcome::Error
-}
-
-/// Says why the command could not answer, `error` with each cause beneath it once
-/// (`error: cause: cause`), then what to do next (`help: …`), on stderr in every format,
-/// and ends the command as `outcome`, unless stderr refuses delivery.
-pub(crate) fn fail(
-    render: &dyn Render,
-    error: &(impl std::error::Error + Remedy),
-    outcome: Outcome,
-) -> Outcome {
-    render.settle();
-    let mut message = error.to_string();
-    let mut cause = error.source();
-    while let Some(source) = cause {
-        message.push_str(": ");
-        message.push_str(&source.to_string());
-        cause = source.source();
-    }
-    match writeln!(
-        anstream::stderr().lock(),
-        "error: {message}\nhelp: {}",
-        error.next()
-    ) {
-        Ok(()) => outcome,
-        Err(_) => Outcome::Error,
-    }
 }
 
 /// Says that the command panicked: what happened, where, and where to report it, on stderr,

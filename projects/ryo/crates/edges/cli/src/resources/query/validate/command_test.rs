@@ -79,7 +79,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(line: Input) -> Result<Value, Failure> {
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Error)?;
-    let quiet = render(Format::Quiet, ProgressSlot::default());
+    let quiet = render(
+        Format::Quiet,
+        ProgressSlot::default(),
+        crate::output::render::types::Destination::Console,
+        Off,
+    );
     let registered = LanguageRegistry::new(Off)
         .connect()
         .expect("all nine languages link");

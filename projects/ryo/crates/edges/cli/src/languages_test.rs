@@ -42,7 +42,12 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         root,
         WorkerCount::from(1_u32),
         registered,
-        render(Format::Quiet, ProgressSlot::default()),
+        render(
+            Format::Quiet,
+            ProgressSlot::default(),
+            crate::output::render::types::Destination::Console,
+            Off,
+        ),
         Off,
     );
     let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);

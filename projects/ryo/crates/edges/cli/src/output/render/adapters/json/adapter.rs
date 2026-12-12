@@ -1,43 +1,50 @@
 //! JSON render adapter: one compact JSON document written only when the run ends well.
 
-use std::io::Write as _;
-
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::Document;
+use crate::output::render::types::{Destination, Document};
+use crate::output::render::types::{RenderPoint, RenderSession};
 
 /// Renders answers as compact JSON documents, drawing progress into `slot`.
 #[derive(Clone, Debug)]
-pub(crate) struct JsonRender {
-    /// Run-scoped progress slot.
-    slot: ProgressSlot,
+pub(crate) struct JsonRender<I> {
+    /// Instrumentation and progress for this invocation.
+    context: RenderSession<I>,
+    /// Answer destination chosen at composition.
+    destination: Destination,
 }
 
-impl JsonRender {
+impl<I> JsonRender<I> {
     /// Builds a JSON render holding `slot`.
     #[must_use = "box JsonRender as a Render"]
-    pub(crate) const fn new(slot: ProgressSlot) -> Self {
-        Self { slot }
+    pub(crate) const fn new(kit: I, slot: ProgressSlot, destination: Destination) -> Self {
+        Self {
+            context: RenderSession { kit, slot },
+            destination,
+        }
     }
 }
 
-impl Render for JsonRender {
+impl<I: instrumentation::Instruments> Render for JsonRender<I> {
     fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
-        let mut stdout = anstream::stdout().lock();
-        answer.json(&mut stdout).and_then(|()| writeln!(stdout))?;
-        stdout.flush()
+        self.context.kit.measure(RenderPoint::Json.into(), || {
+            self.destination.write(|stdout| {
+                answer.json(stdout).and_then(|()| writeln!(stdout))?;
+                stdout.flush()
+            })
+        })
     }
 
     fn write_with(
         &self,
         body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
     ) -> std::io::Result<()> {
-        body(Box::new(std::io::BufWriter::new(anstream::stdout())));
+        self.destination.stream(body);
         Ok(())
     }
 
     fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Drawn(self.slot.clone())
+        ProgressShown::Drawn(self.context.slot.clone())
     }
 
     fn document(&self) -> Document {
@@ -45,6 +52,6 @@ impl Render for JsonRender {
     }
 
     fn settle(&self) {
-        self.slot.settle();
+        self.context.slot.settle();
     }
 }

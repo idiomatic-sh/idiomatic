@@ -52,7 +52,12 @@ fn settle_succeeds_leaving_no_line() {
     slot.settle();
     slot.settle();
     slot.assert_no_bar();
-    let quiet = render(Format::Quiet, slot);
+    let quiet = render(
+        Format::Quiet,
+        slot,
+        crate::output::render::types::Destination::Console,
+        instrumentation::Off,
+    );
     assert!(
         matches!(
             layer::<tracing_subscriber::Registry>(quiet.progress_shown()),

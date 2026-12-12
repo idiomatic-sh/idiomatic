@@ -5,7 +5,7 @@ use super::render::adapters::markdown::adapter::MarkdownRender;
 use super::render::factory::render;
 use super::render::interface::Encoded;
 use super::render::types::Format;
-use super::{FormatSwitch, present, unwritten, written};
+use super::{FormatSwitch, unwritten, written};
 use crate::outcome::Outcome;
 
 /// An answer of one line of text, as a command's `schemas.rs` would write it.
@@ -70,9 +70,14 @@ fn quiet_succeeds_over_every_other_flag() {
 /// A quiet answer prints nothing and preserves the outcome.
 #[test]
 fn print_succeeds_quietly() {
-    let quiet = render(Format::Quiet, ProgressSlot::default());
+    let quiet = render(
+        Format::Quiet,
+        ProgressSlot::default(),
+        crate::output::render::types::Destination::Console,
+        instrumentation::Off,
+    );
     assert_eq!(
-        present(quiet.as_ref(), &Line("an answer"), Outcome::Success),
+        quiet.present(&Line("an answer"), Outcome::Success),
         Outcome::Success,
         "quiet render returns the command outcome"
     );
@@ -82,7 +87,7 @@ fn print_succeeds_quietly() {
 #[test]
 fn markdown_succeeds_without_styles() {
     assert_eq!(
-        MarkdownRender::strip(&"\u{1b}[1mbold\u{1b}[0m text"),
+        MarkdownRender::<instrumentation::Off>::strip(&"\u{1b}[1mbold\u{1b}[0m text"),
         "bold text",
         "ANSI escapes are stripped in markdown mode"
     );
@@ -113,9 +118,14 @@ impl std::io::Write for Refusing {
 
 /// Writes a whole JSON answer onto a stream that refuses every write with `kind`.
 fn json_onto_refusing(kind: std::io::ErrorKind) -> Result<(), std::io::ErrorKind> {
-    let json = render(Format::Json, ProgressSlot::default());
+    let json = render(
+        Format::Json,
+        ProgressSlot::default(),
+        crate::output::render::types::Destination::Console,
+        instrumentation::Off,
+    );
     written(
-        json.as_ref(),
+        json.document(),
         Box::new(Refusing(kind)),
         |mut held| std::io::Write::write_all(&mut held, b"{}").map_err(|error| error.kind()),
         std::io::Error::kind,
@@ -145,9 +155,14 @@ fn written_hands_on_the_refusal_of_a_full_disk() {
 /// A run that stops leaves the stream without a prefix of a document: `body`'s failure comes out and nothing was written.
 #[test]
 fn written_leaves_nothing_when_the_body_stops() {
-    let json = render(Format::Json, ProgressSlot::default());
+    let json = render(
+        Format::Json,
+        ProgressSlot::default(),
+        crate::output::render::types::Destination::Console,
+        instrumentation::Off,
+    );
     let outcome: Result<(), &str> = written(
-        json.as_ref(),
+        json.document(),
         Box::new(Refusing(std::io::ErrorKind::StorageFull)),
         |_held| Err("stopped"),
         |_error| "unwritten",
@@ -157,4 +172,55 @@ fn written_leaves_nothing_when_the_body_stops() {
         Err("stopped"),
         "failing body never flushes partial JSON to stream"
     );
+}
+
+/// A redirected command must never mix its answer with another invocation.
+#[test]
+fn redirected_answers_and_streams_use_the_injected_buffer() {
+    use super::render::types::Destination;
+    use std::io::Write as _;
+    for (format, expected) in [
+        (Format::Terminal, "value-stream"),
+        (Format::Markdown, "value-stream"),
+        (Format::Json, "\"value\"\n-stream"),
+        (Format::Quiet, ""),
+    ] {
+        let dest = super::Held::default();
+        let render = render(
+            format,
+            ProgressSlot::default(),
+            Destination::Captured(dest.clone()),
+            instrumentation::Off,
+        );
+        render.answer(&Line("value")).expect("answer");
+        render
+            .write_with(Box::new(|mut out| {
+                out.write_all(b"-stream").expect("stream");
+                out.flush().expect("flush stream");
+            }))
+            .expect("open stream");
+        assert_eq!(dest.take(), expected.as_bytes(), "{format:?}");
+    }
+}
+
+/// A captured terminal has the same plain text as a redirected console.
+#[test]
+fn captured_terminal_strips_styles_from_answers_and_streams() {
+    use super::render::types::Destination;
+    use std::io::Write as _;
+    let dest = super::Held::default();
+    let render = render(
+        Format::Terminal,
+        ProgressSlot::default(),
+        Destination::Captured(dest.clone()),
+        instrumentation::Off,
+    );
+    render.answer(&Line("\x1b[1mvalue\x1b[0m")).expect("answer");
+    render
+        .write_with(Box::new(|mut out| {
+            out.write_all(b"\x1b[1m-stream\x1b[0m").expect("stream");
+            out.flush().expect("flush stream");
+        }))
+        .expect("open stream");
+    assert_eq!(dest.take(), b"value-stream");
 }

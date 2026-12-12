@@ -1,6 +1,9 @@
 //! Divan benchmarks for `idiomatic-sh-ryo` driving the public `ryo_cli::resources::CliRunner`
 //! entry over generated inputs for `query run` and `query validate`.
 
+#[path = "performance/render/bench.rs"]
+mod render;
+
 use divan::{Bencher, black_box};
 use instrumentation::Off;
 use ryo_cli::resources::{CliRunner, CommandLine};
@@ -66,6 +69,164 @@ fn query_validate_entry(bencher: Bencher<'_, '_>, repeats: usize) {
     });
 }
 
-fn main() {
-    divan::main();
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError, Suite,
+};
+
+/// One CLI invocation, keeping the input directory alive through execution.
+struct Invocation {
+    /// Real CLI composition root with one selected production point.
+    runner: CliRunner<ComponentKit>,
+    /// Complete command line including the executable name.
+    command: CommandLine,
+    /// Directory holding the one queryable file.
+    _root: tempfile::TempDir,
+}
+
+impl Invocation {
+    /// Construct the input and load the independent expected bytes.
+    fn prepare(
+        capture: &Capture,
+        kit: &RecordingKit,
+        point: &'static str,
+        command: &str,
+        format: &[&str],
+        answer: &str,
+    ) -> Result<Preparation<Option<Self>, Vec<u8>>, ReplayError> {
+        let root = tempfile::tempdir()?;
+        std::fs::write(
+            root.path().join("example.txt"),
+            capture.file("example.txt")?,
+        )?;
+        let query = std::str::from_utf8(capture.file("files.ryoql")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let args = ["ryo", "query", command]
+            .into_iter()
+            .chain(format.iter().copied())
+            .chain(["--text", query])
+            .map(OsString::from)
+            .collect();
+        let path = root
+            .path()
+            .to_str()
+            .ok_or_else(|| ReplayError::new("non-UTF-8 root"))?;
+        let runner = CliRunner::new(
+            RootPath::from(path.to_owned()),
+            WorkerCount::from(1_u32),
+            kit.at_point(point),
+        );
+        Ok(Preparation {
+            prepared: Some(Self {
+                runner,
+                command: CommandLine(args),
+                _root: root,
+            }),
+            expected: capture.file(answer)?.to_vec(),
+        })
+    }
+
+    /// Dispatch one command and refuse unsuccessful exits.
+    fn execute(self) -> Result<Vec<u8>, ReplayError> {
+        let (status, output) = self.runner.run_captured(self.command);
+        if status != std::process::ExitCode::SUCCESS {
+            return Err(ReplayError::new(format!("unexpected exit {status:?}")));
+        }
+        Ok(output)
+    }
+}
+
+/// Keep each clock directly selectable while sharing the command and byte comparison.
+macro_rules! command_case {
+    ($name:ident, $point:literal, $command:literal, $format:expr, $expected:literal) => {
+        struct $name;
+        impl ReplayCase<RecordingKit> for $name {
+            const OPERATION: OperationId = OperationId::new($point);
+            type Prepared = Option<Invocation>;
+            type Expected = Vec<u8>;
+            type Output<'a> = Result<Vec<u8>, ReplayError>;
+            fn prepare(
+                capture: &Capture,
+                kit: RecordingKit,
+            ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+                Invocation::prepare(capture, &kit, $point, $command, $format, $expected)
+            }
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                state
+                    .take()
+                    .ok_or_else(|| ReplayError::new("invocation already consumed"))?
+                    .execute()
+            }
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                checks.check(
+                    "exit-and-output",
+                    actual.and_then(|bytes| {
+                        let mut observed = b"success\n".to_vec();
+                        observed.extend(bytes);
+                        if observed == *expected {
+                            Ok(())
+                        } else {
+                            Err(ReplayError::new(format!("unexpected answer {observed:?}")))
+                        }
+                    }),
+                );
+            }
+        }
+    };
+}
+
+command_case!(
+    JsonAnswer,
+    "cli.render.json",
+    "validate",
+    &["--json"],
+    "validation.json.expected"
+);
+command_case!(
+    MarkdownAnswer,
+    "cli.render.markdown",
+    "validate",
+    &["--format", "markdown"],
+    "validation.text.expected"
+);
+command_case!(
+    TerminalAnswer,
+    "cli.render.terminal",
+    "validate",
+    &["--format", "terminal"],
+    "validation.text.expected"
+);
+command_case!(
+    QuietAnswer,
+    "cli.render.quiet",
+    "validate",
+    &["--quiet"],
+    "quiet.expected"
+);
+
+/// Run selected CLI operations through the common replay protocol.
+fn replay() -> Result<(), ReplayError> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands");
+    let capture = Capture::manifest(&dir);
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run::<JsonAnswer>(&capture)?;
+    suite.run::<MarkdownAnswer>(&capture)?;
+    suite.run::<TerminalAnswer>(&capture)?;
+    suite.run::<QuietAnswer>(&capture)?;
+    suite.finish()
+}
+
+fn main() -> std::io::Result<()> {
+    if let Some("--case" | "--list" | "--samples") = std::env::args().nth(1).as_deref() {
+        replay().map_err(std::io::Error::other)
+    } else {
+        divan::main();
+        Ok(())
+    }
 }

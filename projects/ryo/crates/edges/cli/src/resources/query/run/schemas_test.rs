@@ -149,9 +149,14 @@ impl std::io::Write for Refusing {
 
 /// How the run ends when its whole JSON answer is written onto a refusing stream.
 fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunSchemaError> {
-    let json_render = render(Format::Json, ProgressSlot::default());
+    let json_render = render(
+        Format::Json,
+        ProgressSlot::default(),
+        crate::output::render::types::Destination::Console,
+        instrumentation::Off,
+    );
     let ended = crate::output::written(
-        json_render.as_ref(),
+        json_render.document(),
         Box::new(Refusing(kind)),
         |mut held| {
             std::io::Write::write_all(&mut held, b"{}").map_err(|error| super::unwritten(&error))

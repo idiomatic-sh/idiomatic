@@ -3,39 +3,53 @@
 use crate::output::pager::{PagerCommand, page_display, page_with};
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::Document;
+use crate::output::render::types::{Destination, Document};
+use crate::output::render::types::{RenderPoint, RenderSession};
 
 /// Renders answers as terminal text through `pager`, drawing progress into `slot`.
 #[derive(Clone, Debug)]
-pub(crate) struct TerminalRender {
-    /// Run-scoped progress slot.
-    slot: ProgressSlot,
+pub(crate) struct TerminalRender<I> {
+    /// Instrumentation and progress for this invocation.
+    context: RenderSession<I>,
+    /// Answer destination chosen at composition.
+    destination: Destination,
     /// Optional resolved terminal pager command (`None` disables paging).
     pager: Option<PagerCommand>,
 }
 
-impl TerminalRender {
+impl<I> TerminalRender<I> {
     /// Builds a terminal render holding `slot` and `pager`.
     #[must_use = "box TerminalRender as a Render"]
-    pub(crate) const fn new(slot: ProgressSlot, pager: Option<PagerCommand>) -> Self {
-        Self { slot, pager }
+    pub(crate) const fn new(
+        kit: I,
+        slot: ProgressSlot,
+        pager: Option<PagerCommand>,
+        destination: Destination,
+    ) -> Self {
+        Self {
+            context: RenderSession { kit, slot },
+            destination,
+            pager,
+        }
     }
 }
 
-impl Render for TerminalRender {
+impl<I: instrumentation::Instruments> Render for TerminalRender<I> {
     fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
-        page_display(self.pager.as_ref(), answer)
+        self.context.kit.measure(RenderPoint::Terminal.into(), || {
+            page_display(self.pager.as_ref(), &self.destination, answer)
+        })
     }
 
     fn write_with(
         &self,
         body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
     ) -> std::io::Result<()> {
-        page_with(self.pager.as_ref(), body)
+        page_with(self.pager.as_ref(), &self.destination, body)
     }
 
     fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Drawn(self.slot.clone())
+        ProgressShown::Drawn(self.context.slot.clone())
     }
 
     fn document(&self) -> Document {
@@ -43,6 +57,6 @@ impl Render for TerminalRender {
     }
 
     fn settle(&self) {
-        self.slot.settle();
+        self.context.slot.settle();
     }
 }

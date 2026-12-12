@@ -28,14 +28,12 @@ pub(crate) struct RunArguments {
 /// `Document::Lines` for text).
 fn write_finished(
     report: &RunReport,
-    // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
-    render: &dyn crate::output::render::interface::Render,
+    document: crate::output::render::types::Document,
     // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary writes to runtime-selected output stream
     out: Box<dyn std::io::Write + Send>,
 ) -> Result<(), RunRefusal> {
-    let document = render.document();
     crate::output::written(
-        render,
+        document,
         out,
         |stream| super::schemas::write_report(report, stream, document),
         super::schemas::unwritten,
@@ -92,7 +90,7 @@ impl<U: RowsUseCase> RunExecutor<'_, U> {
         out: Box<dyn std::io::Write + Send>,
     ) -> Result<(), RunRefusal> {
         let report = self.execute(request)?;
-        write_finished(&report, self.render, out)
+        write_finished(&report, self.render.document(), out)
     }
 
     /// Executes `request` first (while progress draws cleanly without an open pager), and only
@@ -102,15 +100,15 @@ impl<U: RowsUseCase> RunExecutor<'_, U> {
         let render = self.render;
         let report = match self.execute(request) {
             Ok(report) => report,
-            Err(error) => return crate::output::fail(render, &error, Outcome::Error),
+            Err(error) => return render.fail(&error, Outcome::Error),
         };
         let mut ended = Ok(());
-        let outcome = crate::output::stream(render, Outcome::Success, |out| {
-            ended = write_finished(&report, render, out);
+        let outcome = render.stream(Outcome::Success, |out| {
+            ended = write_finished(&report, render.document(), out);
         });
         match super::schemas::delivered(ended) {
             Ok(()) => outcome,
-            Err(error) => crate::output::fail(render, &error, Outcome::Error),
+            Err(error) => render.fail(&error, Outcome::Error),
         }
     }
 }
@@ -142,7 +140,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
             arguments.limit,
         ) {
             Ok(request) => request,
-            Err(error) => return crate::output::fail(render, &error, Outcome::Failure),
+            Err(error) => return render.fail(&error, Outcome::Failure),
         };
         let settings = super::composition::RunSettings::from_edge(
             self.edge,
@@ -155,7 +153,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
         ) {
             Ok(rows_use_case) => rows_use_case,
             Err(error) => {
-                return crate::output::fail(render, &RunRefusal::Failed(error), Outcome::Error);
+                return render.fail(&RunRefusal::Failed(error), Outcome::Error);
             }
         };
         RunExecutor::new(rows_use_case, render).deliver(request)

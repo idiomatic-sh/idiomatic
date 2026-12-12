@@ -1,0 +1,1 @@
+let f = select path from "filesystem.file"; emit f subject "path" key("path");

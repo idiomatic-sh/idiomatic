@@ -2,9 +2,10 @@
 //! git, gh and jj page (clig.dev, Output). `PAGER` is the one environment variable a
 //! command line reads, the `pager` exception `no-env-reads` names; this module, which
 //! starts the pager, is the terminal's boundary.
-//! Missing pager executables fall back to writing straight to stdout; other spawn or wait errors
+//! Missing pager executables fall back to writing straight to the destination; other spawn or wait errors
 //! propagate to the caller.
 
+use crate::output::render::types::Destination;
 use std::io::Write as _;
 
 #[cfg(test)]
@@ -63,8 +64,8 @@ impl PagerCommand {
     }
 }
 
-/// Writes `answer`'s text through `pager` when stdout is a terminal, styled as stdout would be,
-/// and straight to stdout otherwise or when paging is disabled or the pager executable is not
+/// Writes `answer`'s text through `pager` for a terminal console, styled as stdout would be,
+/// and straight to the destination otherwise or when paging is disabled or the pager executable is not
 /// installed. A pager the user quit early (`BrokenPipe`) took what they wanted.
 ///
 /// # Errors
@@ -73,18 +74,22 @@ impl PagerCommand {
 /// reasons other than `NotFound` or `BrokenPipe`.
 pub(crate) fn page_display(
     pager: Option<&PagerCommand>,
+    destination: &Destination,
     answer: &dyn std::fmt::Display,
 ) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
-    let child = match pager.filter(|_| stdout.is_terminal()) {
+    let child = match pager
+        .filter(|_| matches!(destination, Destination::Console) && stdout.is_terminal())
+    {
         Some(configured) => spawned(configured.command())?,
         None => None,
     };
     let Some(mut child) = child else {
-        let mut locked = anstream::stdout().lock();
-        write!(locked, "{answer}")?;
-        return locked.flush();
+        return destination.write(|locked| {
+            write!(locked, "{answer}")?;
+            locked.flush()
+        });
     };
     let choice = anstream::AutoStream::choice(&stdout);
     let written = child.stdin.take().map_or(Ok(()), |mut pipe| {
@@ -100,7 +105,7 @@ pub(crate) fn page_display(
     }
 }
 
-/// Streams what `body` writes through `pager` when stdout is a terminal, and straight to stdout
+/// Streams what `body` writes through `pager` for a terminal console, and straight to the destination
 /// otherwise or when paging is disabled or the pager executable is not installed. Closes the pipe
 /// after `body` returns and waits for the pager to exit.
 ///
@@ -110,16 +115,19 @@ pub(crate) fn page_display(
 /// `NotFound`.
 pub(crate) fn page_with(
     pager: Option<&PagerCommand>,
+    destination: &Destination,
     body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
 ) -> std::io::Result<()> {
     use std::io::IsTerminal as _;
     let stdout = std::io::stdout();
-    let child = match pager.filter(|_| stdout.is_terminal()) {
+    let child = match pager
+        .filter(|_| matches!(destination, Destination::Console) && stdout.is_terminal())
+    {
         Some(configured) => spawned(configured.command())?,
         None => None,
     };
     let Some(mut child) = child else {
-        body(Box::new(std::io::BufWriter::new(anstream::stdout())));
+        destination.stream(body);
         return Ok(());
     };
     let choice = anstream::AutoStream::choice(&stdout);
@@ -134,7 +142,7 @@ pub(crate) fn page_with(
 }
 
 /// Starts `command` with piped stdin; returns `Ok(None)` when the executable is not installed so
-/// the answer goes straight to stdout. Any other spawn failure propagates.
+/// the answer goes straight to the destination. Any other spawn failure propagates.
 ///
 /// # Errors
 ///

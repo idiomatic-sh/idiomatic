@@ -344,7 +344,12 @@ fn edge_of(root: String, format: Format) -> Edge<Off> {
         RootPath::from(root),
         WorkerCount::from(1_u32),
         registered,
-        render(format, ProgressSlot::default()),
+        render(
+            format,
+            ProgressSlot::default(),
+            crate::output::render::types::Destination::Console,
+            Off,
+        ),
         Off,
     )
 }
@@ -791,7 +796,12 @@ fn query_run_crosses_lint_once() {
         calls: Arc::clone(&ok_calls),
     };
     let bytes = Arc::new(Mutex::new(Vec::new()));
-    let text_render = render(Format::Markdown, ProgressSlot::default());
+    let text_render = render(
+        Format::Markdown,
+        ProgressSlot::default(),
+        crate::output::render::types::Destination::Console,
+        Off,
+    );
     let ok_executor = RunExecutor::new(ok_fake, text_render.as_ref());
     ok_executor
         .answer(request.clone(), Box::new(Shared(Arc::clone(&bytes))))

@@ -1301,6 +1301,7 @@ dependencies = [
  "idiomatic-sh-ryo-python",
  "idiomatic-sh-ryo-query",
  "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-replay",
  "idiomatic-sh-ryo-rust",
  "idiomatic-sh-ryo-ryoql",
  "idiomatic-sh-ryo-store",

@@ -78,6 +78,7 @@ tikv-jemallocator.workspace = true
 mimalloc.workspace = true
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
 divan.workspace = true
 sha2.workspace = true
 snapbox.workspace = true

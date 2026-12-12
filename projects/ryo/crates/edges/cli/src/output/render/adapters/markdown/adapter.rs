@@ -1,23 +1,27 @@
 //! Markdown render adapter: plain text with ANSI styles stripped.
 
-use std::io::Write as _;
-
 use crate::output::progress::{ProgressShown, ProgressSlot};
 use crate::output::render::interface::{Encoded, Render};
-use crate::output::render::types::Document;
+use crate::output::render::types::{Destination, Document};
+use crate::output::render::types::{RenderPoint, RenderSession};
 
 /// Renders answers as unstyled markdown text, drawing progress into `slot`.
 #[derive(Clone, Debug)]
-pub(crate) struct MarkdownRender {
-    /// Run-scoped progress slot.
-    slot: ProgressSlot,
+pub(crate) struct MarkdownRender<I> {
+    /// Instrumentation and progress for this invocation.
+    context: RenderSession<I>,
+    /// Answer destination chosen at composition.
+    destination: Destination,
 }
 
-impl MarkdownRender {
+impl<I> MarkdownRender<I> {
     /// Builds a markdown render holding `slot`.
     #[must_use = "box MarkdownRender as a Render"]
-    pub(crate) const fn new(slot: ProgressSlot) -> Self {
-        Self { slot }
+    pub(crate) const fn new(kit: I, slot: ProgressSlot, destination: Destination) -> Self {
+        Self {
+            context: RenderSession { kit, slot },
+            destination,
+        }
     }
 
     /// Strips any ANSI style escapes from `answer`'s display text.
@@ -27,23 +31,26 @@ impl MarkdownRender {
     }
 }
 
-impl Render for MarkdownRender {
+impl<I: instrumentation::Instruments> Render for MarkdownRender<I> {
     fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
-        let mut stdout = anstream::stdout().lock();
-        stdout.write_all(Self::strip(answer).as_bytes())?;
-        stdout.flush()
+        self.context.kit.measure(RenderPoint::Markdown.into(), || {
+            self.destination.write(|stdout| {
+                stdout.write_all(Self::strip(answer).as_bytes())?;
+                stdout.flush()
+            })
+        })
     }
 
     fn write_with(
         &self,
         body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>,
     ) -> std::io::Result<()> {
-        body(Box::new(std::io::BufWriter::new(anstream::stdout())));
+        self.destination.stream(body);
         Ok(())
     }
 
     fn progress_shown(&self) -> ProgressShown {
-        ProgressShown::Drawn(self.slot.clone())
+        ProgressShown::Drawn(self.context.slot.clone())
     }
 
     fn document(&self) -> Document {
@@ -51,6 +58,6 @@ impl Render for MarkdownRender {
     }
 
     fn settle(&self) {
-        self.slot.settle();
+        self.context.slot.settle();
     }
 }

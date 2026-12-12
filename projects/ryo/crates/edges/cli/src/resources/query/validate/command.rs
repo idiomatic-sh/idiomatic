@@ -77,16 +77,16 @@ where
     ) -> Result<impl crate::output::render::interface::Encoded, Outcome> {
         let render = self.render;
         let request = super::schemas::request(arguments.text)
-            .map_err(|error| crate::output::fail(render, &error, Outcome::Failure))?;
+            .map_err(|error| render.fail(&error, Outcome::Failure))?;
         self.execute(request)
-            .map_err(|error| crate::output::fail(render, &error, Outcome::Error))
+            .map_err(|error| render.fail(&error, Outcome::Error))
     }
 
     /// Runs `query validate`: checks its arguments through its schemas, calls its composed service
     /// once, and prints the answer in the format `--format` chose.
     pub(crate) fn run(&self, arguments: ValidateArguments) -> Outcome {
         match self.answer(arguments) {
-            Ok(verdict) => crate::output::present(self.render, &verdict, Outcome::Success),
+            Ok(verdict) => self.render.present(&verdict, Outcome::Success),
             Err(outcome) => outcome,
         }
     }
