@@ -161,8 +161,38 @@ fn dec_expr(
     }
 }
 
+/// Condition writer for the single-node matcher variant.
+#[derive(Debug)]
+pub(crate) struct NodeFilterEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> NodeFilterEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Condition writer for the single-node matcher variant.
+    pub(crate) fn enc_node_filter(
+        &self,
+        writer: &mut WireWriter,
+        kinds: &[SnapshotWord],
+        condition: &PrefixConditionSnapshot,
+    ) {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::enc_node_filter)).into(),
+            || {
+                enc_words(writer, kinds);
+                enc_cond(writer, condition);
+            },
+        );
+    }
+}
+
 /// Write [`PrefixConditionSnapshot`].
-pub(crate) fn enc_cond(writer: &mut WireWriter, cond: &PrefixConditionSnapshot) {
+fn enc_cond(writer: &mut WireWriter, cond: &PrefixConditionSnapshot) {
     match cond {
         PrefixConditionSnapshot::Always => write_tag(writer, WireTag(0_u8)),
         PrefixConditionSnapshot::All(atoms) => {

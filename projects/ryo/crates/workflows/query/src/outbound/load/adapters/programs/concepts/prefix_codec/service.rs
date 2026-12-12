@@ -6,13 +6,14 @@ use super::super::operator_codec::service::{
 };
 use super::super::pack_wire::service::{
     read_bytes, read_tag, read_u8, read_u32, read_u64, read_u64_fixed, read_vec, write_bytes,
-    write_slice, write_tag, write_u8, write_u32, write_u64, write_u64_fixed,
+    write_len, write_slice, write_tag, write_u8, write_u32, write_u64, write_u64_fixed,
 };
 use super::super::pack_wire::types::{
-    WireBytes, WireReader, WireTag, WireU8, WireU32, WireU64, WireWriter,
+    WireBytes, WireLen, WireReader, WireTag, WireU8, WireU32, WireU64, WireWriter,
 };
+use super::super::prefix_pattern_codec::service::NodeFilterEncoder;
 use super::super::prefix_pattern_codec::service::{
-    dec_cond, dec_tree_pattern, dec_words, enc_cond, enc_tree_pattern, enc_words,
+    dec_cond, dec_tree_pattern, dec_words, enc_tree_pattern, enc_words,
 };
 use ryo_operators::{
     BytePredicateSnapshot, ChildCountIndex, GlobPoolId, MatcherIndex, MatcherPlanSnapshot,
@@ -178,73 +179,98 @@ fn dec_byte_pred(reader: &mut WireReader<'_>) -> Result<BytePredicateSnapshot, P
     }
 }
 
-/// Write [`SyntaxPrefixSnapshot`].
-pub(crate) fn enc_prefix(writer: &mut WireWriter, prefix: &SyntaxPrefixSnapshot) {
-    write_u64_fixed(writer, WireU64(prefix.prefix_fingerprint.0));
-    enc_words(writer, &prefix.kind_words);
-    write_slice(writer, &prefix.byte_predicates, enc_byte_pred);
-    write_slice(writer, &prefix.const_texts, |buf, text| {
-        write_bytes(buf, WireBytes(&text.0));
-    });
-    write_slice(writer, &prefix.matchers, |buf, matcher| {
-        write_u32(buf, WireU32(u32::from(matcher.tree_relation)));
-        match matcher.edges_input {
-            OptionalEdges::Absent => write_tag(buf, WireTag(0_u8)),
-            OptionalEdges::Relation(rel) => {
-                write_tag(buf, WireTag(1_u8));
-                write_u32(buf, WireU32(u32::from(rel)));
-            }
+/// Prefix writer used by the prepared plan codec.
+#[derive(Debug)]
+pub(crate) struct PrefixEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+    /// Encoder for filters.
+    filters: NodeFilterEncoder<I>,
+}
+
+impl<I: instrumentation::Instruments> PrefixEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            filters: NodeFilterEncoder::new(instruments.clone()),
+            instruments,
         }
-        match &matcher.matcher_plan {
-            MatcherPlanSnapshot::SingleNode {
-                required_kinds,
-                condition,
-                reads_base_text,
-                needs_text,
-                needs_span,
-            } => {
-                write_tag(buf, WireTag(0_u8));
-                enc_words(buf, required_kinds);
-                enc_cond(buf, condition);
-                enc_presence(buf, *reads_base_text);
-                enc_presence(buf, *needs_text);
-                enc_presence(buf, *needs_span);
-            }
-            MatcherPlanSnapshot::TreePattern(pat) => {
-                write_tag(buf, WireTag(1_u8));
-                enc_tree_pattern(buf, pat);
-            }
-            MatcherPlanSnapshot::Union(branches) => {
-                write_tag(buf, WireTag(2_u8));
-                write_slice(buf, branches, |inner, branch| {
-                    write_u32(inner, WireU32(branch.branch_matcher.0));
-                    write_slice(inner, &branch.branch_output, enc_out_col);
-                    enc_dedup(inner, branch.branch_dedup);
+    }
+
+    /// Write [`SyntaxPrefixSnapshot`].
+    pub(crate) fn enc_prefix(&self, writer: &mut WireWriter, prefix: &SyntaxPrefixSnapshot) {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::enc_prefix)).into(),
+            || {
+                write_u64_fixed(writer, WireU64(prefix.prefix_fingerprint.0));
+                enc_words(writer, &prefix.kind_words);
+                write_slice(writer, &prefix.byte_predicates, enc_byte_pred);
+                write_slice(writer, &prefix.const_texts, |buf, text| {
+                    write_bytes(buf, WireBytes(&text.0));
                 });
-            }
-        }
-    });
-    write_slice(writer, &prefix.node_bindings, |buf, entry| match entry {
-        OptionalNodeBinding::Absent => write_tag(buf, WireTag(0_u8)),
-        OptionalNodeBinding::Bound(binding) => {
-            write_tag(buf, WireTag(1_u8));
-            write_u32(buf, WireU32(binding.bound_matcher.0));
-            write_slice(buf, &binding.bound_output, enc_out_col);
-            enc_dedup(buf, binding.bound_dedup);
-            let mode_tag = match binding.bound_mode {
-                PrefixMaterializeModeSnapshot::Direct => 0_u8,
-                PrefixMaterializeModeSnapshot::Fallback => 1_u8,
-            };
-            write_tag(buf, WireTag(mode_tag));
-        }
-    });
-    write_slice(writer, &prefix.node_matchers, |buf, entry| match entry {
-        OptionalMatcherIndex::Absent => write_tag(buf, WireTag(0_u8)),
-        OptionalMatcherIndex::Matcher(id) => {
-            write_tag(buf, WireTag(1_u8));
-            write_u32(buf, WireU32(id.0));
-        }
-    });
+                write_len(writer, WireLen(prefix.matchers.len()));
+                for matcher in &prefix.matchers {
+                    write_u32(writer, WireU32(u32::from(matcher.tree_relation)));
+                    match matcher.edges_input {
+                        OptionalEdges::Absent => write_tag(writer, WireTag(0_u8)),
+                        OptionalEdges::Relation(rel) => {
+                            write_tag(writer, WireTag(1_u8));
+                            write_u32(writer, WireU32(u32::from(rel)));
+                        }
+                    }
+                    match &matcher.matcher_plan {
+                        MatcherPlanSnapshot::SingleNode {
+                            required_kinds,
+                            condition,
+                            reads_base_text,
+                            needs_text,
+                            needs_span,
+                        } => {
+                            write_tag(writer, WireTag(0_u8));
+                            self.filters
+                                .enc_node_filter(writer, required_kinds, condition);
+                            enc_presence(writer, *reads_base_text);
+                            enc_presence(writer, *needs_text);
+                            enc_presence(writer, *needs_span);
+                        }
+                        MatcherPlanSnapshot::TreePattern(pat) => {
+                            write_tag(writer, WireTag(1_u8));
+                            enc_tree_pattern(writer, pat);
+                        }
+                        MatcherPlanSnapshot::Union(branches) => {
+                            write_tag(writer, WireTag(2_u8));
+                            write_slice(writer, branches, |inner, branch| {
+                                write_u32(inner, WireU32(branch.branch_matcher.0));
+                                write_slice(inner, &branch.branch_output, enc_out_col);
+                                enc_dedup(inner, branch.branch_dedup);
+                            });
+                        }
+                    }
+                }
+                write_slice(writer, &prefix.node_bindings, |buf, entry| match entry {
+                    OptionalNodeBinding::Absent => write_tag(buf, WireTag(0_u8)),
+                    OptionalNodeBinding::Bound(binding) => {
+                        write_tag(buf, WireTag(1_u8));
+                        write_u32(buf, WireU32(binding.bound_matcher.0));
+                        write_slice(buf, &binding.bound_output, enc_out_col);
+                        enc_dedup(buf, binding.bound_dedup);
+                        let mode_tag = match binding.bound_mode {
+                            PrefixMaterializeModeSnapshot::Direct => 0_u8,
+                            PrefixMaterializeModeSnapshot::Fallback => 1_u8,
+                        };
+                        write_tag(buf, WireTag(mode_tag));
+                    }
+                });
+                write_slice(writer, &prefix.node_matchers, |buf, entry| match entry {
+                    OptionalMatcherIndex::Absent => write_tag(buf, WireTag(0_u8)),
+                    OptionalMatcherIndex::Matcher(id) => {
+                        write_tag(buf, WireTag(1_u8));
+                        write_u32(buf, WireU32(id.0));
+                    }
+                });
+            },
+        );
+    }
 }
 
 /// Read [`SyntaxPrefixSnapshot`].

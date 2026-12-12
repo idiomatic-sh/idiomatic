@@ -106,6 +106,14 @@ const OWNERS: &[(&str, &str)] = &[
         "query.pack.pool",
         "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes",
     ),
+    (
+        "query.pack.prefix",
+        "ryo_query::outbound::load::adapters::programs::concepts::prefix_codec::service::enc_prefix",
+    ),
+    (
+        "query.pack.filter",
+        "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter",
+    ),
 ];
 
 /// Measure `query.pack.key`.
@@ -116,6 +124,10 @@ type ProgramPayload = Selected<1>;
 type PreparedPlan = Selected<2>;
 /// Measure `query.pack.pool`.
 type BytePool = Selected<3>;
+/// Measure `query.pack.prefix`.
+type SyntaxPrefix = Selected<4>;
+/// Measure `query.pack.filter`.
+type NodeFilter = Selected<5>;
 
 /// Count real compilations independently of reported cache outcomes.
 struct Counted<L> {
@@ -343,5 +355,7 @@ pub(crate) fn run(suite: &mut ryo_replay::Suite<impl std::io::Write>) -> Result<
     suite.run::<PackReplay<ProgramPayload>>(&persisted)?;
     suite.run::<PackReplay<PreparedPlan>>(&persisted)?;
     suite.run::<PackReplay<BytePool>>(&persisted)?;
+    suite.run::<PackReplay<SyntaxPrefix>>(&persisted)?;
+    suite.run::<PackReplay<NodeFilter>>(&persisted)?;
     Ok(())
 }
