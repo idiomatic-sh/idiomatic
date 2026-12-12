@@ -15,17 +15,35 @@ use ryo_language::{
     FileRows, TableFill, Value,
 };
 
-/// Stateless service filling Rust's `mention` named relation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct MentionService;
+/// Fills the named mention relation for one walked Rust file.
+#[derive(Debug)]
+pub(crate) struct MentionService<I> {
+    /// The provider's measuring kit.
+    instruments: I,
+}
 
-impl Mention for MentionService {
+impl<I> MentionService<I> {
+    /// Binds the measuring kit once at provider construction.
+    #[must_use = "returns the mention reader"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Mention for MentionService<I> {
     fn fill(
         &self,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
         words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(MentionService.fill)
+            )));
         let mut occurrence_col = sink.take();
         let mut owner_col = sink.take();
         let mut target_col = sink.take();
@@ -66,6 +84,7 @@ impl Mention for MentionService {
         sink.column(target_col);
         sink.column(file_col);
         sink.column(span_col);
+        self.instruments.leave(start, &[]);
         FileRows::Complete
     }
 }

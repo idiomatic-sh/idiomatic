@@ -12,7 +12,6 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::Mention as _;
-use crate::domain::mention::service::MentionService;
 use crate::domain::relations::collections::relations::{
     annotates::item::AnnotatesItem, assigns::item::AssignsItem,
     attribute_path::item::AttributePathItem, call_argument::item::CallArgumentItem,
@@ -86,7 +85,7 @@ where
     I: ryo_language::Instruments,
 {
     type File<'f>
-        = WalkFile<'f, WalkNotes<N, I>, crate::domain::rust_shapes::service::RustShapesService<I>>
+        = WalkFile<'f, WalkNotes<N, I>, I>
     where
         Self: 'f;
 
@@ -302,7 +301,7 @@ where
                 };
                 if relation.name == MENTION.name && relation.columns == MENTION.columns {
                     ensure_elements(file);
-                    Ok(MentionService.fill(&mut file.view, request.words, *sink))
+                    Ok(file.mentions.fill(&mut file.view, request.words, *sink))
                 } else {
                     Err(WalkError::Unsupported)
                 }

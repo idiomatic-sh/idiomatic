@@ -316,7 +316,7 @@ pub(crate) fn read_catalog_fixture(
 }
 
 /// Walks `relations/mention/input.rs` and decodes Rust's named `mention` relation rows.
-fn read_mention_fixture(
+pub(super) fn read_mention_fixture(
     linked: &LanguageConnection,
     shown: &str,
     source: &[u8],
@@ -360,7 +360,10 @@ fn read_mention_fixture(
                 words: file.named_words,
             };
             let answers = file.facts.named(req, &mut [&mut sink]);
-            assert_eq!(answers.len(), 1, "expected one named answer for mention");
+            assert!(
+                matches!(answers.as_slice(), [Ok(ryo_language::FileRows::Complete)]),
+                "expected a complete mention fill, got {answers:?}"
+            );
             let lookup = ryo_language::share(file.named_words);
             let decoded = decode_columns(&sink, &col_kinds, &lookup, source, shown, unknowns);
             out = remap_nodes(decoded, &dfs_map);

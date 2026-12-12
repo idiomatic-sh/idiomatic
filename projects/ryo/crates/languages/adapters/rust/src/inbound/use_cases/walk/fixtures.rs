@@ -64,6 +64,7 @@ where
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(instruments.clone()),
+            mentions: crate::domain::mention::service::MentionService::new(instruments.clone()),
             shapes: crate::domain::rust_shapes::service::RustShapesService::new(
                 instruments.clone(),
             ),
@@ -97,6 +98,7 @@ pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(QuietKit),
+            mentions: crate::domain::mention::service::MentionService::new(QuietKit),
             shapes: crate::domain::rust_shapes::service::RustShapesService::new(QuietKit),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             syntax: FailingSyntax,

@@ -31,10 +31,43 @@ impl RowProvider for Provider {
     }
 }
 
+/// Provider-owned named relations have a separate dispatch path from the catalog.
+#[derive(Clone, Copy)]
+enum Named {
+    /// The declared `mention` extension.
+    Mention,
+}
+
+impl RowProvider for Named {
+    type Selection = Self;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        Provider::open(kit)
+    }
+    fn expected(Self::Mention: Self, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if file.is_some() {
+            return Err(ReplayError::new("named rows use a single file"));
+        }
+        Ok(super::relations::mention_expected().rows)
+    }
+    fn read(
+        port: &LanguageConnection,
+        Self::Mention: Self,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        super::conformance::read_mention_fixture(port, shown, bytes).map_err(ReplayError::new)
+    }
+}
+
 /// Register each independently selectable fixture with the verified replay suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    ryo_replay::row_cases!(suite, root, Named, Named;
+        Mention at "ryo_rust::domain::mention::service::MentionService.fill" => ("named.mention", "mention", "input.rs"),
+    );
     register_manifests(&mut suite)?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),

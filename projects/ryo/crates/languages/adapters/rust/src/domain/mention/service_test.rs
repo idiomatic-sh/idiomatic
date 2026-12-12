@@ -4,19 +4,20 @@
 //! owners) via `FactSource::named`, checking 5-column layout and exact build-139 parity.
 
 use super::constants::MENTION;
-use super::service::MentionService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::{
     ColumnSink, Expected, MentionExpectedRow, decode_columns, expected_rows, file, name, node, span,
 };
-use crate::fixtures::contracts::walk;
+use crate::fixtures::contracts::walk_with;
 use crate::fixtures::decode::Cell;
+use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, CellKind, FactSource, FieldRequest, FileFacts, FileId, FileRows, FileTree,
     FileVisit, NamedRequest, SourcePath, WalkRequest,
 };
+use std::sync::atomic::Ordering;
 
 /// Mention input fixture bytes.
 const INPUT: &str = include_str!("../../../tests/fixtures/relations/mention/input.rs");
@@ -85,7 +86,11 @@ impl FileVisit for MentionVisitor<'_> {
 
 /// Walks `source` and returns `(complete, column_count, decoded_rows)` for `&MENTION`.
 fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
-    let instance = walk();
+    let kit = CountingKit {
+        point: Some("ryo_rust::domain::mention::service::MentionService.fill".into()),
+        ..CountingKit::default()
+    };
+    let instance = walk_with(kit.clone());
     let request = WalkRequest {
         path: SourcePath::from(shown),
         file: FileId::from(0_u32),
@@ -108,6 +113,8 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
     };
     let walk_res = instance.walk(request, &mut tree, &mut scratch, &mut visitor);
     assert_eq!(walk_res, Ok(()));
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
     (visitor.complete, visitor.columns, visitor.rows)
 }
 
@@ -182,7 +189,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs `mention` scenarios without leaking heap allocations.
 fn subject(scenario: Input) -> Value {
-    assert_eq!(format!("{MentionService:?}"), "MentionService");
     match scenario {
         Scenario::Fixture => {
             let (complete, columns, rows) = run_mention("mention/input.rs", INPUT);

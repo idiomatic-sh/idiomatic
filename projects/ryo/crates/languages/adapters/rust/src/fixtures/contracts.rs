@@ -131,6 +131,7 @@ where
     RustWalk {
         ports: WalkPorts {
             fields: FieldsService.classifier(instruments.clone()),
+            mentions: crate::domain::mention::service::MentionService::new(instruments.clone()),
             shapes: crate::domain::rust_shapes::service::RustShapesService::new(
                 instruments.clone(),
             ),
