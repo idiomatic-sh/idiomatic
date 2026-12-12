@@ -10,6 +10,7 @@ workload = "Django Ruff gate (413 rules, Python 3.10). LOG009 and 12 imported so
 request_sha256 = "919b6bfc8ebd409a0bb1b451e87bb6d56195c38920289aaf0e6d60739489d3ef"
 findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
 [components]
+"ryoql.select-remap" = "src/remapping/service.rs"
 "ryoql.arguments" = "src/binding/service.rs"
 "ryoql.call-link" = "src/linking/service.rs"
 "ryoql.first-use" = "src/operation_shapes/service.rs"
@@ -24,6 +25,7 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.select-remap" = 1
 "ryoql.arguments" = 1
 "ryoql.call-link" = 1
 "ryoql.first-use" = 1
@@ -1524,7 +1526,92 @@ point = "ryo_ryoql::binding::service::bind_arguments"
 calls = 15
 counts = {}
 
+[[points]]
+operation = "ryoql.select-remap"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::remapping::service::remap_select"
+calls = 135
+counts = {}
+
 [expected_outputs]
+"ryoql.select-remap" = ["bound-input-and-scalar"]
 "ryoql.arguments" = ["bound-input-and-scalar"]
 "ryoql.call-link" = ["import-and-call-sites"]
 "ryoql.first-use" = ["first-use-operator-roles"]

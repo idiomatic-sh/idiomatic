@@ -20,6 +20,7 @@ use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
+use instrumentation::Instruments;
 
 use std::collections::BTreeMap;
 
@@ -96,76 +97,93 @@ pub(crate) fn remap_call_with_inputs(
     Ok(())
 }
 
-/// Rewrites step and relation sources in a select to their caller bindings.
-pub(crate) fn remap_select(
-    select: &mut Select,
-    identities: &BTreeMap<StepIdentity, StepIdentity>,
-    inputs: &Bindings,
-    parameters: &Bindings,
-    source: &QuerySourceId,
-    trace: &[QueryTraceSite],
-) -> Result<(), LinkingError> {
-    for query_source in std::iter::once(&mut select.from).chain(match &mut select.join {
-        crate::query_syntax::types::Joining::Alone => None,
-        crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
-    }) {
-        let SourceReference::Step(reference) = &query_source.reference else {
-            continue;
-        };
-        let replacement = if let Some(identity) = crate::program::service::identity_of(reference.1)
-        {
-            identities.get(&identity).copied().map(|identity| {
-                SourceReference::Step(StepName(
-                    reference.0.clone(),
-                    crate::query_tokens::types::StepIdentified::Assigned(identity),
-                ))
-            })
-        } else {
-            let key = crate::binding::types::FragmentBindingKey(
-                crate::program::service::spelling(&reference.0).into(),
-            );
-            inputs
-                .0
-                .get(&key)
-                .and_then(|input| match input {
-                    ArgumentValue::Text(name) => {
-                        Some(SourceReference::Relation(crate::program::service::owned::<
-                            crate::syntax::types::WrittenRelation,
-                        >(
-                            crate::program::service::spelling(name).into(),
-                        )))
-                    }
-                    ArgumentValue::Step(step) => Some(SourceReference::Step(step.clone())),
-                    ArgumentValue::Word(word) => Some(SourceReference::Step(StepName(
-                        crate::program::service::owned::<crate::syntax::types::StepSpelling>(
-                            crate::program::service::spelling(word).into(),
-                        ),
-                        crate::query_tokens::types::StepIdentified::Unassigned,
-                    ))),
-                    ArgumentValue::Number(_)
-                    | ArgumentValue::Parameter(_)
-                    | ArgumentValue::List(_)
-                    | ArgumentValue::Map(_) => None,
-                })
-                .or_else(|| match parameters.0.get(&key) {
-                    Some(ArgumentValue::Text(name)) => {
-                        Some(SourceReference::Relation(crate::program::service::owned::<
-                            crate::syntax::types::WrittenRelation,
-                        >(
-                            crate::program::service::spelling(name).into(),
-                        )))
-                    }
-                    _ => None,
-                })
-        };
-        if let Some(replacement) = replacement {
-            query_source.reference = replacement;
-        }
+/// Resolve relation and step inputs and substitute bound filter parameters.
+#[derive(Debug)]
+pub(crate) struct SelectRemap<'i, I> {
+    /// Instruments supplied by the checker.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> SelectRemap<'i, I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
     }
-    for condition in &mut select.filters {
-        remap_condition(condition, parameters, source, trace)?;
+    /// Rewrites step and relation sources in a select to their caller bindings.
+    pub(crate) fn remap_select(
+        &self,
+        select: &mut Select,
+        identities: &BTreeMap<StepIdentity, StepIdentity>,
+        inputs: &Bindings,
+        parameters: &Bindings,
+        source: &QuerySourceId,
+        trace: &[QueryTraceSite],
+    ) -> Result<(), LinkingError> {
+        let point = concat!(module_path!(), stringify!(::remap_select)).into();
+        self.instruments.measure(point, || {
+            for query_source in std::iter::once(&mut select.from).chain(match &mut select.join {
+                crate::query_syntax::types::Joining::Alone => None,
+                crate::query_syntax::types::Joining::Joined(join) => Some(&mut join.source),
+            }) {
+                let SourceReference::Step(reference) = &query_source.reference else {
+                    continue;
+                };
+                let replacement = if let Some(identity) =
+                    crate::program::service::identity_of(reference.1)
+                {
+                    identities.get(&identity).copied().map(|identity| {
+                        SourceReference::Step(StepName(
+                            reference.0.clone(),
+                            crate::query_tokens::types::StepIdentified::Assigned(identity),
+                        ))
+                    })
+                } else {
+                    let key = crate::binding::types::FragmentBindingKey(
+                        crate::program::service::spelling(&reference.0).into(),
+                    );
+                    inputs
+                        .0
+                        .get(&key)
+                        .and_then(|input| match input {
+                            ArgumentValue::Text(name) => {
+                                Some(SourceReference::Relation(crate::program::service::owned::<
+                                    crate::syntax::types::WrittenRelation,
+                                >(
+                                    crate::program::service::spelling(name).into(),
+                                )))
+                            }
+                            ArgumentValue::Step(step) => Some(SourceReference::Step(step.clone())),
+                            ArgumentValue::Word(word) => Some(SourceReference::Step(StepName(
+                                crate::program::service::owned::<crate::syntax::types::StepSpelling>(
+                                    crate::program::service::spelling(word).into(),
+                                ),
+                                crate::query_tokens::types::StepIdentified::Unassigned,
+                            ))),
+                            ArgumentValue::Number(_)
+                            | ArgumentValue::Parameter(_)
+                            | ArgumentValue::List(_)
+                            | ArgumentValue::Map(_) => None,
+                        })
+                        .or_else(|| match parameters.0.get(&key) {
+                            Some(ArgumentValue::Text(name)) => {
+                                Some(SourceReference::Relation(crate::program::service::owned::<
+                                    crate::syntax::types::WrittenRelation,
+                                >(
+                                    crate::program::service::spelling(name).into(),
+                                )))
+                            }
+                            _ => None,
+                        })
+                };
+                if let Some(replacement) = replacement {
+                    query_source.reference = replacement;
+                }
+            }
+            for condition in &mut select.filters {
+                remap_condition(condition, parameters, source, trace)?;
+            }
+            Ok(())
+        })
     }
-    Ok(())
 }
 
 /// Rewrites parameters through a nested boolean condition.

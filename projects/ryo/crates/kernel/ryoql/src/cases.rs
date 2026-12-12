@@ -13,6 +13,7 @@ pub(crate) const ROOT: &str =
     "let hits = select * from \"function\"; emit hits subject file key(file);";
 pub(crate) const IMPORT: &str =
     "import pick from \"fragment\"; let hits=pick(); emit hits subject file key(file);";
+pub(crate) const PARAMETERIZED_FILTER: &str = "param wanted: string; output relation<file:file>; let hits=select file from \"function\" where kind=$wanted; return hits;";
 pub(crate) const FRAGMENT: &str = "output relation<file:file>; let hits=select file from \"function\" where kind=\"node\"; return hits;";
 pub(crate) struct Environment<I>(PhantomData<I>);
 impl<I: Instruments> SyntaxEnv for Environment<I> {

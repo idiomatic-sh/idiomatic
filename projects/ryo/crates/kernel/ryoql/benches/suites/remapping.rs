@@ -43,3 +43,31 @@ impl<I: Instruments> ReplayCase<I> for RemappingReplay<I> {
         );
     }
 }
+
+/// Exercise a single remapped select, checking the source and its substituted filter value.
+pub(crate) struct RemapReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for RemapReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.select-remap");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::check::invocation(
+            capture,
+            kit.at_point("ryo_ryoql::remapping::service::remap_select"),
+            "bound-call",
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        super::binding::ArgumentsReplay::verify(expected, actual, checks);
+    }
+}

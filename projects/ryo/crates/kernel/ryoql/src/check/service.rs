@@ -32,7 +32,7 @@ use crate::query_tokens::types::{
     Attribution, Linking, OperationName, QueryOrigin, QuerySourceId, QuerySpan, QueryTraceSite,
     QueryView, StepName,
 };
-use crate::remapping::service::{remap_call_with_inputs, remap_select};
+use crate::remapping::service::{SelectRemap, remap_call_with_inputs};
 use crate::remapping::types::ParameterCheck;
 use crate::rooting::service::{
     RootAttribution, check_declared_step_conflicts, rewrite_call_declared_arguments,
@@ -237,7 +237,7 @@ impl<E: CheckEnv> CheckService<E> {
         }
         match &mut step.expression {
             Expression::Select(select) => {
-                remap_select(
+                SelectRemap::new(&self.instruments).remap_select(
                     select,
                     context.identities,
                     inputs,

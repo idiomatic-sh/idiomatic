@@ -83,10 +83,7 @@ fn binding_keeps_the_scalar_type_and_refuses_a_missing_actual() {
     };
     let kit = instrumentation::recording::Recorder::default();
     let service = checker(kit.clone());
-    let modules = catalog(&[(
-        "filter",
-        "param wanted: string; output relation<file:file>; let hits=select file from \"function\" where kind=$wanted; return hits;",
-    )]);
+    let modules = catalog(&[("filter", crate::cases::PARAMETERIZED_FILTER)]);
     let root = |args: &str| {
         format!(
             "import keep from \"filter\"; let result=keep({args}); emit result subject file key(file);"
