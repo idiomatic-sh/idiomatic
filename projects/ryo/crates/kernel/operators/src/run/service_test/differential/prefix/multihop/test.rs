@@ -1,0 +1,2044 @@
+//! Deterministic seeded Shield A differential oracle for Wave C3c multi-hop tree-pattern prefix fusion.
+#![cfg(test)]
+
+use crate::compare::types::{
+    Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, RowComparison,
+    SourceAlias,
+};
+use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::{
+    AntijoinArguments, AxisArguments, CountMark, OperatorCall, ProbeMark, ProjectArguments,
+    RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
+};
+use crate::prepare::interface::Prepare as _;
+use crate::prepare::service::{self as preparing, PrepareService};
+use crate::prepare::types::{
+    LogicalNode, PlanInput, PlanInputList, PlanNodeId, PreparedProgram, StepScope, TreeForm,
+    TreeInput,
+};
+use crate::run::concepts::prefix::service::{
+    activate_root, begin_active_selection, compiled_matcher_count, execute_active_pass,
+};
+use crate::run::concepts::resources::interface::Resources;
+use crate::run::concepts::resources::types::OpenFileBytes;
+use crate::run::interface::{PlanInputs, RenderRows, Run as _};
+use crate::run::service::{RunService, open, table};
+use crate::run::types::{
+    FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
+    TextCarriage,
+};
+use crate::stops::service::StopsService;
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker as builder;
+use instrumentation::Off;
+use ryo_relations::Relation;
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes};
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, Offset, Shape, ShapeColumn, WorkerShare,
+};
+use ryo_tree::{EmbeddedMapping, EmbeddedText, FileTree, TreeWrite as _};
+use std::sync::Arc;
+
+/// Deterministic xorshift64 seed for Wave C3c multi-hop differential fuzzing.
+const SEED: u64 = 0x5EED_C3C0_2026_0007;
+
+/// Synthetic grammar kinds (`0..=6`, with kind 6 aliased to `"ident"`).
+const KINDS: [&str; 7] = [
+    "root", "block", "call", "ident", "literal", "wrapper", "ident",
+];
+
+/// Synthetic grammar field spellings (`0..=4`; `u16::MAX` = `NO_FIELD`, `9` = out-of-bounds).
+const FIELDS: [&str; 5] = ["func", "arg", "name", "body", "op"];
+
+/// Synthetic token spellings for leaf nodes.
+const SPELLINGS: &[&str] = &["alpha", "beta", "eval", "-", "==", "self", "x", ""];
+
+/// Minimal deterministic xorshift64 PRNG.
+#[derive(Clone, Copy)]
+struct Rng(u64);
+
+impl Rng {
+    const fn next_u64(&mut self) -> u64 {
+        let mut word = self.0;
+        word ^= word << 13_u32;
+        word ^= word >> 7_u32;
+        word ^= word << 17_u32;
+        self.0 = word;
+        word
+    }
+
+    fn pick(&mut self, bound: usize) -> usize {
+        if bound <= 1 {
+            return 0;
+        }
+        usize::try_from(self.next_u64() % u64::try_from(bound).unwrap()).unwrap()
+    }
+}
+
+/// No-op renderer for synthetic test resources.
+struct NoopRender;
+
+impl RenderRows for NoopRender {
+    fn render<'a>(
+        &mut self,
+        requests: impl Iterator<Item = crate::RenderRequest<'a>>,
+        mut each: impl FnMut(crate::RenderOutcome) -> Result<(), OperatorFault>,
+    ) -> Result<(), OperatorFault> {
+        for _ in requests {
+            each(crate::RenderOutcome::NotApplicable)?;
+        }
+        Ok(())
+    }
+}
+
+/// Synthetic `Resources` holding source bytes and a worker dictionary layer.
+struct MultiResources {
+    source: Vec<u8>,
+    symbols: Dictionary,
+}
+
+impl Resources for MultiResources {
+    type Render<'a> = NoopRender;
+    fn symbols(&mut self) -> &mut Dictionary {
+        &mut self.symbols
+    }
+    fn path(&self, _file: CellWord) -> TextBytes<'_> {
+        b"multi.src".as_slice().into()
+    }
+    fn capture_path(&self, _file: CellWord) -> Result<crate::CapturePath, OperatorFault> {
+        Ok(crate::capture_path(Arc::from(std::path::Path::new(
+            "multi.src",
+        ))))
+    }
+    fn absent_word(&self) -> ryo_symbols::TextId {
+        ryo_symbols::TextId::from(0_u32)
+    }
+    fn source(&self) -> OpenFileBytes<'_> {
+        self.source.as_slice().into()
+    }
+    fn renderer(&mut self) -> Self::Render<'_> {
+        NoopRender
+    }
+}
+
+/// Synthetic `PlanInputs` supporting both `Elements` (rel 0) and `Edges` (rel 1) with independent extents.
+struct MultiInputs<'a> {
+    tree: &'a FileTree<Off>,
+    file: CellWord,
+    kind_words: &'a [CellWord],
+    field_words: &'a [CellWord],
+    text_kinds: &'a [TextCarriage],
+    elem_extent: NativeExtent,
+    edge_extent: NativeExtent,
+    filled_edges: Option<TestTable>,
+}
+
+impl PlanInputs<Store> for MultiInputs<'_> {
+    type Tree = FileTree<Off>;
+    fn tree(&self) -> &Self::Tree {
+        self.tree
+    }
+    fn phase(&self) -> RunPhase<'_> {
+        RunPhase::File(self.file)
+    }
+    fn kind_words(&self) -> &[CellWord] {
+        self.kind_words
+    }
+    fn field_words(&self) -> FieldWords<'_> {
+        FieldWords::Fixed(self.field_words)
+    }
+    fn native_extent(&self, relation: crate::RelationInput) -> NativeExtent {
+        match u32::from(relation) {
+            0 => self.elem_extent,
+            1 => self.edge_extent,
+            _ => NativeExtent::Filled,
+        }
+    }
+    fn text_kinds(&self) -> &[TextCarriage] {
+        self.text_kinds
+    }
+    fn fill(
+        &mut self,
+        _relation: crate::RelationInput,
+        _demand: &crate::Demand,
+        _buffers: &mut crate::FileBuffers<Store>,
+        _symbols: &mut Dictionary,
+    ) -> Result<(), OperatorFault> {
+        Ok(())
+    }
+    fn facts(&self, relation: crate::RelationInput) -> FactRows<TestTable> {
+        if u32::from(relation) == 1
+            && let Some(tbl) = &self.filled_edges
+        {
+            return FactRows::Lent(tbl.clone());
+        }
+        FactRows::Refused(OperatorFault::MissingInput)
+    }
+    fn frontier(&self, _place: crate::FrontierPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    }
+    fn hosted(&self, _number: crate::HostedNumber) -> HeldRows<TestTable> {
+        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    }
+    fn supplied(&self, _number: crate::InputNumber) -> HeldRows<TestTable> {
+        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    }
+    fn observation(&self, _place: crate::BoundObservationPlace) -> HeldRows<TestTable> {
+        HeldRows::Withheld(crate::WithheldInput::from(0_u32))
+    }
+}
+
+/// Owned plan builder holding `OperatorCall`s and `Vec<PlanInput>`s so borrowed `LogicalProgram` stays valid.
+struct OwnedPlan<'a> {
+    elem_in: PlanInput<'a>,
+    edge_in: PlanInput<'a>,
+    steps: Vec<(OperatorCall, Vec<PlanInput<'a>>)>,
+}
+
+impl<'a> OwnedPlan<'a> {
+    fn new(elem_cols: &'a [ColumnNumber; 5], edge_cols: &'a [ColumnNumber; 5]) -> Self {
+        let elem_in = PlanInput::Tree(TreeInput {
+            relation: 0.into(),
+            catalog: Relation::SyntaxTree,
+            slot: Count::from(0_usize),
+            form: TreeForm::Elements,
+            columns: elem_cols,
+        });
+        let edge_in = PlanInput::Tree(TreeInput {
+            relation: 1.into(),
+            catalog: Relation::SyntaxChild,
+            slot: Count::from(1_usize),
+            form: TreeForm::Edges,
+            columns: edge_cols,
+        });
+        let mut plan = Self {
+            elem_in,
+            edge_in,
+            steps: Vec::new(),
+        };
+        let _base_elem = plan.push(OperatorCall::Base(0.into()), vec![elem_in]);
+        let _base_edge = plan.push(OperatorCall::Base(1.into()), vec![edge_in]);
+        plan
+    }
+
+    fn base_e() -> PlanNodeId {
+        PlanNodeId::from(0_u32)
+    }
+
+    fn base_c() -> PlanNodeId {
+        PlanNodeId::from(1_u32)
+    }
+
+    fn push(&mut self, call: OperatorCall, inputs: Vec<PlanInput<'a>>) -> PlanNodeId {
+        let id = PlanNodeId::from(u32::try_from(self.steps.len()).unwrap());
+        self.steps.push((call, inputs));
+        id
+    }
+
+    fn push_kind_filter(&mut self, kind: &str, extra_text: Option<&str>) -> PlanNodeId {
+        let mut cond = cmp(Comparator::Equal, col_unaliased("kind"), lit_str(kind));
+        if let Some(txt) = extra_text {
+            cond = and_e(
+                cond,
+                cmp(Comparator::Equal, col_unaliased("text"), lit_str(txt)),
+            );
+        }
+        let call = OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: SelectedColumns::All,
+            condition: RowCondition::Tested(cond.into()),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        });
+        self.push(call, vec![PlanInput::Node(Self::base_e())])
+    }
+
+    fn prepare(
+        &self,
+        emits: &[PlanNodeId],
+        kind_words: &[CellWord],
+        dict: &mut Dictionary,
+    ) -> PreparedProgram {
+        let mut logical = preparing::logical_program();
+        preparing::input(&mut logical, self.elem_in, elements_shape());
+        preparing::input(&mut logical, self.edge_in, edges_shape());
+        for (call, inputs) in &self.steps {
+            let _node_id = preparing::node(
+                &mut logical,
+                LogicalNode {
+                    call,
+                    inputs: PlanInputList(inputs.as_slice()),
+                    scope: StepScope::PerFile,
+                },
+            );
+        }
+        for (idx, &root) in emits.iter().enumerate() {
+            preparing::emit(
+                &mut logical,
+                u32::try_from(idx).unwrap().into(),
+                root,
+                0.into(),
+            );
+        }
+        PrepareService::new(builder::kernels(Off), Off)
+            .prepare(&logical, kind_words, dict)
+            .expect("prepare multihop")
+    }
+}
+
+fn elements_shape() -> Shape {
+    Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from(String::from("id")),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("kind")),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("text")),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("file")),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("span")),
+            kind: CellKind::Span,
+        },
+    ])
+}
+
+fn edges_shape() -> Shape {
+    Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from(String::from("parent")),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("child")),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("ordinal")),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("field")),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from(String::from("file")),
+            kind: CellKind::File,
+        },
+    ])
+}
+
+fn col_unaliased(name: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        alias: SourceAlias::Unwritten,
+        column: ColumnName::from(String::from(name)),
+    })
+}
+
+fn col_aliased(alias: &str, name: &str) -> PlanExpression {
+    PlanExpression::Column(ExpressionColumn {
+        alias: SourceAlias::Written(String::from(alias).into()),
+        column: ColumnName::from(String::from(name)),
+    })
+}
+
+fn lit_str(text: &str) -> PlanExpression {
+    PlanExpression::Literal(PlanConstant::Text(String::from(text).into()))
+}
+
+fn cmp(op: Comparator, left: PlanExpression, right: PlanExpression) -> PlanExpression {
+    PlanExpression::Compare(RowComparison {
+        comparator: op,
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+fn and_e(left: PlanExpression, right: PlanExpression) -> PlanExpression {
+    PlanExpression::And(ExpressionPair {
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+fn or_e(left: PlanExpression, right: PlanExpression) -> PlanExpression {
+    PlanExpression::Or(ExpressionPair {
+        left: Box::new(left),
+        right: Box::new(right),
+    })
+}
+
+fn listed(items: Vec<SelectItem>) -> SelectedColumns {
+    SelectedColumns::Items(items.into())
+}
+
+fn sel_item(expr: PlanExpression, name: &str) -> SelectItem {
+    SelectItem {
+        value: expr,
+        name: ColumnName::from(String::from(name)),
+    }
+}
+
+fn intern_vocab(dict: &mut Dictionary, names: &[&str]) -> TestTable {
+    TestTable::vocabulary(
+        names
+            .iter()
+            .map(|&name| CellWord::from(u64::from(u32::from(dict.intern(name.as_bytes().into()))))),
+    )
+}
+
+/// Extract sorted canonical multiset rows resolving `Symbol` columns via `dict`.
+fn extract_canonical_rows(
+    table_val: NodeTable<TestTable>,
+    shape: &Shape,
+    dict: &Dictionary,
+) -> Vec<Vec<String>> {
+    let NodeTable::Materialized(tbl) = table_val else {
+        return Vec::new();
+    };
+    let cols = ryo_table::table::service::columns(shape);
+    let mut rows: Vec<Vec<String>> = tbl
+        .rows_as_words()
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .zip(cols)
+                .map(|(word, field)| match field.kind {
+                    CellKind::Symbol if word != u64::MAX => {
+                        let id = u32::try_from(word).unwrap();
+                        let bytes: &[u8] = dict.text(id.into()).into();
+                        format!("S:{}", String::from_utf8_lossy(bytes))
+                    }
+                    CellKind::Node
+                    | CellKind::Symbol
+                    | CellKind::File
+                    | CellKind::Span
+                    | CellKind::Number
+                    | CellKind::Flag => format!("{word}"),
+                })
+                .collect()
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+struct MultiParityRun<'a> {
+    program: &'a PreparedProgram,
+    root: PlanNodeId,
+    tree: &'a FileTree<Off>,
+    source: &'a [u8],
+    base_dict: &'a FrozenDictionary,
+    kind_words: &'a [CellWord],
+    field_words: &'a [CellWord],
+    text_kinds: &'a [TextCarriage],
+    elem_extent: NativeExtent,
+    edge_extent: NativeExtent,
+    filled_edges: Option<TestTable>,
+}
+
+/// Execute `run.root` with prefix ON vs OFF and assert identical multiset rows or faults.
+fn assert_multihop_parity(run: &MultiParityRun<'_>) -> Result<Vec<Vec<String>>, OperatorFault> {
+    let runner = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
+    let shape = preparing::shape(run.program, run.root);
+    let store = Store::<false>::default();
+
+    let mut buf_on = open(&store, WorkerShare(1_usize.into()));
+    let mut res_on = MultiResources {
+        source: run.source.to_vec(),
+        symbols: ryo_symbols::intern::service::layer(run.base_dict),
+    };
+    let mut in_on = MultiInputs {
+        tree: run.tree,
+        file: CellWord::from(11_u64),
+        kind_words: run.kind_words,
+        field_words: run.field_words,
+        text_kinds: run.text_kinds,
+        elem_extent: run.elem_extent,
+        edge_extent: run.edge_extent,
+        filled_edges: run.filled_edges.clone(),
+    };
+    begin_active_selection(&mut buf_on);
+    activate_root(&mut buf_on, run.program, run.root);
+    execute_active_pass(
+        run.program,
+        &PrefixPassInput {
+            tree: run.tree,
+            source: OpenFileBytes::from(run.source),
+            kind_words: run.kind_words,
+            field_words: run.field_words,
+            text_kinds: run.text_kinds,
+        },
+        |rel| match u32::from(rel) {
+            0 => run.elem_extent,
+            1 => run.edge_extent,
+            _ => NativeExtent::Filled,
+        },
+        &mut buf_on,
+    );
+    let out_on = runner
+        .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
+        .map(|()| extract_canonical_rows(table(&buf_on, run.root), shape, &res_on.symbols));
+
+    let mut buf_off = open(&store, WorkerShare(1_usize.into()));
+    let mut res_off = MultiResources {
+        source: run.source.to_vec(),
+        symbols: ryo_symbols::intern::service::layer(run.base_dict),
+    };
+    let mut in_off = MultiInputs {
+        tree: run.tree,
+        file: CellWord::from(11_u64),
+        kind_words: run.kind_words,
+        field_words: run.field_words,
+        text_kinds: run.text_kinds,
+        elem_extent: run.elem_extent,
+        edge_extent: run.edge_extent,
+        filled_edges: run.filled_edges.clone(),
+    };
+    let out_off = runner
+        .run(
+            run.program,
+            run.root,
+            &mut buf_off,
+            &mut in_off,
+            &mut res_off,
+        )
+        .map(|()| extract_canonical_rows(table(&buf_off, run.root), shape, &res_off.symbols));
+
+    assert_eq!(
+        out_on, out_off,
+        "Wave C3c multi-hop prefix ON vs OFF diverged for root {:?}",
+        run.root
+    );
+    out_on
+}
+
+/// Build a synthetic multi-level `FileTree` with varied fields, `NO_FIELD`, decoded tokens, and embedded segment.
+fn build_multihop_tree(rng: &mut Rng, add_embedded: bool) -> (FileTree<Off>, Vec<u8>) {
+    let mut source = Vec::new();
+    let mut spans = Vec::new();
+    for spelling in SPELLINGS {
+        let start = u32::try_from(source.len()).unwrap();
+        source.extend_from_slice(spelling.as_bytes());
+        let end = u32::try_from(source.len()).unwrap();
+        source.push(b' ');
+        spans.push((Offset::from(start), Offset::from(end)));
+    }
+    let total_end = Offset::from(u32::try_from(source.len()).unwrap());
+
+    let pick_field = |prng: &mut Rng| -> u16 {
+        match prng.pick(8) {
+            0..=4 => u16::try_from(prng.pick(FIELDS.len())).unwrap(),
+            5 | 6 => u16::MAX, // NO_FIELD
+            _ => 9_u16,        // out-of-bounds field code -> empty string ""
+        }
+    };
+
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(48_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    let blocks = 2 + rng.pick(3);
+    for _ in 0..blocks {
+        let b_field = pick_field(rng);
+        let b_kind = 1_u16 + u16::try_from(rng.pick(2)).unwrap(); // block or call
+        sink.enter_node(b_kind.into(), b_field.into(), Offset::from(0));
+        let children = 1 + rng.pick(4);
+        for _ in 0..children {
+            let c_field = pick_field(rng);
+            if rng.pick(3) == 0 {
+                let mid_kind = if rng.pick(2) == 0 { 2_u16 } else { 5_u16 };
+                sink.enter_node(mid_kind.into(), c_field.into(), Offset::from(0));
+                let g_count = 1 + rng.pick(3);
+                for _ in 0..g_count {
+                    let g_field = pick_field(rng);
+                    let g_kind = match rng.pick(4) {
+                        0 => 3_u16,
+                        1 => 4_u16,
+                        2 => 6_u16,
+                        _ => 2_u16,
+                    };
+                    let (st, en) = spans[rng.pick(spans.len())];
+                    if rng.pick(5) == 0 {
+                        sink.decoded_token(g_kind.into(), g_field.into(), st, en, "eval".into());
+                    } else {
+                        sink.token(g_kind.into(), g_field.into(), st, en);
+                    }
+                }
+                sink.leave_node(total_end);
+            } else {
+                let leaf_kind = match rng.pick(3) {
+                    0 => 3_u16,
+                    1 => 4_u16,
+                    _ => 6_u16,
+                };
+                let (st, en) = spans[rng.pick(spans.len())];
+                sink.token(leaf_kind.into(), c_field.into(), st, en);
+            }
+        }
+        sink.leave_node(total_end);
+    }
+    sink.leave_node(total_end);
+
+    if add_embedded {
+        let embedded_text = std::str::from_utf8(&source).unwrap_or("");
+        let _emb = sink.embed(
+            1_u32.into(),
+            EmbeddedText {
+                text: embedded_text.into(),
+                mapping: EmbeddedMapping::Exact(Offset::from(0)),
+            },
+        );
+        sink.enter_node(2_u16.into(), 3_u16.into(), Offset::from(0));
+        let (st, en) = spans[0];
+        sink.token(3_u16.into(), 0_u16.into(), st, en);
+        sink.leave_node(en);
+    }
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    (tree, source)
+}
+
+fn pick_field_cond(rng: &mut Rng, alias: &str) -> PlanExpression {
+    let f1 = FIELDS[rng.pick(FIELDS.len())];
+    let f2 = FIELDS[rng.pick(FIELDS.len())];
+    match rng.pick(5) {
+        0 => cmp(Comparator::Equal, col_aliased(alias, "field"), lit_str(f1)),
+        1 => cmp(
+            Comparator::NotEqual,
+            col_aliased(alias, "field"),
+            lit_str(f1),
+        ),
+        2 => or_e(
+            cmp(Comparator::Equal, col_aliased(alias, "field"), lit_str(f1)),
+            cmp(Comparator::Equal, col_aliased(alias, "field"), lit_str(f2)),
+        ),
+        3 => cmp(Comparator::Equal, col_aliased(alias, "field"), lit_str("")),
+        _ => PlanExpression::NotIn(ExpressionPair {
+            left: Box::new(col_aliased(alias, "field")),
+            right: Box::new(PlanExpression::List(vec![lit_str(f1), lit_str(f2)])),
+        }),
+    }
+}
+
+fn select_pair_call(
+    l_alias: &str,
+    r_alias: &str,
+    cols: Vec<SelectItem>,
+    cond: PlanExpression,
+    probe: ProbeMark,
+) -> OperatorCall {
+    OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Written(l_alias.to_owned().into()),
+            },
+            SelectSource {
+                step: 1.into(),
+                alias: SourceAlias::Written(r_alias.to_owned().into()),
+            },
+        ],
+        columns: listed(cols),
+        condition: RowCondition::Tested(cond.into()),
+        probe,
+        count: CountMark::Unmarked,
+    })
+}
+
+fn fuzz_case_two_hop(
+    plan: &mut OwnedPlan<'_>,
+    k_parent: &str,
+    k_leaf: &str,
+    maybe_text: Option<&str>,
+) -> PlanNodeId {
+    let base_c = OwnedPlan::base_c();
+    let p_node = plan.push_kind_filter(k_parent, None);
+    let g_node = plan.push_kind_filter(k_leaf, maybe_text);
+    let hop1 = plan.push(
+        select_pair_call(
+            "p",
+            "e",
+            vec![
+                sel_item(col_aliased("p", "id"), "parent"),
+                sel_item(col_aliased("e", "child"), "mid"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("p", "id"),
+                col_aliased("e", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(p_node), PlanInput::Node(base_c)],
+    );
+    let hop2 = plan.push(
+        select_pair_call(
+            "l",
+            "e",
+            vec![
+                sel_item(col_aliased("l", "parent"), "parent"),
+                sel_item(col_aliased("l", "mid"), "mid"),
+                sel_item(col_aliased("e", "child"), "grand"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("l", "mid"),
+                col_aliased("e", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(hop1), PlanInput::Node(base_c)],
+    );
+    plan.push(
+        select_pair_call(
+            "l",
+            "g",
+            vec![
+                sel_item(col_aliased("l", "parent"), "parent"),
+                sel_item(col_aliased("g", "id"), "grand"),
+                sel_item(col_aliased("g", "span"), "span"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("l", "grand"),
+                col_aliased("g", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(hop2), PlanInput::Node(g_node)],
+    )
+}
+
+fn fuzz_case_hops(
+    family: usize,
+    plan: &mut OwnedPlan<'_>,
+    rng: &mut Rng,
+    k_parent: &str,
+    k_leaf: &str,
+    maybe_text: Option<&str>,
+) -> PlanNodeId {
+    let base_c = OwnedPlan::base_c();
+    match family {
+        0 => {
+            let kids = plan.push_kind_filter(k_leaf, maybe_text);
+            let cond = and_e(
+                and_e(
+                    cmp(
+                        Comparator::Equal,
+                        col_aliased("l", "child"),
+                        col_aliased("r", "id"),
+                    ),
+                    cmp(
+                        Comparator::Equal,
+                        col_aliased("l", "file"),
+                        col_aliased("r", "file"),
+                    ),
+                ),
+                pick_field_cond(rng, "l"),
+            );
+            plan.push(
+                select_pair_call(
+                    "l",
+                    "r",
+                    vec![
+                        sel_item(col_aliased("l", "parent"), "parent"),
+                        sel_item(col_aliased("r", "id"), "child"),
+                        sel_item(col_aliased("l", "ordinal"), "ordinal"),
+                        sel_item(col_aliased("l", "field"), "field"),
+                        sel_item(col_aliased("r", "text"), "text"),
+                    ],
+                    cond,
+                    ProbeMark::Unmarked,
+                ),
+                vec![PlanInput::Node(base_c), PlanInput::Node(kids)],
+            )
+        }
+        1 => {
+            let parents = plan.push_kind_filter(k_parent, None);
+            let cond = and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("l", "id"),
+                    col_aliased("r", "parent"),
+                ),
+                pick_field_cond(rng, "r"),
+            );
+            let joined = plan.push(
+                select_pair_call(
+                    "l",
+                    "r",
+                    vec![
+                        sel_item(col_aliased("l", "id"), "id"),
+                        sel_item(col_aliased("r", "child"), "child"),
+                        sel_item(col_aliased("r", "ordinal"), "ordinal"),
+                    ],
+                    cond,
+                    ProbeMark::Unmarked,
+                ),
+                vec![PlanInput::Node(parents), PlanInput::Node(base_c)],
+            );
+            if rng.pick(2) == 0 {
+                plan.push(
+                    OperatorCall::Project(ProjectArguments {
+                        from: 0.into(),
+                        columns: vec![ColumnName::from(String::from("id"))],
+                    }),
+                    vec![PlanInput::Node(joined)],
+                )
+            } else {
+                joined
+            }
+        }
+        _ => fuzz_case_two_hop(plan, k_parent, k_leaf, maybe_text),
+    }
+}
+
+fn fuzz_case_two_hop_antijoin(
+    plan: &mut OwnedPlan<'_>,
+    p_node: PlanNodeId,
+    k_leaf: &str,
+) -> PlanNodeId {
+    let base_e = OwnedPlan::base_e();
+    let base_c = OwnedPlan::base_c();
+    let leaf_rhs = plan.push(
+        select_pair_call(
+            "e",
+            "n",
+            vec![sel_item(col_aliased("e", "parent"), "mid")],
+            and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("e", "child"),
+                    col_aliased("n", "id"),
+                ),
+                cmp(Comparator::Equal, col_aliased("n", "kind"), lit_str(k_leaf)),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(base_c), PlanInput::Node(base_e)],
+    );
+    let two_hop_rhs = plan.push(
+        select_pair_call(
+            "e",
+            "r",
+            vec![sel_item(col_aliased("e", "parent"), "id")],
+            cmp(
+                Comparator::Equal,
+                col_aliased("e", "child"),
+                col_aliased("r", "mid"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(base_c), PlanInput::Node(leaf_rhs)],
+    );
+    plan.push(
+        OperatorCall::Antijoin(AntijoinArguments {
+            left: 0.into(),
+            right: 1.into(),
+            left_on: vec![ColumnName::from(String::from("id"))],
+            right_on: vec![ColumnName::from(String::from("id"))],
+        }),
+        vec![PlanInput::Node(p_node), PlanInput::Node(two_hop_rhs)],
+    )
+}
+
+fn fuzz_case_probes(
+    family: usize,
+    plan: &mut OwnedPlan<'_>,
+    rng: &mut Rng,
+    k_parent: &str,
+    k_leaf: &str,
+) -> PlanNodeId {
+    let base_c = OwnedPlan::base_c();
+    let p_node = plan.push_kind_filter(k_parent, None);
+    match family {
+        3 | 4 => {
+            let f_edges = plan.push(
+                OperatorCall::Select(SelectArguments {
+                    sources: vec![SelectSource {
+                        step: 0.into(),
+                        alias: SourceAlias::Written("e".to_owned().into()),
+                    }],
+                    columns: listed(vec![
+                        sel_item(col_aliased("e", "parent"), "parent"),
+                        sel_item(
+                            col_aliased("e", if family == 3 { "child" } else { "file" }),
+                            if family == 3 { "child" } else { "file" },
+                        ),
+                    ]),
+                    condition: RowCondition::Tested(pick_field_cond(rng, "e").into()),
+                    probe: ProbeMark::Unmarked,
+                    count: CountMark::Unmarked,
+                }),
+                vec![PlanInput::Node(base_c)],
+            );
+            if family == 3 {
+                plan.push(
+                    select_pair_call(
+                        "p",
+                        "e",
+                        vec![
+                            sel_item(col_aliased("p", "id"), "id"),
+                            sel_item(col_aliased("p", "file"), "file"),
+                        ],
+                        cmp(
+                            Comparator::Equal,
+                            col_aliased("p", "id"),
+                            col_aliased("e", "parent"),
+                        ),
+                        ProbeMark::Probed(1.into()),
+                    ),
+                    vec![PlanInput::Node(p_node), PlanInput::Node(f_edges)],
+                )
+            } else {
+                plan.push(
+                    OperatorCall::Antijoin(AntijoinArguments {
+                        left: 0.into(),
+                        right: 1.into(),
+                        left_on: vec![
+                            ColumnName::from(String::from("id")),
+                            ColumnName::from(String::from("file")),
+                        ],
+                        right_on: vec![
+                            ColumnName::from(String::from("parent")),
+                            ColumnName::from(String::from("file")),
+                        ],
+                    }),
+                    vec![PlanInput::Node(p_node), PlanInput::Node(f_edges)],
+                )
+            }
+        }
+        _ => fuzz_case_two_hop_antijoin(plan, p_node, k_leaf),
+    }
+}
+
+fn fuzz_case_sibling_antijoin(
+    plan: &mut OwnedPlan<'_>,
+    rng: &mut Rng,
+    k_parent: &str,
+) -> PlanNodeId {
+    let base_c = OwnedPlan::base_c();
+    let p_node = plan.push_kind_filter(k_parent, None);
+    let kids = plan.push(
+        select_pair_call(
+            "e",
+            "p",
+            vec![
+                sel_item(col_aliased("e", "parent"), "statement"),
+                sel_item(col_aliased("e", "child"), "item"),
+                sel_item(col_aliased("e", "ordinal"), "ordinal"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("e", "parent"),
+                col_aliased("p", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(base_c), PlanInput::Node(p_node)],
+    );
+    let later = plan.push(
+        select_pair_call(
+            "l",
+            "r",
+            vec![
+                sel_item(col_aliased("l", "statement"), "statement"),
+                sel_item(col_aliased("l", "item"), "earlier"),
+            ],
+            and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("l", "statement"),
+                    col_aliased("r", "statement"),
+                ),
+                cmp(
+                    Comparator::Greater,
+                    col_aliased("r", "ordinal"),
+                    col_aliased("l", "ordinal"),
+                ),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(kids), PlanInput::Node(kids)],
+    );
+    if rng.pick(2) == 0 {
+        plan.push(
+            OperatorCall::Antijoin(AntijoinArguments {
+                left: 0.into(),
+                right: 1.into(),
+                left_on: vec![
+                    ColumnName::from(String::from("statement")),
+                    ColumnName::from(String::from("item")),
+                ],
+                right_on: vec![
+                    ColumnName::from(String::from("statement")),
+                    ColumnName::from(String::from("earlier")),
+                ],
+            }),
+            vec![PlanInput::Node(kids), PlanInput::Node(later)],
+        )
+    } else {
+        later
+    }
+}
+
+fn fuzz_case_sibling_axis(
+    family: usize,
+    plan: &mut OwnedPlan<'_>,
+    rng: &mut Rng,
+    k_parent: &str,
+    k_mid: &str,
+    k_leaf: &str,
+    maybe_text: Option<&str>,
+) -> PlanNodeId {
+    let base_c = OwnedPlan::base_c();
+    match family {
+        6 => fuzz_case_sibling_antijoin(plan, rng, k_parent),
+        7 => {
+            let starts = plan.push_kind_filter(k_leaf, maybe_text);
+            let domain = plan.push_kind_filter(k_parent, None);
+            let dir = if rng.pick(2) == 0 {
+                Direction::Ancestor
+            } else {
+                Direction::NearestAncestor
+            };
+            let exists = if rng.pick(2) == 0 {
+                ExistsMark::Unmarked
+            } else {
+                ExistsMark::Marked
+            };
+            let axis_id = plan.push(
+                OperatorCall::Axis(AxisArguments {
+                    from: 0.into(),
+                    relation: 1.into(),
+                    direction: dir,
+                    domain: 2.into(),
+                    exists,
+                }),
+                vec![
+                    PlanInput::Node(starts),
+                    PlanInput::Node(base_c),
+                    PlanInput::Node(domain),
+                ],
+            );
+            if rng.pick(2) == 0 {
+                plan.push(
+                    OperatorCall::Antijoin(AntijoinArguments {
+                        left: 0.into(),
+                        right: 1.into(),
+                        left_on: vec![ColumnName::from(String::from("id"))],
+                        right_on: vec![ColumnName::from(String::from("id"))],
+                    }),
+                    vec![PlanInput::Node(starts), PlanInput::Node(axis_id)],
+                )
+            } else {
+                axis_id
+            }
+        }
+        _ => {
+            let starts = plan.push_kind_filter(k_mid, None);
+            let domain = plan.push_kind_filter(k_leaf, None);
+            let dir = match rng.pick(5) {
+                0 => Direction::Parent,
+                1 => Direction::Child,
+                2 => Direction::NextSibling,
+                3 => Direction::PreviousSibling,
+                _ => Direction::Descendant,
+            };
+            let exists = if rng.pick(2) == 0 {
+                ExistsMark::Unmarked
+            } else {
+                ExistsMark::Marked
+            };
+            plan.push(
+                OperatorCall::Axis(AxisArguments {
+                    from: 0.into(),
+                    relation: 1.into(),
+                    direction: dir,
+                    domain: 2.into(),
+                    exists,
+                }),
+                vec![
+                    PlanInput::Node(starts),
+                    PlanInput::Node(base_c),
+                    PlanInput::Node(domain),
+                ],
+            )
+        }
+    }
+}
+
+#[test]
+fn shield_a_multihop_prefix_differential_oracle_300_plans() {
+    let mut rng = Rng(SEED);
+    let mut non_empty = 0_usize;
+    let mut empty = 0_usize;
+    let mut total_compiled = 0_usize;
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let text_kinds = [
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+    ];
+
+    for case_idx in 0..300_usize {
+        let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let (kv, fv) = (
+            intern_vocab(&mut dict, &KINDS),
+            intern_vocab(&mut dict, &FIELDS),
+        );
+        let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+        let _empty_sym = dict.intern([].as_slice().into());
+        let add_embedded = case_idx % 4 == 0;
+        let (tree, source) = build_multihop_tree(&mut rng, add_embedded);
+        let extent = if add_embedded && rng.pick(2) == 0 {
+            NativeExtent::Whole
+        } else {
+            NativeExtent::Own
+        };
+
+        let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+        let k_parent = KINDS[1 + rng.pick(2)];
+        let k_mid = KINDS[2 + rng.pick(4)];
+        let k_leaf = KINDS[3 + rng.pick(2)];
+        let maybe_text = (rng.pick(3) == 0).then(|| SPELLINGS[rng.pick(SPELLINGS.len())]);
+
+        let family = case_idx % 9;
+        let root = match family {
+            0..=2 => fuzz_case_hops(family, &mut plan, &mut rng, k_parent, k_leaf, maybe_text),
+            3..=5 => fuzz_case_probes(family, &mut plan, &mut rng, k_parent, k_leaf),
+            _ => fuzz_case_sibling_axis(
+                family, &mut plan, &mut rng, k_parent, k_mid, k_leaf, maybe_text,
+            ),
+        };
+
+        let program = plan.prepare(&[root], kind_words, &mut dict);
+        assert!(
+            usize::from(compiled_matcher_count(&program)) > 0,
+            "case {case_idx} failed to compile any prefix matcher"
+        );
+        total_compiled += usize::from(compiled_matcher_count(&program));
+        let frozen = ryo_symbols::intern::service::freeze(dict);
+        let out = assert_multihop_parity(&MultiParityRun {
+            program: &program,
+            root,
+            tree: &tree,
+            source: &source,
+            base_dict: &frozen,
+            kind_words,
+            field_words,
+            text_kinds: &text_kinds,
+            elem_extent: extent,
+            edge_extent: extent,
+            filled_edges: None,
+        })
+        .expect("multihop parity ok");
+        if out.is_empty() {
+            empty += 1;
+        } else {
+            non_empty += 1;
+        }
+    }
+    assert!(non_empty >= 40, "expected >= 40 non-empty, got {non_empty}");
+    assert!(empty >= 40, "expected >= 40 empty, got {empty}");
+    assert!(total_compiled >= 300);
+}
+
+fn build_two_ident_call_tree(second_end: u32) -> FileTree<Off> {
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
+    sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
+    sink.token(
+        3_u16.into(),
+        1_u16.into(),
+        Offset::from(5),
+        Offset::from(second_end),
+    );
+    sink.leave_node(Offset::from(7));
+    sink.leave_node(Offset::from(7));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    tree
+}
+
+#[test]
+fn multihop_root_self_parenting_and_no_field_exact_parity() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let _empty_sym = dict.intern([].as_slice().into());
+    let text_kinds = [TextCarriage::Omitted; 7];
+
+    // Root node 0 has `kind = "block"` (self-parented!), child 1 has `NO_FIELD`, child 2 has `field = "func"`.
+    let source = b"ab".to_vec();
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    sink.enter_node(1_u16.into(), u16::MAX.into(), Offset::from(0));
+    sink.token(
+        3_u16.into(),
+        u16::MAX.into(),
+        Offset::from(0),
+        Offset::from(1),
+    );
+    sink.token(3_u16.into(), 0_u16.into(), Offset::from(1), Offset::from(2));
+    sink.leave_node(Offset::from(2));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let base_c = OwnedPlan::base_c();
+    let blocks = plan.push_kind_filter("block", None);
+    let idents = plan.push_kind_filter("ident", None);
+
+    let root_parent = plan.push(
+        select_pair_call(
+            "e",
+            "b",
+            vec![sel_item(col_aliased("e", "parent"), "parent")],
+            cmp(
+                Comparator::Equal,
+                col_aliased("e", "child"),
+                col_aliased("b", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(base_c), PlanInput::Node(blocks)],
+    );
+
+    let no_field_node = plan.push(
+        select_pair_call(
+            "e",
+            "i",
+            vec![
+                sel_item(col_aliased("i", "id"), "id"),
+                sel_item(col_aliased("e", "field"), "field"),
+            ],
+            and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("e", "child"),
+                    col_aliased("i", "id"),
+                ),
+                cmp(
+                    Comparator::NotEqual,
+                    col_aliased("e", "field"),
+                    lit_str("func"),
+                ),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(base_c), PlanInput::Node(idents)],
+    );
+
+    let program = plan.prepare(&[root_parent, no_field_node], kind_words, &mut dict);
+    for root in [root_parent, no_field_node] {
+        assert_prefix_bound(&program, root);
+    }
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+
+    let root_rows = assert_multihop_parity(&MultiParityRun {
+        program: &program,
+        root: root_parent,
+        tree: &tree,
+        source: &source,
+        base_dict: &frozen,
+        kind_words,
+        field_words,
+        text_kinds: &text_kinds,
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Own,
+        filled_edges: None,
+    })
+    .expect("root_parent ok");
+    assert_eq!(root_rows, Vec::<Vec<String>>::new());
+
+    let no_field_rows = assert_multihop_parity(&MultiParityRun {
+        program: &program,
+        root: no_field_node,
+        tree: &tree,
+        source: &source,
+        base_dict: &frozen,
+        kind_words,
+        field_words,
+        text_kinds: &text_kinds,
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Own,
+        filled_edges: None,
+    })
+    .expect("no_field ok");
+    assert_eq!(no_field_rows, vec![vec!["1".to_owned(), "S:".to_owned()]]);
+}
+
+const DEFAULT_TEXT_KINDS: [TextCarriage; 7] = [
+    TextCarriage::Omitted,
+    TextCarriage::Omitted,
+    TextCarriage::Omitted,
+    TextCarriage::Carries,
+    TextCarriage::Carries,
+    TextCarriage::Omitted,
+    TextCarriage::Carries,
+];
+
+fn run_own_parity(
+    program: &PreparedProgram,
+    root: PlanNodeId,
+    tree: &FileTree<Off>,
+    source: &[u8],
+    base_dict: &FrozenDictionary,
+    kind_words: &[CellWord],
+    field_words: &[CellWord],
+) -> Result<Vec<Vec<String>>, OperatorFault> {
+    assert_multihop_parity(&MultiParityRun {
+        program,
+        root,
+        tree,
+        source,
+        base_dict,
+        kind_words,
+        field_words,
+        text_kinds: &DEFAULT_TEXT_KINDS,
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Own,
+        filled_edges: None,
+    })
+}
+
+fn build_call_eval_tree(extra_bad_end: Option<u32>) -> FileTree<Off> {
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
+    sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
+    sink.leave_node(Offset::from(4));
+    if let Some(end) = extra_bad_end {
+        sink.token(
+            3_u16.into(),
+            1_u16.into(),
+            Offset::from(0),
+            Offset::from(end),
+        );
+    }
+    sink.leave_node(Offset::from(4));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    tree
+}
+
+#[test]
+fn multihop_invalid_span_on_non_anchored_register_and_mixed_extents_preserve_parity() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let source = b"eval".to_vec();
+    let tree = build_call_eval_tree(Some(99));
+
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let base_c = OwnedPlan::base_c();
+    let calls = plan.push_kind_filter("call", None);
+    let eval_idents = plan.push_kind_filter("ident", Some("eval"));
+    let call_kids = plan.push(
+        select_pair_call(
+            "c",
+            "e",
+            vec![
+                sel_item(col_aliased("c", "id"), "call"),
+                sel_item(col_aliased("e", "child"), "child"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("c", "id"),
+                col_aliased("e", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(calls), PlanInput::Node(base_c)],
+    );
+    let joined = plan.push(
+        select_pair_call(
+            "l",
+            "r",
+            vec![sel_item(col_aliased("l", "call"), "id")],
+            cmp(
+                Comparator::Equal,
+                col_aliased("l", "child"),
+                col_aliased("r", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(call_kids), PlanInput::Node(eval_idents)],
+    );
+
+    let program = plan.prepare(&[joined], kind_words, &mut dict);
+    assert_prefix_bound(&program, joined);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let outcome = run_own_parity(
+        &program,
+        joined,
+        &tree,
+        &source,
+        &frozen,
+        kind_words,
+        field_words,
+    );
+    assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
+
+    let valid_tree = build_call_eval_tree(None);
+    let mixed_rows = assert_multihop_parity(&MultiParityRun {
+        program: &program,
+        root: joined,
+        tree: &valid_tree,
+        source: &source,
+        base_dict: &frozen,
+        kind_words,
+        field_words,
+        text_kinds: &DEFAULT_TEXT_KINDS,
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Whole,
+        filled_edges: None,
+    })
+    .expect("mixed extent fallback ok");
+    assert_eq!(mixed_rows, vec![vec!["1".to_owned()]]);
+
+    let filled_tbl =
+        TestTable::from_rows(&edges_shape(), &[&[1, 2, 0, u64::from(field_words[0]), 11]]);
+    let filled_rows = assert_multihop_parity(&MultiParityRun {
+        program: &program,
+        root: joined,
+        tree: &valid_tree,
+        source: &source,
+        base_dict: &frozen,
+        kind_words,
+        field_words,
+        text_kinds: &DEFAULT_TEXT_KINDS,
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Filled,
+        filled_edges: Some(filled_tbl),
+    })
+    .expect("filled edges fallback ok");
+    assert_eq!(filled_rows, vec![vec!["1".to_owned()]]);
+}
+
+#[test]
+fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let (e_base, g_base) = (OwnedPlan::base_e(), OwnedPlan::base_c());
+    let edge_eval_cond = and_e(
+        and_e(
+            cmp(
+                Comparator::Equal,
+                col_aliased("l", "child"),
+                col_aliased("r", "id"),
+            ),
+            cmp(
+                Comparator::Equal,
+                col_aliased("r", "kind"),
+                lit_str("ident"),
+            ),
+        ),
+        cmp(Comparator::Equal, col_aliased("r", "text"), lit_str("eval")),
+    );
+    let edge_eval = plan.push(
+        select_pair_call(
+            "l",
+            "r",
+            vec![
+                sel_item(col_aliased("l", "parent"), "parent"),
+                sel_item(col_aliased("l", "child"), "child"),
+                sel_item(col_aliased("l", "ordinal"), "ordinal"),
+            ],
+            edge_eval_cond,
+            ProbeMark::Probed(1.into()),
+        ),
+        vec![PlanInput::Node(g_base), PlanInput::Node(e_base)],
+    );
+    let sib_cond = and_e(
+        cmp(
+            Comparator::Equal,
+            col_aliased("l", "parent"),
+            col_aliased("r", "parent"),
+        ),
+        cmp(
+            Comparator::Greater,
+            col_aliased("r", "ordinal"),
+            col_aliased("l", "ordinal"),
+        ),
+    );
+    let has_later_sib = plan.push(
+        select_pair_call(
+            "l",
+            "r",
+            vec![
+                sel_item(col_aliased("l", "parent"), "parent"),
+                sel_item(col_aliased("l", "child"), "child"),
+            ],
+            sib_cond,
+            ProbeMark::Probed(1.into()),
+        ),
+        vec![PlanInput::Node(edge_eval), PlanInput::Node(g_base)],
+    );
+
+    let program = plan.prepare(&[has_later_sib], kind_words, &mut dict);
+    assert!(
+        crate::run::concepts::prefix::service::compiled_node_count(&program)
+            >= Count::from(2_usize),
+        "expected both probed Base unification and sibling semijoin to compile"
+    );
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let tree = build_two_ident_call_tree(7);
+    let run = |src: &[u8], tr: &FileTree<Off>| {
+        run_own_parity(
+            &program,
+            has_later_sib,
+            tr,
+            src,
+            &frozen,
+            kind_words,
+            field_words,
+        )
+    };
+    assert_eq!(
+        run(b"eval ok", &tree).expect("matched"),
+        vec![vec!["1".to_owned(), "2".to_owned()]]
+    );
+    assert_eq!(
+        run(b"noop ok", &tree).expect("empty"),
+        Vec::<Vec<String>>::new()
+    );
+    assert!(matches!(
+        run(b"eval ok", &build_two_ident_call_tree(999)),
+        Err(OperatorFault::InvalidSpan)
+    ));
+}
+
+#[test]
+fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let (e_base, g_base) = (OwnedPlan::base_e(), OwnedPlan::base_c());
+    let calls = plan.push_kind_filter("call", None);
+    let call_kids = plan.push(
+        select_pair_call(
+            "c",
+            "e",
+            vec![
+                sel_item(col_aliased("c", "id"), "call"),
+                sel_item(col_aliased("e", "child"), "child"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("c", "id"),
+                col_aliased("e", "parent"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(calls), PlanInput::Node(g_base)],
+    );
+    // Partner is unfiltered `Base(Elements)` projecting `text` with no kind constraint on `r`.
+    let with_text = plan.push(
+        select_pair_call(
+            "l",
+            "r",
+            vec![
+                sel_item(col_aliased("l", "call"), "call"),
+                sel_item(col_aliased("r", "text"), "text"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("l", "child"),
+                col_aliased("r", "id"),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(call_kids), PlanInput::Node(e_base)],
+    );
+
+    let program = plan.prepare(&[with_text], kind_words, &mut dict);
+    assert!(
+        program
+            .as_ref()
+            .prefix
+            .node_to_binding
+            .get(crate::prepare::concepts::demands::service::plan_index(with_text).0)
+            .and_then(Option::as_ref)
+            .is_some(),
+        "expected unfiltered direct text partner root to be prefix-bound"
+    );
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let bad_outcome = run_own_parity(
+        &program,
+        with_text,
+        &build_call_eval_tree(Some(99)),
+        b"eval",
+        &frozen,
+        kind_words,
+        field_words,
+    );
+    assert!(matches!(bad_outcome, Err(OperatorFault::InvalidSpan)));
+
+    let ok_rows = run_own_parity(
+        &program,
+        with_text,
+        &build_call_eval_tree(None),
+        b"eval",
+        &frozen,
+        kind_words,
+        field_words,
+    )
+    .expect("valid direct text partner ok");
+    assert_eq!(ok_rows, vec![vec!["1".to_owned(), "S:eval".to_owned()]]);
+}
+
+fn build_axis_oob_call_tree() -> FileTree<Off> {
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
+    sink.token(4_u16.into(), 1_u16.into(), Offset::from(2), Offset::from(9));
+    sink.token(
+        2_u16.into(),
+        2_u16.into(),
+        Offset::from(10),
+        Offset::from(14),
+    );
+    sink.token(
+        2_u16.into(),
+        3_u16.into(),
+        Offset::from(10),
+        Offset::from(999),
+    );
+    sink.leave_node(Offset::from(14));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    tree
+}
+
+#[test]
+fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_span() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let g_base = OwnedPlan::base_c();
+    let idents = plan.push_kind_filter("ident", None);
+    let eval_calls = plan.push_kind_filter("call", Some("eval"));
+    let axis_node = plan.push(
+        OperatorCall::Axis(AxisArguments {
+            from: 0.into(),
+            relation: 1.into(),
+            direction: Direction::Ancestor,
+            domain: 2.into(),
+            exists: ExistsMark::Unmarked,
+        }),
+        vec![
+            PlanInput::Node(idents),
+            PlanInput::Node(g_base),
+            PlanInput::Node(eval_calls),
+        ],
+    );
+    let filter_nomatch = |pl: &mut OwnedPlan<'_>, src: PlanNodeId| {
+        pl.push(
+            OperatorCall::Select(SelectArguments {
+                sources: vec![SelectSource {
+                    step: 0.into(),
+                    alias: SourceAlias::Written("s".to_owned().into()),
+                }],
+                columns: listed(vec![sel_item(col_aliased("s", "id"), "id")]),
+                condition: RowCondition::Tested(
+                    cmp(
+                        Comparator::Equal,
+                        col_aliased("s", "text"),
+                        lit_str("nomatch"),
+                    )
+                    .into(),
+                ),
+                probe: ProbeMark::Unmarked,
+                count: CountMark::Unmarked,
+            }),
+            vec![PlanInput::Node(src)],
+        )
+    };
+    let filtered_axis = filter_nomatch(&mut plan, axis_node);
+    let antijoin_node = plan.push(
+        OperatorCall::Antijoin(AntijoinArguments {
+            left: 0.into(),
+            right: 1.into(),
+            left_on: vec![ColumnName::from(String::from("id"))],
+            right_on: vec![ColumnName::from(String::from("id"))],
+        }),
+        vec![PlanInput::Node(idents), PlanInput::Node(eval_calls)],
+    );
+    let filtered_antijoin = filter_nomatch(&mut plan, antijoin_node);
+
+    let program = plan.prepare(&[filtered_axis, filtered_antijoin], kind_words, &mut dict);
+    for root in [filtered_axis, filtered_antijoin] {
+        assert!(
+            program
+                .as_ref()
+                .prefix
+                .node_to_binding
+                .get(crate::prepare::concepts::demands::service::plan_index(root).0)
+                .and_then(Option::as_ref)
+                .is_some(),
+            "expected filtered axis/antijoin root to be prefix-bound"
+        );
+    }
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    let tree = build_axis_oob_call_tree();
+    let call_carries = [
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+    ];
+    for root in [filtered_axis, filtered_antijoin] {
+        let outcome = assert_multihop_parity(&MultiParityRun {
+            program: &program,
+            root,
+            tree: &tree,
+            source: b"x nomatch eval",
+            base_dict: &frozen,
+            kind_words,
+            field_words,
+            text_kinds: &call_carries,
+            elem_extent: NativeExtent::Own,
+            edge_extent: NativeExtent::Own,
+            filled_edges: None,
+        });
+        assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
+    }
+}
+
+fn assert_prefix_bound(program: &PreparedProgram, root: PlanNodeId) {
+    assert!(
+        program
+            .as_ref()
+            .prefix
+            .node_to_binding
+            .get(crate::prepare::concepts::demands::service::plan_index(root).0)
+            .and_then(Option::as_ref)
+            .is_some(),
+        "expected regression root to be prefix-bound"
+    );
+}
+
+fn assert_bound_and_call_oob_invalid_span(
+    program: &PreparedProgram,
+    root: PlanNodeId,
+    frozen: &FrozenDictionary,
+    kind_words: &[CellWord],
+    field_words: &[CellWord],
+) {
+    assert_prefix_bound(program, root);
+    let tree = build_axis_oob_call_tree();
+    let call_carries = [
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Carries,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+    ];
+    let outcome = assert_multihop_parity(&MultiParityRun {
+        program,
+        root,
+        tree: &tree,
+        source: b"x nomatch eval",
+        base_dict: frozen,
+        kind_words,
+        field_words,
+        text_kinds: &call_carries,
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Own,
+        filled_edges: None,
+    });
+    assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
+}
+
+#[test]
+fn multihop_probed_kept_filter_preserves_rhs_invalid_span() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let g_base = OwnedPlan::base_c();
+    let idents = plan.push_kind_filter("ident", None);
+    let eval_calls = plan.push_kind_filter("call", Some("eval"));
+    let call_parents = plan.push(
+        select_pair_call(
+            "e",
+            "n",
+            vec![sel_item(col_aliased("e", "parent"), "id")],
+            and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("e", "child"),
+                    col_aliased("n", "id"),
+                ),
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("e", "field"),
+                    lit_str("func"),
+                ),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(g_base), PlanInput::Node(eval_calls)],
+    );
+    let probed_kept_filter = plan.push(
+        select_pair_call(
+            "k",
+            "p",
+            vec![sel_item(col_aliased("k", "id"), "id")],
+            and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("k", "id"),
+                    col_aliased("p", "id"),
+                ),
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("k", "text"),
+                    lit_str("nomatch"),
+                ),
+            ),
+            ProbeMark::Probed(1.into()),
+        ),
+        vec![PlanInput::Node(idents), PlanInput::Node(call_parents)],
+    );
+    let program = plan.prepare(&[probed_kept_filter], kind_words, &mut dict);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    assert_bound_and_call_oob_invalid_span(
+        &program,
+        probed_kept_filter,
+        &frozen,
+        kind_words,
+        field_words,
+    );
+}
+
+#[test]
+fn multihop_probed_narrowing_unification_preserves_kept_invalid_span() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let e_base = OwnedPlan::base_e();
+    let idents = plan.push_kind_filter("ident", None);
+    let ident_or_call = plan.push(
+        OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: 0.into(),
+                alias: SourceAlias::Written("e".to_owned().into()),
+            }],
+            columns: listed(vec![
+                sel_item(col_aliased("e", "id"), "id"),
+                sel_item(col_aliased("e", "text"), "text"),
+            ]),
+            condition: RowCondition::Tested(
+                or_e(
+                    cmp(
+                        Comparator::Equal,
+                        col_aliased("e", "kind"),
+                        lit_str("ident"),
+                    ),
+                    cmp(Comparator::Equal, col_aliased("e", "kind"), lit_str("call")),
+                )
+                .into(),
+            ),
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }),
+        vec![PlanInput::Node(e_base)],
+    );
+    let probed_narrowed = plan.push(
+        select_pair_call(
+            "k",
+            "p",
+            vec![
+                sel_item(col_aliased("k", "id"), "id"),
+                sel_item(col_aliased("k", "text"), "text"),
+            ],
+            cmp(
+                Comparator::Equal,
+                col_aliased("k", "id"),
+                col_aliased("p", "id"),
+            ),
+            ProbeMark::Probed(1.into()),
+        ),
+        vec![PlanInput::Node(ident_or_call), PlanInput::Node(idents)],
+    );
+    let program = plan.prepare(&[probed_narrowed], kind_words, &mut dict);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+    assert_bound_and_call_oob_invalid_span(
+        &program,
+        probed_narrowed,
+        &frozen,
+        kind_words,
+        field_words,
+    );
+}
+
+#[test]
+fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span() {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let (kv, fv) = (
+        intern_vocab(&mut dict, &KINDS),
+        intern_vocab(&mut dict, &FIELDS),
+    );
+    let (kind_words, field_words) = (kv.vocabulary_words(), fv.vocabulary_words());
+    let elem_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let edge_cols = [0_u32, 1, 2, 3, 4].map(ColumnNumber::from);
+    let mut plan = OwnedPlan::new(&elem_cols, &edge_cols);
+    let g_base = OwnedPlan::base_c();
+    let idents = plan.push_kind_filter("ident", None);
+    let blocks = plan.push_kind_filter("block", None);
+    let heavy_axis = plan.push(
+        OperatorCall::Axis(AxisArguments {
+            from: 0.into(),
+            relation: 1.into(),
+            direction: Direction::Ancestor,
+            domain: 2.into(),
+            exists: ExistsMark::Unmarked,
+        }),
+        vec![
+            PlanInput::Node(idents),
+            PlanInput::Node(g_base),
+            PlanInput::Node(blocks),
+        ],
+    );
+    let eval_calls = plan.push_kind_filter("call", Some("eval"));
+    let call_parents = plan.push(
+        select_pair_call(
+            "e",
+            "n",
+            vec![sel_item(col_aliased("e", "parent"), "id")],
+            and_e(
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("e", "child"),
+                    col_aliased("n", "id"),
+                ),
+                cmp(
+                    Comparator::Equal,
+                    col_aliased("e", "field"),
+                    lit_str("func"),
+                ),
+            ),
+            ProbeMark::Unmarked,
+        ),
+        vec![PlanInput::Node(g_base), PlanInput::Node(eval_calls)],
+    );
+    let root = plan.push(
+        select_pair_call(
+            "k",
+            "p",
+            vec![sel_item(col_aliased("k", "id"), "id")],
+            cmp(
+                Comparator::Equal,
+                col_aliased("k", "id"),
+                col_aliased("p", "id"),
+            ),
+            ProbeMark::Probed(1.into()),
+        ),
+        vec![PlanInput::Node(heavy_axis), PlanInput::Node(call_parents)],
+    );
+    let program = plan.prepare(&[root], kind_words, &mut dict);
+    assert_prefix_bound(&program, root);
+    let frozen = ryo_symbols::intern::service::freeze(dict);
+
+    // Tree has `ident` and `block` as siblings (so `StopsService` does not short-circuit, yet
+    // `heavy_axis` produces 0 rows) plus a `call` with OOB span (light probed faults first!).
+    let mut tree = FileTree::<Off>::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(6_usize));
+    sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
+    sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
+    sink.token(1_u16.into(), 1_u16.into(), Offset::from(2), Offset::from(6));
+    sink.token(
+        2_u16.into(),
+        0_u16.into(),
+        Offset::from(2),
+        Offset::from(999),
+    );
+    sink.leave_node(Offset::from(6));
+    let _done = ryo_tree::tree_write::service::finished(&mut sink);
+    let outcome = assert_multihop_parity(&MultiParityRun {
+        program: &program,
+        root,
+        tree: &tree,
+        source: b"x eval",
+        base_dict: &frozen,
+        kind_words,
+        field_words,
+        text_kinds: &[
+            TextCarriage::Omitted,
+            TextCarriage::Omitted,
+            TextCarriage::Carries,
+            TextCarriage::Carries,
+            TextCarriage::Carries,
+            TextCarriage::Omitted,
+            TextCarriage::Carries,
+        ],
+        elem_extent: NativeExtent::Own,
+        edge_extent: NativeExtent::Own,
+        filled_edges: None,
+    });
+    assert!(matches!(outcome, Err(OperatorFault::InvalidSpan)));
+}

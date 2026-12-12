@@ -4,8 +4,8 @@
 use super::service::{bump_file_epoch, run_active_pass};
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, PrefixAtom, PrefixCondition, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
-    PrefixPatternBytes, PrefixPredicateId, SyntaxPrefixProgram,
+    BytePredicate, MatcherPlan, PrefixAtom, PrefixCondition, PrefixFingerprint, PrefixMatcher,
+    PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId, SyntaxPrefixProgram,
 };
 use crate::run::concepts::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
 use crate::run::concepts::resources::types::OpenFileBytes;
@@ -41,16 +41,22 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
         kind_words_snapshot: Box::new([]),
         kind_offsets: Box::new([]),
         kind_entries: Box::new([]),
+        pattern_dispatch: crate::prepare::concepts::prefix::types::PatternKindDispatch::default(),
         predicates: Box::from([BytePredicate::Eq(PrefixPatternBytes(
             b"match_me".to_vec().into(),
         ))]),
         matchers: Box::from([PrefixMatcher {
             relation: 0.into(),
-            required_kinds: Box::from([LiteralWord(101)]),
-            condition: PrefixCondition::All(Box::from([PrefixAtom::Text(PrefixPredicateId(0))])),
-            reads_base_text: Presence::Present,
-            needs_text: Presence::Present,
-            needs_span: Presence::Absent,
+            edges_relation: None,
+            plan: MatcherPlan::SingleNode {
+                required_kinds: Box::from([LiteralWord(101)]),
+                condition: PrefixCondition::All(Box::from([PrefixAtom::Text(PrefixPredicateId(
+                    0,
+                ))])),
+                reads_base_text: Presence::Present,
+                needs_text: Presence::Present,
+                needs_span: Presence::Absent,
+            },
         }]),
         node_to_binding: Box::new([]),
         node_to_matcher: Box::new([]),
@@ -67,6 +73,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
             tree: &tree,
             source: OpenFileBytes::from(source.as_slice()),
             kind_words: &kind_words,
+            field_words: &[],
             text_kinds: &text_kinds,
         },
         |_| NativeExtent::Own,

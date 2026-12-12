@@ -1,9 +1,12 @@
 //! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
 #![cfg(test)]
 
-use super::service::{build_kind_dispatch, compile_program};
-use super::types::{PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId};
+use super::service::compile_program;
+use super::types::{
+    MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
+};
 use crate::compare::types::LiteralWord;
+use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
 use crate::prepare::types::BoundGraph;
 use ryo_symbols::FrozenDictionary;
 use ryo_table::CellWord;
@@ -19,19 +22,25 @@ fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
     let matchers = [
         PrefixMatcher {
             relation: 0.into(),
-            required_kinds: Box::from([LiteralWord(10)]),
-            condition: PrefixCondition::Always,
-            reads_base_text: Presence::Absent,
-            needs_text: Presence::Absent,
-            needs_span: Presence::Absent,
+            edges_relation: None,
+            plan: MatcherPlan::SingleNode {
+                required_kinds: Box::from([LiteralWord(10)]),
+                condition: PrefixCondition::Always,
+                reads_base_text: Presence::Absent,
+                needs_text: Presence::Absent,
+                needs_span: Presence::Absent,
+            },
         },
         PrefixMatcher {
             relation: 0.into(),
-            required_kinds: Box::from([LiteralWord(10), LiteralWord(20)]),
-            condition: PrefixCondition::Always,
-            reads_base_text: Presence::Absent,
-            needs_text: Presence::Absent,
-            needs_span: Presence::Absent,
+            edges_relation: None,
+            plan: MatcherPlan::SingleNode {
+                required_kinds: Box::from([LiteralWord(10), LiteralWord(20)]),
+                condition: PrefixCondition::Always,
+                reads_base_text: Presence::Absent,
+                needs_text: Presence::Absent,
+                needs_span: Presence::Absent,
+            },
         },
     ];
     let kind_words = [CellWord::from(10_u64), CellWord::from(20_u64)];

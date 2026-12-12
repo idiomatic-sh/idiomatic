@@ -6,6 +6,8 @@ pub(crate) mod prefix;
 pub(crate) mod prefix_eval;
 pub(crate) mod prefix_match;
 pub(crate) mod prefix_materialize;
+pub(crate) mod prefix_pattern_eval;
+pub(crate) mod prefix_pattern_walk;
 pub(crate) mod resources;
 pub(crate) mod row_groups;
 pub(crate) mod writers;

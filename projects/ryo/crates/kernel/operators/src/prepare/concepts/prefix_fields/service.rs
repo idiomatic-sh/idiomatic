@@ -1,0 +1,400 @@
+//! Closed boolean algebra over [`FieldCondition`] and per-register [`NodeCheck`] lowering.
+
+use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
+use crate::prepare::concepts::prefix::schema::{
+    ChainState, KindConstraint, PrefixColMap, RegState,
+};
+use crate::prepare::concepts::prefix::types::{
+    FieldCondition, NodeCheck, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+};
+use crate::prepare::concepts::prefix_predicates::service::{
+    condition_needs, extract_kinds, resolve_col_map, simplify_for_kinds,
+};
+use ryo_symbols::{Lookup, TextLookup};
+use ryo_table::CellKind;
+use ryo_tree::Presence;
+
+/// Unconstrained field predicate accepting every field including `NO_FIELD`.
+#[must_use = "Pass the unconstrained field predicate into a new register or node check."]
+pub(crate) fn field_always() -> FieldCondition {
+    FieldCondition::Negative {
+        words: Box::new([]),
+        matches_empty: Presence::Present,
+    }
+}
+
+/// Whether `cond` trivially accepts every field including `NO_FIELD`.
+#[must_use = "Check whether a field condition is unconstrained before omitting field checks."]
+pub(crate) fn field_is_always(cond: &FieldCondition) -> Presence {
+    match cond {
+        FieldCondition::Negative {
+            words,
+            matches_empty: Presence::Present,
+        } if words.is_empty() => Presence::Present,
+        FieldCondition::Positive { .. } | FieldCondition::Negative { .. } => Presence::Absent,
+    }
+}
+
+/// Whether `cond` is statically unsatisfiable.
+#[must_use = "Check whether a field condition is unsatisfiable before accepting a pattern."]
+pub(crate) fn field_is_false(cond: &FieldCondition) -> Presence {
+    match cond {
+        FieldCondition::Positive {
+            words,
+            matches_empty: Presence::Absent,
+        } if words.is_empty() => Presence::Present,
+        FieldCondition::Positive { .. } | FieldCondition::Negative { .. } => Presence::Absent,
+    }
+}
+
+/// Look up the dictionary word of the empty string `""` if already interned.
+pub(crate) fn empty_symbol_word(symbols: &impl Lookup) -> Option<LiteralWord> {
+    match symbols.find([].as_slice().into()) {
+        TextLookup::Found(id) => Some(LiteralWord(u64::from(u32::from(id)))),
+        TextLookup::Missing => None,
+    }
+}
+
+/// Negate a [`FieldCondition`] exactly, preserving `NO_FIELD` (`matches_empty`) semantics.
+#[must_use = "Use the negated field condition in the compiled predicate."]
+pub(crate) fn negate_field(cond: FieldCondition) -> FieldCondition {
+    let flip = |pres: Presence| match pres {
+        Presence::Present => Presence::Absent,
+        Presence::Absent => Presence::Present,
+    };
+    match cond {
+        FieldCondition::Positive {
+            words,
+            matches_empty,
+        } => FieldCondition::Negative {
+            words,
+            matches_empty: flip(matches_empty),
+        },
+        FieldCondition::Negative {
+            words,
+            matches_empty,
+        } => FieldCondition::Positive {
+            words,
+            matches_empty: flip(matches_empty),
+        },
+    }
+}
+
+/// Logical AND of two [`FieldCondition`] values.
+#[must_use = "Use the intersected field condition in the compiled predicate."]
+pub(crate) fn and_field(left: FieldCondition, right: FieldCondition) -> FieldCondition {
+    let both = |lhs: Presence, rhs: Presence| {
+        if lhs == Presence::Present && rhs == Presence::Present {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    };
+    match (left, right) {
+        (
+            FieldCondition::Positive {
+                words: lhs,
+                matches_empty: l_emp,
+            },
+            FieldCondition::Positive {
+                words: rhs,
+                matches_empty: r_emp,
+            },
+        ) => {
+            let inter: Vec<LiteralWord> = lhs
+                .iter()
+                .copied()
+                .filter(|word| rhs.binary_search(word).is_ok())
+                .collect();
+            FieldCondition::Positive {
+                words: inter.into_boxed_slice(),
+                matches_empty: both(l_emp, r_emp),
+            }
+        }
+        (
+            FieldCondition::Positive {
+                words: pos,
+                matches_empty: p_emp,
+            },
+            FieldCondition::Negative {
+                words: neg,
+                matches_empty: n_emp,
+            },
+        )
+        | (
+            FieldCondition::Negative {
+                words: neg,
+                matches_empty: n_emp,
+            },
+            FieldCondition::Positive {
+                words: pos,
+                matches_empty: p_emp,
+            },
+        ) => {
+            let diff: Vec<LiteralWord> = pos
+                .iter()
+                .copied()
+                .filter(|word| neg.binary_search(word).is_err())
+                .collect();
+            FieldCondition::Positive {
+                words: diff.into_boxed_slice(),
+                matches_empty: both(p_emp, n_emp),
+            }
+        }
+        (
+            FieldCondition::Negative {
+                words: lhs,
+                matches_empty: l_emp,
+            },
+            FieldCondition::Negative {
+                words: rhs,
+                matches_empty: r_emp,
+            },
+        ) => {
+            let mut merged = Vec::with_capacity(lhs.len() + rhs.len());
+            merged.extend_from_slice(&lhs);
+            merged.extend_from_slice(&rhs);
+            merged.sort_unstable();
+            merged.dedup();
+            FieldCondition::Negative {
+                words: merged.into_boxed_slice(),
+                matches_empty: both(l_emp, r_emp),
+            }
+        }
+    }
+}
+
+/// Logical OR of two [`FieldCondition`] values via De Morgan's law.
+#[must_use = "Use the unioned field condition in the compiled predicate."]
+pub(crate) fn or_field(left: FieldCondition, right: FieldCondition) -> FieldCondition {
+    negate_field(and_field(negate_field(left), negate_field(right)))
+}
+
+/// Resolve a `Scalar::Column(src, col, Symbol)` referencing a `Field` column in `cols`.
+fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixReg> {
+    let Scalar::Column(source, col, CellKind::Symbol) = scalar else {
+        return None;
+    };
+    match resolve_col_map(cols, *source, *col)? {
+        PrefixOutCol::Tree(reg, PrefixPhysicalCol::Field) => Some(reg),
+        PrefixOutCol::Tree(
+            _,
+            PrefixPhysicalCol::Id
+            | PrefixPhysicalCol::Kind
+            | PrefixPhysicalCol::Text
+            | PrefixPhysicalCol::File
+            | PrefixPhysicalCol::Span
+            | PrefixPhysicalCol::Ordinal,
+        )
+        | PrefixOutCol::Const(..) => None,
+    }
+}
+
+/// Build a canonical [`FieldCondition`] from a slice of symbol words and membership polarity.
+fn build_field_membership(
+    words: &[LiteralWord],
+    membership: Membership,
+    empty_word: Option<LiteralWord>,
+) -> Option<FieldCondition> {
+    let mut sorted = Vec::with_capacity(words.len());
+    for &word in words {
+        if word.0 == u64::MAX {
+            return None;
+        }
+        sorted.push(word);
+    }
+    sorted.sort_unstable();
+    sorted.dedup();
+    let has_empty = empty_word.is_some_and(|emp| sorted.binary_search(&emp).is_ok());
+    Some(match membership {
+        Membership::Inside => FieldCondition::Positive {
+            words: sorted.into_boxed_slice(),
+            matches_empty: if has_empty {
+                Presence::Present
+            } else {
+                Presence::Absent
+            },
+        },
+        Membership::Outside | Membership::OutsidePresent => FieldCondition::Negative {
+            words: sorted.into_boxed_slice(),
+            matches_empty: if has_empty {
+                Presence::Absent
+            } else {
+                Presence::Present
+            },
+        },
+    })
+}
+
+/// Compiled register + field predicate pair returned by [`compile_field_scalar`].
+pub(crate) struct RegFieldCond {
+    /// Target register whose `field_of(pos)` is tested.
+    pub reg: PrefixReg,
+    /// Canonical field predicate.
+    pub cond: FieldCondition,
+}
+
+/// Compile a scalar predicate over one register's `Field` column into [`RegFieldCond`].
+pub(crate) fn compile_field_scalar(
+    scalar: &Scalar,
+    cols: PrefixColMap<'_>,
+    symbols: &impl Lookup,
+) -> Option<RegFieldCond> {
+    let empty_word = empty_symbol_word(symbols);
+    compile_field_inner(scalar, cols, empty_word)
+}
+
+/// Recursive helper for [`compile_field_scalar`].
+fn compile_field_inner(
+    scalar: &Scalar,
+    cols: PrefixColMap<'_>,
+    empty_word: Option<LiteralWord>,
+) -> Option<RegFieldCond> {
+    match scalar {
+        Scalar::And(left, right) => {
+            let lhs = compile_field_inner(left, cols, empty_word)?;
+            let rhs = compile_field_inner(right, cols, empty_word)?;
+            (lhs.reg == rhs.reg).then(|| RegFieldCond {
+                reg: lhs.reg,
+                cond: and_field(lhs.cond, rhs.cond),
+            })
+        }
+        Scalar::Or(left, right) => {
+            let lhs = compile_field_inner(left, cols, empty_word)?;
+            let rhs = compile_field_inner(right, cols, empty_word)?;
+            (lhs.reg == rhs.reg).then(|| RegFieldCond {
+                reg: lhs.reg,
+                cond: or_field(lhs.cond, rhs.cond),
+            })
+        }
+        Scalar::Not(inner) => {
+            let res = compile_field_inner(inner, cols, empty_word)?;
+            Some(RegFieldCond {
+                reg: res.reg,
+                cond: negate_field(res.cond),
+            })
+        }
+        Scalar::Compare(op @ (Comparator::Equal | Comparator::NotEqual), left, right) => {
+            let (reg, word) = match (left.as_ref(), right.as_ref()) {
+                (col_expr, Scalar::Value(CellKind::Symbol, literal))
+                | (Scalar::Value(CellKind::Symbol, literal), col_expr) => (
+                    resolve_field_col(col_expr, cols)?,
+                    LiteralWord(u64::from(*literal)),
+                ),
+                _ => return None,
+            };
+            let membership = if *op == Comparator::Equal {
+                Membership::Inside
+            } else {
+                Membership::Outside
+            };
+            let cond = build_field_membership(&[word], membership, empty_word)?;
+            Some(RegFieldCond { reg, cond })
+        }
+        Scalar::Member(left, items, membership) => {
+            let reg = resolve_field_col(left, cols)?;
+            let mut words = Vec::with_capacity(items.len());
+            for item in items {
+                let Scalar::Value(CellKind::Symbol, word) = item else {
+                    return None;
+                };
+                words.push(LiteralWord(u64::from(*word)));
+            }
+            let cond = build_field_membership(&words, *membership, empty_word)?;
+            Some(RegFieldCond { reg, cond })
+        }
+        Scalar::MemberSet(left, CellKind::Symbol, set, membership) => {
+            let reg = resolve_field_col(left, cols)?;
+            let cond = build_field_membership(&set.words, *membership, empty_word)?;
+            Some(RegFieldCond { reg, cond })
+        }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => None,
+    }
+}
+
+/// Lower one compile-time [`RegState`] into a self-contained runtime [`NodeCheck`].
+/// Returns `None` if the register is statically unsatisfiable.
+pub(crate) fn build_node_check(reg: &RegState) -> Option<NodeCheck> {
+    if field_is_false(&reg.field) == Presence::Present {
+        return None;
+    }
+    let required_kinds: Box<[LiteralWord]> = match extract_kinds(&reg.expr, reg.reads_base_text) {
+        KindConstraint::Only(words) => {
+            if words.is_empty() {
+                return None;
+            }
+            words.into_boxed_slice()
+        }
+        KindConstraint::Any => Box::new([]),
+    };
+    let condition = simplify_for_kinds(reg.expr.clone(), &required_kinds)?;
+    let needs = condition_needs(&condition);
+    Some(NodeCheck {
+        required_kinds,
+        condition,
+        field: reg.field.clone(),
+        must_have_parent: reg.must_have_parent,
+        reads_base_text: reg.reads_base_text,
+        needs_text: needs.text,
+        needs_span: needs.span,
+        seed: None,
+    })
+}
+
+/// Sink accumulating kind/field/full-span validation requirements from an upstream or RHS chain.
+pub(crate) struct TextBucketSink<'a> {
+    /// Kind words whose `TextCarriage::Carries` spans require validation.
+    pub kinds: &'a mut Vec<LiteralWord>,
+    /// Positive non-empty field words whose `TextCarriage::Carries` spans require validation.
+    pub fields: &'a mut Vec<LiteralWord>,
+    /// Raised to `Present` when any text-reading source lacked a finite kind/field bucket.
+    pub all_spans: &'a mut Presence,
+}
+
+/// Promote all right-hand-side (`Axis` / `Antijoin` / `Probed`) text-validation buckets to upstream
+/// so a subsequent filter cannot short-circuit to `Empty` before validating a non-empty RHS pull.
+pub(crate) fn promote_rhs_to_upstream(chain: &mut ChainState) {
+    if !chain.rhs_text_kinds.is_empty() {
+        chain.upstream_text_kinds.append(&mut chain.rhs_text_kinds);
+    }
+    if !chain.rhs_text_fields.is_empty() {
+        chain
+            .upstream_text_fields
+            .append(&mut chain.rhs_text_fields);
+    }
+    if chain.rhs_all_spans == Presence::Present {
+        chain.upstream_all_spans = Presence::Present;
+        chain.rhs_all_spans = Presence::Absent;
+    }
+}
+
+/// Collect all upstream text-reading kind, field, and full-span validation requirements from `chain`.
+pub(crate) fn collect_chain_text_buckets(chain: &ChainState, sink: &mut TextBucketSink<'_>) {
+    sink.kinds.extend_from_slice(&chain.upstream_text_kinds);
+    sink.kinds.extend_from_slice(&chain.rhs_text_kinds);
+    sink.fields.extend_from_slice(&chain.upstream_text_fields);
+    sink.fields.extend_from_slice(&chain.rhs_text_fields);
+    if chain.upstream_all_spans == Presence::Present || chain.rhs_all_spans == Presence::Present {
+        *sink.all_spans = Presence::Present;
+    }
+    for reg in &chain.regs {
+        if reg.reads_base_text != Presence::Present {
+            continue;
+        }
+        if reg.unfiltered_text_source == Presence::Present {
+            *sink.all_spans = Presence::Present;
+        } else if let KindConstraint::Only(words) = extract_kinds(&reg.expr, Presence::Present)
+            && !words.is_empty()
+        {
+            sink.kinds.extend(words);
+        } else {
+            *sink.all_spans = Presence::Present;
+        }
+    }
+}

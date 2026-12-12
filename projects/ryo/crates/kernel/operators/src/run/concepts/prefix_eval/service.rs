@@ -1,10 +1,11 @@
 //! Single-pass kind-dispatched evaluation over `FileTree` CSR without dictionary interning.
 
 use crate::compare::types::LiteralWord;
-use crate::prepare::concepts::prefix::service::build_kind_dispatch;
 use crate::prepare::concepts::prefix::types::{
-    PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId, SyntaxPrefixProgram,
+    MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
+    SyntaxPrefixProgram,
 };
+use crate::prepare::concepts::prefix_anchors::service::build_kind_dispatch;
 use crate::prepare::concepts::steps::types::RelationInput;
 use crate::run::concepts::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
@@ -54,13 +55,21 @@ struct KindSliceCtx<'a, T> {
     any_needs_span: Presence,
 }
 
-/// Advance `file_epoch` in O(1), clearing `states` only on 32-bit wraparound.
+/// Advance `file_epoch` in O(1), clearing `states` and span caches only on 32-bit wraparound.
 pub(crate) fn bump_file_epoch(scratch: &mut PrefixScratch) -> PrefixEpoch {
     let next = scratch.file_epoch.0.wrapping_add(1);
     if next == 0 {
         for state in &mut scratch.states {
             state.epoch = PrefixEpoch(0);
         }
+        scratch.spans_valid_own.fill(PrefixEpoch(0));
+        scratch.spans_invalid_own.fill(PrefixEpoch(0));
+        scratch.spans_valid_whole.fill(PrefixEpoch(0));
+        scratch.spans_invalid_whole.fill(PrefixEpoch(0));
+        scratch.all_spans_valid_own = PrefixEpoch(0);
+        scratch.all_spans_invalid_own = PrefixEpoch(0);
+        scratch.all_spans_valid_whole = PrefixEpoch(0);
+        scratch.all_spans_invalid_whole = PrefixEpoch(0);
         scratch.file_epoch = PrefixEpoch(1);
     } else {
         scratch.file_epoch = PrefixEpoch(next);
@@ -140,17 +149,10 @@ fn spill_prior_direct_hits(
             });
         }
     }
-    state.status = match state.status {
-        MatcherEvalStatus::HitsOwn => MatcherEvalStatus::MultiOwn,
-        MatcherEvalStatus::HitsWhole
-        | MatcherEvalStatus::Unevaluated
-        | MatcherEvalStatus::Fallback
-        | MatcherEvalStatus::EmptyOwn
-        | MatcherEvalStatus::EmptyWhole
-        | MatcherEvalStatus::MultiOwn
-        | MatcherEvalStatus::MultiWhole
-        | MatcherEvalStatus::AllKindsOwn
-        | MatcherEvalStatus::AllKindsWhole => MatcherEvalStatus::MultiWhole,
+    state.status = if state.status == MatcherEvalStatus::HitsOwn {
+        MatcherEvalStatus::MultiOwn
+    } else {
+        MatcherEvalStatus::MultiWhole
     };
 }
 
@@ -166,7 +168,9 @@ const fn mark_multi_staged(status: MatcherEvalStatus) -> MatcherEvalStatus {
         | MatcherEvalStatus::HitsOwn
         | MatcherEvalStatus::HitsWhole
         | MatcherEvalStatus::AllKindsOwn
-        | MatcherEvalStatus::AllKindsWhole) => other,
+        | MatcherEvalStatus::AllKindsWhole
+        | MatcherEvalStatus::PendingOwn
+        | MatcherEvalStatus::PendingWhole) => other,
     }
 }
 
@@ -185,7 +189,16 @@ fn eval_single_matcher<T>(
     if slice.is_empty() {
         return;
     }
-    let direct_hits = matcher.required_kinds.len() == 1
+    let MatcherPlan::SingleNode {
+        required_kinds,
+        condition,
+        reads_base_text,
+        ..
+    } = &matcher.plan
+    else {
+        return;
+    };
+    let direct_hits = required_kinds.len() == 1
         && matches!(
             state.status,
             MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::EmptyWhole
@@ -200,7 +213,7 @@ fn eval_single_matcher<T>(
         } else {
             Some(TextBytes::from([].as_slice()))
         };
-        if matcher.reads_base_text == Presence::Present && text.is_none() {
+        if *reads_base_text == Presence::Present && text.is_none() {
             if direct_hits {
                 hit_positions.truncate(hit_start);
             }
@@ -213,7 +226,7 @@ fn eval_single_matcher<T>(
             SpanBytes::NoSpan
         };
         match eval_condition(
-            &matcher.condition,
+            condition,
             &ctx.program.predicates,
             ctx.kind_word,
             text,
@@ -255,7 +268,9 @@ fn eval_single_matcher<T>(
                 | MatcherEvalStatus::MultiOwn
                 | MatcherEvalStatus::MultiWhole
                 | MatcherEvalStatus::AllKindsOwn
-                | MatcherEvalStatus::AllKindsWhole => MatcherEvalStatus::HitsWhole,
+                | MatcherEvalStatus::AllKindsWhole
+                | MatcherEvalStatus::PendingOwn
+                | MatcherEvalStatus::PendingWhole => MatcherEvalStatus::HitsWhole,
             };
         } else {
             hit_positions.truncate(hit_start);
@@ -305,12 +320,20 @@ fn eval_multi_matchers<T>(
             {
                 continue;
             }
-            if matcher.reads_base_text == Presence::Present && text.is_none() {
+            let MatcherPlan::SingleNode {
+                condition,
+                reads_base_text,
+                ..
+            } = &matcher.plan
+            else {
+                continue;
+            };
+            if *reads_base_text == Presence::Present && text.is_none() {
                 state.status = MatcherEvalStatus::Fallback;
                 continue;
             }
             match eval_condition(
-                &matcher.condition,
+                condition,
                 &ctx.program.predicates,
                 ctx.kind_word,
                 text,
@@ -371,7 +394,9 @@ fn finalize_multi_hits(scratch: &mut PrefixScratch) {
                 | MatcherEvalStatus::Unevaluated
                 | MatcherEvalStatus::Fallback
                 | MatcherEvalStatus::AllKindsOwn
-                | MatcherEvalStatus::AllKindsWhole => MatcherEvalStatus::HitsWhole,
+                | MatcherEvalStatus::AllKindsWhole
+                | MatcherEvalStatus::PendingOwn
+                | MatcherEvalStatus::PendingWhole => MatcherEvalStatus::HitsWhole,
             };
         } else {
             scratch.hit_positions.truncate(start_usize);
@@ -390,75 +415,114 @@ struct CachedRelationExtent {
     extent: NativeExtent,
 }
 
-/// Initialize per-matcher states for `scratch.active_list`, returning how many are native.
+/// Counts of runnable single-node and multi-hop matchers seeded for the current file.
+#[derive(Clone, Copy)]
+struct SeededCounts {
+    /// Active single-node CSR matchers.
+    single_nodes: Count,
+    /// Active multi-hop tree-pattern matchers.
+    patterns: Count,
+}
+
+/// Resolve and cache one relation's [`NativeExtent`] inside `rel_cache`.
+fn cached_extent(
+    rel: RelationInput,
+    rel_cache: &mut [Option<CachedRelationExtent>; 4],
+    cached_len: &mut Count,
+    resolve_extent: &mut impl FnMut(RelationInput) -> NativeExtent,
+) -> NativeExtent {
+    let len = usize::from(*cached_len);
+    if let Some(entry) = rel_cache
+        .get(..len)
+        .and_then(|slice| slice.iter().flatten().find(|item| item.relation == rel))
+    {
+        return entry.extent;
+    }
+    let ext = resolve_extent(rel);
+    if let Some(slot) = rel_cache.get_mut(len) {
+        *slot = Some(CachedRelationExtent {
+            relation: rel,
+            extent: ext,
+        });
+        *cached_len = Count::from(len + 1);
+    }
+    ext
+}
+
+/// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
 fn seed_active_states(
     program: &SyntaxPrefixProgram,
     file_epoch: PrefixEpoch,
     mut resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
     scratch: &mut PrefixScratch,
-) -> Count {
+) -> SeededCounts {
     if scratch.states.len() < program.matchers.len() {
         scratch
             .states
             .resize(program.matchers.len(), MatcherFileState::default());
     }
+    scratch.pattern_active.clear();
     let mut rel_cache: [Option<CachedRelationExtent>; 4] = [None; 4];
-    let mut cached_len = 0_usize;
-    let mut runnable = 0_usize;
+    let mut cached_len = Count::from(0_usize);
+    let mut single_nodes = 0_usize;
+    let mut patterns = 0_usize;
     for &mid in &scratch.active_list {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         let Some(matcher) = program.matchers.get(idx) else {
             continue;
         };
-        let extent = if let Some(entry) = rel_cache.get(..cached_len).and_then(|slice| {
-            slice
-                .iter()
-                .flatten()
-                .find(|item| item.relation == matcher.relation)
-        }) {
-            entry.extent
-        } else {
-            let ext = resolve_extent(matcher.relation);
-            if let Some(slot) = rel_cache.get_mut(cached_len) {
-                *slot = Some(CachedRelationExtent {
-                    relation: matcher.relation,
-                    extent: ext,
-                });
-                cached_len += 1;
-            }
-            ext
+        let elem_ext = cached_extent(
+            matcher.relation,
+            &mut rel_cache,
+            &mut cached_len,
+            &mut resolve_extent,
+        );
+        let edge_ext = matcher.edges_relation.map(|edge_rel| {
+            cached_extent(
+                edge_rel,
+                &mut rel_cache,
+                &mut cached_len,
+                &mut resolve_extent,
+            )
+        });
+        let agreed_extent = match (elem_ext, edge_ext) {
+            (NativeExtent::Own, None | Some(NativeExtent::Own)) => Some(NativeExtent::Own),
+            (NativeExtent::Whole, None | Some(NativeExtent::Whole)) => Some(NativeExtent::Whole),
+            _ => None,
         };
-        match extent {
-            NativeExtent::Own => {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    *slot = MatcherFileState {
-                        epoch: file_epoch,
-                        status: MatcherEvalStatus::EmptyOwn,
-                        hit_start: PrefixHitOffset(0),
-                        hit_end: PrefixHitOffset(0),
-                    };
-                    runnable += 1;
-                }
+        let Some(extent) = agreed_extent else {
+            if let Some(mark) = scratch.active_marks.get_mut(idx) {
+                *mark = PrefixEpoch(0);
             }
-            NativeExtent::Whole => {
-                if let Some(slot) = scratch.states.get_mut(idx) {
-                    *slot = MatcherFileState {
-                        epoch: file_epoch,
-                        status: MatcherEvalStatus::EmptyWhole,
-                        hit_start: PrefixHitOffset(0),
-                        hit_end: PrefixHitOffset(0),
-                    };
-                    runnable += 1;
-                }
-            }
-            NativeExtent::Filled => {
-                if let Some(mark) = scratch.active_marks.get_mut(idx) {
-                    *mark = PrefixEpoch(0);
+            continue;
+        };
+        let init_status = match (&matcher.plan, extent) {
+            (MatcherPlan::SingleNode { .. }, NativeExtent::Own) => MatcherEvalStatus::EmptyOwn,
+            (MatcherPlan::SingleNode { .. }, NativeExtent::Whole) => MatcherEvalStatus::EmptyWhole,
+            (MatcherPlan::TreePattern(_), NativeExtent::Own) => MatcherEvalStatus::PendingOwn,
+            (MatcherPlan::TreePattern(_), NativeExtent::Whole) => MatcherEvalStatus::PendingWhole,
+            (_, NativeExtent::Filled) => continue,
+        };
+        if let Some(slot) = scratch.states.get_mut(idx) {
+            *slot = MatcherFileState {
+                epoch: file_epoch,
+                status: init_status,
+                hit_start: PrefixHitOffset(0),
+                hit_end: PrefixHitOffset(0),
+            };
+            match &matcher.plan {
+                MatcherPlan::SingleNode { .. } => single_nodes += 1,
+                MatcherPlan::TreePattern(_) => {
+                    scratch.pattern_active.push(mid);
+                    patterns += 1;
                 }
             }
         }
     }
-    Count::from(runnable)
+    SeededCounts {
+        single_nodes: Count::from(single_nodes),
+        patterns: Count::from(patterns),
+    }
 }
 
 /// Filter active matchers on one kind bucket, settling pure kind-only matchers in O(1).
@@ -483,7 +547,10 @@ fn collect_kind_active(
         if state.status == MatcherEvalStatus::Fallback {
             continue;
         }
-        if matches!(matcher.condition, PrefixCondition::Always) {
+        let MatcherPlan::SingleNode { condition, .. } = &matcher.plan else {
+            continue;
+        };
+        if matches!(condition, PrefixCondition::Always) {
             let is_own = matches!(
                 state.status,
                 MatcherEvalStatus::EmptyOwn | MatcherEvalStatus::AllKindsOwn
@@ -531,13 +598,19 @@ fn eval_kind_bucket<T>(
     for &mid in &scratch.kind_active {
         let idx = usize::try_from(mid.0).unwrap_or(usize::MAX);
         if let (Some(matcher), Some(state)) = (program.matchers.get(idx), scratch.states.get(idx)) {
-            if matcher.needs_text == Presence::Present
-                || matcher.reads_base_text == Presence::Present
+            if let MatcherPlan::SingleNode {
+                reads_base_text,
+                needs_text,
+                needs_span,
+                ..
+            } = &matcher.plan
             {
-                any_needs_text = Presence::Present;
-            }
-            if matcher.needs_span == Presence::Present {
-                any_needs_span = Presence::Present;
+                if *needs_text == Presence::Present || *reads_base_text == Presence::Present {
+                    any_needs_text = Presence::Present;
+                }
+                if *needs_span == Presence::Present {
+                    any_needs_span = Presence::Present;
+                }
             }
             if matches!(
                 state.status,
@@ -639,13 +712,8 @@ pub(crate) fn run_active_pass<T>(
     {
         return;
     }
-    if usize::from(seed_active_states(
-        program,
-        file_epoch,
-        resolve_extent,
-        scratch,
-    )) == 0
-    {
+    let seeded = seed_active_states(program, file_epoch, resolve_extent, scratch);
+    if usize::from(seeded.single_nodes) == 0 && usize::from(seeded.patterns) == 0 {
         return;
     }
 
@@ -657,63 +725,74 @@ pub(crate) fn run_active_pass<T>(
     } else {
         Presence::Absent
     };
-    let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
-    {
-        let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
-        let kind_offsets = dispatch.offsets;
-        let kind_entries = dispatch.entries;
+    if usize::from(seeded.single_nodes) > 0 {
+        let mut dispatch_cache = std::mem::take(&mut scratch.dispatch_cache);
+        {
+            let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
+            let kind_offsets = dispatch.offsets;
+            let kind_entries = dispatch.entries;
 
-        for kind in ryo_tree::tree_read::service::kinds(input.tree.kinds_present()) {
-            let code = usize::from(u16::from(kind));
-            let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
-                continue;
-            };
-            if off_start == off_end {
-                continue;
+            for kind in ryo_tree::tree_read::service::kinds(input.tree.kinds_present()) {
+                let code = usize::from(u16::from(kind));
+                let Some(&[off_start, off_end]) = kind_offsets.get(code..code + 2) else {
+                    continue;
+                };
+                if off_start == off_end {
+                    continue;
+                }
+                let (Ok(from), Ok(to)) = (usize::try_from(off_start.0), usize::try_from(off_end.0))
+                else {
+                    continue;
+                };
+                let Some(bucket) = kind_entries.get(from..to) else {
+                    continue;
+                };
+                let ids = input.tree.ids_of_kind(kind);
+                if ids.is_empty() {
+                    continue;
+                }
+                let own_ids = if has_embedded == Presence::Present {
+                    let split = ids.partition_point(|pos| *pos < own_end);
+                    ids.get(..split).unwrap_or(ids)
+                } else {
+                    ids
+                };
+                collect_kind_active(program, bucket, own_ids, ids, scratch);
+                if scratch.kind_active.is_empty() {
+                    continue;
+                }
+                let Some(&kind_word) = input.kind_words.get(code) else {
+                    continue;
+                };
+                let carriage = input
+                    .text_kinds
+                    .get(code)
+                    .copied()
+                    .unwrap_or(TextCarriage::Omitted);
+                eval_kind_bucket(
+                    program,
+                    input,
+                    &KindBucketSlice {
+                        kind_word: LiteralWord(u64::from(kind_word)),
+                        carriage,
+                        has_embedded,
+                        own_ids,
+                        ids,
+                    },
+                    scratch,
+                );
             }
-            let (Ok(from), Ok(to)) = (usize::try_from(off_start.0), usize::try_from(off_end.0))
-            else {
-                continue;
-            };
-            let Some(bucket) = kind_entries.get(from..to) else {
-                continue;
-            };
-            let ids = input.tree.ids_of_kind(kind);
-            if ids.is_empty() {
-                continue;
-            }
-            let own_ids = if has_embedded == Presence::Present {
-                let split = ids.partition_point(|pos| *pos < own_end);
-                ids.get(..split).unwrap_or(ids)
-            } else {
-                ids
-            };
-            collect_kind_active(program, bucket, own_ids, ids, scratch);
-            if scratch.kind_active.is_empty() {
-                continue;
-            }
-            let Some(&kind_word) = input.kind_words.get(code) else {
-                continue;
-            };
-            let carriage = input
-                .text_kinds
-                .get(code)
-                .copied()
-                .unwrap_or(TextCarriage::Omitted);
-            eval_kind_bucket(
-                program,
-                input,
-                &KindBucketSlice {
-                    kind_word: LiteralWord(u64::from(kind_word)),
-                    carriage,
-                    has_embedded,
-                    own_ids,
-                    ids,
-                },
-                scratch,
-            );
         }
+        scratch.dispatch_cache = dispatch_cache;
+        finalize_multi_hits(scratch);
     }
-    scratch.dispatch_cache = dispatch_cache;
-    finalize_multi_hits(scratch);
+    if usize::from(seeded.patterns) > 0 {
+        crate::run::concepts::prefix_pattern_eval::service::prescreen_pattern_matchers(
+            program,
+            input,
+            own_end,
+            has_embedded,
+            scratch,
+        );
+    }
 }

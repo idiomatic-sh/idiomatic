@@ -7,7 +7,8 @@ use super::service::{
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, KindConstraint, PrefixCompiler};
 use crate::prepare::concepts::prefix::types::{
-    BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes, PrefixPhysicalCol,
+    BytePredicate, PrefixAtom, PrefixCondition, PrefixOutCol, PrefixPatternBytes,
+    PrefixPhysicalCol, PrefixReg,
 };
 use ryo_symbols::{FrozenDictionary, Intern as _};
 use ryo_table::{CellKind, CellWord};
@@ -19,9 +20,9 @@ fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
     let kind_id = dict.intern(b"ident".as_slice().into());
     let text_id = dict.intern(b"alpha".as_slice().into());
     let cols = [
-        PrefixOutCol::Tree(PrefixPhysicalCol::Id),
-        PrefixOutCol::Tree(PrefixPhysicalCol::Kind),
-        PrefixOutCol::Tree(PrefixPhysicalCol::Text),
+        PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id),
+        PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Kind),
+        PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Text),
     ];
     let kind_word = CellWord::from(u64::from(u32::from(kind_id)));
     let text_word = CellWord::from(u64::from(u32::from(text_id)));
