@@ -68,6 +68,11 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         StringLiteral => ("fill.string_literal", "string_literal", "input.md"),
         SyntaxError => ("fill.syntax_error", "syntax_error", "input.md"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Defines at "ryo_markdown::domain::walked_prose::service::WalkedProseService.defines_rows" => ("rows.defines", "defines", "input.md"),
+        Prose at "ryo_markdown::domain::walked_prose::service::WalkedProseService.prose_rows" => ("rows.prose", "prose", "input.md"),
+        StringLiteral at "ryo_markdown::domain::walked_prose::service::WalkedProseService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.md"),
+    );
     suite.finish()
 }
 

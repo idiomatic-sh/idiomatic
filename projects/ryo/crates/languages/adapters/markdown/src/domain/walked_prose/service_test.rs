@@ -75,6 +75,7 @@ fn parse(source: &[u8]) -> (FileTree, Decodings) {
 
 /// Runs one `WalkedProseService` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
+    let prose = WalkedProseService::new(&crate::fixtures::contract::QuietKit);
     let mut out = RowText::default();
     match scenario {
         Scenario::ParagraphRun => {
@@ -91,7 +92,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 .ids_of_kind(kind_bits(Kind::Node(Node::Paragraph)))
                 .first()
                 .ok_or(())?;
-            WalkedProseService.run_text(&syntax, para, &mut out);
+            prose.run_text(&syntax, para, &mut out);
         }
         Scenario::HeadingTitle => {
             let source = b"# Using `ryo_markdown`\n";
@@ -107,7 +108,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 .ids_of_kind(kind_bits(Kind::Node(Node::Heading)))
                 .first()
                 .ok_or(())?;
-            WalkedProseService.section_text(&syntax, heading, &mut out);
+            prose.section_text(&syntax, heading, &mut out);
         }
         Scenario::FencedCode => {
             let source = b"```rust\nlet x = 1;\n```\n";
@@ -123,7 +124,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 .ids_of_kind(kind_bits(Kind::Node(Node::Code)))
                 .first()
                 .ok_or(())?;
-            WalkedProseService.code_text(&syntax, code, &mut out);
+            prose.code_text(&syntax, code, &mut out);
         }
     }
     Ok(Cow::Owned(out.0))

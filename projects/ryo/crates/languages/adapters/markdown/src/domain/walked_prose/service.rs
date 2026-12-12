@@ -1,24 +1,43 @@
 //! The `walked_prose` service: reads the text of a run of a walked document, and the code a block or a span holds,
-//! with no IO and no ports. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
+//! and writes the requested rows in document order. A run is a paragraph, the title of a heading, a cell of a table, or the text an item of a list holds itself.
 //! Its markup is joined away, its code, math and raw HTML are masked by a space, a break is a space, and the white space between
 //! words is one space.
 
 use super::interface::WalkedProse;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{MarkdownSyntax, RowText};
+use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
 use crate::domain::inline_prose::constants::{CODE_FENCE, WORD_SPACE};
 use crate::domain::inline_prose::interface::InlineProse as _;
 use crate::domain::inline_prose::service::InlineProseService;
 use crate::domain::inline_prose::types::{Code, Inline, Spoken, WordGap, Wording};
+use crate::domain::labels::interface::Labels as _;
+use crate::domain::labels::service::LabelsService;
+use crate::domain::labels::types::Defined;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{kind_bits, kind_name};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::domain::walked_model::interface::WalkedModel as _;
+use crate::domain::walked_model::service::WalkedModelService;
 use ryo_language::Position;
+use ryo_language::{
+    DeclarationKind, DefinesRow, Flag, NameText, ProseRow, StringLiteralRow, TreeRead as _,
+};
 
-/// Stateless service implementing `WalkedProse`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct WalkedProseService;
+/// Text writers borrowing the requesting worker's kit.
+#[derive(Debug)]
+pub(crate) struct WalkedProseService<'i, I> {
+    /// Instruments chosen when linking the provider.
+    instruments: &'i I,
+}
+
+impl<'i, I> WalkedProseService<'i, I> {
+    /// Borrow the selected kit for one file request.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Appends the words of the run at `at` to `out`, one space apart.
 fn gather(
@@ -73,7 +92,145 @@ fn gather(
     }
 }
 
-impl WalkedProse for WalkedProseService {
+impl<I: ryo_language::Instruments> WalkedProse for WalkedProseService<'_, I> {
+    fn defines_rows(
+        &self,
+        document: SectionedFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<DefinesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.defines_rows)
+            )));
+        let SectionedFile {
+            sections,
+            syntax,
+            text,
+            ..
+        } = document;
+        for held in [
+            Node::Heading,
+            Node::FootnoteDefinition,
+            Node::Definition,
+            Node::Html,
+        ] {
+            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+                let refinement = FileViewService.word(words, kind_name(Kind::Node(held)));
+                match WalkedModelService.defined(&syntax, id) {
+                    Defined::Section => {
+                        self.section_text(&syntax, id, text);
+                        rows.write(DefinesRow {
+                            id: FileViewService.node_cell(&syntax, id),
+                            kind: DeclarationKind::Section,
+                            refinement,
+                            name: FileViewService.word(words, NameText::from(text.0.as_str())),
+                            owner: WalkedModelService.owner(&syntax, sections, id),
+                            file: syntax.file,
+                            span: FileViewService.span_at(&syntax, id),
+                        });
+                    }
+                    Defined::Label(label) => rows.write(DefinesRow {
+                        id: FileViewService.node_cell(&syntax, id),
+                        kind: DeclarationKind::Label,
+                        refinement,
+                        name: FileViewService.word(words, NameText::from(label.0)),
+                        owner: WalkedModelService.owner(&syntax, sections, id),
+                        file: syntax.file,
+                        span: FileViewService.span_at(&syntax, id),
+                    }),
+                    Defined::Html(html) => {
+                        for anchor in LabelsService.anchors_in(html) {
+                            rows.write(DefinesRow {
+                                id: FileViewService.node_cell(&syntax, id),
+                                kind: DeclarationKind::Label,
+                                refinement,
+                                name: FileViewService.word(words, NameText::from(anchor.0)),
+                                owner: WalkedModelService.owner(&syntax, sections, id),
+                                file: syntax.file,
+                                span: FileViewService.span_at(&syntax, id),
+                            });
+                        }
+                    }
+                    Defined::Nothing => {}
+                }
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn prose_rows(
+        &self,
+        document: SectionedFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ProseRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.prose_rows)
+            )));
+        let SectionedFile {
+            sections,
+            syntax,
+            text,
+            ..
+        } = document;
+        for held in [
+            Node::Paragraph,
+            Node::Heading,
+            Node::ListItem,
+            Node::TableCell,
+        ] {
+            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+                if self.has_words(&syntax, id) != Wording::Words {
+                    continue;
+                }
+                self.run_text(&syntax, id, text);
+                rows.write(ProseRow {
+                    id: FileViewService.node_cell(&syntax, id),
+                    owner: WalkedModelService.owner(&syntax, sections, id),
+                    text: FileViewService.word(words, NameText::from(text.0.as_str())),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, id),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn string_literal_rows(
+        &self,
+        syntax: MarkdownSyntax<'_>,
+        text: &mut RowText,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<StringLiteralRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(WalkedProseService.string_literal_rows)
+            )));
+        for held in [Node::InlineCode, Node::Code] {
+            for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {
+                self.code_text(&syntax, id, text);
+                rows.write(StringLiteralRow {
+                    occurrence: FileViewService.node_cell(&syntax, id),
+                    owner: FileViewService.node_cell(&syntax, FileViewService.parent(&syntax, id)),
+                    value: FileViewService.word(words, NameText::from(text.0.as_str())),
+                    file: syntax.file,
+                    span: FileViewService.span_at(&syntax, id),
+                    import: Flag::Lowered,
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
     fn has_words(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Wording {
         let spoken = FileViewService.children(syntax, at).any(|child| {
             match InlineProseService.inline_of(FileViewService.kind(syntax, child)) {
