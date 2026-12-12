@@ -52,6 +52,8 @@ impl RowProvider for Provider {
 /// Select the complete lazy pass and the narrower projections independently.
 fn register_oxc(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        ArenaRows as SyntaxTree at "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena" => ("oxc.build_arena", "syntax_tree", "input.ts"),
+        ProjectionRows as SyntaxTree at "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves" => ("oxc.attach_leaves", "syntax_tree", "input.ts"),
         FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow" => ("oxc.read_flow", "flow_edge", "input.ts"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

@@ -5,12 +5,14 @@ use super::super::arena::service::{
     next_sibling, node_at, node_at_mut, node_handle, piece_ref, push_decoded, push_prop,
     semantic_id_of, set_next_sibling, span_of, splice_children, unlink_child,
 };
-use super::super::constants::NO_INDEX;
+use super::super::constants::{NO_INDEX, SCRATCH_RETAIN_LIMIT};
+use super::super::schemas::token_kind;
 use super::super::types::{
     ChildRange, CollectDecoded, DecodedIndex, DecoratorSplit, FlatArena, FlatNode, LiteralMatch,
-    NodeIndex, OxcDecoded, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, SemanticNodeIndex,
-    TrackNodes, VisitDepth, VisitorStack,
+    NodeIndex, OxcDecoded, OxcPasses, OxcWalkScratch, PieceHandle, PieceRef, PropIndex, PropValue,
+    RawLeaf, SemanticNodeIndex, TrackNodes, VisitDepth, VisitorStack,
 };
+use super::super::writer::service::NumberedWriter;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_VALUE};
@@ -19,6 +21,7 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::types::SiblingHandle;
 use oxc_ast::AstKind;
 use oxc_ast::ast::FormalParameter;
+use oxc_parser::ParserReturn;
 use oxc_semantic::{ReferenceId, Scoping};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{FloatBits, NameText, Offset};
@@ -579,4 +582,165 @@ fn push_numeric_properties(
         // Non-numeric nodes carry no numeric properties.
     }
     head
+}
+/// Collects lexed tokens, hashbang, and comments from `parsed` into sorted `RawLeaf` entries.
+fn collect_raw_leaves(
+    parsed: &ParserReturn<'_>,
+    decoded: &[OxcDecoded],
+    out: &mut NumberedWriter<'_, '_, '_>,
+    leaves: &mut Vec<RawLeaf>,
+) {
+    leaves.clear();
+    let needed = parsed.tokens.len()
+        + parsed.program.comments.len()
+        + usize::from(parsed.program.hashbang.is_some());
+    if leaves.capacity() < needed {
+        leaves.reserve(needed);
+    }
+    for token in &parsed.tokens {
+        if token.start() < token.end() {
+            let span = Span::new(token.start(), token.end());
+            let mapped = match token_kind(token.kind()) {
+                Ok(token) => Kind::Token(token),
+                Err(unrecognized) => {
+                    let message = format!("unrecognized parser token: {unrecognized:?}");
+                    out.diagnose(
+                        NameText::from(message.as_str()),
+                        Offset::from(span.start),
+                        Offset::from(span.end),
+                    );
+                    Kind::Extra(Extra::Error)
+                }
+            };
+            let mut raw = RawLeaf {
+                kind: mapped,
+                span,
+                decoded: DecodedIndex(NO_INDEX),
+            };
+            let found = match decoded.binary_search_by_key(&(span.start, span.end), |entry| {
+                (entry.span.start, entry.span.end)
+            }) {
+                Ok(index) => decoded.get(index),
+                Err(_) => None,
+            };
+            if let Some(entry) = found {
+                raw.kind = Kind::Token(entry.token_kind);
+                raw.decoded = entry.range;
+            }
+            leaves.push(raw);
+        }
+    }
+    if let Some(hashbang) = &parsed.program.hashbang {
+        leaves.push(RawLeaf {
+            kind: Kind::Extra(Extra::Hashbang),
+            span: hashbang.span,
+            decoded: DecodedIndex(NO_INDEX),
+        });
+    }
+    for comment in &parsed.program.comments {
+        leaves.push(RawLeaf {
+            kind: Kind::Token(if comment.is_line() {
+                Token::Line
+            } else {
+                Token::Block
+            }),
+            span: comment.span,
+            decoded: DecodedIndex(NO_INDEX),
+        });
+    }
+    leaves.sort_unstable_by_key(|leaf| leaf.span.start);
+}
+
+/// Attach tokens, comments, hashbang and gaps in source order.
+pub(in super::super) trait LeafProjection {
+    /// Attach tokens, comments, hashbang and gaps in source order.
+    fn attach_leaves(
+        &self,
+        parsed: &ParserReturn<'_>,
+        source: NameText<'_>,
+        length: Offset,
+        root: NodeIndex,
+        scratch: &mut OxcWalkScratch,
+        out: &mut NumberedWriter<'_, '_, '_>,
+    );
+}
+impl<I: ryo_language::Instruments> LeafProjection for OxcPasses<I> {
+    fn attach_leaves(
+        &self,
+        parsed: &ParserReturn<'_>,
+        source: NameText<'_>,
+        length: Offset,
+        root: NodeIndex,
+        scratch: &mut OxcWalkScratch,
+        out: &mut NumberedWriter<'_, '_, '_>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OxcPasses.attach_leaves)
+            )));
+
+        collect_raw_leaves(parsed, &scratch.decoded, out, &mut scratch.raw_leaves);
+        let arena = &mut scratch.arena;
+        let cursors = out.sibling_scratch();
+        cursors.clear();
+        cursors.extend(
+            arena
+                .nodes
+                .iter()
+                .map(|node| SiblingHandle(node.first_child.0)),
+        );
+        let needed_leaves = scratch.raw_leaves.len().saturating_mul(2_usize);
+        if arena.leaves.capacity() < needed_leaves {
+            arena.leaves.reserve(needed_leaves);
+        }
+        let mut end = 0_u32;
+        for &token in &scratch.raw_leaves {
+            if token.span.start > end {
+                gap(
+                    arena,
+                    cursors,
+                    root,
+                    source,
+                    Offset::from(end),
+                    Offset::from(token.span.start),
+                );
+            }
+            end = token.span.end;
+            insert_leaf(arena, cursors, root, token);
+        }
+        let readable = u32::try_from(<&str>::from(source).len()).unwrap_or(u32::MAX);
+        if end < readable {
+            gap(
+                arena,
+                cursors,
+                root,
+                source,
+                Offset::from(end),
+                Offset::from(readable),
+            );
+        }
+        let length_bytes = u32::from(length);
+        if readable < length_bytes {
+            insert_leaf(
+                arena,
+                cursors,
+                root,
+                RawLeaf {
+                    kind: Kind::Extra(Extra::Error),
+                    span: Span::new(readable, length_bytes),
+                    decoded: DecodedIndex(NO_INDEX),
+                },
+            );
+        }
+        if cursors.capacity() > SCRATCH_RETAIN_LIMIT {
+            *cursors = Vec::new();
+        } else {
+            cursors.clear();
+        }
+
+        self.instruments.leave(mark, &[]);
+    }
 }

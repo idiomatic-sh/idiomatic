@@ -244,6 +244,12 @@ fn check_piggybacked_semantics() -> String {
             log.completed(),
             [
                 PointName::from(
+                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
+                ),
+                PointName::from(
+                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves"
+                ),
+                PointName::from(
                     "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
                 ),
                 PointName::from(
