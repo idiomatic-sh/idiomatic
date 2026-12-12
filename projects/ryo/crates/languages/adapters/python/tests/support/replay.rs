@@ -285,13 +285,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
-    ryo_replay::note_case!(
-        suite,
-        root,
-        Provider,
-        "input.py",
-        "ryo_python::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
-    );
+    note_cases(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_python::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.py"),
     );
@@ -394,4 +388,26 @@ impl ryo_replay::rows::PathQuery for ProjectRole {
             ryo_language::PrimaryFileRole::Source => "source",
         }
     }
+}
+
+/// Register the linked walk encoder and project decoder for one captured note.
+fn note_cases(suite: &mut Suite<std::io::Stdout>, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::note_read_case!(
+        suite,
+        root,
+        Provider,
+        "ryo_python::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
+        "static_import/input.py",
+        "note.bin",
+        super::conformance::CapturingManifestWriter,
+        |out| out.analyzed == [FileId::from(0_u32)],
+    );
+    ryo_replay::note_case!(
+        suite,
+        root,
+        Provider,
+        "input.py",
+        "ryo_python::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
+    );
+    Ok(())
 }

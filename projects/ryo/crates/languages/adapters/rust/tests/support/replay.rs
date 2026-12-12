@@ -38,6 +38,17 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
     )?;
+    ryo_replay::note_read_case!(
+        suite,
+        root,
+        Provider,
+        "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
+        "src/lib.rs",
+        "truncated.bin",
+        super::tables_fake::Collect,
+        |out| out.rows.is_empty() && out.partials.is_empty(),
+        "Cargo.toml",
+    );
     ryo_replay::note_case!(
         suite,
         root,

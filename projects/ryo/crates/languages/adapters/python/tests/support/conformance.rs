@@ -35,9 +35,9 @@ use std::path::{Path, PathBuf};
 
 /// Captures decoded manifest rows across all 8 project relations Python answers.
 #[derive(Default)]
-struct CapturingManifestWriter {
+pub(super) struct CapturingManifestWriter {
     /// `AnalyzedSource` file IDs.
-    analyzed: Vec<FileId>,
+    pub(super) analyzed: Vec<FileId>,
     /// `FilePackage` `(path, package)` pairs.
     file_packages: Vec<(FileId, FileId)>,
     /// `ManifestDiagnostic` `(file, phase, message)` rows.
