@@ -82,6 +82,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::partition::TopologicalReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::ConfinedClassReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::EscapedClassReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::lower::BaseProjectionsReplay>(&subject_dir)?;
     suite.finish()
 }
 

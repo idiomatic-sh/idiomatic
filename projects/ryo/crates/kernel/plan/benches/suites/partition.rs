@@ -2,7 +2,8 @@
 
 use crate::suites::expansion::partition_rows;
 use crate::suites::kind_check::{
-    CorpusInputs, default_inputs, expected_lines, load_inputs, matches_rows, service, text,
+    CorpusInputs, control_inputs, default_inputs, expected_lines, load_inputs, matches_rows,
+    service,
 };
 use crate::suites::lower::{LowerInput, LowerReplay};
 use crate::suites::passes::capture_steps;
@@ -234,7 +235,7 @@ fn prepare_crossing(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
 ) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
-    let inputs = crossing_inputs(capture, "controls/dependency.ryoql")?;
+    let inputs = control_inputs(capture, "controls/dependency.ryoql")?;
     Ok(Preparation {
         prepared: LowerInput {
             service: service(kit),
@@ -364,22 +365,6 @@ impl ReplayCase<ryo_replay::RecordingKit> for SubjectColumnsReplay {
     }
 }
 
-/// Replace only the primary root, preserving all linked fragments and declarations.
-fn crossing_inputs(capture: &Capture, path: &str) -> Result<CorpusInputs, ReplayError> {
-    use crate::suites::kind_check::PrepSyntaxEnv;
-    use ryo_ryoql::{Parse as _, ParseService, QueryText, RuleText, SyntaxService};
-    let mut inputs = load_inputs(capture)?;
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
-    let source = text(capture, path)?;
-    let root = RuleText::Written(QueryText::from(source.to_owned()));
-    let programs = parser.rules(&[&root]);
-    inputs.pack.rules.truncate(1);
-    for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
-        rule.program = program;
-    }
-    Ok(inputs)
-}
-
 /// Restore inputs and independent archive rows for the demand workload.
 fn prepare_demand(
     capture: &Capture,
@@ -388,7 +373,7 @@ fn prepare_demand(
     Ok(Preparation {
         prepared: LowerInput {
             service: service(kit),
-            inputs: crossing_inputs(capture, "controls/children.ryoql")?,
+            inputs: control_inputs(capture, "controls/children.ryoql")?,
         },
         expected: expected_lines(capture, "KEYED\t")?,
     })
@@ -498,7 +483,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for FilterReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = crossing_inputs(capture, "controls/filtered.ryoql")?;
+        let inputs = control_inputs(capture, "controls/filtered.ryoql")?;
         Ok(Preparation {
             prepared: LowerInput {
                 service: service(kit.at_point(
@@ -556,7 +541,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SliceReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = crossing_inputs(capture, "controls/sliced.ryoql")?;
+        let inputs = control_inputs(capture, "controls/sliced.ryoql")?;
         Ok(Preparation {
             prepared: LowerInput {
                 service: service(kit.at_point(
@@ -662,7 +647,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ConfinedClassReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = crossing_inputs(capture, "controls/class-local.ryoql")?;
+        let inputs = control_inputs(capture, "controls/class-local.ryoql")?;
         let rows = expected_lines(capture, "CLASS-LOCAL\t")?;
         prepare_cuts(
             inputs,
@@ -693,7 +678,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for EscapedClassReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = crossing_inputs(capture, "controls/class-escaped.ryoql")?;
+        let inputs = control_inputs(capture, "controls/class-escaped.ryoql")?;
         let rows = expected_lines(capture, "CLASS-ESCAPED\t")?;
         prepare_cuts(
             inputs,

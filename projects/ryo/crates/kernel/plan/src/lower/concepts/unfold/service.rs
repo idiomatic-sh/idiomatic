@@ -4,6 +4,7 @@ use crate::expansion::types::Steps;
 use crate::lower::concepts::canonical::service::{all_select_columns, rewrite_expr_columns};
 use crate::lower::concepts::unfold::types::BaseProj;
 use crate::lower::types::PlanRelation;
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
@@ -107,108 +108,126 @@ fn collect_base_projections(
     base_projs
 }
 
-/// Unfold single-source `Select` steps reading an unfiltered 1-to-1 `Select(Base, ..., Every)`
-/// projection so filtered scans read `Base` directly (eliminating dead unfiltered projections and
-/// enabling cross-rule CSE across direct-base and helper-projected queries).
-pub(crate) fn unfold_base_projections(
-    steps: &mut Steps,
-    relations: &[PlanRelation],
-    unique_keys: &[Option<NameText<'static>>],
-) {
-    let base_projs = collect_base_projections(steps, relations, unique_keys);
-    if base_projs.is_empty() {
-        return;
-    }
-    let total = steps.as_ref().calls.len();
-    let inner = steps.as_mut();
-    for step_idx in 0..total {
-        let Some(OperatorCall::Select(select)) = inner.calls.get(step_idx) else {
-            continue;
-        };
-        if select.sources.len() != 1_usize
-            || select.probe != ProbeMark::Unmarked
-            || select.count != CountMark::Unmarked
-        {
-            continue;
-        }
-        let Some(src) = select.sources.first() else {
-            continue;
-        };
-        let mid_step = src.step;
-        let mid_idx = usize::from(mid_step);
-        let Some(proj) = base_projs.get(&mid_step) else {
-            continue;
-        };
-        let SelectedColumns::Items(shared) = &select.columns else {
-            continue;
-        };
-        let items = select_items(shared);
-        let orig_alias = &src.alias;
-        let cols_valid = all_select_columns(select, &|col| {
-            if (col.alias == SourceAlias::Unwritten || col.alias == *orig_alias)
-                && proj.col_map.contains_key(&col.column)
-            {
-                Presence::Present
-            } else {
-                Presence::Absent
-            }
-        });
-        if cols_valid == Presence::Absent {
-            continue;
-        }
-        let preserves_unique = proj.unique_key.is_some_and(|key| {
-            let key_str: &str = key.into();
-            items.iter().any(|item| {
-                matches!(
-                    &item.value,
-                    PlanExpression::Column(col)
-                        if proj
-                            .col_map
-                            .get(&col.column)
-                            .is_some_and(|base_col| base_col.as_ref() == key_str)
-                )
-            })
-        });
-        let multiplicity_safe = proj.full_width == Presence::Present
-            || preserves_unique
-            || items.len() < usize::from(proj.mid_width);
-        if !multiplicity_safe {
-            continue;
-        }
+/// Unfold one-to-one projections before interning each batch of steps.
+#[derive(Debug)]
+pub(crate) struct BaseProjections<I> {
+    /// Shared with the enclosing lowering service.
+    instruments: I,
+}
 
-        let new_items: Vec<SelectItem> = items
-            .iter()
-            .map(|item| SelectItem {
-                name: item.name.clone(),
-                value: rewrite_expr_columns(&item.value, &proj.col_map),
-            })
-            .collect();
-        let new_condition = match &select.condition {
-            RowCondition::Every => RowCondition::Every,
-            RowCondition::Tested(cond) => {
-                RowCondition::Tested(rewrite_expr_columns(expression(cond), &proj.col_map).into())
+impl<I: Instruments> BaseProjections<I> {
+    /// Bind the adapter once at construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Unfold single-source `Select` steps reading an unfiltered 1-to-1 `Select(Base, ..., Every)`
+    /// projection so filtered scans read `Base` directly (eliminating dead unfiltered projections and
+    /// enabling cross-rule CSE across direct-base and helper-projected queries).
+    pub(crate) fn unfold_base_projections(
+        &self,
+        steps: &mut Steps,
+        relations: &[PlanRelation],
+        unique_keys: &[Option<NameText<'static>>],
+    ) {
+        let point = concat!(module_path!(), stringify!(::unfold_base_projections)).into();
+        self.instruments.measure(point, || {
+            let base_projs = collect_base_projections(steps, relations, unique_keys);
+            if base_projs.is_empty() {
+                return;
             }
-        };
-        let mut updated = select.clone();
-        if let Some(updated_src) = updated.sources.first_mut() {
-            updated_src.step = proj.base_step;
-        }
-        updated.columns = SelectedColumns::Items(new_items.into());
-        updated.condition = new_condition;
-        if let Some(slot) = inner.calls.get_mut(step_idx) {
-            *slot = OperatorCall::Select(updated);
-        }
-        let step_num = StepNumber::from(step_idx);
-        if let Some(ins) = inner.inputs.get_mut(step_idx) {
-            *ins = vec![proj.base_step];
-        }
-        if let Some(old_readers) = inner.readers.get_mut(mid_idx) {
-            old_readers.retain(|&reader| reader != step_num);
-        }
-        if let Some(new_readers) = inner.readers.get_mut(usize::from(proj.base_step))
-            && !new_readers.contains(&step_num)
-        {
-            new_readers.push(step_num);
-        }
+            let total = steps.as_ref().calls.len();
+            let inner = steps.as_mut();
+            for step_idx in 0..total {
+                let Some(OperatorCall::Select(select)) = inner.calls.get(step_idx) else {
+                    continue;
+                };
+                if select.sources.len() != 1_usize
+                    || select.probe != ProbeMark::Unmarked
+                    || select.count != CountMark::Unmarked
+                {
+                    continue;
+                }
+                let Some(src) = select.sources.first() else {
+                    continue;
+                };
+                let mid_step = src.step;
+                let mid_idx = usize::from(mid_step);
+                let Some(proj) = base_projs.get(&mid_step) else {
+                    continue;
+                };
+                let SelectedColumns::Items(shared) = &select.columns else {
+                    continue;
+                };
+                let items = select_items(shared);
+                let orig_alias = &src.alias;
+                let cols_valid = all_select_columns(select, &|col| {
+                    if (col.alias == SourceAlias::Unwritten || col.alias == *orig_alias)
+                        && proj.col_map.contains_key(&col.column)
+                    {
+                        Presence::Present
+                    } else {
+                        Presence::Absent
+                    }
+                });
+                if cols_valid == Presence::Absent {
+                    continue;
+                }
+                let preserves_unique = proj.unique_key.is_some_and(|key| {
+                    let key_str: &str = key.into();
+                    items.iter().any(|item| {
+                        matches!(
+                            &item.value,
+                            PlanExpression::Column(col)
+                                if proj
+                                    .col_map
+                                    .get(&col.column)
+                                    .is_some_and(|base_col| base_col.as_ref() == key_str)
+                        )
+                    })
+                });
+                let multiplicity_safe = proj.full_width == Presence::Present
+                    || preserves_unique
+                    || items.len() < usize::from(proj.mid_width);
+                if !multiplicity_safe {
+                    continue;
+                }
+
+                let new_items: Vec<SelectItem> = items
+                    .iter()
+                    .map(|item| SelectItem {
+                        name: item.name.clone(),
+                        value: rewrite_expr_columns(&item.value, &proj.col_map),
+                    })
+                    .collect();
+                let new_condition = match &select.condition {
+                    RowCondition::Every => RowCondition::Every,
+                    RowCondition::Tested(cond) => RowCondition::Tested(
+                        rewrite_expr_columns(expression(cond), &proj.col_map).into(),
+                    ),
+                };
+                let mut updated = select.clone();
+                if let Some(updated_src) = updated.sources.first_mut() {
+                    updated_src.step = proj.base_step;
+                }
+                updated.columns = SelectedColumns::Items(new_items.into());
+                updated.condition = new_condition;
+                if let Some(slot) = inner.calls.get_mut(step_idx) {
+                    *slot = OperatorCall::Select(updated);
+                }
+                let step_num = StepNumber::from(step_idx);
+                if let Some(ins) = inner.inputs.get_mut(step_idx) {
+                    *ins = vec![proj.base_step];
+                }
+                if let Some(old_readers) = inner.readers.get_mut(mid_idx) {
+                    old_readers.retain(|&reader| reader != step_num);
+                }
+                if let Some(new_readers) = inner.readers.get_mut(usize::from(proj.base_step))
+                    && !new_readers.contains(&step_num)
+                {
+                    new_readers.push(step_num);
+                }
+            }
+        });
     }
 }

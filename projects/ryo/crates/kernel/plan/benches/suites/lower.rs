@@ -565,3 +565,93 @@ impl ReplayCase<ryo_replay::RecordingKit> for RuleCutReplay {
         verify_primary(expected, &actual, checks);
     }
 }
+
+/// Lower one scan through an unfiltered projection with renamed columns.
+fn prepare_scan(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    Ok(Preparation {
+        prepared: LowerInput {
+            inputs: crate::suites::kind_check::control_inputs(
+                capture,
+                "controls/projection.ryoql",
+            )?,
+            service: service(kit),
+        },
+        expected: expected_lines(capture, "SCAN\t")?,
+    })
+}
+
+/// The unique id allows the helper to disappear. Columns must name the base and share one alias.
+fn verify_scan(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+    use ryo_operators::compare::service::expression;
+    use ryo_operators::operator_catalog::service::items;
+    use ryo_operators::{
+        Comparator, OperatorCall, PlanConstant, PlanExpression, RowCondition, SelectedColumns,
+        SourceAlias,
+    };
+    let mut found = Vec::new();
+    if let [rule] = actual.rules.as_slice()
+        && let [OperatorCall::Base(_), OperatorCall::Select(scan)] = rule.steps.as_slice()
+        && let [source] = scan.sources.as_slice()
+        && let SourceAlias::Written(alias) = &source.alias
+        && let SelectedColumns::Items(selected) = &scan.columns
+        && let RowCondition::Tested(cond) = &scan.condition
+        && let PlanExpression::Compare(test) = expression(cond)
+        && test.comparator == Comparator::Equal
+        && let PlanExpression::Column(col) = test.left.as_ref()
+        && col.alias == source.alias
+        && let PlanExpression::Literal(PlanConstant::Text(kind)) = test.right.as_ref()
+    {
+        let names = items(selected)
+            .iter()
+            .filter_map(|item| {
+                let PlanExpression::Column(column) = &item.value else {
+                    return None;
+                };
+                (column.alias == source.alias && column.column == item.name)
+                    .then_some(column.column.as_ref())
+            })
+            .collect::<Vec<_>>();
+        if names.len() == items(selected).len() {
+            found.push(format!(
+                "SCAN\tsource={}\talias={}\tcolumns={}\t{}={}",
+                usize::from(source.step),
+                alias.as_ref(),
+                names.join(","),
+                col.column.as_ref(),
+                kind.as_ref()
+            ));
+        }
+    }
+    matches_rows(checks, "normalized-scan", expected, &found);
+}
+
+/// Unfold one-to-one projections before interning each batch of steps.
+pub(crate) struct BaseProjectionsReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for BaseProjectionsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.unfold");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_scan(
+            capture,
+            kit.at_point("ryo_plan::lower::concepts::unfold::service::unfold_base_projections"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_scan(expected, &actual, checks);
+    }
+}

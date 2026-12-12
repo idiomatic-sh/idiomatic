@@ -1,8 +1,9 @@
 //! Unit tests for 1-to-1 base-projection unfolding.
 
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::cases::{lower_service, pack_rule, parse_modules, sample_kinds, worker_rule};
 use crate::expansion::types::{Steps, StepsInner};
-use crate::lower::concepts::unfold::service::unfold_base_projections;
+use crate::lower::concepts::unfold::service::BaseProjections;
 use crate::lower::interface::Lower as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
@@ -71,6 +72,12 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
         empty_shape: ryo_table::Shape::from(Vec::new()),
         file_inventory: None,
     });
-    unfold_base_projections(&mut empty, &[], &[]);
+    let log = TestEventLog::default();
+    let owner = BaseProjections::new(log.clone());
+    let point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    owner.unfold_base_projections(&mut empty, &[], &[]);
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(empty.as_ref().calls.len(), 0);
 }

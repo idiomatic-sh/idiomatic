@@ -443,3 +443,18 @@ impl ReplayCase<ryo_replay::RecordingKit> for UnknownKindReplay {
         matches_rows(checks, "first-unrecognized-kind", expected, &found);
     }
 }
+
+/// Replace only the primary root, preserving all linked fragments and declarations.
+pub(crate) fn control_inputs(capture: &Capture, path: &str) -> Result<CorpusInputs, ReplayError> {
+    let mut inputs = load_inputs(capture)?;
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(Off), Off);
+    let source = text(capture, path)?;
+    let root = RuleText::Written(QueryText::from(source.to_owned()));
+    let programs = parser.rules(&[&root]);
+    inputs.pack.rules.truncate(1);
+    inputs.rule_ids.truncate(1);
+    for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {
+        rule.program = program;
+    }
+    Ok(inputs)
+}

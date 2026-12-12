@@ -12,6 +12,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.unfold" = "src/lower/concepts/unfold/service.rs"
 "plan.class-escaped" = "src/partition/concepts/subtree/service.rs"
 "plan.class-local" = "src/partition/concepts/subtree/service.rs"
 "plan.classify-steps" = "src/partition/concepts/classify/service.rs"
@@ -37,6 +38,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.unfold" = 1
 "plan.class-escaped" = 1
 "plan.class-local" = 1
 "plan.classify-steps" = 1
@@ -91,6 +93,12 @@ path = "controls/class-escaped.ryoql"
 roles = ["input"]
 sha256 = "3c390e8fc00190f2a7176001633a0b3f70fd36484e1464f960f6e4683fd2a165"
 
+# The unique id survives the projection. The remaining scan reads the original names.
+[[files]]
+path = "controls/projection.ryoql"
+roles = ["input"]
+sha256 = "6d24b651e17c49667e39b7ee4c912645d903acdfb1e94ca4434be0add0c57402"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -110,7 +118,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "a5b940af4a44f27aa384959745db0bf76a36a44911b78b2387f8086c1e95f3b5"
+sha256 = "95e67d61b0eea9717b2e7721663dadfabb5a1a2b3ebb7af6ae60c5e05df0e10f"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -756,7 +764,32 @@ point = "ryo_plan::partition::concepts::subtree::service::is_local_class"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.unfold"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.unfold" = ["normalized-scan"]
 "plan.class-escaped" = ["class-confinement"]
 "plan.class-local" = ["class-confinement"]
 "plan.classify-steps" = ["topological-scopes"]

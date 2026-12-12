@@ -2,7 +2,7 @@
 
 use crate::expansion::interface::{Expand, ExpandRequest};
 use crate::expansion::service::calls;
-use crate::expansion::types::{ExpandedPack, StepsInner};
+use crate::expansion::types::{ExpandedPack, Steps, StepsInner};
 use crate::kind_check::interface::KindCheck;
 use crate::kind_check::types::KindVerdict;
 use crate::lower::concepts::bases::service::{
@@ -30,7 +30,7 @@ use crate::lower::concepts::split::service::{
     StepReachability, compact_disconnected, split_rule_steps,
 };
 use crate::lower::concepts::split::types::SplitRuleSteps;
-use crate::lower::concepts::unfold::service::unfold_base_projections;
+use crate::lower::concepts::unfold::service::BaseProjections;
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS};
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
@@ -128,6 +128,8 @@ pub struct LowerService<E: LowerEnv> {
     passes: E::Passes,
     /// Partition seam.
     partition: E::Partition,
+    /// Unfold one-to-one projections before interning each batch of steps.
+    projections: BaseProjections<E::Instruments>,
     /// Push file-local filters before partitioning.
     cut_filters: CutFilters<E::Instruments>,
     /// Count the distinct dependencies of each emitted result.
@@ -161,11 +163,26 @@ impl<E: LowerEnv> LowerService<E> {
             typing,
             passes,
             partition,
+            projections: BaseProjections::new(instruments.clone()),
             cut_filters: CutFilters::new(instruments.clone()),
             reachability: StepReachability::new(instruments.clone()),
             query_packs: QueryPacks::new(instruments.clone()),
             instruments,
         }
+    }
+
+    /// Normalize both newly marked packs and rewritten rule steps before partitioning.
+    fn normalize_steps(
+        &self,
+        steps: &mut Steps,
+        plan: &Plan,
+        keys: &[Option<NameText<'static>>],
+        shared: &mut SharedPlanData,
+    ) {
+        self.projections
+            .unfold_base_projections(steps, &plan.relations, keys);
+        let inner = steps.as_mut();
+        intern_steps(shared, &mut inner.calls, &inner.shapes);
     }
 
     /// Split, kind-check, push cut filters, and partition every emitting rule of a pack.
@@ -249,11 +266,7 @@ impl<E: LowerEnv> LowerService<E> {
                 .pushdown_cut_filters(&mut rule_steps, rule.ordinal, &mut rule_emit)
                 == ryo_tree::Presence::Present
             {
-                unfold_base_projections(&mut rule_steps, &plan.relations, unique_keys);
-                {
-                    let inner = rule_steps.as_mut();
-                    intern_steps(shared_data, &mut inner.calls, &inner.shapes);
-                }
+                self.normalize_steps(&mut rule_steps, plan, unique_keys, shared_data);
                 let compacted = split_rule_steps(&rule_steps, rule.ordinal, &rule_emit);
                 rule_steps = compacted.steps;
                 rule_emit = compacted.emit;
@@ -589,10 +602,9 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             remap_pack_relations(&mut expanded, &mut plan.relations, &mut relation_map);
             self.passes.mark(&mut expanded.steps);
             let unique_keys = self.collect_unique_keys(&plan.relations);
-            unfold_base_projections(&mut expanded.steps, &plan.relations, &unique_keys);
+            self.normalize_steps(&mut expanded.steps, &plan, &unique_keys, &mut shared_data);
             {
                 let inner = expanded.steps.as_mut();
-                intern_steps(&mut shared_data, &mut inner.calls, &inner.shapes);
                 inner.calls.shrink_to_fit();
                 inner.inputs.shrink_to_fit();
                 inner.shapes.shrink_to_fit();
