@@ -285,3 +285,9 @@ point = "ryo_operators::run::service::install"
 calls = 1
 counts = {}
 outcomes = { FirstWrite = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "ryo_operators::prepare::concepts::prefix::service::compile_program"
+calls = 1
+counts = { rows_in = 1, rows_out = 0 }

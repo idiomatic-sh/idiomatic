@@ -1,7 +1,7 @@
 //! Unit proofs for `prepare::concepts::prefix::service` CSR compilation and deduplication.
 #![cfg(test)]
 
-use super::service::compile_program;
+use super::interface::PrefixCompilation as _;
 use super::types::{
     MatcherPlan, PrefixCondition, PrefixDispatchOffset, PrefixMatcher, PrefixMatcherId,
 };
@@ -15,7 +15,12 @@ use ryo_tree::Presence;
 #[test]
 fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
     let dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let empty = compile_program(&BoundGraph::default(), &[], &dict);
+    let kit = instrumentation::Off;
+    let owner = crate::PrepareService::new(
+        crate::KernelsService::new(crate::CompareService::new(kit), kit),
+        kit,
+    );
+    let empty = owner.compile_program(&BoundGraph::default(), &[], &dict);
     assert!(empty.matchers.is_empty());
     assert!(empty.kind_offsets.is_empty());
 

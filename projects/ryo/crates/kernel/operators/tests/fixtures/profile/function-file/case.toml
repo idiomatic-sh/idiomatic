@@ -168,3 +168,9 @@ point = "ryo_operators::run::concepts::native_keyed::service::select_bucket"
 calls = 1
 counts = {}
 outcomes = { Declined = 1 }
+
+[[points]]
+operation = "function-file"
+point = "ryo_operators::prepare::concepts::prefix::service::compile_program"
+calls = 1
+counts = { rows_in = 1, rows_out = 0 }
