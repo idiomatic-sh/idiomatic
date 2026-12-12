@@ -459,6 +459,7 @@ fn register_syntax(suite: &mut Suite, root: &Path, diagnostics: &Path) -> Result
         "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        AttributeFields as SyntaxChild at "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields" => ("fields.attribute", "syntax_child", "input.py"),
         ModuleFields as SyntaxChild at "ryo_python::domain::node_fields::service::NodeFieldsService.module_body" => ("fields.module_body", "syntax_child", "input.py"),
         EmbeddedExpression at "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round" => ("ruff.write_round", "embedded_expression", "input.py"),
     );

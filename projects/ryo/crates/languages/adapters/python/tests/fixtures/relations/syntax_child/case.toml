@@ -13,19 +13,29 @@ roles = ["expected"]
 sha256 = "889155f3903f758954449da109604b2cfcd86a9181863a84f44e20d460aaebf9"
 
 [components]
+"fields.attribute" = "src/domain/expression_fields/service.rs"
 "fields.module_body" = "src/domain/node_fields/service.rs"
 
 [operations]
+"fields.attribute" = 1
 "fields.module_body" = 1
 
 [entry_clocks]
+"fields.attribute" = "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields"
 "fields.module_body" = "ryo_python::domain::node_fields::service::NodeFieldsService.module_body"
 
 [expected_outputs]
+"fields.attribute" = ["decoded-rows"]
 "fields.module_body" = ["decoded-rows"]
 
 [[points]]
 operation = "fields.module_body"
 point = "ryo_python::domain::node_fields::service::NodeFieldsService.module_body"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fields.attribute"
+point = "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields"
 calls = 1
 counts = {}

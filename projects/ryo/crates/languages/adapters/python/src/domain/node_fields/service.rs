@@ -3,7 +3,7 @@
 //! gives each child without one, so the walk asks here as it opens a node and hands each child its field as the child opens.
 
 use super::interface::NodeFields;
-use crate::domain::expression_fields::interface::ExpressionFields as _;
+use crate::domain::expression_fields::interface::{ExpressionFields as _, ProjectExpressions as _};
 use crate::domain::expression_fields::service::ExpressionFieldsService;
 
 use crate::domain::labels::types::Field;
@@ -273,6 +273,8 @@ impl<I: ryo_language::Instruments> NodeFields for NodeFieldsService<'_, I> {
         definition_fields(placed.node, out);
         statement_fields(placed.node, out);
         clause_fields(placed, out);
-        ExpressionFieldsService.expression_child_fields(placed.node, out);
+        ExpressionFieldsService
+            .writer(self.instruments)
+            .expression_child_fields(placed.node, out);
     }
 }

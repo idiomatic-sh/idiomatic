@@ -267,10 +267,16 @@ impl Instruments for PointLog {
 
 /// Checks no selected hosts, a shared batch, and a nested forward reference.
 fn exercise_string_rounds(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    const ATTRIBUTE: &str =
+        "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields";
+    const MODULE: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module";
+    const EMBEDDED: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round";
     let mut reader = language.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
+    let mixed = "x: 'os.PathLike' = os.name\n";
     for (source, rounds, count) in [
+        (mixed, 1, 1),
         ("x = 'text'\n", 0_usize, 0_usize),
         ("x: 'T'\ny: 'U'\n", 1, 2),
         ("x: \"list['T']\"\n", 2, 2),
@@ -306,6 +312,27 @@ fn exercise_string_rounds(language: &ryo_language::LanguageConnection, log: &Poi
             Some(count),
             "embedded expressions for {source}"
         );
+        if source == mixed {
+            assert_eq!(
+                log.scope_count(ATTRIBUTE),
+                2,
+                "expected one attribute per tree"
+            );
+            assert!(
+                log.entered_inside(ATTRIBUTE, MODULE),
+                "missing module attribute"
+            );
+            assert!(
+                log.entered_inside(ATTRIBUTE, EMBEDDED),
+                "missing annotation attribute"
+            );
+        } else {
+            assert_eq!(
+                log.scope_count(ATTRIBUTE),
+                0,
+                "unexpected attribute in {source}"
+            );
+        }
         log.assert_parser_passes(0, 1, rounds);
         log.assert_balanced_and_reset(source);
     }

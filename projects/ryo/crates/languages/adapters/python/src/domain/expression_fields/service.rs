@@ -2,6 +2,7 @@
 //! (the fields of `Python.asdl`, by structure), in the order the children stand in the file.
 
 use super::interface::ExpressionFields;
+use super::types::ExpressionFieldWriter;
 use crate::domain::labels::types::Field;
 use crate::domain::node::types::ChildField;
 use ruff_python_ast::{AnyNodeRef, Expr, FStringPartRef};
@@ -84,9 +85,6 @@ fn comprehension_and_access_fields<'t>(node: AnyNodeRef<'t>, out: &mut Vec<Child
         }
     } else if let AnyNodeRef::ExprCall(expression) = node {
         ExpressionFieldsService.put(out, Field::Func, expression.func.as_ref());
-    } else if let AnyNodeRef::ExprAttribute(expression) = node {
-        ExpressionFieldsService.put(out, Field::Value, expression.value.as_ref());
-        ExpressionFieldsService.put(out, Field::Attr, &expression.attr);
     } else if let AnyNodeRef::ExprSubscript(expression) = node {
         ExpressionFieldsService.put(out, Field::Value, expression.value.as_ref());
         ExpressionFieldsService.put(out, Field::Slice, expression.slice.as_ref());
@@ -200,6 +198,14 @@ fn pattern_fields<'t>(node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>) {
 pub(crate) struct ExpressionFieldsService;
 
 impl ExpressionFields for ExpressionFieldsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = ExpressionFieldWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ExpressionFieldWriter { instruments }
+    }
+
     fn put<'t>(
         &self,
         out: &mut Vec<ChildField<'t>>,
@@ -223,8 +229,34 @@ impl ExpressionFields for ExpressionFieldsService {
             ExpressionFieldsService.put(out, field, present);
         }
     }
+}
 
+impl<I: ryo_language::Instruments> super::interface::ProjectExpressions
+    for ExpressionFieldWriter<'_, I>
+{
+    fn attribute_fields<'t>(
+        &self,
+        expression: &'t ruff_python_ast::ExprAttribute,
+        out: &mut Vec<ChildField<'t>>,
+    ) {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ExpressionFieldWriter.attribute_fields)
+            )
+            .into(),
+            || {
+                ExpressionFieldsService.put(out, Field::Value, expression.value.as_ref());
+                ExpressionFieldsService.put(out, Field::Attr, &expression.attr);
+            },
+        );
+    }
     fn expression_child_fields<'t>(&self, node: AnyNodeRef<'t>, out: &mut Vec<ChildField<'t>>) {
+        if let AnyNodeRef::ExprAttribute(expression) = node {
+            self.attribute_fields(expression, out);
+            return;
+        }
         operator_and_collection_fields(node, out);
         comprehension_and_access_fields(node, out);
         string_fields(node, out);
