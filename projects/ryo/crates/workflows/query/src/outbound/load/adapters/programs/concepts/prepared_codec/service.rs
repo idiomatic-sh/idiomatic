@@ -2,20 +2,22 @@
 
 use super::super::super::types::PackDecodeFault;
 use super::super::call_codec::service::{dec_call, enc_call};
+use super::super::operator_codec::service::ShapeEncoder;
 use super::super::operator_codec::service::{
     dec_count, dec_fault, dec_function, dec_relation, dec_shape, enc_count, enc_fault,
-    enc_function, enc_relation, enc_shape,
+    enc_function, enc_relation,
 };
 use super::super::pack_wire::service::{
-    read_string, read_tag, read_u8, read_u16, read_u32, read_u64, read_vec, write_slice, write_str,
-    write_tag, write_u8, write_u16, write_u32, write_u64,
+    read_string, read_tag, read_u8, read_u16, read_u32, read_u64, read_vec, write_len, write_slice,
+    write_str, write_tag, write_u8, write_u16, write_u32, write_u64,
 };
 use super::super::pack_wire::types::{
-    WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
+    WireLen, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
 };
 use super::super::prefix_codec::service::PrefixEncoder;
 use super::super::prefix_codec::service::dec_prefix;
-use super::super::step_codec::service::{dec_prepared_step, enc_prepared_step};
+use super::super::step_codec::service::StepEncoder;
+use super::super::step_codec::service::dec_prepared_step;
 use ryo_operators::{
     BoundNodeSnapshot, BoundObservationPlace, BoundSource, CallPoolId, ColumnOrigin, ColumnSet,
     ConsumersSnapshot, Demand, EmissionModeSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
@@ -389,94 +391,183 @@ fn dec_source(reader: &mut WireReader<'_>) -> Result<BoundSource, PackDecodeFaul
     }
 }
 
-/// Write [`BoundNodeSnapshot`].
-fn enc_node(writer: &mut WireWriter, node: &BoundNodeSnapshot) {
-    write_u32(writer, WireU32(node.call_id.0));
-    write_u32(writer, WireU32(node.shape_id.0));
-    write_slice(writer, &node.node_inputs, |buf, &id| {
-        write_u32(buf, WireU32(u32::from(id)));
-    });
-    write_slice(writer, &node.node_sources, enc_source);
-    enc_subject(writer, node.subject_scope);
-    enc_summary(writer, &node.step_summary);
-    let cons = match node.consumer_class {
-        ConsumersSnapshot::Unused => 0_u8,
-        ConsumersSnapshot::Single => 1_u8,
-        ConsumersSnapshot::Shared => 2_u8,
-    };
-    write_tag(writer, WireTag(cons));
-    enc_count(writer, node.consumers_total);
-    write_slice(writer, &node.node_producers, |buf, prod| match *prod {
-        ProducerSnapshot::Node(id) => {
-            write_tag(buf, WireTag(0_u8));
+/// Encodes a single plan from the shared plan pool.
+#[derive(Debug)]
+pub(crate) struct PreparedEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+    /// Encoder for steps.
+    steps: StepEncoder<I>,
+    /// Encoder for shapes.
+    shapes: ShapeEncoder<I>,
+    /// Encoder for prefixes.
+    prefixes: PrefixEncoder<I>,
+}
+
+impl<I: instrumentation::Instruments> PreparedEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            steps: StepEncoder::new(instruments.clone()),
+            shapes: ShapeEncoder::new(instruments.clone()),
+            prefixes: PrefixEncoder::new(instruments.clone()),
+            instruments,
+        }
+    }
+
+    /// Write [`BoundNodeSnapshot`].
+    fn enc_node(&self, writer: &mut WireWriter, node: &BoundNodeSnapshot) {
+        write_u32(writer, WireU32(node.call_id.0));
+        write_u32(writer, WireU32(node.shape_id.0));
+        write_slice(writer, &node.node_inputs, |buf, &id| {
             write_u32(buf, WireU32(u32::from(id)));
+        });
+        write_slice(writer, &node.node_sources, enc_source);
+        enc_subject(writer, node.subject_scope);
+        enc_summary(writer, &node.step_summary);
+        let cons = match node.consumer_class {
+            ConsumersSnapshot::Unused => 0_u8,
+            ConsumersSnapshot::Single => 1_u8,
+            ConsumersSnapshot::Shared => 2_u8,
+        };
+        write_tag(writer, WireTag(cons));
+        enc_count(writer, node.consumers_total);
+        write_slice(writer, &node.node_producers, |buf, prod| match *prod {
+            ProducerSnapshot::Node(id) => {
+                write_tag(buf, WireTag(0_u8));
+                write_u32(buf, WireU32(u32::from(id)));
+            }
+            ProducerSnapshot::Relation(rel) => {
+                write_tag(buf, WireTag(1_u8));
+                write_u32(buf, WireU32(u32::from(rel)));
+            }
+            ProducerSnapshot::Frontier(frontier) => {
+                write_tag(buf, WireTag(2_u8));
+                write_u32(buf, WireU32(u32::from(frontier.rule)));
+                enc_input_num(buf, frontier.input);
+            }
+            ProducerSnapshot::Hosted(host) => {
+                write_tag(buf, WireTag(3_u8));
+                write_u32(buf, WireU32(u32::from(host)));
+            }
+            ProducerSnapshot::Supplied(input) => {
+                write_tag(buf, WireTag(4_u8));
+                enc_input_num(buf, input);
+            }
+            ProducerSnapshot::Observation(obs) => {
+                write_tag(buf, WireTag(5_u8));
+                write_u32(buf, WireU32(u32::from(obs.rule)));
+                write_u32(buf, WireU32(u32::from(obs.input)));
+            }
+        });
+        write_slice(writer, &node.input_shapes, |buf, id| {
+            write_u32(buf, WireU32(id.0));
+        });
+        match &node.step_binding {
+            OptionalPreparedStep::Absent => write_tag(writer, WireTag(0_u8)),
+            OptionalPreparedStep::Step(step) => {
+                write_tag(writer, WireTag(1_u8));
+                self.steps.enc_prepared_step(writer, step);
+            }
         }
-        ProducerSnapshot::Relation(rel) => {
-            write_tag(buf, WireTag(1_u8));
-            write_u32(buf, WireU32(u32::from(rel)));
+        match &node.node_fault {
+            OptionalNodeFault::Absent => write_tag(writer, WireTag(0_u8)),
+            OptionalNodeFault::Fault(fault) => {
+                write_tag(writer, WireTag(1_u8));
+                enc_fault(writer, fault);
+            }
         }
-        ProducerSnapshot::Frontier(frontier) => {
-            write_tag(buf, WireTag(2_u8));
-            write_u32(buf, WireU32(u32::from(frontier.rule)));
-            enc_input_num(buf, frontier.input);
-        }
-        ProducerSnapshot::Hosted(host) => {
-            write_tag(buf, WireTag(3_u8));
-            write_u32(buf, WireU32(u32::from(host)));
-        }
-        ProducerSnapshot::Supplied(input) => {
-            write_tag(buf, WireTag(4_u8));
-            enc_input_num(buf, input);
-        }
-        ProducerSnapshot::Observation(obs) => {
-            write_tag(buf, WireTag(5_u8));
-            write_u32(buf, WireU32(u32::from(obs.rule)));
-            write_u32(buf, WireU32(u32::from(obs.input)));
-        }
-    });
-    write_slice(writer, &node.input_shapes, |buf, id| {
-        write_u32(buf, WireU32(id.0));
-    });
-    match &node.step_binding {
-        OptionalPreparedStep::Absent => write_tag(writer, WireTag(0_u8)),
-        OptionalPreparedStep::Step(step) => {
-            write_tag(writer, WireTag(1_u8));
-            enc_prepared_step(writer, step);
+        enc_scope(writer, node.step_lifetime);
+        enc_profile(writer, &node.node_profile);
+        write_u8(writer, WireU8(node.node_stop_flags.0));
+        match &node.node_stop_deps {
+            StopDepsSnapshot::None => write_tag(writer, WireTag(0_u8)),
+            StopDepsSnapshot::One(id) => {
+                write_tag(writer, WireTag(1_u8));
+                write_u32(writer, WireU32(u32::from(*id)));
+            }
+            StopDepsSnapshot::AnyTwo(lhs, rhs) => {
+                write_tag(writer, WireTag(2_u8));
+                write_u32(writer, WireU32(u32::from(*lhs)));
+                write_u32(writer, WireU32(u32::from(*rhs)));
+            }
+            StopDepsSnapshot::AnyMany(ids) => {
+                write_tag(writer, WireTag(3_u8));
+                write_slice(writer, ids, |buf, &id| {
+                    write_u32(buf, WireU32(u32::from(id)));
+                });
+            }
+            StopDepsSnapshot::AllOf(ids) => {
+                write_tag(writer, WireTag(4_u8));
+                write_slice(writer, ids, |buf, &id| {
+                    write_u32(buf, WireU32(u32::from(id)));
+                });
+            }
         }
     }
-    match &node.node_fault {
-        OptionalNodeFault::Absent => write_tag(writer, WireTag(0_u8)),
-        OptionalNodeFault::Fault(fault) => {
-            write_tag(writer, WireTag(1_u8));
-            enc_fault(writer, fault);
-        }
-    }
-    enc_scope(writer, node.step_lifetime);
-    enc_profile(writer, &node.node_profile);
-    write_u8(writer, WireU8(node.node_stop_flags.0));
-    match &node.node_stop_deps {
-        StopDepsSnapshot::None => write_tag(writer, WireTag(0_u8)),
-        StopDepsSnapshot::One(id) => {
-            write_tag(writer, WireTag(1_u8));
-            write_u32(writer, WireU32(u32::from(*id)));
-        }
-        StopDepsSnapshot::AnyTwo(lhs, rhs) => {
-            write_tag(writer, WireTag(2_u8));
-            write_u32(writer, WireU32(u32::from(*lhs)));
-            write_u32(writer, WireU32(u32::from(*rhs)));
-        }
-        StopDepsSnapshot::AnyMany(ids) => {
-            write_tag(writer, WireTag(3_u8));
-            write_slice(writer, ids, |buf, &id| {
-                write_u32(buf, WireU32(u32::from(id)));
-            });
-        }
-        StopDepsSnapshot::AllOf(ids) => {
-            write_tag(writer, WireTag(4_u8));
-            write_slice(writer, ids, |buf, &id| {
-                write_u32(buf, WireU32(u32::from(id)));
-            });
-        }
+
+    /// Write [`PreparedSnapshot`].
+    pub(crate) fn enc_prepared(&self, writer: &mut WireWriter, snap: &PreparedSnapshot) {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::enc_prepared)).into(),
+            || {
+                self.shapes.enc_shapes(writer, &snap.shapes);
+                write_slice(writer, &snap.regexes, |buf, pat| {
+                    write_str(buf, WireStr(pat.0.as_str()));
+                });
+                write_slice(writer, &snap.globs, |buf, glob| {
+                    write_slice(buf, &glob.compiled_patterns, |inner, pat| {
+                        write_str(inner, WireStr(pat.0.as_str()));
+                    });
+                    write_slice(buf, &glob.interpreted, |inner, item| {
+                        write_str(inner, WireStr(item.glob_pattern.0.as_str()));
+                        write_u32(inner, WireU32(item.required_start.0));
+                        write_u32(inner, WireU32(item.required_end.0));
+                    });
+                });
+                write_slice(writer, &snap.calls, enc_call);
+                write_slice(writer, &snap.symbol_sets, |buf, words| {
+                    write_slice(buf, &words.0, |inner, word| {
+                        write_u64(inner, WireU64(word.0));
+                    });
+                });
+                write_len(writer, WireLen(snap.nodes.len()));
+                for node in &snap.nodes {
+                    self.enc_node(writer, node);
+                }
+                write_slice(writer, &snap.demands, enc_demand);
+                write_slice(writer, &snap.rule_demands, |buf, entry| {
+                    write_u32(buf, WireU32(u32::from(entry.rule)));
+                    write_slice(buf, &entry.demands, enc_demand);
+                });
+                write_slice(writer, &snap.refused, |buf, fault| {
+                    write_u32(buf, WireU32(u32::from(fault.rule)));
+                    enc_fault(buf, &fault.fault);
+                });
+                let emit_tag = match snap.emission {
+                    EmissionModeSnapshot::AdHoc => 0_u8,
+                    EmissionModeSnapshot::Declared => 1_u8,
+                };
+                write_tag(writer, WireTag(emit_tag));
+                write_slice(writer, &snap.partition_subgraphs, |buf, sub| {
+                    write_u32(buf, WireU32(u32::from(sub.target_node)));
+                    write_u32(buf, WireU32(u32::from(sub.target_column)));
+                    write_u32(buf, WireU32(u32::from(sub.entry_id)));
+                    write_u64(
+                        buf,
+                        WireU64(u64::try_from(usize::from(sub.keyed_source)).unwrap_or(u64::MAX)),
+                    );
+                    write_u32(buf, WireU32(u32::from(sub.keyed_col)));
+                    write_slice(buf, &sub.external_nodes, |inner, &id| {
+                        write_u32(inner, WireU32(u32::from(id)));
+                    });
+                    write_slice(buf, &sub.subgraph_nodes, |inner, &id| {
+                        write_u32(inner, WireU32(u32::from(id)));
+                    });
+                });
+                self.prefixes.enc_prefix(writer, &snap.prefix);
+            },
+        );
     }
 }
 
@@ -561,86 +652,6 @@ fn dec_node(reader: &mut WireReader<'_>) -> Result<BoundNodeSnapshot, PackDecode
         node_stop_flags,
         node_stop_deps,
     })
-}
-
-/// Encodes a single plan from the shared plan pool.
-#[derive(Debug)]
-pub(crate) struct PreparedEncoder<I> {
-    /// Root load recorder.
-    instruments: I,
-    /// Encoder for prefixes.
-    prefixes: PrefixEncoder<I>,
-}
-
-impl<I: instrumentation::Instruments> PreparedEncoder<I> {
-    /// Bind the load recorder once at cache construction.
-    pub(crate) fn new(instruments: I) -> Self {
-        Self {
-            prefixes: PrefixEncoder::new(instruments.clone()),
-            instruments,
-        }
-    }
-
-    /// Write [`PreparedSnapshot`].
-    pub(crate) fn enc_prepared(&self, writer: &mut WireWriter, snap: &PreparedSnapshot) {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::enc_prepared)).into(),
-            || {
-                write_slice(writer, &snap.shapes, enc_shape);
-                write_slice(writer, &snap.regexes, |buf, pat| {
-                    write_str(buf, WireStr(pat.0.as_str()));
-                });
-                write_slice(writer, &snap.globs, |buf, glob| {
-                    write_slice(buf, &glob.compiled_patterns, |inner, pat| {
-                        write_str(inner, WireStr(pat.0.as_str()));
-                    });
-                    write_slice(buf, &glob.interpreted, |inner, item| {
-                        write_str(inner, WireStr(item.glob_pattern.0.as_str()));
-                        write_u32(inner, WireU32(item.required_start.0));
-                        write_u32(inner, WireU32(item.required_end.0));
-                    });
-                });
-                write_slice(writer, &snap.calls, enc_call);
-                write_slice(writer, &snap.symbol_sets, |buf, words| {
-                    write_slice(buf, &words.0, |inner, word| {
-                        write_u64(inner, WireU64(word.0));
-                    });
-                });
-                write_slice(writer, &snap.nodes, enc_node);
-                write_slice(writer, &snap.demands, enc_demand);
-                write_slice(writer, &snap.rule_demands, |buf, entry| {
-                    write_u32(buf, WireU32(u32::from(entry.rule)));
-                    write_slice(buf, &entry.demands, enc_demand);
-                });
-                write_slice(writer, &snap.refused, |buf, fault| {
-                    write_u32(buf, WireU32(u32::from(fault.rule)));
-                    enc_fault(buf, &fault.fault);
-                });
-                let emit_tag = match snap.emission {
-                    EmissionModeSnapshot::AdHoc => 0_u8,
-                    EmissionModeSnapshot::Declared => 1_u8,
-                };
-                write_tag(writer, WireTag(emit_tag));
-                write_slice(writer, &snap.partition_subgraphs, |buf, sub| {
-                    write_u32(buf, WireU32(u32::from(sub.target_node)));
-                    write_u32(buf, WireU32(u32::from(sub.target_column)));
-                    write_u32(buf, WireU32(u32::from(sub.entry_id)));
-                    write_u64(
-                        buf,
-                        WireU64(u64::try_from(usize::from(sub.keyed_source)).unwrap_or(u64::MAX)),
-                    );
-                    write_u32(buf, WireU32(u32::from(sub.keyed_col)));
-                    write_slice(buf, &sub.external_nodes, |inner, &id| {
-                        write_u32(inner, WireU32(u32::from(id)));
-                    });
-                    write_slice(buf, &sub.subgraph_nodes, |inner, &id| {
-                        write_u32(inner, WireU32(u32::from(id)));
-                    });
-                });
-                self.prefixes.enc_prefix(writer, &snap.prefix);
-            },
-        );
-    }
 }
 
 /// Read [`PreparedSnapshot`].

@@ -114,6 +114,14 @@ const OWNERS: &[(&str, &str)] = &[
         "query.pack.filter",
         "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter",
     ),
+    (
+        "query.pack.shapes",
+        "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes",
+    ),
+    (
+        "query.pack.selection",
+        "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection",
+    ),
 ];
 
 /// Measure `query.pack.key`.
@@ -128,6 +136,10 @@ type BytePool = Selected<3>;
 type SyntaxPrefix = Selected<4>;
 /// Measure `query.pack.filter`.
 type NodeFilter = Selected<5>;
+/// Measure `query.pack.shapes`.
+type ShapePool = Selected<6>;
+/// Measure `query.pack.selection`.
+type BoundSelection = Selected<7>;
 
 /// Count real compilations independently of reported cache outcomes.
 struct Counted<L> {
@@ -357,5 +369,7 @@ pub(crate) fn run(suite: &mut ryo_replay::Suite<impl std::io::Write>) -> Result<
     suite.run::<PackReplay<BytePool>>(&persisted)?;
     suite.run::<PackReplay<SyntaxPrefix>>(&persisted)?;
     suite.run::<PackReplay<NodeFilter>>(&persisted)?;
+    suite.run::<PackReplay<ShapePool>>(&persisted)?;
+    suite.run::<PackReplay<BoundSelection>>(&persisted)?;
     Ok(())
 }

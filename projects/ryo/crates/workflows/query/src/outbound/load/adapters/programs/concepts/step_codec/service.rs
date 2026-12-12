@@ -347,64 +347,83 @@ fn dec_selection(reader: &mut WireReader<'_>) -> Result<SelectionSnapshot, PackD
     })
 }
 
-/// Write [`PreparedStepSnapshot`].
-pub(crate) fn enc_prepared_step(writer: &mut WireWriter, step: &PreparedStepSnapshot) {
-    enc_operator_name(writer, step.operator);
-    match &step.payload {
-        BoundOperationSnapshot::Read => write_tag(writer, WireTag(0_u8)),
-        BoundOperationSnapshot::Pattern(res) => {
-            write_tag(writer, WireTag(1_u8));
-            match res {
-                Ok(id) => {
-                    write_tag(writer, WireTag(0_u8));
-                    write_u32(writer, WireU32(id.0));
-                }
-                Err(fault) => {
-                    write_tag(writer, WireTag(1_u8));
-                    enc_fault(writer, fault);
-                }
-            }
-        }
-        BoundOperationSnapshot::Select(sel) => {
-            write_tag(writer, WireTag(2_u8));
-            enc_selection(writer, sel);
-        }
-        BoundOperationSnapshot::Ranks(res) => {
-            write_tag(writer, WireTag(3_u8));
-            match res {
-                Ok(pairs) => {
-                    write_tag(writer, WireTag(0_u8));
-                    write_slice(writer, pairs, |buf, pair| {
-                        write_bytes(buf, WireBytes(&pair.spelling.0));
-                        write_u64(buf, WireU64(u64::from(pair.word)));
-                    });
-                }
-                Err(fault) => {
-                    write_tag(writer, WireTag(1_u8));
-                    enc_fault(writer, fault);
-                }
-            }
-        }
-        BoundOperationSnapshot::Columns(cols) => {
-            write_tag(writer, WireTag(4_u8));
-            write_slice(writer, cols, |buf, &col| {
-                write_u32(buf, WireU32(u32::from(col)));
-            });
-        }
-        BoundOperationSnapshot::Rows(rows) => {
-            write_tag(writer, WireTag(5_u8));
-            write_slice(writer, rows, |buf, row| {
-                write_slice(buf, row, |inner, &id| {
-                    write_u32(inner, WireU32(u32::from(id)));
-                });
-            });
-        }
+/// Binding writer for a node with a prepared recipe.
+#[derive(Debug)]
+pub(crate) struct StepEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> StepEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let scope_tag = match step.recipe_scope {
-        RecipeScopeSnapshot::Graph => 0_u8,
-        RecipeScopeSnapshot::Worker => 1_u8,
-    };
-    write_tag(writer, WireTag(scope_tag));
+
+    /// Write [`PreparedStepSnapshot`].
+    pub(crate) fn enc_prepared_step(&self, writer: &mut WireWriter, step: &PreparedStepSnapshot) {
+        enc_operator_name(writer, step.operator);
+        match &step.payload {
+            BoundOperationSnapshot::Read => write_tag(writer, WireTag(0_u8)),
+            BoundOperationSnapshot::Pattern(res) => {
+                write_tag(writer, WireTag(1_u8));
+                match res {
+                    Ok(id) => {
+                        write_tag(writer, WireTag(0_u8));
+                        write_u32(writer, WireU32(id.0));
+                    }
+                    Err(fault) => {
+                        write_tag(writer, WireTag(1_u8));
+                        enc_fault(writer, fault);
+                    }
+                }
+            }
+            BoundOperationSnapshot::Select(sel) => {
+                write_tag(writer, WireTag(2_u8));
+                self.instruments.measure(
+                    concat!(module_path!(), stringify!(::enc_selection)).into(),
+                    || {
+                        enc_selection(writer, sel);
+                    },
+                );
+            }
+            BoundOperationSnapshot::Ranks(res) => {
+                write_tag(writer, WireTag(3_u8));
+                match res {
+                    Ok(pairs) => {
+                        write_tag(writer, WireTag(0_u8));
+                        write_slice(writer, pairs, |buf, pair| {
+                            write_bytes(buf, WireBytes(&pair.spelling.0));
+                            write_u64(buf, WireU64(u64::from(pair.word)));
+                        });
+                    }
+                    Err(fault) => {
+                        write_tag(writer, WireTag(1_u8));
+                        enc_fault(writer, fault);
+                    }
+                }
+            }
+            BoundOperationSnapshot::Columns(cols) => {
+                write_tag(writer, WireTag(4_u8));
+                write_slice(writer, cols, |buf, &col| {
+                    write_u32(buf, WireU32(u32::from(col)));
+                });
+            }
+            BoundOperationSnapshot::Rows(rows) => {
+                write_tag(writer, WireTag(5_u8));
+                write_slice(writer, rows, |buf, row| {
+                    write_slice(buf, row, |inner, &id| {
+                        write_u32(inner, WireU32(u32::from(id)));
+                    });
+                });
+            }
+        }
+        let scope_tag = match step.recipe_scope {
+            RecipeScopeSnapshot::Graph => 0_u8,
+            RecipeScopeSnapshot::Worker => 1_u8,
+        };
+        write_tag(writer, WireTag(scope_tag));
+    }
 }
 
 /// Read [`PreparedStepSnapshot`].
