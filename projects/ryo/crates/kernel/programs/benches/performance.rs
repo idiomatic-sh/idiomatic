@@ -49,6 +49,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::PublishBindings>>(
         &subject_dir,
     )?;
+    suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::ClassifyBindings>>(
+        &subject_dir,
+    )?;
     suite.finish()
 }
 
