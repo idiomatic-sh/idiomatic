@@ -26,4 +26,11 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &WorkspaceMemberItem,
+        ryo_language::Relation::WorkspaceMember,
+        &["3 contains 2"],
+        &[],
+        &[(None, "EOF while parsing an object at line 1 column 1")],
+    );
 }

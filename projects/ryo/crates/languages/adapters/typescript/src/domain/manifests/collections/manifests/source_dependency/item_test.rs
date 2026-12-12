@@ -61,4 +61,14 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &SourceDependencyItem,
+        ryo_language::Relation::SourceDependency,
+        &["0 > 1 at 0..21 as import'./lib/index';"],
+        &[],
+        &[(
+            Some(0),
+            "`./unknown` names a file of the repository that no file is",
+        )],
+    );
 }

@@ -51,4 +51,9 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &WorkspaceMemberItem,
+        ryo_language::Relation::WorkspaceMember,
+        CASES,
+    );
 }

@@ -66,4 +66,5 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(&FilePackageItem, ryo_language::Relation::FilePackage, CASES);
 }

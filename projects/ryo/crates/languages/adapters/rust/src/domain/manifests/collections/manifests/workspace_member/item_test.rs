@@ -37,4 +37,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    crate::fixtures::manifest::check(
+        &WorkspaceMemberItem,
+        ryo_language::Relation::WorkspaceMember,
+        CASES,
+    );
 }

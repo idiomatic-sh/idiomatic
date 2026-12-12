@@ -23,6 +23,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
+        name: CaseName("an_import_of_a_missing_local_module_reports_only_the_importing_file"),
+        word: Word::Succeeds,
+        input: || &[("a/__init__.py", ""), ("app.py", "import a.missing\n")],
+        expect: Expect::Value(Reading {
+            rows: &[],
+            causes: &["`a.missing` names a module of the repository that no file is (file 1)"],
+        }),
+    },
+    Case {
         name: CaseName("a_repository_whose_files_import_nothing_has_no_row"),
         word: Word::Succeeds,
         input: || WORKSPACE,
@@ -40,4 +49,9 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &SourceDependencyItem,
+        ryo_language::Relation::SourceDependency,
+        CASES,
+    );
 }

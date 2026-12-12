@@ -472,12 +472,12 @@ where
 }
 
 #[derive(Clone, Copy)]
-enum Inventory {
+pub(super) enum Inventory {
     Original,
     WithUnrelatedFile,
 }
 
-fn read_inventory<Item>(
+pub(super) fn read_inventory<Item>(
     case: RepositoryCase,
     inventory: Inventory,
 ) -> Result<Wrote, ryo_language::ProjectError>
@@ -530,6 +530,21 @@ where
             &mut symbols,
             &mut out,
         );
+        // The aggregate formatter deduplicates causes. Inspect raw reports before formatting.
+        if matches!(case, RepositoryCase::Broken) {
+            assert_eq!(out.partials_at, []);
+            let expects_refusal = matches!(
+                relation,
+                ryo_language::Relation::FilePackage
+                    | ryo_language::Relation::PackageDependency
+                    | ryo_language::Relation::WorkspaceMember
+            );
+            assert_eq!(out.partials.len(), usize::from(expects_refusal));
+            for (reported, _, missing) in &out.partials {
+                assert_eq!(*reported, relation);
+                assert_eq!(*missing, ryo_language::Missing::Any);
+            }
+        }
         let paths: Vec<_> = files
             .iter()
             .chain(&resolved.unlisted)

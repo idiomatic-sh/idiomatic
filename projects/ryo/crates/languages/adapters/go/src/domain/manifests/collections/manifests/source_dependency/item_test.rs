@@ -27,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 r#"main.go > internal/store/store.go at 31..63 as "\"example.com/app/internal/store\"""#,
             ],
             causes: &[
-                "`example.com/app/missing` names a package of the module that no directory of Go files is",
+                "`example.com/app/missing` names a package of the module that no directory of Go files is (file 6)",
             ],
         }),
     },
@@ -48,7 +48,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || WITH_A_BROKEN_MANIFEST,
         expect: Expect::Value(Reading {
             rows: &[],
-            causes: &["b/go.mod declares no module the imports of its files could be linked to"],
+            causes: &[
+                "b/go.mod declares no module the imports of its files could be linked to (file 0)",
+            ],
         }),
     },
 ];
@@ -60,4 +62,9 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &SourceDependencyItem,
+        ryo_language::Relation::SourceDependency,
+        CASES,
+    );
 }

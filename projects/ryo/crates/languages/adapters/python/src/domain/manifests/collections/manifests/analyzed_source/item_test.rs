@@ -37,4 +37,9 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &AnalyzedSourceItem,
+        ryo_language::Relation::AnalyzedSource,
+        CASES,
+    );
 }

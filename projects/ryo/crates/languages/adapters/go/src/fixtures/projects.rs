@@ -20,7 +20,7 @@ use ryo_language::{
 pub(crate) struct Reading {
     /// Every row, every column shown, in the order the item wrote them.
     pub(crate) rows: &'static [&'static str],
-    /// The causes for which the relation is read only in part, once each.
+    /// The causes for which the relation is read only in part, in emission order.
     pub(crate) causes: &'static [&'static str],
 }
 
@@ -157,7 +157,7 @@ impl Show for FilePackageRow {
 struct Sink<Row> {
     /// Collected rows.
     rows: Vec<Row>,
-    /// Distinct partial causes.
+    /// Partial reports in emission order.
     causes: Vec<String>,
 }
 
@@ -166,15 +166,16 @@ impl<Row> Rows<Row> for Sink<Row> {
         self.rows.push(row);
     }
 
-    fn partial(&mut self, report: ReportText<'_>, _missing: Missing) {
-        let text: &str = report.into();
-        if !self.causes.iter().any(|each| each == text) {
-            self.causes.push(text.to_owned());
-        }
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        assert_eq!(missing, Missing::Any);
+        self.causes.push(<&str>::from(report).to_owned());
     }
 
-    fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.partial(report, missing);
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        assert_eq!(missing, Missing::Any);
+        let cause: &str = report.into();
+        self.causes
+            .push(format!("{cause} (file {})", u32::from(file)));
     }
 }
 
@@ -238,6 +239,20 @@ where
     Item: ManifestItem<Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
+    let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
+    read_requested::<Item>(files, &wanted)
+}
+
+/// Resolve only the relations selected by the caller, then invoke the concrete item's reader.
+pub(crate) fn read_requested<Item>(
+    files: &'static [(&'static str, &'static str)],
+    wanted: &[Relation],
+) -> Reading
+where
+    <Item::Relation as ryo_language::RelationsItem>::Row: Show,
+    Item: ManifestItem<Derived = Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+{
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
     sorted.sort_unstable();
     let paths: Vec<&str> = sorted.iter().map(|(path, _)| *path).collect();
@@ -261,7 +276,6 @@ where
         .map(|(path, text)| notes_of(path, text))
         .collect();
     let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
-    let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
     let request = ProjectRequest {
         search_scope: &search_scope,
         given_inventory: &given_inventory,
@@ -271,7 +285,7 @@ where
         manifests: &manifests,
         files: &file_paths,
         notes: &note_slices,
-        wanted: &wanted,
+        wanted,
     };
     let contract = project();
     let resolved_result = contract.resolve(&request);

@@ -12,15 +12,26 @@ type Value = Reading;
 type Failure = ();
 
 /// The rows of this part's cases.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("files_that_import_nothing_have_no_membership"),
-    word: Word::Succeeds,
-    input: || WORKSPACE,
-    expect: Expect::Value(Reading {
-        rows: &[],
-        causes: &[],
-    }),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("files_that_import_nothing_have_no_membership"),
+        word: Word::Succeeds,
+        input: || WORKSPACE,
+        expect: Expect::Value(Reading {
+            rows: &[],
+            causes: &[],
+        }),
+    },
+    Case {
+        name: CaseName("an_import_without_an_observed_search_root_is_unknown"),
+        word: Word::Succeeds,
+        input: || &[("app.py", "import local\n"), ("local.py", "answer = 42\n")],
+        expect: Expect::Value(Reading {
+            rows: &["app.py \"local\" \"local\" \"unknown\" \"unknown\""],
+            causes: &["project namespace membership has an unobserved search entry (file 0)"],
+        }),
+    },
+];
 
 impl Show for ryo_language::ProjectNamespaceMembershipRow {
     /// The importing file, then the root, the prefix, its membership and its kind.
@@ -43,4 +54,9 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &ProjectNamespaceMembershipItem,
+        ryo_language::Relation::ProjectNamespaceMembership,
+        CASES,
+    );
 }

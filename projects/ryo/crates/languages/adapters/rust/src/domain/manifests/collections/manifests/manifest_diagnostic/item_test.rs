@@ -10,26 +10,36 @@ type Value = Wrote;
 type Failure = ryo_language::ProjectError;
 
 /// The expected result of reading just this item from the repository.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("describes_the_refused_manifest_at_its_origin"),
-    word: Word::Succeeds,
-    input: || RepositoryCase::Broken,
-    expect: Expect::Value(Wrote {
-        relation: ryo_language::Relation::ManifestDiagnostic,
-        reading: Reading {
-            rows: &[&[
-                want_file("Cargo.toml"),
-                want_span((1, 1), (1, 1)),
-                want_name("file-origin"),
-                want_name("parse"),
-                want_name("cargo-manifest"),
-                want_name("unreadable-manifest"),
-                want_name("unclosed table, expected `]`"),
-            ]],
-            causes: &[],
-        },
-    }),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("describes_the_refused_manifest_at_its_origin"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::Broken,
+        expect: Expect::Value(Wrote {
+            relation: ryo_language::Relation::ManifestDiagnostic,
+            reading: Reading {
+                rows: &[&[
+                    want_file("Cargo.toml"),
+                    want_span((1, 1), (1, 1)),
+                    want_name("file-origin"),
+                    want_name("parse"),
+                    want_name("cargo-manifest"),
+                    want_name("unreadable-manifest"),
+                    want_name("unclosed table, expected `]`"),
+                ]],
+                causes: &[],
+            },
+        }),
+    },
+    Case {
+        name: CaseName("valid_workspace_has_no_manifest_diagnostic"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::Linked,
+        expect: Expect::Value(crate::fixtures::project::nothing(
+            ryo_language::Relation::ManifestDiagnostic,
+        )),
+    },
+];
 
 fn subject(input: Input) -> Result<Value, Failure> {
     read_item::<ManifestDiagnosticItem>(input)
@@ -38,4 +48,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    crate::fixtures::manifest::check(
+        &ManifestDiagnosticItem,
+        ryo_language::Relation::ManifestDiagnostic,
+        CASES,
+    );
 }

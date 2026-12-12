@@ -209,4 +209,13 @@ fn subject((files, expected): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &PackageDependencyItem,
+        ryo_language::Relation::PackageDependency,
+        &[
+            "3 > 2 Normal Required Workspace Lowered [\"lib\", \"lib\", \"\", \"workspace:*\", \"\", \"\", \"\", \"\", \"\", \"\"]",
+        ],
+        &[],
+        &[(None, "EOF while parsing an object at line 1 column 1")],
+    );
 }

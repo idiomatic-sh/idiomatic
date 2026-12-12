@@ -3,6 +3,8 @@
 pub(crate) mod contract;
 pub(crate) mod contracts;
 pub(crate) mod kinds;
+#[cfg(test)]
+pub(crate) mod manifest;
 pub(crate) mod projects;
 #[cfg(test)]
 pub(crate) mod reading;

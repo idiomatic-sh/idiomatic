@@ -9,6 +9,8 @@ pub(crate) mod found;
 mod invalid_module;
 pub(crate) mod kinds;
 #[cfg(test)]
+pub(crate) mod manifest;
+#[cfg(test)]
 pub(crate) mod projects;
 #[cfg(test)]
 pub(crate) mod reading;

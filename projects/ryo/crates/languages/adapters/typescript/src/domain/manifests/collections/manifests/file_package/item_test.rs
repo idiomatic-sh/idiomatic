@@ -56,4 +56,11 @@ fn subject((files, expected): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &FilePackageItem,
+        ryo_language::Relation::FilePackage,
+        &["0 in 3", "1 in 2", "2 in 2", "3 in 3"],
+        &[],
+        &[(None, "EOF while parsing an object at line 1 column 1")],
+    );
 }

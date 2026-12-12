@@ -8,6 +8,8 @@ pub(crate) mod contracts;
 pub(crate) mod decode;
 mod invalid_manifest;
 pub(crate) mod kinds;
+#[cfg(test)]
+pub(crate) mod manifest;
 mod packages;
 mod patched;
 pub(crate) mod project;

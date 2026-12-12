@@ -175,6 +175,8 @@ pub(crate) struct Written<Row> {
     pub(crate) rows: Vec<Row>,
     /// How many times the relation said its answer was partial.
     pub(crate) partial: usize,
+    /// Exact cause, file scope when known, and missing-row classification, in emission order.
+    pub(crate) reports: Vec<(Option<u32>, String, Missing)>,
 }
 
 impl<Row> Rows<Row> for Written<Row> {
@@ -182,11 +184,18 @@ impl<Row> Rows<Row> for Written<Row> {
         self.rows.push(row);
     }
 
-    fn partial_at(&mut self, _file: FileId, _cause: ReportText<'_>, _missing: Missing) {
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        self.reports.push((
+            Some(u32::from(file)),
+            <&str>::from(report).to_owned(),
+            missing,
+        ));
         self.partial += 1;
     }
 
-    fn partial(&mut self, _cause: ReportText<'_>, _missing: Missing) {
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        self.reports
+            .push((None, <&str>::from(report).to_owned(), missing));
         self.partial += 1;
     }
 }
@@ -200,10 +209,22 @@ where
     Item: ManifestItem<Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
-    let owned = request(
+    read_requested::<Item>(
         files,
         vec![Relation::SourceDependency, Relation::AnalyzedSource],
-    );
+    )
+}
+
+/// Read a concrete item with only the given relations requested.
+pub(crate) fn read_requested<Item>(
+    files: &[(&str, &str)],
+    wanted: Vec<Relation>,
+) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
+where
+    Item: ManifestItem<Derived = Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+{
+    let owned = request(files, wanted);
     owned.with_request(|request| {
         let resolved = match project().resolve(request) {
             Ok(resolved) => resolved,
@@ -212,6 +233,7 @@ where
         let mut rows = Written {
             rows: Vec::new(),
             partial: 0,
+            reports: Vec::new(),
         };
         let mut symbols = Symbols::default();
         (Item::READER.read)(

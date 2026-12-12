@@ -7,6 +7,8 @@ pub(crate) mod grown;
 #[cfg(test)]
 pub(crate) mod key_storage;
 pub(crate) mod kinds;
+#[cfg(test)]
+pub(crate) mod manifest;
 pub(crate) mod projects;
 #[cfg(test)]
 pub(crate) mod reading;

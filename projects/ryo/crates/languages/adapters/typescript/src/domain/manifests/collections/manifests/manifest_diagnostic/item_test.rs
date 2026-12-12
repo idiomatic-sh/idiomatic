@@ -76,4 +76,13 @@ fn subject(files: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    crate::fixtures::manifest::check(
+        &ManifestDiagnosticItem,
+        ryo_language::Relation::ManifestDiagnostic,
+        &[],
+        &[
+            "1 0..0 file-origin parse package.json unreadable-manifest EOF while parsing an object at line 1 column 1",
+        ],
+        &[],
+    );
 }
