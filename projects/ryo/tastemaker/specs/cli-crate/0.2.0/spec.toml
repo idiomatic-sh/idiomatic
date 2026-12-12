@@ -8,6 +8,10 @@ templates = [
   { template = "idiomatic.arch/build-script@0.2.0", file = "build.rs", description = "Required CLI Cargo build script generating/verifying src/languages.rs." },
 ]
 
+rules = [
+  { rule = "idiomatic.arch/component-replay@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "**/command.rs"] }, description = "Each executable placement has an independently runnable captured operation." },
+]
+
 [given]
 files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }

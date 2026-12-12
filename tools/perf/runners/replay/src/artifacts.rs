@@ -18,6 +18,8 @@ pub(crate) struct Artifacts {
     pub points: Vec<RecordedPoint>,
     /// Logical operation counts keyed by case identity.
     pub operations: BTreeMap<RecordedOperation, Calls>,
+    /// Canonical production files for independently selected component operations.
+    pub components: BTreeMap<RecordedOperation, PathBuf>,
     /// Verified artifact bytes keyed by their relative paths.
     pub files: BTreeMap<PathBuf, VerifiedArtifactBytes>,
     /// Input paths in manifest order.

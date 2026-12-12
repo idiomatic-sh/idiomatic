@@ -92,7 +92,34 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
     if input_files.is_empty() || !answers {
         return Err(fail(&ReplayProblem::MissingRoles));
     }
+    let mut components = BTreeMap::new();
+    for (operation, source) in manifest.components {
+        if !source.starts_with("src")
+            || source
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+            || manifest
+                .operations
+                .get(&operation)
+                .is_none_or(|&calls| calls == 0)
+        {
+            return Err(fail(&format!(
+                "invalid component {operation} at {}",
+                source.display()
+            )));
+        }
+        let owner = parent
+            .ancestors()
+            .find(|dir| dir.join("Cargo.toml").is_file())
+            .ok_or_else(|| fail(&"component capture has no owning crate"))?;
+        let file = owner
+            .join(&source)
+            .canonicalize()
+            .map_err(|error| fail(&error))?;
+        let _previous = components.insert(RecordedOperation(operation), file);
+    }
     Ok(Artifacts {
+        components,
         files,
         inputs: input_files,
         digest: CaptureManifestDigest(digest),

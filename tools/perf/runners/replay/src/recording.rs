@@ -26,6 +26,8 @@ pub struct RecordingKit(Arc<Mutex<SampleRecording>>);
 struct SampleRecording {
     /// Record count names, units and outcomes through the shared implementation.
     recorder: Recorder,
+    /// Source of the first instrumented production call after sample preparation.
+    first_entry: Option<&'static str>,
     /// Reference checks explicitly requested by the case before the sample starts.
     audits: ReferenceAudit,
     /// Durations for each stable Ryo point, inclusive of nested observations.
@@ -81,10 +83,13 @@ impl Instruments for RecordingKit {
     type Start = RecordingStart;
 
     fn enter(&self, point: PointName) -> Self::Start {
-        let recording = self
+        let mut recording = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if recording.first_entry.is_none() {
+            recording.first_entry = Some(std::panic::Location::caller().file());
+        }
         RecordingStart {
             start: recording.recorder.enter(point),
             point,
@@ -128,6 +133,8 @@ pub(crate) struct ObservedPoint {
 /// Sorted Ryo report. The underlying recorder keeps the original per-thread evidence.
 #[derive(Default)]
 pub(crate) struct Observations {
+    /// Source of the first entry in the measured run.
+    pub first_entry: Option<&'static str>,
     /// Counts and timings by point.
     pub points: BTreeMap<RecordedName, ObservedPoint>,
 }
@@ -179,7 +186,7 @@ impl Observations {
     }
 
     /// Compare point names, count names and quantities with the independent case oracle.
-    pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
+    fn point_checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         point_checks(
             capture.reference(),
             operation,
@@ -189,6 +196,30 @@ impl Observations {
                 .map(|(name, point)| (name, &point.counts))
                 .collect(),
         )
+    }
+
+    /// Verify the captured work and independent production entry of this measured operation.
+    pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
+        let mut checks = self.point_checks(capture, operation);
+        if let Some(source) = capture.reference().components.get(<&str>::from(operation)) {
+            let entered = self.first_entry.and_then(|entry| {
+                // Rustc can report a workspace-relative path. Cargo runs each bench in its crate.
+                std::env::current_dir()
+                    .ok()?
+                    .ancestors()
+                    .find_map(|root| root.join(entry).canonicalize().ok())
+            });
+            let result = if entered.as_ref() == Some(source) {
+                Ok(())
+            } else {
+                Err(ReplayError::new(format!(
+                    "expected first production entry in {}, observed {entered:?}",
+                    source.display()
+                )))
+            };
+            checks.check("component-entry", result);
+        }
+        checks
     }
 }
 
@@ -270,6 +301,7 @@ impl RecordingKit {
             .snapshot()
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let mut result = Observations::from_snapshot(&snapshot)?;
+        result.first_entry = recording.first_entry;
         for (point, duration) in &recording.duration {
             let total = result.points.entry(point.clone()).or_default();
             total.wall = duration.wall;
@@ -290,6 +322,6 @@ pub fn verify_snapshot(
     snapshot: &Snapshot,
 ) -> Result<(), ReplayError> {
     Observations::from_snapshot(snapshot)?
-        .checks(capture, operation)
+        .point_checks(capture, operation)
         .finish()
 }

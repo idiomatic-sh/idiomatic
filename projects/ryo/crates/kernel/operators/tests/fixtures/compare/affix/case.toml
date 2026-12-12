@@ -14,6 +14,9 @@ path = "expected.capture"
 roles = ["expected"]
 sha256 = "e1f763f5f68fe0ba6bb2b1ace18aae210b7d24691aeb03c1458823da64e71b86"
 
+[components]
+compare-prefix = "src/compare/service.rs"
+
 [operations]
 compare-prefix = 2
 
