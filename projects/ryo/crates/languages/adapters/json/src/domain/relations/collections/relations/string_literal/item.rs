@@ -13,10 +13,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Flag, Missing, RelationsItem, ReportText, StringLiteral, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem => StringLiteral, walk(JsonWalk) |file, words, rows| {
+    StringLiteralItem<I> => StringLiteral, walk(JsonWalk<(), I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <StringLiteral as RelationsItem>::Row;
         let syntax = file.syntax;

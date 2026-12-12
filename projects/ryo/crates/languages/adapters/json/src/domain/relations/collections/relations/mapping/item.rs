@@ -13,10 +13,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Mapping, RelationsItem, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct MappingItem;
+pub(crate) struct MappingItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    MappingItem => Mapping, walk(JsonWalk) |file, _words, rows| {
+    MappingItem<I> => Mapping, walk(JsonWalk<(), I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <Mapping as RelationsItem>::Row;
         let ModelledFile { model, syntax } = WalkedValuesService.modelled(file);

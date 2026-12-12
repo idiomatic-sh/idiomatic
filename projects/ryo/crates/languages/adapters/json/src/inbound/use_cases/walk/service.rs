@@ -2,7 +2,7 @@
 //! JSON fills it from a walked file (its `fills!` item), or why it is absent; and the vocabulary
 //! JSON states for the whole run: its kinds and its fields. JSON's fillers write no fixed name.
 
-use crate::domain::file_view::types::{JsonFile, JsonWalk};
+use crate::domain::file_view::types::{FileViews, JsonFile, JsonWalk};
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, entry::item::EntryItem, mapping::item::MappingItem,
     sequence_element::item::SequenceElementItem, source_location::item::SourceLocationItem,
@@ -57,25 +57,26 @@ macro_rules! absent {
     };
 }
 
-impl<P> Fillers for JsonWalk<P>
+impl<P, I> Fillers for JsonWalk<P, I>
 where
     P: Send + Sync + 'static,
+    I: ryo_language::Instruments,
 {
     type File<'f>
-        = JsonFile<'f>
+        = JsonFile<'f, FileViews<I>>
     where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
 
     written! {
-        comment: Comment => CommentItem;
-        entry: Entry => EntryItem;
-        mapping: Mapping => MappingItem;
-        sequence_element: SequenceElement => SequenceElementItem;
-        source_location: SourceLocation => SourceLocationItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        comment: Comment => CommentItem<I>;
+        entry: Entry => EntryItem<I>;
+        mapping: Mapping => MappingItem<I>;
+        sequence_element: SequenceElement => SequenceElementItem<I>;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     absent! {

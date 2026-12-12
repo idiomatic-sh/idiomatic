@@ -8,10 +8,12 @@ use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset};
 use std::collections::HashMap;
 
 /// The JSON language as the engine walks it, over the ports `P` its walk calls. Its fillers call
-/// no port, so a `fills!` item names the language with none (`JsonWalk`), and the same fillers
+/// no port, so a `fills!` item names the language with none (`JsonWalk<(), I>`), and the same fillers
 /// serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct JsonWalk<P = ()> {
+#[derive(Debug)]
+pub(crate) struct JsonWalk<P, I> {
+    /// Bound file operations shared across visits.
+    pub(crate) views: FileViews<I>,
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -91,7 +93,9 @@ pub(crate) struct JsonSyntax<'f> {
 /// One walked file as the fillers read it: its syntax in place, and its model, worked out by the
 /// first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct JsonFile<'f> {
+pub(crate) struct JsonFile<'f, V> {
+    /// Borrowed operations for computing the model only if a filler asks for it.
+    pub(crate) views: &'f V,
     /// The file tree and the text.
     pub(crate) syntax: JsonSyntax<'f>,
     /// The model, lent from the worker's buffers.

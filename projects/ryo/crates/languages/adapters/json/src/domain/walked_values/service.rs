@@ -1,10 +1,12 @@
 //! Stateless service implementing `WalkedValues` over a walked JSON syntax tree.
 
-use super::interface::WalkedValues;
+use super::interface::{BuildPlaces, WalkedValues};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{ElementText, JsonFile, JsonSyntax, Modelled, ModelledFile};
+use crate::domain::file_view::types::{
+    ElementText, FileViews, JsonFile, JsonSyntax, Modelled, ModelledFile,
+};
 use crate::domain::model::types::{Counted, JsonModel};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
@@ -32,10 +34,13 @@ fn child_of_kind(syntax: &JsonSyntax<'_>, at: Position, wanted: Kind) -> Option<
 }
 
 impl WalkedValues for WalkedValuesService {
-    fn modelled<'a>(&self, file: &'a mut JsonFile<'_>) -> ModelledFile<'a> {
+    fn modelled<'a, V>(&self, file: &'a mut JsonFile<'_, V>) -> ModelledFile<'a>
+    where
+        V: BuildPlaces,
+    {
         let syntax = file.syntax;
         if file.modelled == Modelled::Waiting {
-            self.places(&syntax, file.model);
+            file.views.places(&syntax, file.model);
             file.modelled = Modelled::Done;
         }
         ModelledFile {
@@ -210,7 +215,39 @@ impl WalkedValues for WalkedValuesService {
         FileViewService.word(words, inside.map_or_else(ElementText::default, ElementText))
     }
 
+    fn place(&self, model: &JsonModel, at: Position) -> Integer {
+        model
+            .places
+            .get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
+            .copied()
+            .unwrap_or_else(|| Integer::from(0_i64))
+    }
+
+    fn mapping_ordinal(
+        &self,
+        syntax: &JsonSyntax<'_>,
+        model: &JsonModel,
+        object: Position,
+    ) -> Integer {
+        if FileViewService.kind(syntax, FileViewService.parent(syntax, object))
+            == Kind::Node(Node::Array)
+        {
+            self.place(model, object)
+        } else {
+            Integer::from(0_i64)
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments> BuildPlaces for FileViews<I> {
     fn places(&self, syntax: &JsonSyntax<'_>, model: &mut JsonModel) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViews.places)
+            )));
         let count = usize::from(syntax.table.element_count());
         model.places.clear();
         model.places.resize(count, Integer::from(0_i64));
@@ -243,28 +280,6 @@ impl WalkedValues for WalkedValuesService {
                 }
             }
         }
-    }
-
-    fn place(&self, model: &JsonModel, at: Position) -> Integer {
-        model
-            .places
-            .get(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
-            .copied()
-            .unwrap_or_else(|| Integer::from(0_i64))
-    }
-
-    fn mapping_ordinal(
-        &self,
-        syntax: &JsonSyntax<'_>,
-        model: &JsonModel,
-        object: Position,
-    ) -> Integer {
-        if FileViewService.kind(syntax, FileViewService.parent(syntax, object))
-            == Kind::Node(Node::Array)
-        {
-            self.place(model, object)
-        } else {
-            Integer::from(0_i64)
-        }
+        self.instruments.leave(mark, &[]);
     }
 }

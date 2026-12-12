@@ -9,7 +9,7 @@ use ryo_language::{
 };
 
 /// Fills the `source_location` rows of one JSON file from its finished tree.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(std::marker::PhantomData<I>);
 
 /// One-based line and zero-based byte column for a single offset in a file.
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +50,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(JsonWalk) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, walk(JsonWalk<(), I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <SourceLocation as RelationsItem>::Row;
         let syntax = file.syntax;

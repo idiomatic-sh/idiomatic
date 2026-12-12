@@ -3,8 +3,7 @@
 //! file to the caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::OpenFile as _;
 use crate::domain::file_view::types::{JsonScratch, JsonWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::{interface::Language as _, service::LanguageService};
@@ -33,8 +32,6 @@ where
 {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
-    /// Finishes the writer and borrows the file's view and scratch storage.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -82,7 +79,7 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, I> WalkUseCase for JsonWalk<WalkPorts<S, I>>
+impl<S, I> WalkUseCase for JsonWalk<WalkPorts<S, I>, I>
 where
     S: SyntaxPort + 'static,
     I: Instruments,
@@ -237,7 +234,7 @@ where
             );
             self.ports.instruments.leave(start, &[]);
         }
-        let mut file = self.ports.views.open(tree, &request, scratch);
+        let mut file = self.views.open(tree, &request, scratch);
         let finished_tree = file.syntax.table;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);

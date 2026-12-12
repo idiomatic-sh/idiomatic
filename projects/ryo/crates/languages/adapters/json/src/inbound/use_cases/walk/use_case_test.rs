@@ -24,6 +24,8 @@ use ryo_language::{
 /// Scenarios exercised against JSON's `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// Model passes needed for multiple fills in one visit.
+    LazyPlaces,
     /// Verifies `KIND_COUNT` equals JSON's 19 grammar kinds (4 nodes + 12 tokens + 3 extras).
     KindCount,
     /// Verifies every kind and field appears at its exact numeric code in `vocabulary()`.
@@ -55,6 +57,12 @@ type Failure = WalkError;
 
 /// Behavioral test table for JSON `walk`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("ordinal_models_are_lazy_and_reused_only_within_one_file"),
+        word: Word::Succeeds,
+        input: || Given::LazyPlaces,
+        expect: Expect::Value("one pass per file"),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_languages_kinds"),
         word: Word::Succeeds,
@@ -261,7 +269,8 @@ where
             ) => "not_code,no_such,not_doc,not_yet",
             _ => "unexpected",
         },
-        Given::DemandColumns
+        Given::LazyPlaces
+        | Given::DemandColumns
         | Given::DemandExists
         | Given::LinkedNumbered
         | Given::UnsupportedNamed
@@ -278,6 +287,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         | Given::Spells
         | Given::Recognition
         | Given::CoverageAbsent => Ok(check_metadata(&instance, given)),
+        Given::LazyPlaces => lazy_places(),
         Given::DemandColumns => {
             let demand = all_columns(Count::from(14_usize));
             let summary = fill_with(
@@ -338,4 +348,22 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
+}
+
+fn lazy_places() -> Result<&'static str, WalkError> {
+    let mut visits = super::fixtures::OrdinalPasses::default();
+    let walk = crate::build_walk(visits.clone());
+    let mut scratch = JsonScratch::default();
+    let mut tree = FileTree::default();
+    for source in [br#"{"a":[0]}"#.as_slice(), br#"{"a":1,"b":[2]}"#.as_slice()] {
+        let request = WalkRequest {
+            path: SourcePath::from("sample.json"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(source),
+            fields: FieldRequest::Wanted,
+        };
+        let mut writer = ryo_language::writer(&mut tree, Count::from(kind_count_of(&walk)));
+        walk.walk(request, &mut writer, &mut scratch, &mut visits)?;
+    }
+    Ok("one pass per file")
 }

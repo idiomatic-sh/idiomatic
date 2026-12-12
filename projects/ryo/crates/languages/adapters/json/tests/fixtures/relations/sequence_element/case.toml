@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.sequence_element" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.sequence_element"
+point = "ryo_json::domain::walked_values::service::FileViews.places"
+calls = 1
+counts = {}

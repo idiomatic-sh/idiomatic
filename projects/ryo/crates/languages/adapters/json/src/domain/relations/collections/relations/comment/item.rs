@@ -12,10 +12,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Comment, Flag, RelationsItem, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem => Comment, walk(JsonWalk) |file, words, rows| {
+    CommentItem<I> => Comment, walk(JsonWalk<(), I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let syntax = file.syntax;

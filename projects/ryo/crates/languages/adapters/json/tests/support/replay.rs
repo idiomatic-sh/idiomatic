@@ -48,6 +48,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "ryo_json::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.jsonc"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Mapping at "ryo_json::domain::walked_values::service::FileViews.places" => ("values.places", "mapping", "input.json"),
         Comment at "ryo_json::outbound::syntax::adapters::jsonc_parser::adapter::SyntaxJsoncParserAdapter.read" => ("syntax.read", "comment", "input.jsonc"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

@@ -119,3 +119,50 @@ impl FileVisit for UnsupportedNamedVisitor {
         }
     }
 }
+
+/// Records how many complete ordinal passes a visit performs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OrdinalPasses(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ryo_language::Instruments for OrdinalPasses {
+    type Start = ryo_language::PointName;
+
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        if <&str>::from(start) == "ryo_json::domain::walked_values::service::FileViews.places" {
+            let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
+}
+
+impl FileVisit for OrdinalPasses {
+    fn visit<F>(&mut self, file: FileFacts<'_, F>)
+    where
+        F: FactSource,
+    {
+        let mut words = layer(&FrozenDictionary::default());
+        let before = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        for (relation, passes) in [
+            (Relation::Comment, 0),
+            (Relation::Entry, 1),
+            (Relation::Mapping, 1),
+            (Relation::SequenceElement, 1),
+        ] {
+            let mut sink = ColumnSink::default();
+            let answer = file
+                .facts
+                .fill(relation, &Demand::Exists, &mut words, &mut sink);
+            assert!(matches!(
+                answer,
+                FactAnswer::Answered(ryo_language::FillExtent::Asked)
+            ));
+            assert_eq!(
+                self.0.load(std::sync::atomic::Ordering::Relaxed),
+                before + passes
+            );
+        }
+    }
+}

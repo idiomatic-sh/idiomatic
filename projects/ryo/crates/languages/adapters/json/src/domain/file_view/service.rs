@@ -92,16 +92,17 @@ impl FileView for FileViewService {
 
 impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
     fn open<'f>(
-        &self,
+        &'f self,
         writer: &'f mut ryo_language::FileTreeWriter<'_>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut JsonScratch,
-    ) -> JsonFile<'f> {
+    ) -> JsonFile<'f, Self> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::JsonPoint::WalkFinished,
         ));
         let finished_tree = ryo_language::finished(writer);
         let view = JsonFile {
+            views: self,
             syntax: JsonSyntax {
                 table: finished_tree,
                 text: request.source,

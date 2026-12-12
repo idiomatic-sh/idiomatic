@@ -17,7 +17,7 @@ pub(crate) const SHOWN: &str = "item.json";
 #[must_use = "returns the fact fill answer produced by walking the sample source"]
 pub(crate) fn reading<Item>(source: &'static str) -> FactAnswer
 where
-    Item: FillItem<Walk = JsonWalk>,
+    Item: FillItem<Walk = JsonWalk<(), crate::fixtures::contract::QuietKit>>,
     CatalogMembership: From<[Item::Relation; 0]>,
 {
     let relation = <Item::Relation as RelationsItem>::relation();
