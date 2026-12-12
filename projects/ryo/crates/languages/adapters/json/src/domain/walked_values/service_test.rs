@@ -13,39 +13,58 @@ use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FileTree, FrozenDictionary, Lookup as _, Offset, Position,
     TextId, TreeWrite as _, finished, layer, share, writer,
 };
+use std::borrow::Cow;
 
 /// Input syntax kind and source text.
 type Input = (Kind, &'static str);
-/// Extracted text representation (float or stripped comment).
-type Value = &'static str;
+/// Extracted number or stripped comment.
+type Value = Cow<'static, str>;
 /// Value inspection never fails.
 type Failure = ();
 
 /// Test cases for `WalkedValuesService`.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("largest_integer_within_range_is_retained"),
+        word: Word::Succeeds,
+        input: || (Kind::Token(Token::Number), "9223372036854775807"),
+        expect: Expect::Value(Cow::Borrowed("9223372036854775807")),
+    },
+    Case {
+        name: CaseName("integer_overflow_keeps_the_empty_numeric_column"),
+        word: Word::Succeeds,
+        input: || (Kind::Token(Token::Number), "9223372036854775808"),
+        expect: Expect::Value(Cow::Borrowed("0")),
+    },
+    Case {
+        name: CaseName("empty_comment_has_an_empty_spelling"),
+        word: Word::Succeeds,
+        input: || (Kind::Extra(Extra::LineComment), "//"),
+        expect: Expect::Value(Cow::Borrowed("")),
+    },
+    Case {
         name: CaseName("formats_exponent_float_as_decimal"),
         word: Word::Succeeds,
         input: || (Kind::Token(Token::Number), "1e3"),
-        expect: Expect::Value("1000.0"),
+        expect: Expect::Value(Cow::Borrowed("1000.0")),
     },
     Case {
         name: CaseName("formats_fractional_float_in_shortest_form"),
         word: Word::Succeeds,
         input: || (Kind::Token(Token::Number), "0.5"),
-        expect: Expect::Value("0.5"),
+        expect: Expect::Value(Cow::Borrowed("0.5")),
     },
     Case {
         name: CaseName("strips_line_comment_delimiter"),
         word: Word::Succeeds,
         input: || (Kind::Extra(Extra::LineComment), "// hello"),
-        expect: Expect::Value(" hello"),
+        expect: Expect::Value(Cow::Borrowed(" hello")),
     },
     Case {
         name: CaseName("strips_block_comment_delimiters"),
         word: Word::Succeeds,
         input: || (Kind::Extra(Extra::BlockComment), "/* mid */"),
-        expect: Expect::Value(" mid "),
+        expect: Expect::Value(Cow::Borrowed(" mid ")),
     },
 ];
 
@@ -77,23 +96,22 @@ fn subject((token_kind, raw): Input) -> Value {
     };
     let mut words = layer(&FrozenDictionary::default());
     let pos = Position::from(1_u32);
+    if WalkedValuesService.value_kind(&syntax, pos) == Some(ryo_language::ValueKind::Integer) {
+        return Cow::Owned(i64::from(WalkedValuesService.integer(&syntax, pos)).to_string());
+    }
     let sym = match token_kind {
         Kind::Token(Token::Number) => WalkedValuesService.float(&syntax, &mut words, pos),
         Kind::Extra(Extra::LineComment | Extra::BlockComment) => {
             WalkedValuesService.comment_text(&syntax, &mut words, pos)
         }
-        Kind::Node(_) | Kind::Token(_) | Kind::Extra(Extra::Error) => return "unexpected",
+        Kind::Node(_) | Kind::Token(_) | Kind::Extra(Extra::Error) => {
+            return Cow::Borrowed("unexpected");
+        }
     };
     let lookup = share(&words);
     let bytes = <&[u8]>::from(lookup.text(TextId::from(u32::from(sym))));
-    let text = std::str::from_utf8(bytes).unwrap_or_default();
-    match text {
-        "1000.0" => "1000.0",
-        "0.5" => "0.5",
-        " hello" => " hello",
-        " mid " => " mid ",
-        _ => "mismatch",
-    }
+    let text = std::str::from_utf8(bytes).expect("a valid output word");
+    Cow::Owned(text.to_owned())
 }
 
 #[test]
