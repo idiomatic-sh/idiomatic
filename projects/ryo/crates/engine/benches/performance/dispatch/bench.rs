@@ -182,3 +182,17 @@ single_dispatch!(
     cross_file::CrossFileReplay<1>,
     "cross_file.locate"
 );
+single_dispatch!(
+    AdmitEvaluation,
+    cross_file::CrossFileReplay<2>,
+    "engine.cross_file.admit_evaluation",
+    "ryo_engine::cross_file::concepts::repeats::service::admit_evaluation",
+    <cross_file::CrossFileReplay<2> as ReplayCase<ComponentKit>>::prepare
+);
+single_dispatch!(
+    ProjectTable,
+    cross_file::CrossFileReplay<2>,
+    "engine.cross_file.materialize",
+    "ryo_engine::cross_file::concepts::joined::service::materialize_project_table",
+    <cross_file::CrossFileReplay<2> as ReplayCase<ComponentKit>>::prepare
+);

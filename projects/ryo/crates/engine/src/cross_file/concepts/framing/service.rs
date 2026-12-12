@@ -296,7 +296,7 @@ pub(crate) struct FramingService<Cat, Op, I> {
     /// Shared relation catalog metadata.
     catalog: Arc<Cat>,
     /// Joined project table materialization sub-service.
-    joined: JoinedService<Cat>,
+    joined: JoinedService<Cat, I>,
     /// Readiness and closed-plan validation sub-service.
     readiness: ReadinessService<Cat, Op>,
     /// Last-reader reference counting sub-service.
@@ -313,7 +313,7 @@ where
 {
     /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
     pub(crate) fn new(catalog: Arc<Cat>, operators: Arc<Op>, instruments: I) -> Self {
-        let joined = JoinedService::new(Arc::clone(&catalog));
+        let joined = JoinedService::new(Arc::clone(&catalog), instruments.clone());
         let readiness = ReadinessService::new(Arc::clone(&catalog), operators);
         let last_reader = LastReaderService::new(instruments.clone());
         Self {
