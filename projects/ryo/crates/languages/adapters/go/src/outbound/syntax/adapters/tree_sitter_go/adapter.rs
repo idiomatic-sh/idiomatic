@@ -285,14 +285,13 @@ fn token_written<O>(
     kind: Kind,
     start: Offset,
     end: Offset,
-    decoded: Option<NameText<'_>>,
 ) where
     O: Output,
 {
     fill_to(cursor, out, start);
     let start = start.max(cursor.end);
     let end = end.max(start);
-    out.token(kind, start, end, decoded);
+    out.token(kind, start, end, None);
     cursor.end = end;
 }
 
@@ -350,13 +349,13 @@ fn write_tree<O>(
         let node = found.nodes.get(next_node);
         let lexeme = found.lexemes.get(next_lexeme);
         let nodes_first = match (node, lexeme) {
-            (Some(each), Some(other)) => each.start <= other.start,
+            (Some(each), Some(other)) => each.start <= other.span.start,
             (Some(_), None) => true,
             (None, _) => false,
         };
         let start = match (node, lexeme) {
             (Some(each), _) if nodes_first => shifted(each.start),
-            (_, Some(each)) => shifted(each.start),
+            (_, Some(each)) => shifted(each.span.start),
             (_, None) => break,
         };
         // The nodes that end where the last token ended are closed before the white space after it, and those that end where the next
@@ -372,15 +371,8 @@ fn write_tree<O>(
                 next_node += 1;
             }
             (false, _, Some(each)) => {
-                let (from, to) = (shifted(each.start), shifted(each.end));
-                token_written(
-                    &mut cursor,
-                    out,
-                    Kind::Token(each.kind),
-                    from,
-                    to,
-                    PiecesService.value_of(found, each),
-                );
+                let (from, to) = (shifted(each.span.start), shifted(each.span.end));
+                token_written(&mut cursor, out, Kind::Token(each.kind), from, to);
                 next_lexeme += 1;
             }
             (true, None, _) | (false, _, None) => break,
@@ -425,7 +417,6 @@ const RETAINED_PIECE_CAP: usize = 16_384;
 fn clear_pieces(pieces: &mut AstPieces) {
     pieces.nodes.clear();
     pieces.lexemes.clear();
-    pieces.decoded.0.clear();
     pieces.consumed.clear();
 }
 
@@ -499,9 +490,6 @@ where
     say(out, base, &scratch.reports);
 }
 
-/// Maximum decoded-string byte capacity retained in `TreeSitterScratch` across files (`32 KiB`).
-const SOFT_CAP_DECODED_BYTES: usize = 32 * 1024;
-
 /// Maximum stack capacity retained in `TreeSitterScratch` across files.
 const SOFT_CAP_STACK: usize = 1_024;
 
@@ -531,10 +519,6 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
         clear_and_shrink_vec(&mut self.reports, Count::from(SOFT_CAP_REPORTS));
         clear_and_shrink_vec(&mut self.pieces.nodes, Count::from(RETAINED_PIECE_CAP));
         clear_and_shrink_vec(&mut self.pieces.lexemes, Count::from(RETAINED_PIECE_CAP));
-        self.pieces.decoded.0.clear();
-        if self.pieces.decoded.0.capacity() > SOFT_CAP_DECODED_BYTES {
-            self.pieces.decoded.0.shrink_to(SOFT_CAP_DECODED_BYTES);
-        }
         clear_and_shrink_vec(&mut self.pieces.consumed, Count::from(RETAINED_PIECE_CAP));
         clear_and_shrink_vec(&mut self.pending, Count::from(SOFT_CAP_PENDING));
         clear_and_shrink_vec(&mut self.open_write, Count::from(SOFT_CAP_STACK));

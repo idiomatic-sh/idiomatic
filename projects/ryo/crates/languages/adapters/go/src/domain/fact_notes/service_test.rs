@@ -24,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject((): Input) -> Result<Value, Failure> {
-    let source = b"\"fmt\"";
+    let source = br#""f\x6dt""#;
     let mut table = FileTree::default();
     let mut builder = writer(&mut table, Count::from(kinds().count()));
     let mut out = GoTreeWriter {
@@ -35,11 +35,11 @@ fn subject((): Input) -> Result<Value, Failure> {
     out.token(
         Kind::Token(Token::String),
         Offset::from(0_u32),
-        Offset::from(5_u32),
+        Offset::from(8_u32),
         None,
     );
-    out.leave(Offset::from(5_u32));
-    out.leave(Offset::from(5_u32));
+    out.leave(Offset::from(8_u32));
+    out.leave(Offset::from(8_u32));
     let built = finished(&mut builder);
     let tree = WalkedTree {
         table: built,

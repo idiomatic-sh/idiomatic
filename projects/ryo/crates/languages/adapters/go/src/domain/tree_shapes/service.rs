@@ -1,7 +1,5 @@
 //! Implementation of `Shapes`: walks a concrete Go syntax tree and extracts `go/ast` pieces.
 
-use ryo_language::NameText;
-
 use super::interface::TreeShapes;
 use super::types::{Descent, ShapeVisit, Silence};
 use crate::domain::declarations::interface::Declarations as _;
@@ -13,9 +11,6 @@ use crate::domain::expressions::types::Conversion;
 use crate::domain::grammar::interface::Grammar as _;
 use crate::domain::grammar::service::GrammarService;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, NodePresence};
-use crate::domain::literals::interface::Literals as _;
-use crate::domain::literals::service::LiteralsService;
-use crate::domain::literals::types::Written;
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::Pieces as _;
 use crate::domain::pieces::service::PiecesService;
@@ -38,15 +33,6 @@ fn comment(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, from: ByteInd
         to
     };
     PiecesService.token(pieces, Token::Comment, from, end);
-}
-
-/// Finds the nodes and tokens of a string: a `BasicLit` over a string token, with the text the string stands for when it is text.
-fn text(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, from: ByteIndex, to: ByteIndex) {
-    PiecesService.node(pieces, Node::BasicLit, from, to);
-    match LiteralsService.unquoted(Written(GrammarService.written(tree, at).0)) {
-        Some(value) => PiecesService.string(pieces, from, to, NameText::from(value.0.as_ref())),
-        None => PiecesService.token(pieces, Token::String, from, to),
-    }
 }
 
 /// Finds a node over the same bytes, a `CaseClause` being a `CommClause` in a `select`, as the other clauses of it are.
@@ -161,7 +147,10 @@ fn find_at(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, silence: Sile
             Descent::Stop
         }
         GrammarForm::Text => {
-            text(tree, pieces, at, from, to);
+            // Preserve source spelling in syntax rows. Readers needing the literal value
+            // decode it on demand from this span with syntax::decoded_at.
+            PiecesService.node(pieces, Node::BasicLit, from, to);
+            PiecesService.token(pieces, Token::String, from, to);
             Descent::Stop
         }
         GrammarForm::Source
