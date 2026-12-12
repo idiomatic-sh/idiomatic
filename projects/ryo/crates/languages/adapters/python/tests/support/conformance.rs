@@ -504,6 +504,24 @@ fn check_catalog_relation_fixtures(
 
 /// Verifies Python's named relation `indent-region` cell-for-cell against `indent_region/expected.rs`.
 fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, relations_dir: &Path) {
+    let shown = "indent_region/input.py";
+    let actual_rows = std::fs::read(relations_dir.join(shown))
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| read_indent_region_fixture(language, shown, &bytes));
+    let expected = indent_region_expected();
+    assert_eq!(
+        actual_rows,
+        Ok(expected.rows),
+        "indent-region rows must match tests/fixtures/relations/indent_region/expected.rs cell-for-cell"
+    );
+}
+
+/// Decodes the production named relation with the same column and DFS mapping as conformance.
+pub(super) fn read_indent_region_fixture(
+    language: &ryo_language::LanguageConnection,
+    shown: &str,
+    indent_bytes: &[u8],
+) -> Result<Vec<Vec<Cell>>, String> {
     let walk = language.walk();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
@@ -516,29 +534,19 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
         1_usize,
         "python must declare exactly one named relation (`indent-region`)"
     );
-    let Some(indent_decl) = named_decls.first() else {
-        return;
-    };
+    let indent_decl = named_decls
+        .first()
+        .ok_or_else(|| "missing indent-region declaration".to_owned())?;
     assert_eq!(
         indent_decl.name,
         name_ref_literal(b"indent-region"),
         "python's named relation must be `indent-region`"
     );
     let col_kinds: Vec<CellKind> = indent_decl.columns.iter().map(|col| col.kind).collect();
-    let indent_bytes = std::fs::read(relations_dir.join("indent_region/input.py"));
-    assert!(
-        indent_bytes.is_ok(),
-        "missing indent_region/input.py: {:?}",
-        indent_bytes.err()
-    );
-    let Ok(indent_bytes) = indent_bytes else {
-        return;
-    };
-    let shown = "indent_region/input.py";
     let walk_req = WalkRequest {
         path: SourcePath::from(shown),
         file: FileId::from(0_u32),
-        source: ByteSlice::from(indent_bytes.as_slice()),
+        source: ByteSlice::from(indent_bytes),
         fields: FieldRequest::Wanted,
     };
     let request = VisitRequest {
@@ -567,24 +575,13 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
                 "indent-region named fill must complete: {results:?}"
             );
             let lookup = ryo_language::share(file.named_words);
-            let decoded = decode_columns(
-                &sink,
-                &col_kinds,
-                &lookup,
-                indent_bytes.as_slice(),
-                shown,
-                unknowns,
-            );
+            let decoded = decode_columns(&sink, &col_kinds, &lookup, indent_bytes, shown, unknowns);
             actual_rows = remap_nodes(decoded, &dfs_map);
         },
     );
-    assert!(visited.is_ok(), "indent_region walk failed: {visited:?}");
+    visited.map_err(|error| format!("indent_region walk failed: {error:?}"))?;
     actual_rows.sort();
-    let expected = indent_region_expected();
-    assert_eq!(
-        actual_rows, expected.rows,
-        "indent-region rows must match tests/fixtures/relations/indent_region/expected.rs cell-for-cell"
-    );
+    Ok(actual_rows)
 }
 
 /// Probes every filesystem entry requested by `project_engine` under `workspace_dir`.

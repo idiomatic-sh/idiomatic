@@ -153,7 +153,7 @@ where
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
     pub(crate) fn fill_segment(
         &self,
-        file: &mut PythonFile<'_>,
+        file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary,
         demand: &Demand,
         rows: &mut impl Rows<RawFormatSegmentRow>,
@@ -218,7 +218,7 @@ where
     /// Fills `raw-format-field` for `file` into `rows`.
     pub(crate) fn fill_field(
         &self,
-        file: &mut PythonFile<'_>,
+        file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {

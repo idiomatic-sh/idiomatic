@@ -139,12 +139,16 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     assert_eq!(<&[u8]>::from(slice).len(), raw.len());
     assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
     let read = crate::fixtures::reading::reading::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
+        crate::domain::relations::collections::relations::function::item::FunctionItem<
+            QuietInstruments,
+        >,
     >("def sample():\n    return 1\n");
     assert_eq!(read.rows, 1_usize);
     assert!(read.columns > 0_usize);
     crate::domain::relations::collections::relations::fixtures::contract::check::<
-        crate::domain::relations::collections::relations::function::item::FunctionItem,
+        crate::domain::relations::collections::relations::function::item::FunctionItem<
+            QuietInstruments,
+        >,
     >();
     let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");
     assert_ne!(walked.len(), 0_usize);

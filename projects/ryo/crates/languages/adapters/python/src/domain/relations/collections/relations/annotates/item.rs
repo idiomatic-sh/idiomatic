@@ -11,11 +11,11 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::node::types::Numbered;
 
 /// Reads the `annotates` rows of one Python file from its syntax tree.
-pub(crate) struct AnnotatesItem;
+pub(crate) struct AnnotatesItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `annotates` from the walked file: every annotated parameter, function and assignment, once.
 ryo_language::fills! {
-    AnnotatesItem => ryo_language::Annotates, walk(PythonWalk) |file, words, rows| {
+    AnnotatesItem<I> => ryo_language::Annotates, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Annotates as ryo_language::RelationsItem>::Row;
         for kind in [Node::Arg, Node::FunctionDef, Node::AsyncFunctionDef, Node::AnnAssign] {

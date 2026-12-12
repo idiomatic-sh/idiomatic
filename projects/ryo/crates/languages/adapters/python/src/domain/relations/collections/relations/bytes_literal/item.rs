@@ -14,11 +14,11 @@ use crate::domain::node::types::Numbered;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use ryo_language::NameText;
 /// Optional reader for original byte-string occurrences.
-pub(crate) struct BytesLiteralItem;
+pub(crate) struct BytesLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `bytes-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BytesLiteralItem => ryo_language::BytesLiteral, walk(PythonWalk) |file, words, rows| {
+    BytesLiteralItem<I> => ryo_language::BytesLiteral, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::BytesLiteral as ryo_language::RelationsItem>::Row;
         // The owner of a node is the scope the model says it is evaluated in.

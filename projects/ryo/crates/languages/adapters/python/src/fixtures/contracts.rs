@@ -84,6 +84,11 @@ pub(crate) fn walk() -> PythonWalk<
     let settings = PythonParserSettings::default();
     PythonWalk {
         ports: WalkPorts {
+            layout: crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
+            indentation: crate::domain::indent_region::service::IndentRegionService::new(
+                crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
+                QuietKit,
+            ),
             annotations: crate::domain::string_annotations::service::StringAnnotationsService::new(
                 QuietKit,
             ),

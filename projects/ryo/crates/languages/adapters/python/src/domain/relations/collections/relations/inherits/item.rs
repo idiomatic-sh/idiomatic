@@ -21,7 +21,7 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, Expr};
 
 /// Reads the `inherits` rows of one Python file from its syntax tree.
-pub(crate) struct InheritsItem;
+pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
 
 /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
 fn base_row(
@@ -60,7 +60,7 @@ fn bases_above<'f>(file: &SyntaxFile<'f>, at: ryo_language::Position) -> Option<
 
 // The engine fills `inherits` from the walked file: every row of the file, or the row of one base, read from the class above it.
 ryo_language::fills! {
-    InheritsItem => ryo_language::Inherits, walk(PythonWalk) |file, words, rows| {
+    InheritsItem<I> => ryo_language::Inherits, walk(PythonWalk<I>) |file, words, rows| {
         let name = &mut file.buffers.text;
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
             let AnyNodeRef::StmtClassDef(class) = node else {

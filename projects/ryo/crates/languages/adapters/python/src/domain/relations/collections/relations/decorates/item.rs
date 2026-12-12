@@ -18,11 +18,11 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::TreeRead as _;
 
 /// Reads the `decorates` rows of one Python file from its syntax tree.
-pub(crate) struct DecoratesItem;
+pub(crate) struct DecoratesItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `decorates` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    DecoratesItem => ryo_language::Decorates, walk(PythonWalk) |file, words, rows| {
+    DecoratesItem<I> => ryo_language::Decorates, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Decorates as ryo_language::RelationsItem>::Row;
         let names = &mut file.buffers.text;

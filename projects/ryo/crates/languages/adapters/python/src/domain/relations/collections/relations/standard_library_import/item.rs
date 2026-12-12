@@ -18,11 +18,11 @@ use crate::domain::{
 
 /// Reads only requested import aliases; membership is attached to the current
 /// file model's configured Python target, not the process running the worker.
-pub(crate) struct StandardLibraryImportItem;
+pub(crate) struct StandardLibraryImportItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `standard-library-import` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StandardLibraryImportItem => ryo_language::StandardLibraryImport, walk(PythonWalk) |file, words, rows| {
+    StandardLibraryImportItem<I> => ryo_language::StandardLibraryImport, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StandardLibraryImport as ryo_language::RelationsItem>::Row;
         let names = &mut file.buffers.text;

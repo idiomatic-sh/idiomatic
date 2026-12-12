@@ -28,7 +28,7 @@ use crate::domain::model_schedule::constants::LAZY_ANNOTATIONS_FROM;
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_schedule::types::ScheduleSource;
 
-impl SemanticsAccess for PythonFile<'_> {
+impl<I: ryo_language::Instruments> SemanticsAccess for PythonFile<'_, I> {
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_> {
         let tree = self.syntax.tree;
         ModelViewService.built(self.model, &mut self.built, part, tree);

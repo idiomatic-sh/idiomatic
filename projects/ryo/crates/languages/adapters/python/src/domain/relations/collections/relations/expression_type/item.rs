@@ -19,11 +19,11 @@ use ryo_language::TreeRead as _;
 /// The reason incomplete parser payloads cannot establish basic types.
 use super::constants::INCOMPLETE;
 /// Reads inferred expression classifications on demand.
-pub(crate) struct ExpressionTypeItem;
+pub(crate) struct ExpressionTypeItem<I>(core::marker::PhantomData<I>);
 
 /// Says the relation is read only in part when the parser did not read the whole file: a type may be missing.
 fn told_incomplete(
-    file: &PythonFile<'_>,
+    file: &PythonFile<'_, impl ryo_language::Instruments>,
     rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
 ) {
     if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
@@ -76,7 +76,7 @@ fn type_rows(
 
 /// Finds the basic type of the file's nodes, when no fill of the file has yet: an operation's type is read from its operands',
 /// so the types are found whole, once, by the first fill that asks, whole or by key.
-fn typed(file: &mut PythonFile<'_>) {
+fn typed(file: &mut PythonFile<'_, impl ryo_language::Instruments>) {
     if file.analysed.types == PartState::Pending {
         TypeFactsService.resolutions(&file.syntax, &mut file.buffers.types);
         file.analysed.types = PartState::Ready;
@@ -86,7 +86,7 @@ fn typed(file: &mut PythonFile<'_>) {
 // The engine fills `expression-type` from the walked file: every row of the file, or the rows of one expression, read from the
 // type the file's types give it.
 ryo_language::fills! {
-    ExpressionTypeItem => ryo_language::ExpressionType, walk(PythonWalk) |file, words, rows| {
+    ExpressionTypeItem<I> => ryo_language::ExpressionType, walk(PythonWalk<I>) |file, words, rows| {
         told_incomplete(file, rows);
         typed(file);
         let memo = &mut file.model.words.get_mut().fixed;

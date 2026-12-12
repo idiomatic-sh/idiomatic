@@ -13,11 +13,11 @@ use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
 use ryo_language::{Position, TreeText as _};
 
 /// Reads when each element of an annotation is evaluated.
-pub(crate) struct AnnotationEvaluationItem;
+pub(crate) struct AnnotationEvaluationItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AnnotationEvaluationItem => ryo_language::AnnotationEvaluation, walk(PythonWalk) |file, words, rows_out| {
+    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, walk(PythonWalk<I>) |file, words, rows_out| {
         /// One row of the relation.
         type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {

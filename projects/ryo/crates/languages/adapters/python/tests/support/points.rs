@@ -567,5 +567,23 @@ pub(crate) fn run() {
 
     exercise_walk_points(&language, &log);
     exercise_string_rounds(&language, &log);
+    let rows = super::conformance::read_indent_region_fixture(
+        &language,
+        "indent_region/input.py",
+        include_bytes!("../fixtures/relations/indent_region/input.py"),
+    );
+    assert_eq!(
+        rows,
+        Ok(super::relations::indent_region_expected().rows),
+        "named indentation rows"
+    );
+    assert!(
+        log.entered_inside(
+            "ryo_python::domain::layout_facts::service::LayoutFactsService.indent_regions",
+            "ryo_python::domain::indent_region::service::IndentRegionService.fill"
+        ),
+        "the named fill must use its injected indentation scanner"
+    );
+    log.assert_balanced_and_reset("named indentation");
     exercise_project_points(&language, &log);
 }

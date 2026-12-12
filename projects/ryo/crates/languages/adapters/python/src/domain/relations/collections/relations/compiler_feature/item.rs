@@ -9,7 +9,7 @@ use crate::domain::syntax::constants::{
 };
 use ryo_language::{PropertyText, TreeText as _};
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
-pub(crate) struct CompilerFeatureItem;
+pub(crate) struct CompilerFeatureItem<I>(core::marker::PhantomData<I>);
 /// Decode only the centralized syntax property vocabulary; missing/invalid remains unknown.
 pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag> {
     match mode {
@@ -24,7 +24,7 @@ pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag>
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CompilerFeatureItem => ryo_language::CompilerFeature, walk(PythonWalk) |file, words, rows| {
+    CompilerFeatureItem<I> => ryo_language::CompilerFeature, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;

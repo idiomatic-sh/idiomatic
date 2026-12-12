@@ -24,11 +24,11 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `static-call` rows of one Python file from its syntax tree.
-pub(crate) struct StaticCallItem;
+pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-call` from the walked file: every call, by the dotted name it calls.
 ryo_language::fills! {
-    StaticCallItem => ryo_language::StaticCall, walk(PythonWalk) |file, words, rows| {
+    StaticCallItem<I> => ryo_language::StaticCall, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
         ModelViewService.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);

@@ -11,7 +11,7 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `function` rows of one Python file from its syntax tree.
-pub(crate) struct FunctionItem;
+pub(crate) struct FunctionItem<I>(core::marker::PhantomData<I>);
 
 /// The row of the function definition `node` at `id`; none for any other node and for a definition the parser gave no name.
 fn function_row(
@@ -35,7 +35,7 @@ fn function_row(
 
 // The engine fills `function` from the walked file: every row of the file, or the row of one definition, read from its node.
 ryo_language::fills! {
-    FunctionItem => ryo_language::Function, walk(PythonWalk) |file, words, rows| {
+    FunctionItem<I> => ryo_language::Function, walk(PythonWalk<I>) |file, words, rows| {
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
             for numbered in NodeService.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
                 if let Some(row) = function_row(&file.syntax, words, numbered) {

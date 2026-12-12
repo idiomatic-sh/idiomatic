@@ -14,11 +14,11 @@ use crate::domain::key_facts::constants::INCOMPLETE;
 use crate::domain::node::types::SyntaxFile;
 
 /// Reads one source's supported constant-expression keys.
-pub(crate) struct ConstantKeyItem;
+pub(crate) struct ConstantKeyItem<I>(core::marker::PhantomData<I>);
 
 /// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
 fn told_incomplete(
-    file: &PythonFile<'_>,
+    file: &PythonFile<'_, impl ryo_language::Instruments>,
     rows: &mut impl ryo_language::Rows<ryo_language::ConstantKeyRow>,
 ) {
     if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
@@ -49,7 +49,10 @@ fn key_row(
 
 /// Keys the constants of the file, when no fill of the file has yet: a value's class is named by a member of it, so the
 /// constants are keyed whole, once, by the first fill that asks, whole or by key.
-pub(crate) fn keyed_constants(file: &mut PythonFile<'_>, words: &mut ryo_language::Dictionary) {
+pub(crate) fn keyed_constants(
+    file: &mut PythonFile<'_, impl ryo_language::Instruments>,
+    words: &mut ryo_language::Dictionary,
+) {
     if file.analysed.keys == PartState::Pending {
         let index = &mut file.buffers.keys;
         KeyFactsService.keyed(
@@ -67,7 +70,7 @@ pub(crate) fn keyed_constants(file: &mut PythonFile<'_>, words: &mut ryo_languag
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
 ryo_language::fills! {
-    ConstantKeyItem => ryo_language::ConstantKey, walk(PythonWalk) |file, words, rows| {
+    ConstantKeyItem<I> => ryo_language::ConstantKey, walk(PythonWalk<I>) |file, words, rows| {
         keyed_constants(file, words);
         let classes = file.buffers.keys.classes.iter();
         for (place, class) in classes.enumerate() {

@@ -114,10 +114,9 @@ use crate::domain::spec_facts::types::OwnedField;
 use crate::domain::token_links::types::Opener;
 use ryo_language::{Position, ShapeWord};
 
-/// The Python language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item
-/// names the language with none (`PythonWalk`), and the same fillers serve the walk an edge composes over its ports.
+/// The Python language as the engine walks it, over the ports `P` its walk calls. The fillers borrow their file services from the linked walk.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct PythonWalk<P = ()> {
+pub(crate) struct PythonWalk<P> {
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -125,7 +124,11 @@ pub(crate) struct PythonWalk<P = ()> {
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct PythonFile<'f> {
+pub(crate) struct PythonFile<'f, I> {
+    /// Named regions lent by the linked walk.
+    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
+    /// Token layout lent by the linked walk.
+    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// The file tree, the typed node of each syntax node and the text.
     pub(crate) syntax: SyntaxFile<'f>,
     /// The language version the file is read under.
@@ -142,7 +145,11 @@ pub(crate) struct PythonFile<'f> {
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L> {
+pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
+    /// Named regions lent by the linked walk.
+    pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
+    /// Token layout lent by the linked walk.
+    pub(crate) layout: &'f crate::domain::layout_facts::service::LayoutFactsService<I>,
     /// Finalized engine node table.
     pub(crate) table: &'f FileTree,
     /// Stripped syntax AST lent for the duration of the visit.

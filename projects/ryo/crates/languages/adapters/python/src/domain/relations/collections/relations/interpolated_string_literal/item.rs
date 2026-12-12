@@ -11,11 +11,11 @@ use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::types::Kind as TypedKind;
 
 /// The optional decoded f-string literal reader.
-pub(crate) struct InterpolatedStringLiteralItem;
+pub(crate) struct InterpolatedStringLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `interpolated-string-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    InterpolatedStringLiteralItem => ryo_language::InterpolatedStringLiteral, walk(PythonWalk) |file, words, rows| {
+    InterpolatedStringLiteralItem<I> => ryo_language::InterpolatedStringLiteral, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::InterpolatedStringLiteral as ryo_language::RelationsItem>::Row;
         for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, TypedKind::Node(TypedNode::JoinedStr)) {

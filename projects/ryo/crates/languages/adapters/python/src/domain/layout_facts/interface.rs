@@ -41,16 +41,6 @@ pub(crate) trait LayoutFacts {
     where
         F: FnMut(TokenLink);
 
-    /// The indentation regions of the file into `regions`, ordered by their ids: the module is the region of the root, and every
-    /// `INDENT` token opens a region its `DEDENT` closes. Says whether the regions are whole: they are not when the lexer did not read
-    /// every token, or when the indents and dedents do not pair.
-    fn indent_regions(
-        &self,
-        file: &SyntaxFile<'_>,
-        regions: &mut Vec<IndentationRegion>,
-        open: &mut Vec<IndentationRegion>,
-    ) -> SyntaxCompleteness;
-
     /// Where each line of the file starts, into `lines`.
     fn line_starts(&self, file: &SyntaxFile<'_>, lines: &mut FileLines);
 
@@ -64,4 +54,14 @@ pub(crate) trait LayoutFacts {
     #[cfg(test)]
     #[must_use = "returns a value that should be used by the caller"]
     fn line_place(&self, lines: &FileLines, offset: Offset) -> LinePlace;
+
+    /// The indentation regions of the file into `regions`, ordered by their ids: the module is the region of the root, and every
+    /// `INDENT` token opens a region its `DEDENT` closes. Says whether the regions are whole: they are not when the lexer did not read
+    /// every token, or when the indents and dedents do not pair.
+    fn indent_regions(
+        &self,
+        file: &SyntaxFile<'_>,
+        regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
+    ) -> SyntaxCompleteness;
 }

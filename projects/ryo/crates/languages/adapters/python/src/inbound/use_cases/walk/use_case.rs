@@ -102,6 +102,10 @@ pub(crate) struct WalkNotes<N, I> {
 
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
+    /// File-level layout analysis.
+    pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<I>,
+    /// The reader for the named indentation relation.
+    pub(crate) indentation: crate::domain::indent_region::service::IndentRegionService<I>,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Classifies type expressions for each batch of string hosts.
@@ -419,6 +423,8 @@ where
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
+                    layout: &self.ports.layout,
+                    indentation: &self.ports.indentation,
                     notes: &self.ports.notes,
                     brace_format: &self.ports.brace_format,
                     format_syntax: &self.ports.format_syntax,

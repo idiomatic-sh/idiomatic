@@ -4,7 +4,6 @@
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;
-use crate::domain::indent_region::service::IndentRegionService;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
@@ -43,16 +42,19 @@ use ryo_language::{
     TextBytes, TextCarriage, WalkError, WalkKinds, WalkVocabulary,
 };
 
-/// Passes a `PythonFile` directly into `run` (for `PythonWalk<()>`).
-fn with_direct<R>(file: &mut PythonFile<'_>, run: impl FnOnce(&mut PythonFile<'_>) -> R) -> R {
+/// Passes a `PythonFile` directly into `run` (for `PythonWalk<I>`).
+fn with_direct<I, R>(
+    file: &mut PythonFile<'_, I>,
+    run: impl FnOnce(&mut PythonFile<'_, I>) -> R,
+) -> R {
     run(file)
 }
 
 /// Materializes the lazy `TypedIndex` (once per file) and borrows a `PythonFile` view for `run`,
 /// preserving `built` and `analysed` state transitions across filler calls.
-fn with_python_file<N, B, F, L, R>(
-    walk_file: &mut PythonWalkFile<'_, N, B, F, L>,
-    run: impl FnOnce(&mut PythonFile<'_>) -> R,
+fn with_python_file<N, B, F, L, I, R>(
+    walk_file: &mut PythonWalkFile<'_, N, B, F, L, I>,
+    run: impl FnOnce(&mut PythonFile<'_, I>) -> R,
 ) -> R {
     let index = walk_file
         .typed
@@ -65,6 +67,8 @@ fn with_python_file<N, B, F, L, R>(
             usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
         });
     let mut view = PythonFile {
+        layout: walk_file.layout,
+        indentation: walk_file.indentation,
         syntax: SyntaxFile {
             table: walk_file.table,
             nodes: index.nodes.get(..own).unwrap_or_default(),
@@ -97,7 +101,7 @@ macro_rules! written {
     ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                instruments: &impl Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
@@ -121,7 +125,7 @@ macro_rules! keyed {
     ($with:path; $( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                instruments: &impl ryo_language::Instruments,
+                instruments: &impl Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
@@ -145,7 +149,7 @@ macro_rules! absent {
     ($( $module:ident: $relation:ident => $cause:ident; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                _instruments: &impl Instruments,
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary,
                 _demand: &Demand,
@@ -289,7 +293,7 @@ pub(super) const fn coverage_of(relation: Relation) -> Coverage {
     }
 }
 
-/// Coverage for portless `PythonWalk<()>`, where the 8 port-backed relations fill `NotYetRead`.
+/// Coverage for portless `PythonWalk<I>`, where the 8 port-backed relations fill `NotYetRead`.
 const fn coverage_without_ports(relation: Relation) -> Coverage {
     if matches!(
         relation,
@@ -310,7 +314,7 @@ const fn coverage_without_ports(relation: Relation) -> Coverage {
 
 /// Shared scalar rendering body for `PythonFile`.
 pub(super) fn render_file(
-    file: &mut PythonFile<'_>,
+    file: &mut PythonFile<'_, impl Instruments>,
     request: &RenderRequest<'_>,
     words: &mut Dictionary,
 ) -> RenderOutcome {
@@ -404,64 +408,64 @@ pub(super) fn vocabulary_of() -> WalkVocabulary {
 
 /// Expands all pure (non-port) filled, keyed, and absent methods for a `Fillers` implementation.
 macro_rules! python_fillers_body {
-    ($with:path) => {
+    ($with:path,$kit:ident) => {
         written! {
             $with;
-            annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
-            assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem;
-            static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
-            binding_event: BindingEvent => crate::domain::relations::collections::relations::binding_event::item::BindingEventItem;
-            binding_resolution: BindingResolution => crate::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem;
-            binding_use: BindingUse => crate::domain::relations::collections::relations::binding_use::item::BindingUseItem;
-            bytes_literal: BytesLiteral => crate::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem;
-            call_argument: CallArgument => crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem;
-            comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem;
-            annotation_evaluation: AnnotationEvaluation => crate::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem;
-            compiler_feature: CompilerFeature => crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem;
-            decorates: Decorates => crate::domain::relations::collections::relations::decorates::item::DecoratesItem;
-            defines: Defines => crate::domain::relations::collections::relations::defines::item::DefinesItem;
-            embedded_expression: EmbeddedExpression => crate::domain::relations::collections::relations::embedded_expression::item::EmbeddedExpressionItem;
-            function_terminal: FunctionTerminal => crate::domain::relations::collections::relations::function_terminal::item::FunctionTerminalItem;
-            identifier: Identifier => crate::domain::relations::collections::relations::identifier::item::IdentifierItem;
-            implicit_symbol: ImplicitSymbol => crate::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem;
-            interpolated_string_literal: InterpolatedStringLiteral => crate::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem;
-            language_target: LanguageTarget => crate::domain::relations::collections::relations::language_target::item::LanguageTargetItem;
-            literal_properties: LiteralProperties => crate::domain::relations::collections::relations::literal_properties::item::LiteralPropertiesItem;
-            numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
-            parameter: Parameter => crate::domain::relations::collections::relations::parameter::item::ParameterItem;
-            qualified_name: QualifiedName => crate::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem;
-            source_location: SourceLocation => crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem;
-            standard_library_import: StandardLibraryImport => crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem;
-            static_import: StaticImport => crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
-            string_literal: StringLiteral => crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
-            syntax_error: SyntaxError => crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
+            annotates: Annotates => crate::domain::relations::collections::relations::annotates::item::AnnotatesItem<$kit>;
+            assigns: Assigns => crate::domain::relations::collections::relations::assigns::item::AssignsItem<$kit>;
+            static_call: StaticCall => crate::domain::relations::collections::relations::static_call::item::StaticCallItem<$kit>;
+            binding_event: BindingEvent => crate::domain::relations::collections::relations::binding_event::item::BindingEventItem<$kit>;
+            binding_resolution: BindingResolution => crate::domain::relations::collections::relations::binding_resolution::item::BindingResolutionItem<$kit>;
+            binding_use: BindingUse => crate::domain::relations::collections::relations::binding_use::item::BindingUseItem<$kit>;
+            bytes_literal: BytesLiteral => crate::domain::relations::collections::relations::bytes_literal::item::BytesLiteralItem<$kit>;
+            call_argument: CallArgument => crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem<$kit>;
+            comment: Comment => crate::domain::relations::collections::relations::comment::item::CommentItem<$kit>;
+            annotation_evaluation: AnnotationEvaluation => crate::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluationItem<$kit>;
+            compiler_feature: CompilerFeature => crate::domain::relations::collections::relations::compiler_feature::item::CompilerFeatureItem<$kit>;
+            decorates: Decorates => crate::domain::relations::collections::relations::decorates::item::DecoratesItem<$kit>;
+            defines: Defines => crate::domain::relations::collections::relations::defines::item::DefinesItem<$kit>;
+            embedded_expression: EmbeddedExpression => crate::domain::relations::collections::relations::embedded_expression::item::EmbeddedExpressionItem<$kit>;
+            function_terminal: FunctionTerminal => crate::domain::relations::collections::relations::function_terminal::item::FunctionTerminalItem<$kit>;
+            identifier: Identifier => crate::domain::relations::collections::relations::identifier::item::IdentifierItem<$kit>;
+            implicit_symbol: ImplicitSymbol => crate::domain::relations::collections::relations::implicit_symbol::item::ImplicitSymbolItem<$kit>;
+            interpolated_string_literal: InterpolatedStringLiteral => crate::domain::relations::collections::relations::interpolated_string_literal::item::InterpolatedStringLiteralItem<$kit>;
+            language_target: LanguageTarget => crate::domain::relations::collections::relations::language_target::item::LanguageTargetItem<$kit>;
+            literal_properties: LiteralProperties => crate::domain::relations::collections::relations::literal_properties::item::LiteralPropertiesItem<$kit>;
+            numeric_literal: NumericLiteral => crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem<$kit>;
+            parameter: Parameter => crate::domain::relations::collections::relations::parameter::item::ParameterItem<$kit>;
+            qualified_name: QualifiedName => crate::domain::relations::collections::relations::qualified_name::item::QualifiedNameItem<$kit>;
+            source_location: SourceLocation => crate::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem<$kit>;
+            standard_library_import: StandardLibraryImport => crate::domain::relations::collections::relations::standard_library_import::item::StandardLibraryImportItem<$kit>;
+            static_import: StaticImport => crate::domain::relations::collections::relations::static_import::item::StaticImportItem<$kit>;
+            string_literal: StringLiteral => crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem<$kit>;
+            syntax_error: SyntaxError => crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem<$kit>;
         }
 
         keyed! {
             $with;
-            binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem;
-            binding_shadow: BindingShadow => crate::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem;
-            constant_key: ConstantKey => crate::domain::relations::collections::relations::constant_key::item::ConstantKeyItem;
-            expression_shape: ExpressionShape => crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem;
-            expression_type: ExpressionType => crate::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem;
-            function: Function => crate::domain::relations::collections::relations::function::item::FunctionItem;
-            inherits: Inherits => crate::domain::relations::collections::relations::inherits::item::InheritsItem;
-            lookup_scope: LookupScope => crate::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem;
-            reference: Reference => crate::domain::relations::collections::relations::reference::item::ReferenceItem;
-            resolves: Resolves => crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
-            scope: Scope => crate::domain::relations::collections::relations::scope::item::ScopeItem;
-            token_link: TokenLink => crate::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem;
+            binding_read: BindingRead => crate::domain::relations::collections::relations::binding_read::item::BindingReadItem<$kit>;
+            binding_shadow: BindingShadow => crate::domain::relations::collections::relations::binding_shadow::item::BindingShadowItem<$kit>;
+            constant_key: ConstantKey => crate::domain::relations::collections::relations::constant_key::item::ConstantKeyItem<$kit>;
+            expression_shape: ExpressionShape => crate::domain::relations::collections::relations::expression_shape::item::ExpressionShapeItem<$kit>;
+            expression_type: ExpressionType => crate::domain::relations::collections::relations::expression_type::item::ExpressionTypeItem<$kit>;
+            function: Function => crate::domain::relations::collections::relations::function::item::FunctionItem<$kit>;
+            inherits: Inherits => crate::domain::relations::collections::relations::inherits::item::InheritsItem<$kit>;
+            lookup_scope: LookupScope => crate::domain::relations::collections::relations::lookup_scope::item::LookupScopeItem<$kit>;
+            reference: Reference => crate::domain::relations::collections::relations::reference::item::ReferenceItem<$kit>;
+            resolves: Resolves => crate::domain::relations::collections::relations::resolves::item::ResolvesItem<$kit>;
+            scope: Scope => crate::domain::relations::collections::relations::scope::item::ScopeItem<$kit>;
+            token_link: TokenLink => crate::inbound::use_cases::walk::readers::token_link::composition::TokenLinkItem<$kit>;
         }
 
         each_absent!(absent);
     };
 }
 
-impl ryo_language::SyntaxRenderer<PythonWalk<()>> for PythonWalk<()> {
+impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<I> {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut PythonFile<'_>,
+        file: &mut PythonFile<'_, I>,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
@@ -469,15 +473,15 @@ impl ryo_language::SyntaxRenderer<PythonWalk<()>> for PythonWalk<()> {
     }
 }
 
-impl Fillers for PythonWalk<()> {
+impl<I: Instruments> Fillers for PythonWalk<I> {
     type File<'f>
-        = PythonFile<'f>
+        = PythonFile<'f, I>
     where
         Self: 'f;
 
     type Renderer = Self;
 
-    python_fillers_body!(with_direct);
+    python_fillers_body!(with_direct, I);
 
     absent! {
         brace_format_field: BraceFormatField => NotYetRead;
@@ -512,7 +516,13 @@ impl Fillers for PythonWalk<()> {
         for (idx, relation) in request.relations.iter().enumerate() {
             if **relation == INDENT_REGION {
                 if let Some(sink) = out.get_mut(idx) {
-                    results.push(Ok(IndentRegionService.fill(file, request.words, *sink)));
+                    results.push(Ok(file.indentation.fill(
+                        &file.syntax,
+                        &mut file.buffers.regions,
+                        &mut file.buffers.open_regions,
+                        request.words,
+                        *sink,
+                    )));
                 } else {
                     results.push(Err(WalkError::Unsupported));
                 }
@@ -553,7 +563,7 @@ where
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, B, F, L>,
+        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, B, F, L, I>,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
@@ -573,13 +583,13 @@ where
     L: LiteralExpressionPort,
 {
     type File<'f>
-        = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L>
+        = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L, I>
     where
         Self: 'f;
 
     type Renderer = Self;
 
-    python_fillers_body!(with_python_file);
+    python_fillers_body!(with_python_file, I);
 
     fn brace_format_parse(
         _instruments: &impl Instruments,
@@ -717,12 +727,19 @@ where
                 .map(|_| Err(WalkError::Unsupported))
                 .collect();
         }
+        let indentation = file.indentation;
         with_python_file(file, |target| {
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, relation) in request.relations.iter().enumerate() {
                 if **relation == INDENT_REGION {
                     if let Some(sink) = out.get_mut(idx) {
-                        results.push(Ok(IndentRegionService.fill(target, request.words, *sink)));
+                        results.push(Ok(indentation.fill(
+                            &target.syntax,
+                            &mut target.buffers.regions,
+                            &mut target.buffers.open_regions,
+                            request.words,
+                            *sink,
+                        )));
                     } else {
                         results.push(Err(WalkError::Unsupported));
                     }

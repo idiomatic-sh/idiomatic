@@ -13,11 +13,11 @@ use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::{service::kind_bits, types::Kind};
 
 /// The optional Python primitive-literal reader.
-pub(crate) struct LiteralPropertiesItem;
+pub(crate) struct LiteralPropertiesItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `literal-properties` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    LiteralPropertiesItem => ryo_language::LiteralProperties, walk(PythonWalk) |file, words, rows| {
+    LiteralPropertiesItem<I> => ryo_language::LiteralProperties, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::LiteralProperties as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;

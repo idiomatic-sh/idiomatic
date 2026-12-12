@@ -8,10 +8,10 @@ use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `scope` rows of one Python file from its syntax tree.
-pub(crate) struct ScopeItem;
+pub(crate) struct ScopeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem => ryo_language::Scope, walk(PythonWalk) |file, _words, rows| {
+    ScopeItem<I> => ryo_language::Scope, walk(PythonWalk<I>) |file, _words, rows| {
         LexicalFactsService.scope_rows(file, rows);
     }
     key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows| {

@@ -2,7 +2,6 @@
 //! a docstring, a string the language reads as `__doc__`, which is a `string_literal` row and no comment.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::layout_facts::service::LayoutFactsService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
@@ -12,14 +11,14 @@ use crate::domain::layout_facts::types::TokenAt;
 use crate::domain::tokens::types::Token as Lexed;
 
 /// Reads the `comment` rows of one Python file from its syntax tree.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `comment` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CommentItem => ryo_language::Comment, walk(PythonWalk) |file, words, rows| {
+    CommentItem<I> => ryo_language::Comment, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Comment as ryo_language::RelationsItem>::Row;
-        for TokenAt { id, token } in LayoutFactsService.tokens(&file.syntax) {
+        for TokenAt { id, token } in file.layout.tokens(&file.syntax) {
             if token != Lexed::Comment {
                 continue;
             }

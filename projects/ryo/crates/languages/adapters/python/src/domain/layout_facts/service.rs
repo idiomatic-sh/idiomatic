@@ -35,12 +35,88 @@ fn linked(index: &LinkIndex, column: &[Position], id: Position) -> Option<Positi
         .filter(|found| *found != NO_NODE)
 }
 
-/// The `layout_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LayoutFactsService;
+/// Python token layout and indentation services.
+#[derive(Debug)]
+pub(crate) struct LayoutFactsService<I> {
+    /// Kit selected by the provider.
+    instruments: I,
+}
 
-impl LayoutFacts for LayoutFactsService {
-    fn tokens<'f>(&self, file: &SyntaxFile<'f>) -> impl Iterator<Item = TokenAt> + use<'f> {
+impl<I: ryo_language::Instruments> LayoutFactsService<I> {
+    /// Binds the measuring kit at link time.
+    #[must_use = "returns an indentation scanner"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Collects all indentation regions, stopping on a broken token pair.
+    fn scan(
+        &self,
+        file: &SyntaxFile<'_>,
+        regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
+    ) -> SyntaxCompleteness {
+        regions.clear();
+        open.clear();
+        if file.completeness.lexical == SyntaxCompleteness::Incomplete {
+            return SyntaxCompleteness::Incomplete;
+        }
+        let Ok(length) = u32::try_from(<&str>::from(file.text).len()) else {
+            return SyntaxCompleteness::Incomplete;
+        };
+        regions.push(IndentationRegion {
+            id: Position::from(0_u32),
+            parent: Position::from(0_u32),
+            span: ByteSpan {
+                start: Offset::from(0_u32),
+                end: Offset::from(length),
+            },
+            indentation_end: Offset::from(0_u32),
+        });
+        for TokenAt { id, token } in self.tokens(file) {
+            let span = file.table.span_of(id);
+            if token == Token::Indent {
+                if span.start > span.end || u32::from(span.end) > length {
+                    return SyntaxCompleteness::Incomplete;
+                }
+                open.push(IndentationRegion {
+                    id,
+                    parent: open
+                        .last()
+                        .map_or(Position::from(0_u32), |region| region.id),
+                    span: ByteSpan {
+                        start: span.start,
+                        end: span.end,
+                    },
+                    indentation_end: span.end,
+                });
+            } else if token == Token::Dedent {
+                let Some(mut region) = open.pop() else {
+                    return SyntaxCompleteness::Incomplete;
+                };
+                if span.end < region.indentation_end || u32::from(span.end) > length {
+                    return SyntaxCompleteness::Incomplete;
+                }
+                region.span.end = span.end;
+                regions.push(region);
+            } else if token == Token::Errortoken
+                && (span.start != span.end || u32::from(span.end) != length)
+            {
+                return SyntaxCompleteness::Incomplete;
+            } else {
+                // Any other token opens and closes no region.
+            }
+        }
+        if !open.is_empty() {
+            return SyntaxCompleteness::Incomplete;
+        }
+        regions.sort_unstable_by_key(|region| region.id);
+        SyntaxCompleteness::Complete
+    }
+}
+
+impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
+    fn tokens<'f>(&self, file: &SyntaxFile<'f>) -> impl Iterator<Item = TokenAt> + use<'f, I> {
         let table = file.table;
         let from = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
         let to = u32::from(NodeService.own_end(file));
@@ -230,70 +306,6 @@ impl LayoutFacts for LayoutFactsService {
         }
     }
 
-    fn indent_regions(
-        &self,
-        file: &SyntaxFile<'_>,
-        regions: &mut Vec<IndentationRegion>,
-        open: &mut Vec<IndentationRegion>,
-    ) -> SyntaxCompleteness {
-        regions.clear();
-        open.clear();
-        if file.completeness.lexical == SyntaxCompleteness::Incomplete {
-            return SyntaxCompleteness::Incomplete;
-        }
-        let Ok(length) = u32::try_from(<&str>::from(file.text).len()) else {
-            return SyntaxCompleteness::Incomplete;
-        };
-        regions.push(IndentationRegion {
-            id: Position::from(0_u32),
-            parent: Position::from(0_u32),
-            span: ByteSpan {
-                start: Offset::from(0_u32),
-                end: Offset::from(length),
-            },
-            indentation_end: Offset::from(0_u32),
-        });
-        for TokenAt { id, token } in self.tokens(file) {
-            let span = file.table.span_of(id);
-            if token == Token::Indent {
-                if span.start > span.end || u32::from(span.end) > length {
-                    return SyntaxCompleteness::Incomplete;
-                }
-                open.push(IndentationRegion {
-                    id,
-                    parent: open
-                        .last()
-                        .map_or(Position::from(0_u32), |region| region.id),
-                    span: ByteSpan {
-                        start: span.start,
-                        end: span.end,
-                    },
-                    indentation_end: span.end,
-                });
-            } else if token == Token::Dedent {
-                let Some(mut region) = open.pop() else {
-                    return SyntaxCompleteness::Incomplete;
-                };
-                if span.end < region.indentation_end || u32::from(span.end) > length {
-                    return SyntaxCompleteness::Incomplete;
-                }
-                region.span.end = span.end;
-                regions.push(region);
-            } else if token == Token::Errortoken
-                && (span.start != span.end || u32::from(span.end) != length)
-            {
-                return SyntaxCompleteness::Incomplete;
-            } else {
-                // Any other token opens and closes no region.
-            }
-        }
-        if !open.is_empty() {
-            return SyntaxCompleteness::Incomplete;
-        }
-        regions.sort_unstable_by_key(|region| region.id);
-        SyntaxCompleteness::Complete
-    }
-
     fn line_starts(&self, file: &SyntaxFile<'_>, lines: &mut FileLines) {
         lines.0.clear();
         lines.0.push(Offset::from(0_u32));
@@ -361,5 +373,23 @@ impl LayoutFacts for LayoutFactsService {
                 u32::from(offset).saturating_sub(u32::from(start)),
             )),
         }
+    }
+
+    fn indent_regions(
+        &self,
+        file: &SyntaxFile<'_>,
+        regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
+    ) -> SyntaxCompleteness {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LayoutFactsService.indent_regions)
+            )));
+        let status = self.scan(file, regions, open);
+        self.instruments.leave(mark, &[]);
+        status
     }
 }

@@ -5,10 +5,10 @@ use crate::domain::binding_facts::service::BindingFactsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `binding_event` rows of one Python file from its syntax tree.
-pub(crate) struct BindingEventItem;
+pub(crate) struct BindingEventItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    BindingEventItem => ryo_language::BindingEvent, walk(PythonWalk) |file, words, rows| {
+    BindingEventItem<I> => ryo_language::BindingEvent, walk(PythonWalk<I>) |file, words, rows| {
         BindingFactsService.binding_event_rows(file, words, rows);
     }
 }

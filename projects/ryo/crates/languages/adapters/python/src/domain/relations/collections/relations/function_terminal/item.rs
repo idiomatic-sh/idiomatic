@@ -13,11 +13,11 @@ use crate::domain::node::types::Numbered;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 
 /// Reads one terminal outcome for each visible function.
-pub(crate) struct FunctionTerminalItem;
+pub(crate) struct FunctionTerminalItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `function-terminal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    FunctionTerminalItem => ryo_language::FunctionTerminal, walk(PythonWalk) |file, words, rows| {
+    FunctionTerminalItem<I> => ryo_language::FunctionTerminal, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::FunctionTerminal as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {

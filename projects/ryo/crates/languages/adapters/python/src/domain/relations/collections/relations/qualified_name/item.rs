@@ -5,10 +5,10 @@ use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `qualified_name` rows of one Python file from its syntax tree.
-pub(crate) struct QualifiedNameItem;
+pub(crate) struct QualifiedNameItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    QualifiedNameItem => ryo_language::QualifiedName, walk(PythonWalk) |file, words, rows| {
+    QualifiedNameItem<I> => ryo_language::QualifiedName, walk(PythonWalk<I>) |file, words, rows| {
         LexicalFactsService.qualified_name_rows(file, words, rows);
     }
 }

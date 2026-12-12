@@ -152,7 +152,7 @@ where
     /// Writes `format-parse` rows for `file` into `rows`.
     pub(crate) fn fill_parse(
         &self,
-        file: &mut PythonFile<'_>,
+        file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatParseRow>,
     ) {
@@ -212,7 +212,7 @@ where
     /// Writes `format-field` rows for `file` into `rows`.
     pub(crate) fn fill_field(
         &self,
-        file: &mut PythonFile<'_>,
+        file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     ) {

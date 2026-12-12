@@ -283,6 +283,39 @@ impl RowProvider for Provider {
     }
 }
 
+/// Provider-owned named relations have a separate dispatch path from the catalog.
+#[derive(Clone, Copy)]
+enum Named {
+    /// The declared `indent-region` extension.
+    IndentRegion,
+}
+
+impl RowProvider for Named {
+    type Selection = Self;
+    type Port = LanguageConnection;
+    type Cell = Cell;
+    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+        Provider::open(kit)
+    }
+    fn expected(
+        Self::IndentRegion: Self,
+        file: Option<&str>,
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if file.is_some() {
+            return Err(ReplayError::new("named rows use a single file"));
+        }
+        Ok(super::relations::indent_region_expected().rows)
+    }
+    fn read(
+        port: &LanguageConnection,
+        Self::IndentRegion: Self,
+        shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        super::conformance::read_indent_region_fixture(port, shown, bytes).map_err(ReplayError::new)
+    }
+}
+
 /// Replays parser passes through public relation reads.
 fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
@@ -321,6 +354,12 @@ fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
+    ryo_replay::row_cases!(suite, root, Named, Named;
+        IndentRegion at "ryo_python::domain::layout_facts::service::LayoutFactsService.indent_regions" => ("layout.indents", "indent_region", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Named, Named;
+        IndentRegion at "ryo_python::domain::indent_region::service::IndentRegionService.fill" => ("named.indent_region", "indent_region", "input.py"),
+    );
     register_manifests(&mut suite)?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),

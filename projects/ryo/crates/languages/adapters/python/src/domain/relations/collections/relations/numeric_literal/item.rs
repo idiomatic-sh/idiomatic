@@ -12,11 +12,11 @@ use crate::domain::node::types::Numbered;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 
 /// Optional numeric literal reader; no projection runs until this relation is requested.
-pub(crate) struct NumericLiteralItem;
+pub(crate) struct NumericLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `numeric-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    NumericLiteralItem => ryo_language::NumericLiteral, walk(PythonWalk) |file, words, rows| {
+    NumericLiteralItem<I> => ryo_language::NumericLiteral, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::NumericLiteral as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;

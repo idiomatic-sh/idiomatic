@@ -21,11 +21,11 @@ use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `assigns` rows of one Python file from its syntax tree.
-pub(crate) struct AssignsItem;
+pub(crate) struct AssignsItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `assigns` from the walked file: the string a single name is bound to, once.
 ryo_language::fills! {
-    AssignsItem => ryo_language::Assigns, walk(PythonWalk) |file, _words, rows| {
+    AssignsItem<I> => ryo_language::Assigns, walk(PythonWalk<I>) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
         ModelViewService.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);

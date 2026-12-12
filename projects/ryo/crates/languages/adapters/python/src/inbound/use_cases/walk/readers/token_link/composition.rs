@@ -1,7 +1,6 @@
 //! Optional lexical token metadata over the completed native tree only.
 use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::layout_facts::service::LayoutFactsService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_view::types::{PythonFile, PythonWalk};
@@ -18,7 +17,7 @@ use crate::domain::token_links::types::Pairing;
 use crate::domain::token_links::types::TokenLink;
 
 /// Reads the optional lexical links between physical native tokens.
-pub(crate) struct TokenLinkItem;
+pub(crate) struct TokenLinkItem<I>(core::marker::PhantomData<I>);
 
 /// One row of the relation: a link between two tokens, its kind written by its handle.
 fn link_row(
@@ -43,12 +42,12 @@ fn link_row(
 /// What each token of the file is linked to, made by the first fill of the links of one token; none, with the relation said
 /// partly read when the pairing of the brackets was lost, for a key that names no element of this file.
 fn indexed(
-    file: &mut PythonFile<'_>,
+    file: &mut PythonFile<'_, impl ryo_language::Instruments>,
     key: ryo_language::CellWord,
     rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,
 ) -> Option<ryo_language::Position> {
     if file.analysed.links == PartState::Pending {
-        LayoutFactsService.link_index(
+        file.layout.link_index(
             &file.syntax,
             &mut file.buffers.brackets,
             &mut file.buffers.links,
@@ -67,10 +66,10 @@ fn indexed(
 // The engine fills `token-link` from the walked file: every row of the file in one pass over its tokens, or the links from or
 // to one token, read from what each token is linked to.
 ryo_language::fills! {
-    TokenLinkItem => ryo_language::TokenLink, walk(PythonWalk) |file, words, rows| {
+    TokenLinkItem<I> => ryo_language::TokenLink, walk(PythonWalk<I>) |file, words, rows| {
         let syntax = file.syntax;
         let memo = &mut file.model.words.get_mut().fixed;
-        let pairing = LayoutFactsService.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {
+        let pairing = file.layout.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {
             rows.write(link_row(&syntax, words, memo, link));
         });
         if pairing == Pairing::Lost {
@@ -82,13 +81,13 @@ ryo_language::fills! {
             return;
         };
         let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
-        LayoutFactsService.links_from(&file.buffers.links, id, &mut |link| rows.write(link_row(&syntax, words, memo, link)));
+        file.layout.links_from(&file.buffers.links, id, &mut |link| rows.write(link_row(&syntax, words, memo, link)));
     }
     key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Target)) |file, words, key, rows| {
         let Some(id) = indexed(file, key, rows) else {
             return;
         };
         let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
-        LayoutFactsService.links_to(&file.buffers.links, id, &mut |link| rows.write(link_row(&syntax, words, memo, link)));
+        file.layout.links_to(&file.buffers.links, id, &mut |link| rows.write(link_row(&syntax, words, memo, link)));
     }
 }

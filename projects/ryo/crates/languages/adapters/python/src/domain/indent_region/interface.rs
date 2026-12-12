@@ -1,6 +1,7 @@
 //! The `indent_region` concept's interface.
 
-use crate::domain::model_view::types::PythonFile;
+use crate::domain::layout_facts::types::IndentationRegion;
+use crate::domain::node::types::SyntaxFile;
 
 use ryo_language::{Dictionary, FileRows, TableFill};
 
@@ -9,7 +10,9 @@ pub(crate) trait IndentRegion {
     /// Fills `indent-region` rows for `file` directly into `sink`, interning indentation prefixes in `words`.
     fn fill(
         &self,
-        file: &mut PythonFile<'_>,
+        file: &SyntaxFile<'_>,
+        regions: &mut Vec<IndentationRegion>,
+        open: &mut Vec<IndentationRegion>,
         words: &mut Dictionary,
         sink: &mut (impl TableFill + ?Sized),
     ) -> FileRows;

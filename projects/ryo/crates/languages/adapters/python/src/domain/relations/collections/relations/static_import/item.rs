@@ -22,11 +22,11 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Reads the `static-import` rows of one Python file from its syntax tree.
-pub(crate) struct StaticImportItem;
+pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-import` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StaticImportItem => ryo_language::StaticImport, walk(PythonWalk) |file, words, rows| {
+    StaticImportItem<I> => ryo_language::StaticImport, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticImport as ryo_language::RelationsItem>::Row;
         // The owner of a node is the scope the model says it is evaluated in.

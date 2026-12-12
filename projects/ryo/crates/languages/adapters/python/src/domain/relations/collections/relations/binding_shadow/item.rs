@@ -7,10 +7,10 @@ use crate::domain::keyed_rows::service::KeyedRowsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `binding_shadow` rows of one Python file from its syntax tree.
-pub(crate) struct BindingShadowItem;
+pub(crate) struct BindingShadowItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    BindingShadowItem => ryo_language::BindingShadow, walk(PythonWalk) |file, words, rows| {
+    BindingShadowItem<I> => ryo_language::BindingShadow, walk(PythonWalk<I>) |file, words, rows| {
         BindingFactsService.binding_shadow_rows(file, words, rows);
     }
     key(ryo_language::Column::BindingShadow(ryo_language::BindingShadowColumn::Binding)) |file, words, key, rows| {

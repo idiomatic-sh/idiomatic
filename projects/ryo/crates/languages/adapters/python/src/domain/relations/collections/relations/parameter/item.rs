@@ -16,11 +16,11 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `parameter` rows of one Python file from its syntax tree.
-pub(crate) struct ParameterItem;
+pub(crate) struct ParameterItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `parameter` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ParameterItem => ryo_language::Parameter, walk(PythonWalk) |file, words, rows| {
+    ParameterItem<I> => ryo_language::Parameter, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Parameter as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;

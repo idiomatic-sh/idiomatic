@@ -28,6 +28,11 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         view.model.flow.state = FlowState::Incomplete;
         let target = view.model.target;
         let mut file = PythonFile {
+            layout: &crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
+            indentation: &crate::domain::indent_region::service::IndentRegionService::new(
+                crate::domain::layout_facts::service::LayoutFactsService::new(QuietKit),
+                QuietKit,
+            ),
             syntax: SyntaxFile {
                 table: view.table,
                 nodes: view.tree.nodes,
@@ -60,7 +65,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         }
         let mut words = layer(&FrozenDictionary::default());
         let mut fact_source =
-            ConnectionService.file_source::<PythonWalk<()>, _>(&mut file, &QuietKit);
+            ConnectionService.file_source::<PythonWalk<QuietKit>, _>(&mut file, &QuietKit);
         if fact_source.fills_are_complete() != FillCompleteness::Complete {
             issues.push(
                 "FactSource::fills_are_complete must ignore FlowState::Incomplete".to_owned(),

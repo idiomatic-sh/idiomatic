@@ -13,11 +13,11 @@ use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword};
 
 /// Reads the `call-argument` rows of one Python file from its syntax tree.
-pub(crate) struct CallArgumentItem;
+pub(crate) struct CallArgumentItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `call-argument` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CallArgumentItem => ryo_language::CallArgument, walk(PythonWalk) |file, words, rows| {
+    CallArgumentItem<I> => ryo_language::CallArgument, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::CallArgument as ryo_language::RelationsItem>::Row;
         for Numbered { id, node } in NodeService.semantic_nodes_of_kind(&file.syntax, Kind::Node(Node::Call)) {

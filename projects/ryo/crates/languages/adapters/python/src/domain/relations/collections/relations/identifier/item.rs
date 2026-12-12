@@ -12,11 +12,11 @@ use crate::domain::syntax::types::Kind as TypedKind;
 
 use ruff_python_ast::AnyNodeRef;
 /// Python lexical identifier occurrences.
-pub(crate) struct IdentifierItem;
+pub(crate) struct IdentifierItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `identifier` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    IdentifierItem => ryo_language::Identifier, walk(PythonWalk) |file, words, rows| {
+    IdentifierItem<I> => ryo_language::Identifier, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Identifier as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {

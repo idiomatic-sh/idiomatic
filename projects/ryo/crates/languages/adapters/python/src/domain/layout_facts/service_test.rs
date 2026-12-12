@@ -51,23 +51,30 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let pairing = LayoutFactsService.token_links(file, &mut stack, &mut |link| {
-            let (from, to) = (
-                <&str>::from(NodeService.written(file, link.source)),
-                <&str>::from(NodeService.written(file, link.target)),
-            );
-            shown.push(format!(
-                "{} {from:?}>{to:?}",
-                <&str>::from(TokenLinksService.link_kind(link.kind))
-            ));
-        });
+        let pairing = LayoutFactsService::new(crate::fixtures::contract::QuietKit).token_links(
+            file,
+            &mut stack,
+            &mut |link| {
+                let (from, to) = (
+                    <&str>::from(NodeService.written(file, link.source)),
+                    <&str>::from(NodeService.written(file, link.target)),
+                );
+                shown.push(format!(
+                    "{} {from:?}>{to:?}",
+                    <&str>::from(TokenLinksService.link_kind(link.kind))
+                ));
+            },
+        );
         if pairing == Pairing::Lost {
             shown.push("pairing lost".to_owned());
         }
         let mut regions = Vec::new();
         let mut open = Vec::new();
-        if LayoutFactsService.indent_regions(file, &mut regions, &mut open)
-            == SyntaxCompleteness::Complete
+        if LayoutFactsService::new(crate::fixtures::contract::QuietKit).indent_regions(
+            file,
+            &mut regions,
+            &mut open,
+        ) == SyntaxCompleteness::Complete
         {
             shown.extend(regions.iter().map(|region| {
                 format!(
@@ -78,8 +85,8 @@ fn subject(source: Input) -> &'static str {
             }));
         }
         let mut lines = FileLines::default();
-        LayoutFactsService.line_starts(file, &mut lines);
-        let last = LayoutFactsService.line_place(
+        LayoutFactsService::new(crate::fixtures::contract::QuietKit).line_starts(file, &mut lines);
+        let last = LayoutFactsService::new(crate::fixtures::contract::QuietKit).line_place(
             &lines,
             Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
         );

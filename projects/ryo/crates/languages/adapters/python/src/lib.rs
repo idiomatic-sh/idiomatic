@@ -119,6 +119,11 @@ where
 {
     let walk = PythonWalk {
         ports: WalkPorts {
+            layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+            indentation: domain::indent_region::service::IndentRegionService::new(
+                domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+                instruments.clone(),
+            ),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
                 instruments.clone(),
             ),
@@ -184,6 +189,11 @@ where
 {
     let walk = PythonWalk {
         ports: WalkPorts {
+            layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+            indentation: domain::indent_region::service::IndentRegionService::new(
+                domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+                instruments.clone(),
+            ),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
                 instruments.clone(),
             ),

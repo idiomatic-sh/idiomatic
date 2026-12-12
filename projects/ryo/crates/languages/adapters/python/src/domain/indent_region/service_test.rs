@@ -1,7 +1,6 @@
 //! Unit tests for Python's named `indent-region` relation.
 
 use super::constants::INDENT_REGION;
-use super::service::IndentRegionService;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::ColumnSink;
@@ -12,23 +11,53 @@ use ryo_language::{
 };
 
 /// Source snippet fed into the `indent-region` named relation test.
-type Input = &'static [u8];
-/// `(column_count, row_count)` emitted for the snippet.
-type Value = (usize, usize);
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    /// Production walk over one file.
+    Walk(&'static [u8]),
+    /// Reuse a scan's buffers after a failed lex.
+    Reuse,
+}
+/// Scenario exercised by a row in the case table.
+type Input = Scenario;
+/// `(complete, column_count, row_count)` emitted for the snippet.
+type Value = (bool, usize, usize);
 /// Failure type (infallible in these cases).
 type Failure = ();
 
 /// Test cases for the `indent_region` service.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("nested_blocks_emit_expected_schema_and_rows"),
-    word: Word::Succeeds,
-    input: || b"def outer():\n    if True:\n        x = 1\n    return 2\n",
-    expect: Expect::Value((7_usize, 3_usize)),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("unfinished_string_refuses_partial_indentation_rows"),
+        word: Word::Succeeds,
+        input: || Input::Walk(b"if x:\n    value = \"\"\"unterminated\n"),
+        expect: Expect::Value((false, 0_usize, 0_usize)),
+    },
+    Case {
+        name: CaseName("flat_module_has_only_the_root_region"),
+        word: Word::Succeeds,
+        input: || Input::Walk(b"x = 1\ny = 2\n"),
+        expect: Expect::Value((true, 7_usize, 1_usize)),
+    },
+    Case {
+        name: CaseName("nested_blocks_emit_expected_schema_and_rows"),
+        word: Word::Succeeds,
+        input: || Input::Walk(b"def outer():\n    if True:\n        x = 1\n    return 2\n"),
+        expect: Expect::Value((true, 7_usize, 3_usize)),
+    },
+    Case {
+        name: CaseName("incomplete_scan_discards_previously_built_regions"),
+        word: Word::Succeeds,
+        input: || Input::Reuse,
+        expect: Expect::Value((false, 0, 0)),
+    },
+];
 
-/// Runs `indent-region` over `source` and returns `(columns, rows)`.
-fn subject(source: Input) -> Value {
-    let _: IndentRegionService = IndentRegionService;
+/// Runs `indent-region` over `source` and returns `(complete, columns, rows)`.
+fn subject(input: Input) -> Value {
+    let Input::Walk(source) = input else {
+        return reused();
+    };
     assert_eq!(INDENT_REGION.name, name_ref_literal(b"indent-region"));
     assert_eq!(INDENT_REGION.columns.len(), 7_usize);
 
@@ -51,6 +80,7 @@ fn subject(source: Input) -> Value {
         notes: NoteRequest::Unwanted,
         words: ryo_language::WordRequest::Unwanted,
     };
+    let mut complete = None;
     let mut column_count = 0_usize;
     let mut row_count = 0_usize;
     let visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
@@ -63,7 +93,11 @@ fn subject(source: Input) -> Value {
         };
         let results = file.facts.named(named_req, &mut sinks);
         assert_eq!(results.len(), 1_usize);
-        assert!(matches!(results[0], Ok(FileRows::Complete)));
+        complete = Some(matches!(results.first(), Some(Ok(FileRows::Complete))));
+        assert!(matches!(
+            results.first(),
+            Some(Ok(FileRows::Complete | FileRows::Partial(_)))
+        ));
         column_count = sink.columns.len();
         row_count = sink.columns.first().map_or(0_usize, Vec::len);
         assert_eq!(sink.puts, column_count);
@@ -71,10 +105,41 @@ fn subject(source: Input) -> Value {
         sink.recycle();
     });
     assert_eq!(visited, Ok(()), "visit must succeed: {visited:?}");
-    (column_count, row_count)
+    (complete.expect("the visitor ran"), column_count, row_count)
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Run a complete scan followed by a failed scan through the same buffers.
+fn reused() -> Value {
+    use super::interface::IndentRegion as _;
+    use super::service::IndentRegionService;
+    use crate::domain::layout_facts::service::LayoutFactsService;
+    use ryo_language::SyntaxCompleteness;
+    let mut result = None;
+    crate::fixtures::syntax_files::with_file("if True:\n    pass\n", &mut |syntax| {
+        let reader = IndentRegionService::new(LayoutFactsService::new(QuietKit), QuietKit);
+        let mut regions = Vec::new();
+        let mut open = Vec::new();
+        let mut words = layer(&ryo_language::FrozenDictionary::default());
+        let mut sink = ColumnSink::default();
+        assert!(matches!(
+            reader.fill(syntax, &mut regions, &mut open, &mut words, &mut sink),
+            FileRows::Complete
+        ));
+        assert_eq!(regions.len(), 2);
+        sink.recycle();
+        let mut broken = *syntax;
+        broken.completeness.lexical = SyntaxCompleteness::Incomplete;
+        let answer = reader.fill(&broken, &mut regions, &mut open, &mut words, &mut sink);
+        result = Some((
+            matches!(answer, FileRows::Complete),
+            sink.columns.len(),
+            regions.len(),
+        ));
+    });
+    result.expect("the visitor ran")
 }

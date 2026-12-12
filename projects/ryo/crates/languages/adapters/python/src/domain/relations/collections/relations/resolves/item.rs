@@ -7,10 +7,10 @@ use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `resolves` rows of one Python file from its syntax tree.
-pub(crate) struct ResolvesItem;
+pub(crate) struct ResolvesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ResolvesItem => ryo_language::Resolves, walk(PythonWalk) |file, words, rows| {
+    ResolvesItem<I> => ryo_language::Resolves, walk(PythonWalk<I>) |file, words, rows| {
         LexicalFactsService.resolves_rows(file, words, rows);
     }
     key(ryo_language::Column::Resolves(ryo_language::ResolvesColumn::Occurrence)) |file, words, key, rows| {

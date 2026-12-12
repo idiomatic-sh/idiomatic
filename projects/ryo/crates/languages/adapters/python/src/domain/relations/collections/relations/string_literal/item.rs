@@ -24,11 +24,11 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Reads the `string-literal` rows of one Python file from its syntax tree.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `string-literal` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StringLiteralItem => ryo_language::StringLiteral, walk(PythonWalk) |file, words, rows| {
+    StringLiteralItem<I> => ryo_language::StringLiteral, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StringLiteral as ryo_language::RelationsItem>::Row;
         // The owner of a node is the scope the model says it is evaluated in.

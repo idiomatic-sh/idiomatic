@@ -3,11 +3,11 @@
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the parser target configured for the current source.
-pub(crate) struct LanguageTargetItem;
+pub(crate) struct LanguageTargetItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `language-target` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    LanguageTargetItem => ryo_language::LanguageTarget, walk(PythonWalk) |file, words, rows| {
+    LanguageTargetItem<I> => ryo_language::LanguageTarget, walk(PythonWalk<I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::LanguageTarget as ryo_language::RelationsItem>::Row;
         rows.write(Row {
