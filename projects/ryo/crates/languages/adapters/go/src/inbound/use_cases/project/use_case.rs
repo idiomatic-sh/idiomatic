@@ -200,6 +200,24 @@ where
     }
 
     fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, Linked>> {
-        reads_manifests::<AnalyzedSourceItem>()
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>()
     }
+}
+
+/// Compile each manifest dispatch against the Go project model.
+pub(crate) struct GoManifests;
+
+impl<P, I> ryo_language::ManifestPlan<ProjectContract<P, I>> for GoManifests
+where
+    P: ProjectPorts,
+    I: ryo_language::Instruments,
+{
+    type AnalyzedSource = AnalyzedSourceItem;
+    type FilePackage = ryo_language::RegisteredManifest;
+    type ManifestDiagnostic = ryo_language::RegisteredManifest;
+    type ModuleIdentity = ryo_language::RegisteredManifest;
+    type PackageDependency = ryo_language::RegisteredManifest;
+    type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
+    type SourceDependency = ryo_language::RegisteredManifest;
+    type WorkspaceMember = ryo_language::RegisteredManifest;
 }

@@ -24,12 +24,14 @@ roles = ["expected"]
 sha256 = "11c1b1b481cbb709777995d719d1b02e75eab09b4297dfa281afc0fde24831cd"
 
 [components]
+"manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
 "notes.extract" = "src/domain/fact_notes/service.rs"
 "notes.read" = "src/outbound/notes/adapters/postcard/adapter.rs"
 "notes.write" = "src/outbound/notes/adapters/postcard/adapter.rs"
 "fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
 
 [operations]
+"manifest.analyzed_source" = 1
 "notes.extract" = 1
 "notes.read" = 1
 "notes.write" = 1
@@ -42,6 +44,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"manifest.analyzed_source" = "ryo_go::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 "notes.extract" = "ryo_go::domain::fact_notes::service::FactNotesService.noted"
 "notes.read" = "ryo_go::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
 "notes.write" = "ryo_go::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
@@ -61,5 +64,11 @@ counts = {}
 [[points]]
 operation = "notes.extract"
 point = "ryo_go::domain::fact_notes::service::FactNotesService.noted"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.analyzed_source"
+point = "ryo_go::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 calls = 1
 counts = {}
