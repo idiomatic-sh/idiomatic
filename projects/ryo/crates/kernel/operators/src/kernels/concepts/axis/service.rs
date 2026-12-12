@@ -716,24 +716,34 @@ where
     Ok(())
 }
 
-/// Execute an axis kernel over a materialized edge relation reader.
-pub(crate) fn run_filled<S, P>(
-    args: &AxisArguments,
-    shapes: &[Shape],
-    source: &S::Reader<'_>,
-    domain: &S::Reader<'_>,
-    edge_rows: S::Reader<'_>,
-    out: &mut impl RowWrite,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-    P: PlanInputs<S>,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::MaterializedAxis for Owner
 {
-    let [s0, s1, s2, ..] = shapes else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let links = row_links::<P, _>(edge_rows, s1)?;
-    axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
+    fn run_filled<S, P>(
+        &self,
+        args: &AxisArguments,
+        shapes: &[Shape],
+        source: &S::Reader<'_>,
+        domain: &S::Reader<'_>,
+        edge_rows: S::Reader<'_>,
+        out: &mut impl RowWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+        P: PlanInputs<S>,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::run_filled)).into(),
+            || {
+                let [s0, s1, s2, ..] = shapes else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let links = row_links::<P, _>(edge_rows, s1)?;
+                axis_run::<S, P, _>(args, source, s0, domain, s2, &links, out)
+            },
+        )
+    }
 }
 
 /// Execute an axis kernel over the native syntax tree extent.

@@ -49,3 +49,10 @@ point = "ryo_operators::kernels::service::kernel"
 calls = 2
 counts = {}
 outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "select"
+point = "ryo_operators::kernels::concepts::band::service::run_pair"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }

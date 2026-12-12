@@ -24,3 +24,54 @@ fn resolves_axis_extent_and_executes_axis_workload() {
         NodeTable::Materialized(_) | NodeTable::Empty
     ));
 }
+
+#[test]
+fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
+    use super::interface::MaterializedAxis as _;
+    use crate::{Direction, OperatorCall, OperatorFault, test_tables, test_worker};
+    use ryo_table::TableWrite as _;
+    let work = workload(OperatorName::Axis, 4, Off).unwrap();
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let OperatorCall::Axis(args) = &bound.call else {
+        panic!("axis fixture");
+    };
+    let tables = &work.input.tables;
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = test_worker::kernels(kit.clone());
+    let run = |direction, shapes: &[ryo_table::Shape]| {
+        let mut call = *args;
+        call.direction = direction;
+        let mut out = test_tables::TestWriter::new(&bound.shape);
+        let result = kernels.run_filled::<test_tables::Store, test_worker::Inputs>(
+            &call,
+            shapes,
+            &tables[0].reader(),
+            &tables[2].reader(),
+            tables[1].reader(),
+            &mut out,
+        );
+        assert_eq!(out.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+        result
+    };
+    assert_eq!(run(Direction::Child, &[]), Err(OperatorFault::MissingInput));
+    assert_eq!(
+        run(Direction::Deep, &bound.source_shapes),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(
+        run(Direction::NextSibling, &bound.source_shapes),
+        Err(OperatorFault::WrongBinding)
+    );
+    for index in 0..3 {
+        let mut malformed = bound.source_shapes.clone();
+        malformed[index] = ryo_table::Shape::from(Vec::new());
+        assert!(matches!(
+            run(Direction::Child, &malformed),
+            Err(OperatorFault::NoColumnNamed(_))
+        ));
+    }
+    let snapshot = kit.snapshot().expect("all axis failures closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::axis::service::run_filled"];
+    assert_eq!(point.calls, 6);
+    assert_eq!(point.outcomes["Failed"], 6);
+}

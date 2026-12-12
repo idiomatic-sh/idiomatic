@@ -1,5 +1,6 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
 use super::schema::{KernelDispatch, PullKind, PullRequest};
+use crate::kernels::concepts::axis::interface::MaterializedAxis as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
 use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
@@ -483,7 +484,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                         let Some(edge_rows) = edge_rows else {
                             return Err(OperatorFault::MissingInput);
                         };
-                        axis_kernel::run_filled::<S, P>(
+                        self.run_filled::<S, P>(
                             args,
                             &node.source_shapes,
                             source,

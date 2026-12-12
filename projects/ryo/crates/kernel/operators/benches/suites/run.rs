@@ -106,28 +106,46 @@ impl<const PROJECT: bool> ReplayCase<ryo_replay::RecordingKit> for BoundItemRepl
     }
 }
 
-/// Reuse the aggregate case's restored inputs and independent output oracle while timing only its item.
-pub(crate) trait PhysicalItem: ReplayCase<ryo_replay::ComponentKit> {
+/// Reuse the restored inputs and independent output oracle at either scope.
+pub(crate) trait PhysicalOperation<const SERVICE: bool = false>:
+    ReplayCase<ryo_replay::ComponentKit>
+{
     /// Individually runnable operation for the private owning source.
-    const ITEM: OperationId;
+    const ISOLATED: OperationId;
+    /// Name of the worker service when selected separately.
+    const POINT: Option<&'static str> = None;
 }
-impl PhysicalItem for crate::kernels::BandReplay {
-    const ITEM: OperationId = OperationId::new("item.select");
+impl PhysicalOperation for crate::kernels::BandReplay {
+    const ISOLATED: OperationId = OperationId::new("item.select");
 }
-impl PhysicalItem for crate::kernels::AxisReplay {
-    const ITEM: OperationId = OperationId::new("item.axis");
+impl PhysicalOperation for crate::kernels::AxisReplay {
+    const ISOLATED: OperationId = OperationId::new("item.axis");
 }
-impl PhysicalItem for crate::kernels::CaptureReplay {
-    const ITEM: OperationId = OperationId::new("item.capture");
+impl PhysicalOperation for crate::kernels::CaptureReplay {
+    const ISOLATED: OperationId = OperationId::new("item.capture");
 }
-impl PhysicalItem for crate::kernels::AntijoinReplay {
-    const ITEM: OperationId = OperationId::new("item.antijoin");
+impl PhysicalOperation for crate::kernels::AntijoinReplay {
+    const ISOLATED: OperationId = OperationId::new("item.antijoin");
+}
+
+impl PhysicalOperation<true> for crate::kernels::AxisReplay {
+    const ISOLATED: OperationId = OperationId::new("kernel.run-filled");
+    const POINT: Option<&'static str> =
+        Some("ryo_operators::kernels::concepts::axis::service::run_filled");
+}
+
+impl PhysicalOperation<true> for crate::kernels::BandReplay {
+    const ISOLATED: OperationId = OperationId::new("kernel.run-pair");
+    const POINT: Option<&'static str> =
+        Some("ryo_operators::kernels::concepts::band::service::run_pair");
 }
 
 /// Run the measured production body below the regular kernel dispatch.
-pub(crate) struct IsolatedReplay<T>(std::marker::PhantomData<T>);
-impl<T: PhysicalItem> ReplayCase<ryo_replay::RecordingKit> for IsolatedReplay<T> {
-    const OPERATION: OperationId = T::ITEM;
+pub(crate) struct IsolatedReplay<T, const SERVICE: bool = false>(std::marker::PhantomData<T>);
+impl<T: PhysicalOperation<SERVICE>, const SERVICE: bool> ReplayCase<ryo_replay::RecordingKit>
+    for IsolatedReplay<T, SERVICE>
+{
+    const OPERATION: OperationId = T::ISOLATED;
     type Prepared = T::Prepared;
     type Expected = T::Expected;
     type Output<'a>
@@ -138,7 +156,10 @@ impl<T: PhysicalItem> ReplayCase<ryo_replay::RecordingKit> for IsolatedReplay<T>
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        T::prepare(capture, kit.component())
+        T::prepare(
+            capture,
+            T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         T::run(state)

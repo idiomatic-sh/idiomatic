@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 
 [components]
+"kernel.run-pair" = "src/kernels/concepts/band/service.rs"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"kernel.run-pair" = 1
 "item.select" = 1
 band = 1
 
@@ -62,6 +64,27 @@ counts = {}
 [[points]]
 operation = "band"
 point = "ryo_operators::kernels::service::kernel"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.run-pair"
+point = "ryo_operators::kernels::concepts::band::service::run_pair"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "band"
+point = "ryo_operators::kernels::concepts::band::service::run_pair"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "item.select"
+point = "ryo_operators::kernels::concepts::band::service::run_pair"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
