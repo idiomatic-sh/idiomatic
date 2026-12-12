@@ -6,11 +6,9 @@ use crate::lower::constants::{PlanCount, PlanPoint};
 use crate::passes::concepts::expressions::service::{conjuncts, step_inputs};
 use crate::passes::concepts::expressions::types::MarkCount;
 use crate::passes::concepts::reachability::service::{
-    kept_source, multiplicity_view, probed_source,
+    SemijoinAnalysis, kept_source, probed_source,
 };
-use crate::passes::concepts::reachability::types::{
-    JoinTestPolicy, MultiplicityView, ProbePatch, Worked,
-};
+use crate::passes::concepts::reachability::types::{JoinTestPolicy, ProbePatch};
 use crate::passes::concepts::select_marks::types::{PushdownPatch, PushdownTotality};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
@@ -106,39 +104,25 @@ impl From<MarkCount> for MeasurementCount {
 /// Select rewrites that preserve the multiplicity observed by downstream readers.
 #[derive(Debug)]
 pub(crate) struct SelectMarks<I> {
+    /// Resolve eligible probe sides before mutating any select.
+    analysis: SemijoinAnalysis<I>,
     /// Shared with the enclosing pass sequence.
     instruments: I,
 }
 
 impl<I: Instruments> SelectMarks<I> {
     /// Bind the recorder once for every pack handled by the planner.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            analysis: SemijoinAnalysis::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Mark every eligible two-source select as a semijoin.
     pub(crate) fn mark_semijoins(&self, steps: &mut Steps) {
         let start = self.instruments.enter(PlanPoint::PassSemijoins.into());
-        let all_calls = calls(steps);
-        let mut memo = vec![Worked::Open; all_calls.len()];
-        let patches: Vec<ProbePatch> = all_calls
-            .iter()
-            .enumerate()
-            .filter_map(|(place, step)| {
-                let OperatorCall::Select(select) = step else {
-                    return None;
-                };
-                let step_number = StepNumber::from(place);
-                let kept = kept_source(select, JoinTestPolicy::Required)?;
-                if multiplicity_view(steps, &mut memo, step_number) != MultiplicityView::Blind {
-                    return None;
-                }
-                Some(ProbePatch {
-                    step: step_number,
-                    probed: probed_source(kept),
-                })
-            })
-            .collect();
+        let patches = self.analysis.find_probes(steps);
         for patch in &patches {
             if let Some(OperatorCall::Select(select)) = calls(steps).get(usize::from(patch.step)) {
                 let mut next = select.clone();

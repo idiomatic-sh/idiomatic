@@ -5,9 +5,11 @@ use crate::expansion::types::Steps;
 use crate::passes::concepts::expressions::service::{aliases_read, conjuncts, read_alias};
 use crate::passes::concepts::expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
-    Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, RowBehavior, Worked,
+    Distinctness, InputRole, JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior,
+    Worked,
 };
 use hashbrown::HashSet;
+use instrumentation::Instruments;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
@@ -303,5 +305,46 @@ pub(crate) fn kept_source(select: &SelectArguments, policy: JoinTestPolicy) -> O
         (Some(alias), None) if &alias == first_alias => Some(KeptSource::First),
         (Some(alias), None) if &alias == second_alias => Some(KeptSource::Second),
         (Some(_) | None, Some(_) | None) => None,
+    }
+}
+
+/// Find two-source selects whose readers cannot observe duplicate rows.
+#[derive(Debug)]
+pub(crate) struct SemijoinAnalysis<I> {
+    /// Shared with the enclosing semijoin pass.
+    instruments: I,
+}
+
+impl<I: Instruments> SemijoinAnalysis<I> {
+    /// Bind the adapter for all packs.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Follow readers once per pack and return only eligible probe sides.
+    pub(crate) fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch> {
+        let point = concat!(module_path!(), stringify!(::find_probes)).into();
+        self.instruments.measure(point, || {
+            let all_calls = calls(steps);
+            let mut memo = vec![Worked::Open; all_calls.len()];
+            all_calls
+                .iter()
+                .enumerate()
+                .filter_map(|(place, step)| {
+                    let OperatorCall::Select(select) = step else {
+                        return None;
+                    };
+                    let step_number = StepNumber::from(place);
+                    let kept = kept_source(select, JoinTestPolicy::Required)?;
+                    if multiplicity_view(steps, &mut memo, step_number) != MultiplicityView::Blind {
+                        return None;
+                    }
+                    Some(ProbePatch {
+                        step: step_number,
+                        probed: probed_source(kept),
+                    })
+                })
+                .collect()
+        })
     }
 }

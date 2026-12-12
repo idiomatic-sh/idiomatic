@@ -309,29 +309,32 @@ pub(crate) fn passes_mark(
     Ok(())
 }
 
+/// Archived mark counts and probe sides derived from the unmarked graph.
+pub(crate) struct ProbeExpected {
+    /// Captured pass counters.
+    summary: Vec<String>,
+    /// Independent probe side for each eligible step.
+    probes: Vec<String>,
+}
+
 /// Price only the semijoin analysis within the production pass sequence.
 pub(crate) struct SemijoinsReplay;
 
 impl ReplayCase<ryo_replay::RecordingKit> for SemijoinsReplay {
     const OPERATION: OperationId = OperationId::new("plan.passes.semijoins");
     type Prepared = PassesInput<ryo_replay::ComponentKit>;
-    type Expected = (Vec<String>, Vec<String>);
+    type Expected = ProbeExpected;
     type Output<'a> = &'a Steps;
 
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let Preparation { prepared, expected } = prepare_passes(
+        prepare_semijoins(
             capture,
             kit.at_point("plan.passes.semijoins"),
             Self::OPERATION,
-        )?;
-        let probes = projected_probes(&prepared.steps);
-        Ok(Preparation {
-            prepared,
-            expected: (expected, probes),
-        })
+        )
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -339,7 +342,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SemijoinsReplay {
     }
 
     fn verify<'a>(
-        (summary, probes): &Self::Expected,
+        ProbeExpected { summary, probes }: &Self::Expected,
         actual: Self::Output<'a>,
         checks: &mut OracleChecks,
     ) where
@@ -443,4 +446,49 @@ fn projected_probes(steps: &Steps) -> Vec<String> {
             Some(format!("{index}:{probe}"))
         })
         .collect()
+}
+
+/// Determine expected probe sides from unmarked steps before executing the pass.
+fn prepare_semijoins(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+    operation: OperationId,
+) -> Result<Preparation<PassesInput<ryo_replay::ComponentKit>, ProbeExpected>, ReplayError> {
+    let Preparation { prepared, expected } = prepare_passes(capture, kit, operation)?;
+    let probes = projected_probes(&prepared.steps);
+    Ok(Preparation {
+        prepared,
+        expected: ProbeExpected {
+            summary: expected,
+            probes,
+        },
+    })
+}
+
+/// Measure candidate analysis before semijoin rewrites begin.
+pub(crate) struct ProbeAnalysisReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for ProbeAnalysisReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.probe-analysis");
+    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Expected = ProbeExpected;
+    type Output<'a> = &'a Steps;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_semijoins(
+            capture,
+            kit.at_point("ryo_plan::passes::concepts::reachability::service::find_probes"),
+            Self::OPERATION,
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        SemijoinsReplay::verify(expected, actual, checks);
+    }
 }

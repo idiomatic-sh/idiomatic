@@ -1,10 +1,10 @@
 //! Unit tests for multiplicity blindness and semijoin source analysis.
 
-use crate::cases::single_pack;
+use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
 use crate::passes::concepts::reachability::service::{
-    kept_source, multiplicity_view, probed_source, row_behavior,
+    SemijoinAnalysis, kept_source, multiplicity_view, probed_source, row_behavior,
 };
 use crate::passes::concepts::reachability::types::{
     JoinTestPolicy, KeptSource, MultiplicityView, RowBehavior, Worked,
@@ -42,6 +42,18 @@ fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
             }
         })
         .expect("two-source select");
+    let log = TestEventLog::default();
+    let owner = SemijoinAnalysis::new(log.clone());
+    let point = "ryo_plan::passes::concepts::reachability::service::find_probes";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    let probes = owner.find_probes(&expanded.steps);
+    let [probe] = probes.as_slice() else {
+        panic!("one eligible probe")
+    };
+    assert_eq!(probe.step, StepNumber::from(join_idx));
+    assert_eq!(probe.probed, SourceOrdinal::from(1_usize));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     let kept = kept_source(select, JoinTestPolicy::Required).expect("kept source");
     assert_eq!(kept, KeptSource::First);
     assert_eq!(probed_source(kept), SourceOrdinal::from(1_usize));

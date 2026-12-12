@@ -77,6 +77,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::lower::concepts::bases::service::collect_unique_keys",
         "ryo_plan::lower::concepts::merge::service::build_logical_plan",
         "ryo_plan::lower::concepts::canonical::service::normalize_select",
+        "ryo_plan::passes::concepts::reachability::service::find_probes",
         "plan.partition",
         "ryo_plan::partition::concepts::crossings::service::compute_rule_cut",
         "ryo_plan::partition::concepts::locality::service::classify_scopes",

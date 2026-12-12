@@ -13,6 +13,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.passes.probe-analysis" = "src/passes/concepts/reachability/service.rs"
 "plan.normalize-select" = "src/lower/concepts/canonical/service.rs"
 "plan.widen" = "src/lower/concepts/cse/service.rs"
 "plan.logical" = "src/lower/service.rs"
@@ -45,6 +46,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.passes.probe-analysis" = 1
 "plan.normalize-select" = 1
 "plan.widen" = 1
 "plan.worker-merge" = 1
@@ -927,8 +929,51 @@ point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
 calls = 270
 counts = {}
 
+[[points]]
+operation = "plan.passes.probe-analysis"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::passes::concepts::reachability::service::find_probes"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "plan.normalize-select" = ["written-scan", "normalized-scan"]
+"plan.passes.probe-analysis" = ["archived-mark-counts", "semijoin-probe-sides"]
 "plan.widen" = ["widened-scans"]
 # The measured worker graph uses each captured binding once.
 "plan.worker-merge" = ["logical-merged-nodes"]

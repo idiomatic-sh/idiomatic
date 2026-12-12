@@ -29,10 +29,7 @@ fn select_marks_marks_semijoin_and_pushdown() {
     let marks = SelectMarks::new(log.clone());
     assert_eq!(log.events(), Vec::<LogEvent>::new());
     marks.mark_semijoins(&mut expanded.steps);
-    assert!(
-        matches!(log.events().as_slice(), [LogEvent::Enter(name), LogEvent::Leave {point, counts}]
-        if name == "plan.passes.semijoins" && point == name && counts == &[("rows_out".to_owned(), 1)])
-    );
+    assert_eq!(log.events(), semijoin_events(1));
     assert_eq!(mark_counts(&mut expanded.steps).0, 0);
     assert_eq!(mark_pushdowns(&mut expanded.steps).0, 0);
     assert!(calls(&expanded.steps).iter().any(|call| matches!(
@@ -59,10 +56,7 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
     });
     let log = TestEventLog::default();
     SelectMarks::new(log.clone()).mark_semijoins(&mut expanded.steps);
-    assert!(
-        matches!(log.events().as_slice(), [LogEvent::Enter(name), LogEvent::Leave {point, counts}]
-        if name == "plan.passes.semijoins" && point == name && counts == &[("rows_out".to_owned(), 0)])
-    );
+    assert_eq!(log.events(), semijoin_events(0));
     assert_eq!(mark_pushdowns(&mut expanded.steps).0, 1);
     assert!(calls(&expanded.steps).iter().any(|call| matches!(
         call,
@@ -101,4 +95,22 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
         .expect("flattened top union");
     // 3 unique inputs (a, b, c): left + right + 1 extra (duplicate `a` dropped).
     assert_eq!(top_union.extra.len(), 1);
+}
+
+/// Candidate analysis must be wholly inside the marking pass, including the no-op case.
+fn semijoin_events(rows: u64) -> Vec<LogEvent> {
+    let pass = "plan.passes.semijoins";
+    let analysis = "ryo_plan::passes::concepts::reachability::service::find_probes";
+    vec![
+        LogEvent::Enter(pass.to_owned()),
+        LogEvent::Enter(analysis.to_owned()),
+        LogEvent::Leave {
+            point: analysis.to_owned(),
+            counts: Vec::new(),
+        },
+        LogEvent::Leave {
+            point: pass.to_owned(),
+            counts: vec![("rows_out".to_owned(), rows)],
+        },
+    ]
 }
