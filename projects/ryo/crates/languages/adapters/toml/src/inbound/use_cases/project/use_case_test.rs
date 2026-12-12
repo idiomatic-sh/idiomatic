@@ -36,16 +36,20 @@ fn subject((): Input) -> Result<Value, Failure> {
             state: ObservedEntryState::Missing,
         },
     ];
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::new(observed.clone());
+    let root = RootPath::from(String::new());
     let resolved = contract.resolve(&ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::new(observed.clone()),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        root: &root,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     })?;
     let reasons_ok = format!("{:?}", contract.module_identity()).contains("NotYetRead")
         && format!("{:?}", contract.package_dependency()).contains("NoManifests")

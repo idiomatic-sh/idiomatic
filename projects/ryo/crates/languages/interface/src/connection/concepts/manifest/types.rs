@@ -2,8 +2,8 @@
 
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    Bytes, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ProjectDependency,
-    ProjectSearchScope, Repository, RootPath, ToolMessage,
+    ByteSlice, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
+    ProjectDependency, ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
 use crate::connection::concepts::declared::types::Manifest;
 use core::fmt;
@@ -44,27 +44,36 @@ pub struct ManifestFile {
     pub text: ManifestText,
 }
 
-/// Inputs passed to a language's project reader for a repository.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectRequest {
+/// Whether a language supports per-file project resolution (`file_entries` / `file_rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PerFileSupport {
+    /// The language answers project relations for one file alone during a file visit.
+    Supported,
+    /// The language only resolves project relations across the whole repository.
+    Unsupported,
+}
+
+/// Borrowed inputs passed to a language's project reader for a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectRequest<'a> {
     /// Repository root directory where language tools run.
-    pub root: RootPath,
+    pub root: &'a RootPath,
     /// Whether repository files live on disk or in a host-supplied snapshot.
     pub repository: Repository,
     /// Declared search roots in resolution order.
-    pub search_scope: ProjectSearchScope,
+    pub search_scope: &'a ProjectSearchScope,
     /// Host-supplied inventory for an in-memory repository request.
-    pub given_inventory: GivenProjectInventory,
+    pub given_inventory: &'a GivenProjectInventory,
     /// Candidate observations collected once by the engine.
-    pub observed_entries: ObservedEntries,
+    pub observed_entries: &'a ObservedEntries,
     /// Manifest files supplied to the project reader.
-    pub manifests: Vec<ManifestFile>,
+    pub manifests: &'a [ManifestFile],
     /// Files listed in the run in file-id order.
-    pub files: Vec<FilePath>,
+    pub files: &'a [FilePath],
     /// Per-file notes written by this language, in `files` order.
-    pub notes: Vec<Bytes>,
+    pub notes: &'a [ByteSlice<'a>],
     /// Project relations requested by the run.
-    pub wanted: Vec<Relation>,
+    pub wanted: &'a [Relation],
 }
 
 /// A manifest that a language's project tools could not parse.
@@ -94,7 +103,7 @@ pub struct Resolved<D = ()> {
 /// Borrowed inputs handed to a manifest relation reader.
 pub struct ManifestInput<'a, D = ()> {
     /// Project request for the current run.
-    pub request: &'a ProjectRequest,
+    pub request: &'a ProjectRequest<'a>,
     /// Derived state computed by `ProjectUseCase::resolve`.
     pub derived: &'a D,
 }

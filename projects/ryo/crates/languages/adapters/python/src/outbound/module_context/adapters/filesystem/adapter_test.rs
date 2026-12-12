@@ -58,7 +58,8 @@ const CASES: &[Case<Given, Value, Failure>] = &[
 fn rows(
     files: &[&str],
 ) -> Result<Vec<crate::domain::module_context::types::ModuleIdentity>, ProjectError> {
-    let contexts = ModuleContextFilesystemAdapter.resolve(&request(Repository::Given, files))?;
+    let owned = request(Repository::Given, files);
+    let contexts = ModuleContextFilesystemAdapter.resolve(&owned.as_request())?;
     assert!(!contexts.partial.0);
     Ok(contexts.rows)
 }
@@ -83,8 +84,9 @@ fn disk_root_init_py() -> Result<Value, Failure> {
             reason: ryo_language::ToolMessage::from(err.to_string()),
         })?;
     }
-    let mut req = request(Repository::Disk, &["pkg/mod.py"]);
-    req.root = RootPath::from(repo.to_string_lossy().into_owned());
+    let mut owned = request(Repository::Disk, &["pkg/mod.py"]);
+    owned.root = RootPath::from(repo.to_string_lossy().into_owned());
+    let req = owned.as_request();
     let contexts = ModuleContextFilesystemAdapter.resolve(&req)?;
     assert!(
         contexts.partial.0,
@@ -175,12 +177,12 @@ fn subject(given: Given) -> Result<Value, Failure> {
         }
         Given::DiskRootInitPy => disk_root_init_py(),
         Given::PartialInventory => {
-            let mut req = request(Repository::Given, &["pkg/mod.py"]);
-            req.given_inventory = GivenProjectInventory {
+            let mut owned = request(Repository::Given, &["pkg/mod.py"]);
+            owned.given_inventory = GivenProjectInventory {
                 entries: Vec::new(),
                 completeness: ProjectInventoryCompleteness::Partial,
             };
-            let contexts = ModuleContextFilesystemAdapter.resolve(&req)?;
+            let contexts = ModuleContextFilesystemAdapter.resolve(&owned.as_request())?;
             assert!(
                 contexts.partial.0,
                 "Partial Given inventory must treat unlisted __init__.py as Unknown"

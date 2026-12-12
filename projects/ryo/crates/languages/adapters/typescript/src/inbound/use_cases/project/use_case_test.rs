@@ -55,7 +55,8 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
         Asked::Links => vec![Relation::SourceDependency],
         Asked::PackagesOnly => vec![Relation::PackageDependency],
     };
-    let resolved = language.resolve(&request(files, wanted))?;
+    let owned = request(files, wanted);
+    let resolved = owned.with_request(|req| language.resolve(req))?;
     Ok((
         language.manifests().len(),
         resolved.derived.packages.entries.len(),
@@ -67,9 +68,7 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    let counts = fake_resolve_counts(
-        ManifestReadingFake,
-        &request(&[("package.json", "{}")], vec![Relation::PackageDependency]),
-    );
+    let owned = request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
+    let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake, req));
     assert_eq!(counts, Ok((1, 0)));
 }

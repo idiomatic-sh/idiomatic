@@ -61,6 +61,9 @@ impl WalkEngine for DeclaringWalk {
     fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
+    fn render_support(&self) -> ryo_language::RenderSupport {
+        ryo_language::RenderSupport::Unsupported
+    }
     fn skips(&self) -> &'static [SkippedDirectory] {
         &[]
     }
@@ -86,10 +89,17 @@ impl ProjectEngine for StubProject {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+    fn file_entries(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
     fn file_rows(
         &self,
-        _: &ProjectRequest,
+        _: &ProjectRequest<'_>,
         _: FileId,
         _: &Bytes,
         _: &ObservedEntries,
@@ -106,13 +116,13 @@ impl ProjectEngine for StubProject {
     }
     fn project(
         &self,
-        _: &ProjectRequest,
+        _: &ProjectRequest<'_>,
         _: &mut Symbols,
         _: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 }
 
 pub(super) fn connection_declaring(

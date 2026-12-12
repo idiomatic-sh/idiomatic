@@ -96,9 +96,8 @@ where
 
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    self, AbsenceCause, Bytes, FileId, ManifestName, ManifestReader, ObservedEntries,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Resolved, RowWriter, SourcePath,
-    Support, Symbols,
+    self, AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
+    ProjectEntries, ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
 /// `{{ part }}`, implementing `{{ trait }}`.
@@ -113,27 +112,7 @@ impl {{ part | pascal }}Contract {
 
 impl ProjectUseCase for {{ part | pascal }}Contract {
     type Derived = ();
-
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
+    type PerFile = NoPerFileProject;
 
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
@@ -441,9 +420,8 @@ given.files.'use_case.rs' = '''
 
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    self, AbsenceCause, Bytes, FileId, ManifestName, ManifestReader, ObservedEntries,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Resolved, RowWriter, SourcePath,
-    Support, Symbols,
+    self, AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
+    ProjectEntries, ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
 pub(crate) struct ProjectContract;
@@ -456,9 +434,8 @@ impl ProjectContract {
 
 impl ProjectUseCase for ProjectContract {
     type Derived = ();
+    type PerFile = NoPerFileProject;
 
-    fn file_entries(&self, _request: &ProjectRequest, _file: FileId, _bytes: &Bytes, _out: &mut ProjectEntries) {}
-    fn file_rows(&self, _request: &ProjectRequest, _file: FileId, _bytes: &Bytes, _observed: &ObservedEntries, _symbols: &mut Symbols, _rows: &mut impl RowWriter) -> Result<Resolved, ProjectError> { Err(ProjectError::Unsupported) }
     fn manifests(&self) -> &'static [ManifestName] { &[] }
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole { ryo_language::primary_role_from_manifests(path, self.manifests().iter().copied()) }
     fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
@@ -490,9 +467,8 @@ given.params = { lang = 'python', part = 'project', trait = 'ryo_language::proje
 given.files.'use_case.rs' = '''
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    self, AbsenceCause, Bytes, FileId, ManifestName, ManifestReader, ObservedEntries,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Resolved, RowWriter, SourcePath,
-    Support, Symbols,
+    self, AbsenceCause, ManifestName, ManifestReader, NoPerFileProject, PrimaryFileRole,
+    ProjectEntries, ProjectError, ProjectRequest, Resolved, SourcePath, Support,
 };
 
 pub(crate) struct ProjectContract<E> {
@@ -508,9 +484,8 @@ impl<E> ProjectContract<E> {
 
 impl<E> ProjectUseCase for ProjectContract<E> {
     type Derived = ();
+    type PerFile = NoPerFileProject;
 
-    fn file_entries(&self, _request: &ProjectRequest, _file: FileId, _bytes: &Bytes, _out: &mut ProjectEntries) {}
-    fn file_rows(&self, _request: &ProjectRequest, _file: FileId, _bytes: &Bytes, _observed: &ObservedEntries, _symbols: &mut Symbols, _rows: &mut impl RowWriter) -> Result<Resolved, ProjectError> { Err(ProjectError::Unsupported) }
     fn manifests(&self) -> &'static [ManifestName] { &[] }
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole { ryo_language::primary_role_from_manifests(path, self.manifests().iter().copied()) }
     fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}

@@ -21,7 +21,7 @@ use ryo_language::{
     LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText, NamedRequest,
     NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability, PrimaryFileRole,
     ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest, Resolved,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, RenderContext, RenderRequest, Resolved,
     RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
     TextBytes, TextCarriage, TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError,
     WalkRequest, WalkVocabulary,
@@ -99,17 +99,24 @@ impl ProjectEngine for EmptyHost {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+    fn file_entries(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
     fn file_rows(
         &self,
-        _: &ProjectRequest,
+        _: &ProjectRequest<'_>,
         _: FileId,
         _: &Bytes,
         _: &ObservedEntries,
         _: &mut Symbols,
         _: &mut ProjectFileRows,
     ) -> ProjRes {
-        Ok(Resolved::default())
+        Err(ProjectError::Unsupported)
     }
     fn manifest_names(&self) -> &'static [ManifestName] {
         &[]
@@ -117,10 +124,10 @@ impl ProjectEngine for EmptyHost {
     fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
         PrimaryFileRole::Source
     }
-    fn project(&self, _: &ProjectRequest, _: &mut Symbols, _: &mut dyn RowWriter) -> ProjRes {
+    fn project(&self, _: &ProjectRequest<'_>, _: &mut Symbols, _: &mut dyn RowWriter) -> ProjRes {
         Ok(Resolved::default())
     }
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 }
 
 /// Generates absent filler bodies for every relation except `token_link` and `function`.
@@ -233,6 +240,14 @@ pub(crate) fn fill_functions(
     ])));
     let mut sink = store.write_filled(shape);
     let _answer = source.fill(Relation::Function, &demand, dict, &mut sink);
+    let render_context = RenderContext::from(String::new());
+    let _render = source.render(
+        RenderRequest {
+            node: Position::from(0_u32),
+            context: &render_context,
+        },
+        dict,
+    );
     store
         .filled(sink)
         .map(|slot| store.bound(&slot))
@@ -244,6 +259,7 @@ pub(crate) fn fill_functions(
 pub(crate) struct ScanWalk(pub Arc<HashMap<u32, FixtureFile>>);
 impl Fillers for ScanWalk {
     type File<'f> = WalkFile<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_relations::each_relation!(fill_only_bench_relations);
     fn function(
         file: &mut Self::File<'_>,
@@ -289,13 +305,6 @@ impl Fillers for ScanWalk {
             .collect()
     }
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ryo_language::ByteSlice<'_>, _: &mut Bytes) {}
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
     fn spells(kind: KindBits) -> TextCarriage {
         if u16::from(kind) == 0 {
             TextCarriage::Omitted

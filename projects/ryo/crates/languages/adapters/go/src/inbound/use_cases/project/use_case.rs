@@ -24,12 +24,11 @@ use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, Bytes, FileId, FilePackage, FilePath, Files as _, FilesService,
-    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, ObservedEntries,
+    AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files as _, FilesService,
+    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
     PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries,
     ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, Resolved,
-    RowWriter, SourceDependency, SourcePath, Support, Symbols, ToolMessage, WorkspaceMember,
-    absent, reads_manifests,
+    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
@@ -64,10 +63,10 @@ where
 
     /// The notes the parse left of each file of the request, in the order of its files: none for a file it left none of, or whose
     /// bytes are no note.
-    fn notes_of(&self, request: &ProjectRequest) -> Vec<Option<Note>> {
+    fn notes_of(&self, request: &ProjectRequest<'_>) -> Vec<Option<Note>> {
         let mut notes = Vec::with_capacity(request.notes.len());
-        for bytes in &request.notes {
-            let raw: &[u8] = bytes.as_slice().into();
+        for &bytes in request.notes {
+            let raw: &[u8] = bytes.into();
             if raw.is_empty() {
                 notes.push(None);
                 continue;
@@ -81,10 +80,10 @@ where
     }
 
     /// What the manifests of the request declare: the modules and workspaces, and the manifests the tool refused.
-    fn modules(&self, request: &ProjectRequest) -> GoModules {
+    fn modules(&self, request: &ProjectRequest<'_>) -> GoModules {
         let mut found = Vec::new();
         let mut refused = Vec::new();
-        for manifest in &request.manifests {
+        for manifest in request.manifests {
             let kind = ModulesService.manifestness_of(&manifest.path);
             if kind == Manifestness::Other {
                 continue;
@@ -114,26 +113,10 @@ where
     P: ProjectPorts,
 {
     type Derived = Linked;
+    type PerFile = NoPerFileProject;
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -144,9 +127,9 @@ where
         FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let modules = self.modules(request);
         let refused = modules
             .refused
@@ -161,7 +144,7 @@ where
             .iter()
             .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource));
         let derived = if links_wanted {
-            LinksService.linked(&request.files, &self.notes_of(request), modules)
+            LinksService.linked(request.files, &self.notes_of(request), modules)
         } else {
             Linked {
                 modules,
@@ -169,7 +152,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(&request.observed_entries),
+            observed_entries: ProjectContextService.receipt(request.observed_entries),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),

@@ -333,7 +333,9 @@ impl RenderRows for PhaseRender {
         mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
     ) -> Result<(), OperatorFault> {
         for _request in requests {
-            each(RenderOutcome::Unsupported(RenderReason::from(0_u8)))?;
+            each(RenderOutcome::Unsupported(RenderReason::from(
+                ryo_language::UNRENDERED_LANGUAGE_REASON,
+            )))?;
         }
         Ok(())
     }

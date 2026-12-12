@@ -2,11 +2,10 @@
 
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FileCompleteness,
-    FileRelation, FileRows, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
-    NamedRequest, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
+    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Expansions, FileCompleteness, FileRelation,
+    FileRows, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, NamedRequest,
+    ParseConfigurationIdentity, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
+    SourceWords, SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
     WalkVocabulary,
 };
 
@@ -14,6 +13,7 @@ struct MissingCapabilities;
 
 impl Fillers for MissingCapabilities {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -41,14 +41,6 @@ impl Fillers for MissingCapabilities {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

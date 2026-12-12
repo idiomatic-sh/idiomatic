@@ -445,11 +445,25 @@ macro_rules! python_fillers_body {
     };
 }
 
+impl ryo_language::SyntaxRenderer<PythonWalk<()>> for PythonWalk<()> {
+    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
+
+    fn render(
+        file: &mut PythonFile<'_>,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(render_file(file, &request, words))
+    }
+}
+
 impl Fillers for PythonWalk<()> {
     type File<'f>
         = PythonFile<'f>
     where
         Self: 'f;
+
+    type Renderer = Self;
 
     python_fillers_body!(with_direct);
 
@@ -505,20 +519,35 @@ impl Fillers for PythonWalk<()> {
     ) {
     }
 
-    fn render(
-        file: &mut Self::File<'_>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(render_file(file, &request, words))
-    }
-
     fn spells(kind: KindBits) -> TextCarriage {
         spells_of(kind)
     }
 
     fn vocabulary() -> WalkVocabulary {
         vocabulary_of()
+    }
+}
+
+impl<S, N, I, B, F, L> ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L>>
+where
+    S: SyntaxPort + 'static,
+    N: NotesPort + 'static,
+    I: Instruments,
+    B: BraceFormatSyntaxPort,
+    F: FormatSyntaxPort,
+    L: LiteralExpressionSyntaxPort,
+{
+    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
+
+    fn render(
+        file: &mut PythonWalkFile<'_, N, B, F, L>,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(with_python_file(file, |target| {
+            render_file(target, &request, words)
+        }))
     }
 }
 
@@ -535,6 +564,8 @@ where
         = PythonWalkFile<'f, N, B, F, L>
     where
         Self: 'f;
+
+    type Renderer = Self;
 
     python_fillers_body!(with_python_file);
 
@@ -689,16 +720,6 @@ where
             let note = FactNotesService.noted_walk(&target.syntax, tree, bytes);
             notes.write(&note, out);
         });
-    }
-
-    fn render(
-        file: &mut Self::File<'_>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(with_python_file(file, |target| {
-            render_file(target, &request, words)
-        }))
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

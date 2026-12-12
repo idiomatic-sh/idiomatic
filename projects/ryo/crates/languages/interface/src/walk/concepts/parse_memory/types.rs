@@ -103,3 +103,17 @@ pub struct ScratchShrinkReport {
     /// Configured maximum retained live heap ceiling.
     pub max_retained_bytes: HeapBytes,
 }
+
+/// Optional malformed manifest sample supplied to [`super::service::check_project_wanted_gate`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrokenManifestProbe<'a> {
+    /// Language has no project manifests.
+    None,
+    /// Language recognizes a manifest at `path` whose UTF-8 `text` is intentionally malformed.
+    Broken {
+        /// Repository-relative manifest path.
+        path: SourcePath<'a>,
+        /// Malformed manifest contents.
+        text: ByteSlice<'a>,
+    },
+}

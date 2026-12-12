@@ -10,7 +10,7 @@ use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    Bytes, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
+    ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::types::Languages;
@@ -18,6 +18,7 @@ use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
+use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{
     FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord, RowWriter, UnknownName,
@@ -58,25 +59,65 @@ where
     }
 }
 
-/// Builds a per-language `ProjectRequest` containing only notes authored by `number`.
-fn project_request(project: &ProjectToRead<'_>, number: LanguageNumber) -> ProjectRequest {
+/// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
+fn fill_language_notes<'a>(
+    notes: &'a [FileNote],
+    number: LanguageNumber,
+    out: &mut Vec<ByteSlice<'a>>,
+) {
+    out.clear();
+    out.reserve(notes.len());
+    for entry in notes {
+        let slice = match entry {
+            FileNote::Written {
+                language,
+                notes: written,
+            } if *language == number => written.as_slice(),
+            FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
+        };
+        out.push(slice);
+    }
+}
+
+/// Constructs a zero-clone borrowed `ProjectRequest` over `project` and `notes`.
+fn borrowed_project_request<'a>(
+    project: &'a ProjectToRead<'a>,
+    notes: &'a [ByteSlice<'a>],
+) -> ProjectRequest<'a> {
     ProjectRequest {
-        root: project.root.clone(),
+        root: project.root,
         repository: project.repository,
-        search_scope: project.search_scope.clone(),
-        given_inventory: project.given_inventory.clone(),
-        observed_entries: project.observed_entries.clone(),
-        manifests: project.manifests.to_vec(),
-        files: project.files.to_vec(),
-        notes: project
-            .notes
-            .iter()
-            .map(|entry| match entry {
-                FileNote::Written { language, notes } if *language == number => notes.clone(),
-                FileNote::Written { .. } | FileNote::Unwritten => Bytes::default(),
-            })
-            .collect(),
-        wanted: project.wanted.to_vec(),
+        search_scope: project.search_scope,
+        given_inventory: project.given_inventory,
+        observed_entries: project.observed_entries,
+        manifests: project.manifests,
+        files: project.files,
+        notes,
+        wanted: project.wanted,
+    }
+}
+
+/// Whether a linked language declares support for any relation in a project request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectDemand {
+    /// Language answers at least one requested project relation.
+    Needed,
+    /// Language answers none of the requested project relations and can be skipped.
+    Skipped,
+}
+
+/// Reports whether `language` declares support for at least one relation in `wanted`.
+fn language_wants_project(
+    language: &LanguageConnection,
+    wanted: &[ryo_relations::Relation],
+) -> ProjectDemand {
+    if wanted
+        .iter()
+        .any(|&relation| language.project().coverage(relation) == Coverage::Answers)
+    {
+        ProjectDemand::Needed
+    } else {
+        ProjectDemand::Skipped
     }
 }
 
@@ -91,10 +132,15 @@ fn run_project(
     let mut refused = Vec::new();
     let mut unlisted: Vec<FilePath> = Vec::new();
     let mut consulted: Vec<ProjectDependency> = Vec::new();
+    let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
 
     for (index, language) in languages.0.iter().enumerate() {
+        if language_wants_project(language, project.wanted) == ProjectDemand::Skipped {
+            continue;
+        }
         let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-        let request = project_request(project, number);
+        fill_language_notes(project.notes, number, &mut notes_buf);
+        let request = borrowed_project_request(project, &notes_buf);
         let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
             Ok(resolved) => resolved,
             Err(error) => {
@@ -104,7 +150,7 @@ fn run_project(
             }
         };
         if resolved.observed_entries.as_slice()
-            != ProjectContextService.entries(&request.observed_entries)
+            != ProjectContextService.entries(request.observed_entries)
         {
             return Err(LanguageError::Manifest {
                 reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
@@ -235,9 +281,14 @@ where
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectEntries));
         let mut collected = ProjectEntries::default();
+        let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
         for (index, language) in self.languages.0.iter().enumerate() {
+            if language_wants_project(language, project.wanted) == ProjectDemand::Skipped {
+                continue;
+            }
             let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-            let request = project_request(project, number);
+            fill_language_notes(project.notes, number, &mut notes_buf);
+            let request = borrowed_project_request(project, &notes_buf);
             language.project().project_entries(&request, &mut collected);
         }
         collected.0.sort();

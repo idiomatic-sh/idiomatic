@@ -3,7 +3,7 @@
 use super::super::errors::NotesError;
 use super::super::interface::NotesPort;
 use crate::domain::fact_notes::types::Note;
-use ryo_language::Bytes;
+use ryo_language::{ByteSlice, Bytes};
 
 /// What the language's tests stand in for `notes` with: it writes one byte for anything and reads nothing back.
 #[derive(Clone, Copy, Debug, Default)]
@@ -14,7 +14,7 @@ impl NotesPort for NotesFake {
         *out = Bytes::from(vec![1_u8]);
     }
 
-    fn note_in<'a>(&self, _bytes: &'a Bytes) -> Result<Note<'a>, NotesError> {
+    fn note_in<'a>(&self, _bytes: ByteSlice<'a>) -> Result<Note<'a>, NotesError> {
         Err(NotesError::NotANote)
     }
 }

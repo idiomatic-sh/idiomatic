@@ -74,9 +74,44 @@ pub(crate) const CASES: &[Case<Ask, Settled, ProjectError>] = &[
     },
 ];
 
+/// Owned buffers backing a borrowed `ProjectRequest` for `module_context` contract tests.
+pub(crate) struct OwnedRequest {
+    /// Repository access mode.
+    pub(crate) repository: Repository,
+    /// Repository root path.
+    pub(crate) root: RootPath,
+    /// Search scope.
+    pub(crate) search_scope: ProjectSearchScope,
+    /// Given inventory.
+    pub(crate) given_inventory: GivenProjectInventory,
+    /// Observed entries.
+    pub(crate) observed_entries: ObservedEntries,
+    /// Repository files.
+    pub(crate) files: Vec<FilePath>,
+    /// Wanted relations.
+    pub(crate) wanted: Vec<Relation>,
+}
+
+impl OwnedRequest {
+    /// Borrows this owned test fixture as a `ProjectRequest`.
+    pub(crate) fn as_request(&self) -> ProjectRequest<'_> {
+        ProjectRequest {
+            search_scope: &self.search_scope,
+            given_inventory: &self.given_inventory,
+            observed_entries: &self.observed_entries,
+            root: &self.root,
+            repository: self.repository,
+            manifests: &[],
+            files: &self.files,
+            notes: &[],
+            wanted: &self.wanted,
+        }
+    }
+}
+
 /// The request that looks the files up in a repository of the given kind.
-pub(crate) fn request(repository: Repository, files: &[&str]) -> ProjectRequest {
-    ProjectRequest {
+pub(crate) fn request(repository: Repository, files: &[&str]) -> OwnedRequest {
+    OwnedRequest {
         search_scope: ProjectSearchScope::default(),
         given_inventory: GivenProjectInventory {
             entries: Vec::new(),
@@ -85,12 +120,10 @@ pub(crate) fn request(repository: Repository, files: &[&str]) -> ProjectRequest 
         observed_entries: ObservedEntries::default(),
         root: RootPath::from(String::from(UNUSABLE_ROOT)),
         repository,
-        manifests: vec![],
         files: files
             .iter()
             .map(|path| FilePath::from((*path).to_owned()))
             .collect(),
-        notes: vec![],
         wanted: vec![Relation::ModuleIdentity],
     }
 }
@@ -108,7 +141,8 @@ pub(crate) fn check(adapter: &impl ModuleContextPort) {
             Ask::NamedPackage => (Repository::Given, &[PACKAGE_MARKER, PACKAGE_MODULE]),
             Ask::UnusableDiskRoot => (Repository::Disk, &["mod.py"]),
         };
-        let contexts = adapter.resolve(&request(repository, files))?;
+        let owned = request(repository, files);
+        let contexts = adapter.resolve(&owned.as_request())?;
         let has_consulted = !contexts.consulted.is_empty()
             && contexts.consulted.iter().all(|dep| match dep.state {
                 ProjectDependencyState::Present(fp) => fp != DependencyFingerprint::from(0_u128),
@@ -130,7 +164,7 @@ pub(crate) fn check(adapter: &impl ModuleContextPort) {
     run(CASES, Word::Refuses, subject);
     let unreadable = request(Repository::Disk, &["mod.py"]);
     assert_eq!(
-        adapter.directory_presence(&unreadable, &FilePath::from("pkg".to_owned())),
+        adapter.directory_presence(&unreadable.as_request(), &FilePath::from("pkg".to_owned())),
         None,
         "directory_presence must return None when the root is not an existing directory"
     );

@@ -211,6 +211,10 @@ impl WalkEngine for CorpusWalk {
         Recognition::Declines
     }
 
+    fn render_support(&self) -> ryo_language::RenderSupport {
+        ryo_language::RenderSupport::Unsupported
+    }
+
     fn skips(&self) -> &'static [SkippedDirectory] {
         &[]
     }
@@ -244,9 +248,17 @@ impl ProjectEngine for CorpusProject {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
 
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -255,7 +267,7 @@ impl ProjectEngine for CorpusProject {
 
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
@@ -275,14 +287,14 @@ impl ProjectEngine for CorpusProject {
 
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
         _out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 /// Cached mapping from schema lists to interned static [`FileRelation`] slices.

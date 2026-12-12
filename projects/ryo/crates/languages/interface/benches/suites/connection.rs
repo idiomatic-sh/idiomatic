@@ -21,7 +21,7 @@ use ryo_language::{
     NodeId, ObservedEntries, Offset, OptionalCapability, Position, PrimaryFileRole, ProjectEntries,
     ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse,
     Recognition, Relation, RenderContext, RenderOutcome, RenderReason, RenderRequest, ReportText,
-    Repository, Resolved, RootPath, RowWriter, Rows, SourcePath, SourceWords, Support, Symbols,
+    Repository, Resolved, RootPath, Rows, SourcePath, SourceWords, Support, Symbols,
     SyntaxCompleteness, SyntaxErrorRow, TableFill, TextCarriage, TokenLink, TokenLinkColumn,
     TokenLinkRow, TreeImpact, TreeWrite as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
     absent, link,
@@ -127,8 +127,26 @@ macro_rules! conn_no_fillers_except_token_link {
     };
 }
 
+impl ryo_language::SyntaxRenderer<ConnWalk> for ConnWalk {
+    const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
+
+    fn render(
+        _file: &mut ConnFileState,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        if u32::from(request.node).is_multiple_of(2_u32) {
+            let text = words.intern(TextBytes::from(&b"rendered-expr"[..]));
+            Ok(RenderOutcome::Rendered(text))
+        } else {
+            Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
+        }
+    }
+}
+
 impl Fillers for ConnWalk {
     type File<'f> = ConnFileState;
+    type Renderer = Self;
 
     ryo_relations::each_relation!(conn_no_fillers_except_token_link);
 
@@ -201,19 +219,6 @@ impl Fillers for ConnWalk {
     ) {
     }
 
-    fn render(
-        _file: &mut Self::File<'_>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        if u32::from(request.node).is_multiple_of(2_u32) {
-            let text = words.intern(TextBytes::from(&b"rendered-expr"[..]));
-            Ok(RenderOutcome::Rendered(text))
-        } else {
-            Ok(RenderOutcome::Unsupported(RenderReason::from(1_u8)))
-        }
-    }
-
     fn spells(_kind: KindBits) -> TextCarriage {
         TextCarriage::Carries
     }
@@ -280,26 +285,10 @@ struct ConnProject;
 
 impl ProjectUseCase for ConnProject {
     type Derived = ();
+    type PerFile = ryo_language::NoPerFileProject;
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -317,13 +306,16 @@ impl ProjectUseCase for ConnProject {
         }
     }
 
-    fn project_entries(&self, request: &ProjectRequest, out: &mut ProjectEntries) {
-        for manifest in &request.manifests {
+    fn project_entries(&self, request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
+        for manifest in request.manifests {
             out.0.push(manifest.path.clone());
         }
     }
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved {
             refused: Vec::new(),
             unlisted: Vec::new(),
@@ -788,6 +780,21 @@ where
     ) else {
         return 0_u64;
     };
+    assert_eq!(
+        connection.walk().render_support(),
+        ryo_language::RenderSupport::Supported,
+        "bench walk declares syntax rendering support"
+    );
+    assert_eq!(
+        connection.project().per_file_support(),
+        ryo_language::PerFileSupport::Unsupported,
+        "bench project declares no per-file support"
+    );
+    assert_eq!(
+        connection.project().per_file_relations(),
+        &[],
+        "bench project declares no per-file relations"
+    );
     let port = LanguagePortService::new(Languages(vec![connection]), kit.clone());
     assert_eq!(
         port.connections().len(),
@@ -838,32 +845,24 @@ where
             "reads_manifest agrees with declared MANIFEST_NAMES"
         );
     }
-    let scope = ProjectSearchScope::Undeclared;
-    let given = GivenProjectInventory::default();
-    let observed_entries = ObservedEntries::default();
-    let root = RootPath::from("/repo".to_owned());
     let to_read = ProjectToRead {
-        root: &root,
+        root: &RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
-        search_scope: &scope,
-        given_inventory: &given,
-        observed_entries: &observed_entries,
+        search_scope: &ProjectSearchScope::Undeclared,
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
         manifests: &manifests,
         files: &files,
         notes: &notes,
         wanted: &[],
     };
     let entries = port.project_entries(&to_read);
-    assert_eq!(
-        entries.0.len(),
-        manifests.len(),
-        "project_entries collects every corpus manifest"
-    );
+    assert_eq!(entries.0.len(), manifests.len(), "entries match manifests");
     let mut row_sink = ProjectFileRows::new();
     let answer = port.project(&to_read, symbols, &mut row_sink);
     assert!(
         matches!(answer, Ok(resolved) if resolved.refused.is_empty()),
-        "linked port project resolves cleanly without refusals"
+        "linked port project resolves cleanly"
     );
     linked_count
 }

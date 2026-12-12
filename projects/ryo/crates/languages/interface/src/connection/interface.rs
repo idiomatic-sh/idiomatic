@@ -71,12 +71,44 @@ macro_rules! filler_methods {
     };
 }
 
+/// Static syntax renderer implemented only by languages that support `render-syntax`.
+///
+/// Non-rendering languages set `type Renderer = NoSyntaxRenderer` on [`Fillers`], so the
+/// `FileSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
+/// per-adapter boilerplate or `NotApplicable`/`Unsupported` drift.
+pub trait SyntaxRenderer<W: Fillers + ?Sized>: Send + Sync {
+    /// Static rendering support declared by this renderer.
+    const SUPPORT: super::types::RenderSupport;
+
+    /// Renders one requested node in the given syntax context into `words`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WalkError` if rendering fails due to a parser or language refusal.
+    fn render(
+        file: &mut W::File<'_>,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError>;
+}
+
+/// Marker [`SyntaxRenderer`] for languages that do not implement syntax rendering.
+///
+/// When a [`Fillers`] implementation sets `type Renderer = NoSyntaxRenderer`, the `FileSource`
+/// wrapper answers every render request uniformly with
+/// `Ok(RenderOutcome::Unsupported(RenderReason::from(UNRENDERED_LANGUAGE_REASON)))`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoSyntaxRenderer;
+
 /// Per-relation fills and per-file metadata implemented by every language walk.
 pub trait Fillers: Send + Sync + 'static {
     /// Language's per-file state lent for the duration of a file visit.
     type File<'f>: Send
     where
         Self: 'f;
+
+    /// Static syntax renderer for this language, or [`NoSyntaxRenderer`] when unsupported.
+    type Renderer: SyntaxRenderer<Self>;
 
     ryo_relations::each_relation!(filler_methods);
 
@@ -103,17 +135,6 @@ pub trait Fillers: Send + Sync + 'static {
 
     /// Appends per-file project notes into `out`.
     fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
-
-    /// Renders one requested node in the given syntax context into `words`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `WalkError` if rendering fails due to a parser or language refusal.
-    fn render(
-        file: &mut Self::File<'_>,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError>;
 
     /// Reports whether tokens of `kind` carry their source text.
     fn spells(kind: KindBits) -> TextCarriage;

@@ -45,14 +45,13 @@ use crate::outbound::repository::interface::RepositoryPort;
 use crate::types::RustPoint;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, Bytes, CountName, DependencyFingerprint, FileId, FilePackage,
-    FilePath, Files as _, FilesService, Instruments, ManifestDiagnostic, ManifestFile,
-    ManifestName, ManifestReader, MeasurementCount, ModuleIdentity, ObservedEntries,
-    PackageDependency, PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService,
-    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectError,
-    ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved, RootPath, RowWriter,
-    SourceDependency, SourcePath, Support, Symbols, ToolMessage, WorkspaceMember, absent,
-    reads_manifests,
+    AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, FilePackage, FilePath,
+    Files as _, FilesService, Instruments, ManifestDiagnostic, ManifestFile, ManifestName,
+    ManifestReader, MeasurementCount, ModuleIdentity, NoPerFileProject, PackageDependency,
+    PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectDependency,
+    ProjectDependencyState, ProjectEntries, ProjectError, ProjectNamespaceMembership,
+    ProjectRequest, Refused, Repository, Resolved, RootPath, SourceDependency, SourcePath, Support,
+    ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -157,15 +156,20 @@ impl<E: ProjectPorts> ProjectContract<E> {
     }
 
     /// Resolves cross-file links from the manifests and per-file notes across worker threads.
-    fn linked(&self, request: &ProjectRequest, packages: &Packages) -> Result<Linked, NotesError> {
-        let kept = PackageIndexService.kept_files(&request.files, &packages.outputs);
+    fn linked(
+        &self,
+        request: &ProjectRequest<'_>,
+        packages: &Packages,
+    ) -> Result<Linked, NotesError> {
+        let kept = PackageIndexService.kept_files(request.files, &packages.outputs);
         let owners = PackageIndexService.index(&kept, &packages.roots);
         let notes = self
-            .spread(&request.notes, &|place, _| {
+            .spread(request.notes, &|place, _| {
                 let bytes = request
                     .notes
                     .get(place.0)
-                    .filter(|each| !<&[u8]>::from(each.as_slice()).is_empty());
+                    .copied()
+                    .filter(|each| !<&[u8]>::from(*each).is_empty());
                 bytes.map(|each| self.env.notes().note_in(each)).transpose()
             })
             .into_iter()
@@ -191,7 +195,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
         });
         let run = LinkRun {
             kept: &kept,
-            files: &request.files,
+            files: request.files,
             facts: &facts,
         };
         let drawn = self.spread(&owners.directories, &|_, package| {
@@ -201,7 +205,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .into_iter()
             .map(|each| (each.directory, each.trees))
             .collect();
-        let examined = self.spread(&request.files, &|place, file| {
+        let examined = self.spread(request.files, &|place, file| {
             LinksService.examine(run, &owners, &trees, &externs, place, file)
         });
         Ok(LinksService.merged(run, LinksService.gaps_in(&trees), examined))
@@ -422,26 +426,10 @@ fn dedup_consulted(reads: Vec<ConsultedRead>) -> Vec<ProjectDependency> {
 
 impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     type Derived = Linked;
+    type PerFile = NoPerFileProject;
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -452,11 +440,11 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
         FilesService.primary_role_from_manifests(path, self.manifests().iter().copied())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Linked>, ProjectError> {
-        let receipt = ProjectContextService.receipt(&request.observed_entries);
-        if PathsService.supply_of(&request.manifests) == ManifestSupply::NoManifest {
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
+        let receipt = ProjectContextService.receipt(request.observed_entries);
+        if PathsService.supply_of(request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
                 observed_entries: receipt,
                 refused: Vec::new(),
@@ -469,14 +457,14 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
         let packages = match request.repository {
             Repository::Disk => self.packages_in(
                 &Section::Absent,
-                &request.root,
-                &request.manifests,
+                request.root,
+                request.manifests,
                 &mut found,
             ),
             Repository::Given => self.packages_in(
-                &Section::Present(&request.files),
-                &request.root,
-                &request.manifests,
+                &Section::Present(request.files),
+                request.root,
+                request.manifests,
                 &mut found,
             ),
         };
@@ -489,13 +477,13 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
                 reason: ToolMessage::from(each.reason.0.to_string()),
             })
             .collect();
-        let mut derived = if PathsService.linking_of(&request.wanted) == PathLinking::Asked {
+        let mut derived = if PathsService.linking_of(request.wanted) == PathLinking::Asked {
             self.linked(request, &packages)?
         } else {
             Linked::default()
         };
         let unlisted = PackagesService
-            .unlisted_among(&request.files, &packages)
+            .unlisted_among(request.files, &packages)
             .into_iter()
             .map(|manifest| FilePath::from(manifest.0.into_string()))
             .collect();

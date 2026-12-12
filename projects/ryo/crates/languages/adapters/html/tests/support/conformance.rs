@@ -526,5 +526,18 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let walked = walk_pinned_fixtures(&linked, &fixtures_root, &mut seen_spelled)?;
     assert!(walked >= 100, "expected pinned HTML suite fixtures to walk");
     verify_spelled_kind_coverage(&linked, &seen_spelled)?;
+    ryo_language::check_project_wanted_gate(
+        &linked,
+        ryo_language::BrokenManifestProbe::None,
+        ryo_language::PerFileSupport::Unsupported,
+    )
+    .map_err(|err| format!("html project wanted-gate contract failed: {err}"))?;
+    ryo_language::check_render_capability(
+        &linked,
+        SourcePath::from("probe.html"),
+        ByteSlice::from(b"<div>hello</div>".as_slice()),
+        ryo_language::RenderSupport::Unsupported,
+    )
+    .map_err(|err| format!("html render capability contract failed: {err}"))?;
     Ok(())
 }

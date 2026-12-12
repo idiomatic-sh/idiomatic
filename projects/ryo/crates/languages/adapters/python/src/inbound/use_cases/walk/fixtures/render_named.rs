@@ -162,6 +162,20 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
             {
                 faults.push("rendered text was empty".to_owned());
             }
+            let rendered_any = (0..count).map(ryo_language::Position::from).any(|pos| {
+                let req = RenderRequest {
+                    node: pos,
+                    context: &RenderContext::from("attribute-receiver".to_owned()),
+                };
+                matches!(
+                    file.facts.render(req, &mut render_words),
+                    Ok(RenderOutcome::Rendered(text_id))
+                        if !<&[u8]>::from(render_words.text(text_id)).is_empty()
+                )
+            });
+            if !rendered_any {
+                faults.push("python failed to produce any Rendered outcome".to_owned());
+            }
         },
     )?;
     check_unsupported_render_reason(&mut *reader, &mut tree, &mut symbols, &mut faults)?;

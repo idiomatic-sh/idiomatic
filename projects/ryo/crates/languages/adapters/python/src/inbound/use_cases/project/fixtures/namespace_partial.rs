@@ -46,16 +46,24 @@ fn run_namespace_case(
         namespace_memberships,
         ..Default::default()
     };
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = ryo_language::RootPath::from(String::new());
+    let files = [ryo_language::FilePath::from(String::from("source.py"))];
+    let owned_notes = [notes_of("source.py", "import acme\n")];
+    let notes = [owned_notes[0].as_slice()];
+    let wanted = [ryo_language::Relation::ProjectNamespaceMembership];
     let request = ryo_language::ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: ryo_language::Repository::Given,
-        root: ryo_language::RootPath::from(String::new()),
-        files: vec![ryo_language::FilePath::from(String::from("source.py"))],
-        manifests: vec![],
-        notes: vec![notes_of("source.py", "import acme\n")],
-        wanted: vec![ryo_language::Relation::ProjectNamespaceMembership],
+        root: &root,
+        files: &files,
+        manifests: &[],
+        notes: &notes,
+        wanted: &wanted,
     };
     seen.push(format!(
         "{:?}",

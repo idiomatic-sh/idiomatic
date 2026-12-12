@@ -57,7 +57,7 @@ fn link_span(link: &SourceDependencyLink) -> ryo_language::ByteSpan {
 #[must_use = "discarding the returned value drops computed data"]
 fn packaged_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Option<Packaged> {
     let packages = input.derived.packages.as_ref()?;
-    let files = &input.request.files;
+    let files = input.request.files;
     let kept = PackageIndexService.kept_files(files, &packages.outputs);
     let index = PackageIndexService.index(&kept, &packages.roots);
     let placed: Vec<Placed> = files

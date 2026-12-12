@@ -25,10 +25,10 @@ use ryo_language::{
     LanguageName, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NamedRequest,
     NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
     Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, RenderOutcome,
-    RenderRequest, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
-    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TableFill, TextBytes,
+    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
@@ -989,6 +989,7 @@ macro_rules! all_but_mini {
 
 impl Fillers for MiniWalk {
     type File<'f> = MiniFileState<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
@@ -1040,14 +1041,6 @@ impl Fillers for MiniWalk {
         out: &mut Bytes,
     ) {
         *out = Bytes::default();
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -1207,6 +1200,7 @@ macro_rules! impl_named_stub_walk {
     ($ty:ident, $named:ident) => {
         impl Fillers for $ty {
             type File<'f> = ();
+            type Renderer = ryo_language::NoSyntaxRenderer;
             ryo_language::each_relation!(ryo_language::no_fillers);
             fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
                 FileCompleteness {
@@ -1238,13 +1232,6 @@ macro_rules! impl_named_stub_walk {
                 out: &mut Bytes,
             ) {
                 *out = Bytes::default();
-            }
-            fn render(
-                _file: &mut Self::File<'_>,
-                _request: RenderRequest<'_>,
-                _words: &mut Dictionary,
-            ) -> Result<RenderOutcome, WalkError> {
-                Ok(RenderOutcome::NotApplicable)
             }
             fn spells(_kind: KindBits) -> TextCarriage {
                 TextCarriage::Omitted
@@ -1312,9 +1299,17 @@ impl ProjectEngine for MiniProjectEngine {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -1323,14 +1318,14 @@ impl ProjectEngine for MiniProjectEngine {
 
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut ryo_language::Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved::default())
+        Err(ProjectError::Unsupported)
     }
 
     fn manifest_names(&self) -> &'static [ManifestName] {
@@ -1343,14 +1338,14 @@ impl ProjectEngine for MiniProjectEngine {
 
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
         _out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 /// Checks `query::run` and `query::run_instrumented` over a real temporary disk repository.

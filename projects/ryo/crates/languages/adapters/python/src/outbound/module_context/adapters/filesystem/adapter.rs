@@ -179,7 +179,7 @@ fn record_given_consulted(
 }
 
 impl ModuleContextPort for ModuleContextFilesystemAdapter {
-    fn resolve(&self, request: &ProjectRequest) -> Result<ModuleContexts, ProjectError> {
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {
         if !request.files.iter().any(|file| {
             matches!(
                 Path::new(file.as_ref())
@@ -259,7 +259,7 @@ impl ModuleContextPort for ModuleContextFilesystemAdapter {
 
     fn directory_presence(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         path: &FilePath,
     ) -> Option<EntryPresence> {
         if request.repository != Repository::Disk || request.root.as_ref().is_empty() {

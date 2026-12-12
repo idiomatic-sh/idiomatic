@@ -1,9 +1,18 @@
-//! Contract for querying TypeScript's manifest-backed project relations.
+//! Contract for classifying manifest-driven source-link demand in TypeScript.
 
 use ryo_language::Relation;
 
-/// Interface returning all manifest-backed catalog relations implemented by TypeScript.
+/// Whether a project request requires linking per-file import notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinksDemand {
+    /// At least one source-link relation (`SourceDependency` or `AnalyzedSource`) is requested.
+    Needed,
+    /// Only package/manifest relations are requested; per-file import linking can be skipped.
+    Unneeded,
+}
+
+/// Interface classifying manifest-level demand for TypeScript project resolution.
 pub(crate) trait Manifests {
-    /// Returns all manifest-backed catalog relations supported by TypeScript.
-    fn relations(&self) -> &'static [Relation];
+    /// Answers whether `wanted` requires decoding and linking per-file import notes.
+    fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;
 }

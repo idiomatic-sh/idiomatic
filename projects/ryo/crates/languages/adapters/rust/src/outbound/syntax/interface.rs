@@ -1,9 +1,8 @@
-//! What the `syntax` port asks of the outside: Rust source text in, the element table of its syntax tree out.
+//! What the `syntax` port asks of the outside: Rust source text in, preorder syntax events out.
 
 use super::types::{SyntaxSource, TapeTexts};
 use ryo_language::{
-    ExpansionId, Flag, KindBits, NameText, Offset, Position, PropertyId, ReportText, SourceWords,
-    WalkError,
+    Flag, KindBits, NameText, Offset, Position, PropertyId, ReportText, SourceWords, WalkError,
 };
 
 /// What every `syntax` adapter implements.
@@ -19,14 +18,8 @@ pub(crate) trait SyntaxPort: Send + Sync {
     fn read(&self, text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError>;
 }
 
-/// What an adapter writes the steps of its walk into: the table's writer of a caller.
+/// Sink receiving preorder syntax events from a parser walk.
 pub(crate) trait Output {
-    /// Whether decoded string values should be written.
-    fn string_values(&self) -> Flag;
-
-    /// Whether decoded numeric properties should be written.
-    fn numeric_values(&self) -> Flag;
-
     /// Opens a syntax node of `kind` at `start`.
     fn enter(&mut self, kind: KindBits, start: Offset);
 
@@ -61,9 +54,6 @@ pub(crate) trait Output {
 
     /// Reopens `host` for appended macro expansion trees.
     fn adopt(&mut self, host: Position);
-
-    /// Records that `at` originated from `expansion` at `host`.
-    fn origin(&mut self, at: Position, host: Position, expansion: ExpansionId);
 
     /// Closes the current macro adoption block.
     fn release(&mut self);

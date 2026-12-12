@@ -1,43 +1,40 @@
-//! Unit tests for the `manifests` concept service.
+//! Unit cases for `ManifestsService`.
 
-use super::interface::Manifests as _;
+use super::interface::{LinksDemand, Manifests as _};
 use super::service::ManifestsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::Relation;
 
-type Input = Relation;
-type Value = bool;
+type Input = &'static [Relation];
+type Value = LinksDemand;
 type Failure = ();
 
-/// Case rows checking manifest relation coverage.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("includes_analyzed_source"),
+        name: CaseName("source_dependency_needs_links"),
         word: Word::Succeeds,
-        input: || Relation::AnalyzedSource,
-        expect: Expect::Value(true),
+        input: || &[Relation::SourceDependency],
+        expect: Expect::Value(LinksDemand::Needed),
     },
     Case {
-        name: CaseName("includes_project_namespace_membership"),
+        name: CaseName("analyzed_source_needs_links"),
         word: Word::Succeeds,
-        input: || Relation::ProjectNamespaceMembership,
-        expect: Expect::Value(true),
+        input: || &[Relation::AnalyzedSource],
+        expect: Expect::Value(LinksDemand::Needed),
     },
     Case {
-        name: CaseName("excludes_syntax_only_function_relation"),
+        name: CaseName("package_dependency_alone_skips_links"),
         word: Word::Succeeds,
-        input: || Relation::Function,
-        expect: Expect::Value(false),
+        input: || &[Relation::PackageDependency, Relation::ModuleIdentity],
+        expect: Expect::Value(LinksDemand::Unneeded),
     },
 ];
 
-/// Checks whether `relation` is declared in `ManifestsService::relations`.
-fn subject(relation: Input) -> bool {
-    let all = ManifestsService.relations();
-    all.len() == 8_usize && all.contains(&relation)
+fn subject(wanted: Input) -> Value {
+    ManifestsService.links_demand(wanted)
 }
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, |wanted| Ok(subject(wanted)));
 }

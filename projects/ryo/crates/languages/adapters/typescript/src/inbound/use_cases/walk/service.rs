@@ -22,8 +22,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
     Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, Instruments, KindBits, NameText, NamedRequest, Position, Relation, RelationsItem,
-    RenderOutcome, RenderRequest, Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeRead as _,
+    FixedNames, Instruments, KindBits, NameText, NamedRequest, NoSyntaxRenderer, Position,
+    Relation, RelationsItem, Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeRead as _,
     TreeText as _, Trees as _, TreesService, WalkError, WalkKinds, WalkVocabulary,
 };
 
@@ -614,6 +614,8 @@ impl Fillers for TypeScriptWalk<()> {
     where
         Self: 'f;
 
+    type Renderer = NoSyntaxRenderer;
+
     typescript_fillers_body! {
         syntax: with_direct,
         semantics: with_direct,
@@ -655,14 +657,6 @@ impl Fillers for TypeScriptWalk<()> {
     ) {
     }
 
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
-
     fn spells(kind: KindBits) -> TextCarriage {
         spells_of(kind)
     }
@@ -683,6 +677,8 @@ where
         = TypeScriptWalkFile<'f, S, S::Scratch, N>
     where
         Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
 
     typescript_fillers_body! {
         syntax: with_syntax_only,
@@ -723,14 +719,6 @@ where
             let note = FactNotesService.noted(view);
             notes.write(&note, out);
         });
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

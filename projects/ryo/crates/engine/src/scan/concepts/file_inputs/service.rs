@@ -6,6 +6,9 @@ use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
     RelationCoverage, RelationSlot, RunWordsView, StepRenderer, WordSlice,
 };
+use crate::scan::concepts::demand::service::{
+    full_columns, resolve_whole_demand, safe_whole_demand,
+};
 use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::service::validate_and_bind_catalog_fill;
 use crate::scan::concepts::file_relations::types::{CatalogFillMeta, FillWordState};
@@ -185,18 +188,20 @@ where
     S: Tables,
     F: FactAccess,
 {
+    let fail = |refusal: FileRefusal| -> Result<(), FileRefusal> {
+        if req.timing == FillTiming::Lazy {
+            req.facts.record_lazy_failure(req.relation);
+        }
+        let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
+        Err(refusal)
+    };
     let validated = match ryo_operators::run::service::filled(buffers, filler) {
         Ok(slot) => slot,
-        Err(table_err) => {
-            if req.timing == FillTiming::Lazy {
-                req.facts.record_lazy_failure(req.relation);
-            }
-            let refusal = FileRefusal::Fill {
+        Err(error) => {
+            return fail(FileRefusal::Fill {
                 relation: rel_name,
-                error: table_err,
-            };
-            let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
-            return Err(refusal);
+                error,
+            });
         }
     };
     let file_words = req.provider.file_words.borrow();
@@ -217,13 +222,7 @@ where
             let _set = slot_cell.set(RelationSlot::Table(table));
             Ok(())
         }
-        Err(refusal) => {
-            if req.timing == FillTiming::Lazy {
-                req.facts.record_lazy_failure(req.relation);
-            }
-            let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
-            Err(refusal)
-        }
+        Err(refusal) => fail(refusal),
     }
 }
 
@@ -269,11 +268,13 @@ where
     let shape = req.catalog.shape(req.relation).unwrap_or(&empty_shape);
     let prepared = ryo_operators::run::service::prepare(buffers, shape);
     let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
-    let answer = {
-        let mut facts = req.provider.facts.borrow_mut();
-        let mut file_words = req.provider.file_words.borrow_mut();
-        facts.fill(req.relation, req.demand, &mut file_words, &mut filler)
-    };
+    let safe = safe_whole_demand(req.catalog, req.relation, req.demand);
+    let answer = req.provider.facts.borrow_mut().fill(
+        req.relation,
+        &safe,
+        &mut req.provider.file_words.borrow_mut(),
+        &mut filler,
+    );
     let rel_name = req
         .catalog
         .name(req.relation)
@@ -390,7 +391,7 @@ impl<S: Tables, F: FactAccess> ScreenFile for FileInputs<'_, '_, S, F> {
             let req = CatalogFillRequest {
                 catalog: self.catalog,
                 relation,
-                demand: &Demand::Exists,
+                demand: &full_columns(self.catalog, relation),
                 provider,
                 facts: self.cache,
                 timing: FillTiming::Lazy,
@@ -570,7 +571,7 @@ impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
     fn fill(
         &mut self,
         relation: RelationInput,
-        _demand: &Demand,
+        demand: &Demand,
         buffers: &mut FileBuffers<S>,
         symbols: &mut Dictionary,
     ) -> Result<(), OperatorFault> {
@@ -606,7 +607,7 @@ impl<S: Tables, F: FactAccess> PlanInputs<S> for FileInputs<'_, '_, S, F> {
         let req = CatalogFillRequest {
             catalog: self.catalog,
             relation: rel,
-            demand: &Demand::Exists,
+            demand: &resolve_whole_demand(self.bound, self.catalog, rel, demand),
             provider,
             facts: self.cache,
             timing: FillTiming::Lazy,

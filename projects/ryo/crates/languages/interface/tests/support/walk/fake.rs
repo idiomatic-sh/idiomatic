@@ -10,11 +10,11 @@ use crate::subject::{
     FillCompleteness, FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow,
     Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NamedRequest, NodeId,
     ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, RenderOutcome,
-    RenderRequest, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, SyntaxErrorRow, TableFill, TextBytes, TextCarriage, TokenLink,
-    TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName,
-    UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, ReportText, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow,
+    TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage,
+    TreeRead as _, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_table::{Shape, ShapeColumn};
 use std::path::Path;
@@ -215,6 +215,7 @@ macro_rules! compact_methods {
 
 impl Fillers for FixtureWalk {
     type File<'f> = FixtureFile<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(fixture_default_fillers);
 
     compact_methods! {
@@ -244,9 +245,6 @@ impl Fillers for FixtureWalk {
             buf.extend_from_slice(b"fixture:");
             buf.extend_from_slice(file.path.as_ref().as_bytes());
             *out = Bytes::from(buf);
-        }
-        fn render(_: &mut Self::File<'_>, _: RenderRequest<'_>, _: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
-            Ok(RenderOutcome::NotApplicable)
         }
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_WORD) { TextCarriage::Carries } else { TextCarriage::Omitted }

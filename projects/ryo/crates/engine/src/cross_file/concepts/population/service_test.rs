@@ -11,9 +11,11 @@ use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::{
-    Bytes, FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError,
-    LanguagePort, LinkedNames, ManifestReading, NoteRequest, ObservedEntries, ObservedEntryState,
-    ProjectAnswer, ProjectEntries, ProjectRequest, ProjectSearchScope, ProjectToRead, Repository,
+    AbsenceCause, Bytes, Coverage, FilePath, FileProject, GivenProjectInventory, LanguageBuild,
+    LanguageConnection, LanguageError, LanguageName, LanguageNumber, LanguagePort, LinkedNames,
+    ManifestName, ManifestReading, NoteRequest, ObservedEntries, ObservedEntryState,
+    PerFileSupport, PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError,
+    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, Repository, Resolved,
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::RuleOrdinal;
@@ -154,17 +156,12 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
 
 fn sample_visit(files: Vec<FilePath>) -> VisitContext {
     VisitContext {
-        request: ProjectRequest {
-            root: RootPath::from("/repo".to_owned()),
-            repository: Repository::Given,
-            search_scope: ProjectSearchScope::Undeclared,
-            given_inventory: GivenProjectInventory::default(),
-            observed_entries: ObservedEntries::default(),
-            manifests: Vec::new(),
-            files,
-            notes: Vec::new(),
-            wanted: vec![Relation::SourceDependency],
-        },
+        root: RootPath::from("/repo".to_owned()),
+        repository: Repository::Given,
+        search_scope: ProjectSearchScope::Undeclared,
+        given_inventory: GivenProjectInventory::default(),
+        files,
+        wanted: vec![Relation::SourceDependency],
         connections: Vec::new(),
     }
 }
@@ -367,5 +364,329 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     assert_eq!(
         ryo_operators::run::service::read(&mut buffers, &tbl).width(),
         Count::from(1_usize)
+    );
+}
+
+struct PanicOnPerFileProjectEngine;
+
+impl ProjectEngine for PanicOnPerFileProjectEngine {
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoManifests)
+    }
+
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+        panic!("file_entries must not be called when per_file_support is Unsupported");
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        panic!("file_rows must not be called when per_file_support is Unsupported");
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _symbols: &mut Symbols,
+        _out: &mut dyn RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
+}
+
+struct DummyWalkEngine;
+
+impl ryo_language::WalkEngine for DummyWalkEngine {
+    fn capabilities(&self) -> Vec<ryo_relations::OptionalCapability> {
+        Vec::new()
+    }
+
+    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
+        ryo_language::ParseConfigurationIdentity::from("")
+    }
+
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn kind_count(&self) -> Count {
+        Count::from(0_usize)
+    }
+
+    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+        &[]
+    }
+
+    fn open(&self) -> Box<dyn ryo_language::NumberedReader + '_> {
+        panic!("open unused in per-file support test");
+    }
+
+    fn projections(&self) -> &'static [Relation] {
+        &[]
+    }
+
+    fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
+        ryo_language::Recognition::Declines
+    }
+
+    fn render_support(&self) -> ryo_language::RenderSupport {
+        ryo_language::RenderSupport::Unsupported
+    }
+
+    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> ryo_language::SourceWords {
+        ryo_language::SourceWords::Undeclared
+    }
+
+    fn spells(&self, _kind: ryo_language::KindBits) -> ryo_operators::TextCarriage {
+        ryo_operators::TextCarriage::Omitted
+    }
+
+    fn unknown_reasons(&self) -> &'static [ryo_relations::UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ryo_language::ProjectUse {
+        ryo_language::ProjectUse::Ignores
+    }
+
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        ryo_language::WalkVocabulary {
+            kinds: ryo_language::WalkKinds(Vec::new()),
+            fields: ryo_language::FieldNames(Vec::new()),
+            fixed: ryo_language::FixedNames(Vec::new()),
+        }
+    }
+}
+
+#[test]
+fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counting_visit_projects()
+{
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
+    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let conn = LanguageConnection::new(
+        LanguageName::from("unsupported-lang".to_owned()),
+        LanguageBuild::from("0.1.0".to_owned()),
+        DummyWalkEngine,
+        PanicOnPerFileProjectEngine,
+    );
+    let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
+    visit.connections.push(conn);
+    let obs = EmptyObs(ProjectSearchScope::Undeclared);
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut fills = [ryo_operators::run::service::write_filled(
+        &mut buffers,
+        &prep,
+    )];
+    let mut res = ProjectFileRead::default();
+    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
+    let notes = Bytes::default();
+    let visit_rels = [Relation::SourceDependency];
+    let visit_indices = [Count::from(0_usize)];
+    let req = VisitReadRequest {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.ts"),
+        observe: &obs,
+        notes: &notes,
+        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        visit_rels: &visit_rels,
+        visit_indices: &visit_indices,
+    };
+    let rows = pop
+        .read_visit_tables(&visit, &req, &mut words, &mut fills, &mut res)
+        .expect("unsupported per-file language short-circuits cleanly");
+    assert_eq!(rows, Count::from(0_usize));
+    assert_eq!(
+        res.visit_projects,
+        Count::from(0_usize),
+        "unsupported per-file language must not increment visit_projects"
+    );
+    let [filler] = fills;
+    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("empty valid");
+    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
+    assert_eq!(
+        usize::from(ryo_operators::run::service::read(&mut buffers, &tbl).rows()),
+        0_usize
+    );
+}
+
+struct PerFileNamespaceAndWholeAnalyzedProject;
+
+impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if matches!(
+            relation,
+            Relation::ProjectNamespaceMembership | Relation::AnalyzedSource
+        ) {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoManifests)
+        }
+    }
+
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Supported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[Relation::ProjectNamespaceMembership]
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _symbols: &mut Symbols,
+        _out: &mut dyn RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
+}
+
+struct SingleConnLang(Vec<LanguageConnection>);
+
+impl LanguagePort for SingleConnLang {
+    fn connections(&self) -> &[LanguageConnection] {
+        &self.0
+    }
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+
+    fn linked(&self) -> LinkedNames {
+        LinkedNames(Vec::new())
+    }
+
+    fn project(
+        &self,
+        _project: &ProjectToRead<'_>,
+        _symbols: &mut Symbols,
+        _rows: &mut dyn RowWriter,
+    ) -> Result<ProjectAnswer, LanguageError> {
+        Ok(ProjectAnswer::default())
+    }
+
+    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
+        ProjectEntries::default()
+    }
+
+    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
+        ManifestReading::NotRead
+    }
+
+    fn unknown_reasons(&self) -> UnknownReasons {
+        UnknownReasons(Vec::new())
+    }
+}
+
+#[test]
+fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() {
+    let conn = LanguageConnection::new(
+        LanguageName::from("py-like".to_owned()),
+        LanguageBuild::from("0.1.0".to_owned()),
+        DummyWalkEngine,
+        PerFileNamespaceAndWholeAnalyzedProject,
+    );
+    let factory = Arc::new(Store::default());
+    let svc = ProjectPopulationService::new(
+        Arc::new(SingleConnLang(vec![conn])),
+        factory,
+        Arc::new(CatalogService),
+        DescriptionService,
+        Arc::new(SymbolTableService),
+        Off,
+    );
+    let files = [FilePath::from("a.py".to_owned())];
+    assert_eq!(
+        svc.supports_in_visit(&files, &[Relation::ProjectNamespaceMembership]),
+        ryo_tree::Presence::Present,
+        "relation declared in per_file_relations is eligible for in-visit routing"
+    );
+    assert_eq!(
+        svc.supports_in_visit(&files, &[Relation::AnalyzedSource]),
+        ryo_tree::Presence::Absent,
+        "relation answered only whole-project must never route to per-file visit"
+    );
+    assert_eq!(
+        svc.supports_in_visit(
+            &files,
+            &[
+                Relation::ProjectNamespaceMembership,
+                Relation::AnalyzedSource
+            ]
+        ),
+        ryo_tree::Presence::Absent,
+        "mixed set containing a whole-project-only relation must fall back to whole-project"
     );
 }

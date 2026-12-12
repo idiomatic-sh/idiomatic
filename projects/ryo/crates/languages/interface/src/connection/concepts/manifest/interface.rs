@@ -1,6 +1,6 @@
 //! Erased `ProjectEngine` contract stored inside `LanguageConnection`.
 
-use super::types::{ProjectRequest, Resolved};
+use super::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -15,10 +15,16 @@ pub trait ProjectEngine: Send + Sync {
     /// Static coverage verdict for `relation` from the project reader.
     fn coverage(&self, relation: Relation) -> Coverage;
 
+    /// Static per-file project resolution capability of this language.
+    fn per_file_support(&self) -> PerFileSupport;
+
+    /// Static project relations this language resolves per-file (`&[]` when unsupported).
+    fn per_file_relations(&self) -> &'static [Relation];
+
     /// Appends candidate entries needed for one file's project relations.
     fn file_entries(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         entries: &mut ProjectEntries,
@@ -31,7 +37,7 @@ pub trait ProjectEngine: Send + Sync {
     /// Returns `ProjectError` when per-file project reading is unsupported or fails.
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
         observed: &ObservedEntries,
@@ -52,12 +58,12 @@ pub trait ProjectEngine: Send + Sync {
     /// Returns `ProjectError` when project resolution fails.
     fn project(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         symbols: &mut Symbols,
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError>;
 
     /// Appends candidate entries needed for the whole project read.
-    fn project_entries(&self, request: &ProjectRequest, entries: &mut ProjectEntries);
+    fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries);
 }

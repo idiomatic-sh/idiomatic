@@ -91,13 +91,55 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     notes
 }
 
+/// Owned backing storage for a borrowed `ProjectRequest<'_>` in TypeScript unit tests.
+pub(crate) struct OwnedProjectRequest {
+    /// Repository root path.
+    root: RootPath,
+    /// Repository source mode.
+    repository: Repository,
+    /// Declared search scope.
+    search_scope: ProjectSearchScope,
+    /// Host-supplied inventory.
+    given_inventory: GivenProjectInventory,
+    /// Observed candidate entries.
+    observed_entries: ObservedEntries,
+    /// Manifest files supplied to the project reader.
+    manifests: Vec<ManifestFile>,
+    /// Files listed in the run.
+    files: Vec<FilePath>,
+    /// Owned per-file notes in `files` order.
+    notes: Vec<Bytes>,
+    /// Requested project relations.
+    wanted: Vec<Relation>,
+}
+
+impl OwnedProjectRequest {
+    /// Borrows this request storage as a `ProjectRequest<'_>` after slicing `notes`.
+    #[must_use = "passes the borrowed ProjectRequest to ProjectUseCase"]
+    pub(crate) fn with_request<R>(&self, run: impl FnOnce(&ProjectRequest<'_>) -> R) -> R {
+        let note_slices: Vec<ByteSlice<'_>> = self.notes.iter().map(Bytes::as_slice).collect();
+        let req = ProjectRequest {
+            root: &self.root,
+            repository: self.repository,
+            search_scope: &self.search_scope,
+            given_inventory: &self.given_inventory,
+            observed_entries: &self.observed_entries,
+            manifests: &self.manifests,
+            files: &self.files,
+            notes: &note_slices,
+            wanted: &self.wanted,
+        };
+        run(&req)
+    }
+}
+
 /// The request of a run over the repository whose files are `files`, each with its path and its text, that asks for the relations
 /// `wanted`: the language's own walk notes each file.
-#[must_use = "builds a ProjectRequest for unit tests"]
-pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> ProjectRequest {
+#[must_use = "builds an OwnedProjectRequest for unit tests"]
+pub(crate) fn request(files: &[(&str, &str)], wanted: Vec<Relation>) -> OwnedProjectRequest {
     let mut files = files.to_vec();
     files.sort_by_key(|(path, _)| *path);
-    ProjectRequest {
+    OwnedProjectRequest {
         search_scope: ProjectSearchScope::default(),
         given_inventory: GivenProjectInventory::default(),
         observed_entries: ObservedEntries::default(),
@@ -158,28 +200,30 @@ where
     Item: ManifestItem<Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
-    let request = request(
+    let owned = request(
         files,
         vec![Relation::SourceDependency, Relation::AnalyzedSource],
     );
-    let resolved = match project().resolve(&request) {
-        Ok(resolved) => resolved,
-        Err(error) => panic!("project resolved: {error}"),
-    };
-    let mut rows = Written {
-        rows: Vec::new(),
-        partial: 0,
-    };
-    let mut symbols = Symbols::default();
-    (Item::READER.read)(
-        &ManifestInput {
-            request: &request,
-            derived: &resolved.derived,
-        },
-        &mut symbols,
-        &mut rows,
-    );
-    (rows, symbols)
+    owned.with_request(|request| {
+        let resolved = match project().resolve(request) {
+            Ok(resolved) => resolved,
+            Err(error) => panic!("project resolved: {error}"),
+        };
+        let mut rows = Written {
+            rows: Vec::new(),
+            partial: 0,
+        };
+        let mut symbols = Symbols::default();
+        (Item::READER.read)(
+            &ManifestInput {
+                request,
+                derived: &resolved.derived,
+            },
+            &mut symbols,
+            &mut rows,
+        );
+        (rows, symbols)
+    })
 }
 
 /// The text `symbol` stands for, or nothing when it stands for none.

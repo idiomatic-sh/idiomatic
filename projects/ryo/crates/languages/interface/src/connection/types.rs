@@ -50,6 +50,16 @@ pub enum Recognition {
     Reads,
 }
 
+/// Static syntax-rendering capability reported by a language's `WalkEngine`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RenderSupport {
+    /// The language implements syntax rendering through `Fillers::renderer`.
+    Supported,
+    /// The language does not implement syntax rendering; the wrapper answers uniformly
+    /// with `RenderOutcome::Unsupported(RenderReason::from(UNRENDERED_LANGUAGE_REASON))`.
+    Unsupported,
+}
+
 /// Whether a language consults project observations during file walks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ProjectUse {

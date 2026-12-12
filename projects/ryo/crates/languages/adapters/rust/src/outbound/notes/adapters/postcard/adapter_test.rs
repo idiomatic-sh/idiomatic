@@ -82,7 +82,7 @@ fn written_bytes(facts: &ModuleFacts) -> Bytes {
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&facts());
-    let note = NotesPostcardAdapter.note_in(&bytes);
+    let note = NotesPostcardAdapter.note_in(bytes.as_slice());
     note.map(|each| (FactNotesService.facts_of(&each, &|_| Naming::Known) == facts()).to_string())
 }
 
@@ -90,7 +90,7 @@ fn cut_short() -> Result<String, NotesError> {
     let mut raw = Vec::<u8>::from(written_bytes(&facts()));
     raw.truncate(raw.len().saturating_sub(1));
     NotesPostcardAdapter
-        .note_in(&Bytes::from(raw))
+        .note_in(ryo_language::ByteSlice::from(raw.as_slice()))
         .map(|_| String::new())
 }
 
@@ -100,7 +100,7 @@ fn trailing() -> Result<String, NotesError> {
     raw.push(0);
     let extended = Bytes::from(raw);
     NotesPostcardAdapter
-        .note_in(&extended)
+        .note_in(extended.as_slice())
         .map(|_| String::new())
 }
 

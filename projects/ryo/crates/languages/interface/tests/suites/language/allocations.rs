@@ -11,10 +11,10 @@ use crate::subject::{
     FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NO_FIELD,
     NameText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
     OptionalCapability, ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation,
-    RenderOutcome, RenderRequest, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, Symbols, SyntaxAcceptance, SyntaxCompleteness, TableFill, TextCarriage, TreeImpact,
-    TreeRead as _, TreeText as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
+    RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxAcceptance,
+    SyntaxCompleteness, TableFill, TextCarriage, TreeImpact, TreeRead as _, TreeText as _,
+    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary, WordRequest,
 };
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
@@ -94,6 +94,7 @@ macro_rules! compact_methods {
 
 impl Fillers for AllocatingLanguage {
     type File<'f> = AllocatingFile<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
 
     compact_methods! {
@@ -111,9 +112,6 @@ impl Fillers for AllocatingLanguage {
             request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
         }
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-        fn render(_: &mut Self::File<'_>, _: RenderRequest<'_>, _: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
-            Ok(RenderOutcome::NotApplicable)
-        }
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_TOKEN) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }

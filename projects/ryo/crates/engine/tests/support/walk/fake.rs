@@ -12,9 +12,9 @@ use ryo_language::{
     NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
     ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
-    Relation, RenderOutcome, RenderRequest, ReportText, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
-    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Relation, ReportText, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
+    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_relations::{
     Description as _, DescriptionService, FileId, LanguageName, Provenance, RowWriter,
@@ -116,6 +116,7 @@ macro_rules! all_but_demo {
 
 impl Fillers for DemoWalk {
     type File<'f> = DemoFileState<'f>;
+    type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_demo);
 
     fn function(
@@ -176,14 +177,6 @@ impl Fillers for DemoWalk {
         out: &mut Bytes,
     ) {
         *out = Bytes::from(b"demo-notes".to_vec());
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -303,9 +296,16 @@ impl ProjectEngine for NoopProjectEngine {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
+    fn per_file_support(&self) -> ryo_language::PerFileSupport {
+        ryo_language::PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -313,14 +313,14 @@ impl ProjectEngine for NoopProjectEngine {
     }
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut ryo_language::Symbols,
         _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        Ok(Resolved::default())
+        Err(ProjectError::Unsupported)
     }
     fn manifest_names(&self) -> &'static [ManifestName] {
         &[]
@@ -330,13 +330,13 @@ impl ProjectEngine for NoopProjectEngine {
     }
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut ryo_language::Symbols,
         _out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 /// Builds a `LanguageConnection` backed by `DemoWalk`.

@@ -123,12 +123,13 @@ impl FixtureProject {
     }
 }
 
-impl ProjectUseCase for FixtureProject {
-    type Derived = Vec<MemberPair>;
+impl ryo_language::PerFileProject for FixtureProject {
+    const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
+    const RELATIONS: &'static [ryo_language::Relation] = &[ryo_language::Relation::WorkspaceMember];
 
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         file: FileId,
         _bytes: &Bytes,
         out: &mut ProjectEntries,
@@ -141,7 +142,7 @@ impl ProjectUseCase for FixtureProject {
 
     fn file_rows(
         &self,
-        request: &ProjectRequest,
+        request: &ProjectRequest<'_>,
         file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
@@ -159,6 +160,15 @@ impl ProjectUseCase for FixtureProject {
             observed_entries: request.observed_entries.as_slice().to_vec(),
             ..Resolved::default()
         })
+    }
+}
+
+impl ProjectUseCase for FixtureProject {
+    type Derived = Vec<MemberPair>;
+    type PerFile = Self;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Supported(self)
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -181,19 +191,22 @@ impl ProjectUseCase for FixtureProject {
         }
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, out: &mut ProjectEntries) {
+    fn project_entries(&self, _request: &ProjectRequest<'_>, out: &mut ProjectEntries) {
         let manifest = self.manifests()[0];
         out.0
             .push(FilePath::from(<&str>::from(manifest).to_owned()));
         out.0.push(FilePath::from("shared-entry.lock".to_owned()));
     }
 
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         {
             let mut log = self.seen_notes.lock().expect("lock seen notes");
             log.clear();
-            for note in &request.notes {
-                log.push(<&[u8]>::from(note.as_slice()).to_vec());
+            for note in request.notes {
+                log.push(<&[u8]>::from(*note).to_vec());
             }
         }
         match &self.mode {

@@ -1,10 +1,9 @@
 //! filler_writes_another_relation: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, Coverage, Dictionary, FileCompleteness, FileId,
-    FileRows, FillCompleteness, Fillers, Function, KindBits, NamedRequest, NodeId, Offset,
-    Relation, RenderOutcome, RenderRequest, Rows, ScopeRow, SyntaxCompleteness, TableFill,
-    TextCarriage, WalkError, WalkVocabulary,
+    AbsenceCause, ByteSlice, ByteSpan, Bytes, Coverage, FileCompleteness, FileId, FileRows,
+    FillCompleteness, Fillers, Function, KindBits, NamedRequest, NodeId, Offset, Relation, Rows,
+    ScopeRow, SyntaxCompleteness, TableFill, TextCarriage, WalkError, WalkVocabulary,
 };
 
 fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
@@ -15,6 +14,7 @@ struct WrongWalk;
 
 impl Fillers for WrongWalk {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -42,14 +42,6 @@ impl Fillers for WrongWalk {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

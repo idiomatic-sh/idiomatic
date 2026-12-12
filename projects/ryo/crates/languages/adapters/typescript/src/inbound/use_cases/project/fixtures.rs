@@ -67,7 +67,7 @@ pub(crate) fn fake_project(
 #[must_use = "returns package and refusal counts for assertions"]
 pub(crate) fn fake_resolve_counts(
     reader: ManifestReadingFake,
-    request: &ProjectRequest,
+    request: &ProjectRequest<'_>,
 ) -> Result<(usize, usize), ryo_language::ProjectError> {
     let contract = fake_project(reader);
     let resolved = ryo_language::project::interface::ProjectUseCase::resolve(&contract, request)?;

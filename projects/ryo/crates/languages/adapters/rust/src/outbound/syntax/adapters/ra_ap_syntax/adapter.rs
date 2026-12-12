@@ -1,6 +1,6 @@
-//! The syntax port, implemented with rust-analyzer's parser: its events are written straight into
-//! the element table, with no syntax tree built. The library's names stop here; what leaves is
-//! the language's own `Kind`.
+//! The syntax port, implemented with rust-analyzer's parser: its events are streamed directly into
+//! the caller's [`Output`] sink with no syntax tree retained. The library's names stop here; what
+//! leaves is the language's own `Kind`.
 
 use super::arguments::service::{called, index, offset};
 use super::schemas::{repaired, step_of};
@@ -14,8 +14,8 @@ use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ra_ap_parser::{LexedStr, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
 use ryo_language::{
-    Count, ExpansionId, Flag, IdentifierTest, NameText, Offset, Position, ReportText, SourceWords,
-    WalkError, WordForm,
+    Count, Flag, IdentifierTest, NameText, Offset, Position, ReportText, SourceWords, WalkError,
+    WordForm,
 };
 
 /// Unit classifier implementing `ryo_language::IdentifierTest` over `ra_ap_syntax`.
@@ -106,20 +106,14 @@ impl SyntaxRaApSyntaxAdapter {
             });
         }
         let mut pending = std::collections::VecDeque::from(std::mem::take(&mut walker.found));
-        let mut number = 0_u32;
         while let Some(expansion) = pending.pop_front() {
             builder.adopt(expansion.host);
-            let made = ExpansionId::from(number);
-            number = number.saturating_add(1);
             for argument in expansion.arguments {
                 cursor.position = argument.from;
                 walker.open.clear();
                 walker.armed = Flag::Lowered;
                 walker.held = None;
                 for step in argument.steps {
-                    if matches!(step, Step::Enter(_) | Step::Token(..)) {
-                        builder.origin(cursor.next, expansion.host, made);
-                    }
                     feed(&mut walker, builder, whole, &step, &mut cursor);
                 }
             }

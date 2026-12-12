@@ -8,12 +8,12 @@ use crate::author::types::{
 };
 use crate::connection::concepts::manifest::interface::ProjectEngine as _;
 use crate::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Refused, Resolved, Support,
+    ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::ProjectUseCase;
+use crate::project::interface::{PerFileProject, ProjectUseCase};
 use crate::project::service::{absent, reads_manifests};
 use instrumentation::Off;
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
@@ -45,11 +45,52 @@ enum ProjectMode {
     Resolve(Vec<MemberPair>, Vec<Refused>),
     FailContext,
     FailManifest,
-    PerFileRows,
 }
 
 struct MockProjectUseCase {
     mode: ProjectMode,
+}
+
+struct PerFileMockProjectUseCase;
+
+impl PerFileProject for PerFileMockProjectUseCase {
+    const SUPPORT: PerFileSupport = PerFileSupport::Supported;
+    const RELATIONS: &'static [Relation] = &[Relation::WorkspaceMember];
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        out: &mut ProjectEntries,
+    ) {
+        out.0.push(FilePath::from("member.cfg".to_owned()));
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        rows: &mut impl RowWriter,
+    ) -> Result<Resolved, ProjectError> {
+        Rows::<WorkspaceMemberRow>::write(
+            rows,
+            WorkspaceMemberRow {
+                workspace: file,
+                package: FileId::from(9_u32),
+            },
+        );
+        Rows::<WorkspaceMemberRow>::partial_at(
+            rows,
+            file,
+            ReportText::from("unlisted sibling"),
+            Missing::Kind(RowKind::from("member")),
+        );
+        Ok(Resolved::default())
+    }
 }
 
 macro_rules! absent_readers {
@@ -62,6 +103,11 @@ macro_rules! absent_readers {
 
 impl ProjectUseCase for MockProjectUseCase {
     type Derived = Vec<MemberPair>;
+    type PerFile = crate::NoPerFileProject;
+
+    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
+        crate::PerFileHandle::Unsupported
+    }
 
     fn manifests(&self) -> &'static [ManifestName] {
         static NAMES: &[ManifestName] = &[ManifestName::literal(b"pkg.cfg")];
@@ -76,50 +122,12 @@ impl ProjectUseCase for MockProjectUseCase {
         }
     }
 
-    fn project_entries(&self, _request: &ProjectRequest, _out: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
 
-    fn file_entries(
+    fn resolve(
         &self,
-        _request: &ProjectRequest,
-        _file: FileId,
-        _bytes: &Bytes,
-        out: &mut ProjectEntries,
-    ) {
-        if matches!(self.mode, ProjectMode::PerFileRows) {
-            out.0.push(FilePath::from("member.cfg".to_owned()));
-        }
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest,
-        file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        if matches!(self.mode, ProjectMode::PerFileRows) {
-            Rows::<WorkspaceMemberRow>::write(
-                rows,
-                WorkspaceMemberRow {
-                    workspace: file,
-                    package: FileId::from(9_u32),
-                },
-            );
-            Rows::<WorkspaceMemberRow>::partial_at(
-                rows,
-                file,
-                ReportText::from("unlisted sibling"),
-                Missing::Kind(RowKind::from("member")),
-            );
-            Ok(Resolved::default())
-        } else {
-            Err(ProjectError::Unsupported)
-        }
-    }
-
-    fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         match &self.mode {
             ProjectMode::Resolve(pairs, refused) => Ok(Resolved {
                 refused: refused.clone(),
@@ -134,11 +142,49 @@ impl ProjectUseCase for MockProjectUseCase {
             ProjectMode::FailManifest => Err(ProjectError::Manifest {
                 reason: ToolMessage::from("corrupt manifest".to_owned()),
             }),
-            ProjectMode::PerFileRows => Ok(Resolved {
-                observed_entries: request.observed_entries.as_slice().to_vec(),
-                ..Resolved::default()
-            }),
         }
+    }
+
+    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
+        reads_manifests::<MembersReader>()
+    }
+    absent_readers! {
+        package_dependency => ryo_relations::package_dependency::PackageDependency,
+        source_dependency => ryo_relations::source_dependency::SourceDependency,
+        analyzed_source => ryo_relations::analyzed_source::AnalyzedSource,
+        file_package => ryo_relations::file_package::FilePackage,
+        module_identity => ryo_relations::module_identity::ModuleIdentity,
+        project_namespace_membership => ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::manifest_diagnostic::ManifestDiagnostic,
+    }
+}
+
+impl ProjectUseCase for PerFileMockProjectUseCase {
+    type Derived = Vec<MemberPair>;
+    type PerFile = Self;
+
+    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
+        crate::PerFileHandle::Supported(self)
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _out: &mut ProjectEntries) {}
+
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: request.observed_entries.as_slice().to_vec(),
+            ..Resolved::default()
+        })
     }
 
     fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
@@ -197,18 +243,42 @@ impl Rows<WorkspaceMemberRow> for Sink {
     }
 }
 
-fn sample_request() -> ProjectRequest {
-    ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
-        repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: vec![Relation::WorkspaceMember],
+struct SampleRequestStorage {
+    root: RootPath,
+    search_scope: ProjectSearchScope,
+    given_inventory: GivenProjectInventory,
+    observed_entries: ObservedEntries,
+    wanted: Vec<Relation>,
+}
+
+impl SampleRequestStorage {
+    fn new(wanted: Vec<Relation>) -> Self {
+        Self {
+            root: RootPath::from("/repo".to_owned()),
+            search_scope: ProjectSearchScope::Undeclared,
+            given_inventory: GivenProjectInventory::default(),
+            observed_entries: ObservedEntries::default(),
+            wanted,
+        }
     }
+
+    fn as_request(&self) -> ProjectRequest<'_> {
+        ProjectRequest {
+            root: &self.root,
+            repository: Repository::Given,
+            search_scope: &self.search_scope,
+            given_inventory: &self.given_inventory,
+            observed_entries: &self.observed_entries,
+            manifests: &[],
+            files: &[],
+            notes: &[],
+            wanted: &self.wanted,
+        }
+    }
+}
+
+fn sample_request() -> SampleRequestStorage {
+    SampleRequestStorage::new(vec![Relation::WorkspaceMember])
 }
 
 #[test]
@@ -244,7 +314,8 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
         "syntax relation is Elsewhere"
     );
 
-    let request = sample_request();
+    let storage = sample_request();
+    let request = storage.as_request();
     let mut symbols = Symbols::default();
     let mut sink = Sink::default();
     let resolved = engine
@@ -260,7 +331,8 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
 
 #[test]
 fn propagates_project_errors() {
-    let request = sample_request();
+    let storage = sample_request();
+    let request = storage.as_request();
     let mut symbols = Symbols::default();
     let mut sink = Sink::default();
 
@@ -326,13 +398,11 @@ fn propagates_project_errors() {
 
 #[test]
 fn file_rows_drains_into_row_writer_preserving_partials() {
-    let engine = LinkedProject::new(
-        MockProjectUseCase {
-            mode: ProjectMode::PerFileRows,
-        },
-        Off,
-    );
-    let request = sample_request();
+    let engine = LinkedProject::new(PerFileMockProjectUseCase, Off);
+    assert_eq!(engine.per_file_support(), PerFileSupport::Supported);
+    assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
+    let storage = sample_request();
+    let request = storage.as_request();
     let mut entries = ProjectEntries::default();
     engine.file_entries(
         &request,
@@ -374,4 +444,70 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
         vec!["3:unlisted sibling:Kind(RowKind(\"member\"))".to_owned()],
         "drained partials preserve file, cause, and missing kind"
     );
+
+    // Unrelated or empty wanted slices must short-circuit before calling PerFileProject.
+    for unrelated in [vec![Relation::AnalyzedSource], Vec::new()] {
+        let unrelated_storage = SampleRequestStorage::new(unrelated);
+        let req = unrelated_storage.as_request();
+        let mut skipped_entries = ProjectEntries::default();
+        engine.file_entries(
+            &req,
+            FileId::from(3_u32),
+            &Bytes::default(),
+            &mut skipped_entries,
+        );
+        assert_eq!(
+            skipped_entries.0.len(),
+            0_usize,
+            "unrelated wanted must not collect per-file entries"
+        );
+        let mut skipped_rows = ProjectFileRows::new();
+        let skipped = engine
+            .file_rows(
+                &req,
+                FileId::from(3_u32),
+                &Bytes::default(),
+                &ObservedEntries::default(),
+                &mut symbols,
+                &mut skipped_rows,
+            )
+            .expect("unrelated wanted short-circuits cleanly");
+        assert_eq!(skipped.refused.len(), 0_usize);
+        let mut skipped_sink = Sink::default();
+        skipped_rows.drain_into(&mut skipped_sink);
+        assert_eq!(
+            skipped_sink.members.len(),
+            0_usize,
+            "unrelated wanted must not emit per-file rows"
+        );
+        assert_eq!(
+            skipped_sink.partials.len(),
+            0_usize,
+            "unrelated wanted must not emit per-file partials"
+        );
+    }
+}
+
+#[test]
+fn unrelated_wanted_relations_short_circuit_before_resolve() {
+    let engine = LinkedProject::new(
+        MockProjectUseCase {
+            mode: ProjectMode::FailManifest,
+        },
+        Off,
+    );
+    assert_eq!(engine.per_file_support(), PerFileSupport::Unsupported);
+    assert_eq!(engine.per_file_relations(), &[]);
+    for unrelated in [vec![Relation::PackageDependency], Vec::new()] {
+        let storage = SampleRequestStorage::new(unrelated);
+        let request = storage.as_request();
+        let mut symbols = Symbols::default();
+        let mut sink = Sink::default();
+        let resolved = engine
+            .project(&request, &mut symbols, &mut sink)
+            .expect("unrelated or empty wanted short-circuits without calling resolve");
+        assert_eq!(resolved.refused.len(), 0_usize);
+        assert_eq!(sink.members.len(), 0_usize);
+        assert_eq!(sink.partials.len(), 0_usize);
+    }
 }

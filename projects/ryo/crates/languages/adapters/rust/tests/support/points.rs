@@ -167,28 +167,36 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             .map_err(|err| format!("write {path}: {err}"))?;
     }
 
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let manifests = [ManifestFile {
+        path: FilePath::from("Cargo.toml".to_owned()),
+        text: ManifestText::from(manifest_text.to_owned()),
+    }];
+    let files = [
+        FilePath::from("Cargo.toml".to_owned()),
+        FilePath::from("src/lib.rs".to_owned()),
+        FilePath::from("src/a.rs".to_owned()),
+        FilePath::from("src/b.rs".to_owned()),
+    ];
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
+    let wanted = [
+        Relation::SourceDependency,
+        Relation::FilePackage,
+        Relation::AnalyzedSource,
+    ];
     let req = ProjectRequest {
-        root: RootPath::from(dir.path().to_string_lossy().into_owned()),
+        root: &root,
         repository: Repository::Disk,
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: vec![ManifestFile {
-            path: FilePath::from("Cargo.toml".to_owned()),
-            text: ManifestText::from(manifest_text.to_owned()),
-        }],
-        files: vec![
-            FilePath::from("Cargo.toml".to_owned()),
-            FilePath::from("src/lib.rs".to_owned()),
-            FilePath::from("src/a.rs".to_owned()),
-            FilePath::from("src/b.rs".to_owned()),
-        ],
-        notes,
-        wanted: vec![
-            Relation::SourceDependency,
-            Relation::FilePackage,
-            Relation::AnalyzedSource,
-        ],
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &manifests,
+        files: &files,
+        notes: &note_slices,
+        wanted: &wanted,
     };
     let mut proj_symbols = Symbols::default();
     let mut out = Collect::default();

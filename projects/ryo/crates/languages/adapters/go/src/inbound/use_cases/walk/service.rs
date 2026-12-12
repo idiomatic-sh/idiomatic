@@ -26,9 +26,9 @@ use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
     Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NameText, NamedRequest, Relation, RelationsItem, RenderOutcome,
-    RenderRequest, Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError,
-    WalkKinds, WalkVocabulary,
+    FixedNames, KindBits, NameText, NamedRequest, NoSyntaxRenderer, Relation, RelationsItem, Rows,
+    SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds,
+    WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
@@ -288,6 +288,8 @@ impl Fillers for GoWalk<()> {
     where
         Self: 'f;
 
+    type Renderer = NoSyntaxRenderer;
+
     written! {
         file => file;
         source_location: SourceLocation => SourceLocationItem;
@@ -346,14 +348,6 @@ impl Fillers for GoWalk<()> {
     ) {
     }
 
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
-
     fn spells(kind: KindBits) -> TextCarriage {
         go_spells(kind)
     }
@@ -373,6 +367,8 @@ where
         = GoWalkFile<'f, N>
     where
         Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
 
     written! {
         file => &mut file.file;
@@ -433,14 +429,6 @@ where
     }
 
     /// Go renders no expression: it has none.
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
-
     /// An element that is a leaf holds its text as its word.
     fn spells(kind: KindBits) -> TextCarriage {
         go_spells(kind)

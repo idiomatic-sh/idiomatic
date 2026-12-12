@@ -4,17 +4,21 @@ use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use super::constants::{
     IMPACT_INCOMPLETE, IMPACT_LEXICALLY_COMPLETE, IMPACT_PRESERVED, PHASE_PARSE, PHASE_VALIDATION,
+    UNRENDERED_LANGUAGE_REASON,
 };
 use super::errors::WalkError;
-use super::interface::{Connection, FactSource, FillItem, Fillers, KeyedFillItem};
+use super::interface::{
+    Connection, FactSource, FillItem, Fillers, KeyedFillItem, NoSyntaxRenderer, SyntaxRenderer,
+};
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
+    RenderSupport,
 };
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::{Demand, RenderOutcome, RenderRequest};
+use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
 use ryo_relations::syntax_error::SyntaxErrorRow;
 use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogMembership, CatalogService, Cells as _, CellsService,
@@ -27,6 +31,20 @@ use ryo_tree::{ChildOrdinal, DiagnosticPhase, FileTree, TreeImpact, TreeText as 
 /// Unit service implementing `Connection` for language crates and macro expansions.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ConnectionService;
+
+impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
+    const SUPPORT: RenderSupport = RenderSupport::Unsupported;
+
+    fn render(
+        _file: &mut W::File<'_>,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::Unsupported(RenderReason::from(
+            UNRENDERED_LANGUAGE_REASON,
+        )))
+    }
+}
 
 /// Interns `text` into the per-file `Dictionary` and converts the resulting `TextId` to `Symbol`.
 #[inline]
@@ -317,7 +335,12 @@ macro_rules! file_source_answers {
                 request: RenderRequest<'_>,
                 words: &mut Dictionary,
             ) -> Result<RenderOutcome, WalkError> {
-                W::render(self.file, request, words)
+                match W::Renderer::SUPPORT {
+                    RenderSupport::Supported => W::Renderer::render(self.file, request, words),
+                    RenderSupport::Unsupported => Ok(RenderOutcome::Unsupported(
+                        RenderReason::from(UNRENDERED_LANGUAGE_REASON),
+                    )),
+                }
             }
         }
     };

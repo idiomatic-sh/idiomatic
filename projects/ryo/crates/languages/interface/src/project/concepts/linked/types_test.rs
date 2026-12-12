@@ -1,43 +1,32 @@
 //! Unit tests for `LinkedProject` storage helpers and `Debug`.
 
 use super::types::LinkedProject;
-use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{
-    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
-};
+use crate::author::types::{ManifestName, PrimaryFileRole, ProjectEntries, SourcePath};
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use crate::connection::errors::ProjectError;
-use crate::project::interface::ProjectUseCase;
+use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
 use instrumentation::Off;
-use ryo_relations::{AbsenceCause, FileId, RowWriter};
+use ryo_relations::AbsenceCause;
 
 struct EmptyProjectUseCase;
 
 impl ProjectUseCase for EmptyProjectUseCase {
     type Derived = ();
+    type PerFile = NoPerFileProject;
+    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
+        crate::PerFileHandle::Unsupported
+    }
     fn manifests(&self) -> &'static [ManifestName] {
         &[]
     }
     fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole {
         PrimaryFileRole::Source
     }
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
-    }
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<()>, ProjectError> {
+    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved::default())
     }
     fn package_dependency(

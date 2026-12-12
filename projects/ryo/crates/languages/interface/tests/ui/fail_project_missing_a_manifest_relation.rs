@@ -2,9 +2,8 @@
 
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, Bytes, FileId, ManifestName, ManifestReader, ObservedEntries, PrimaryFileRole,
-    ProjectEntries, ProjectError, ProjectRequest, Resolved, RowWriter, SourcePath, Support,
-    Symbols, absent,
+    AbsenceCause, ManifestName, ManifestReader, PrimaryFileRole, ProjectEntries, ProjectError,
+    ProjectRequest, Resolved, SourcePath, Support, absent,
 };
 
 macro_rules! all_but_package_dependency {
@@ -30,18 +29,10 @@ struct Missing;
 impl ProjectUseCase for Missing {
     type Derived = ();
 
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    type PerFile = ryo_language::NoPerFileProject;
 
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -52,9 +43,9 @@ impl ProjectUseCase for Missing {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
     }
 

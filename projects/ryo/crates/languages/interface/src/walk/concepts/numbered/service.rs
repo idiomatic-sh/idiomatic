@@ -20,10 +20,10 @@ use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::FactSource;
+use crate::connection::interface::{FactSource, SyntaxRenderer as _};
 use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
-    WordRequest,
+    Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
+    VisitRequest, WordRequest,
 };
 use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use instrumentation::{
@@ -151,6 +151,9 @@ where
     }
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         self.walk.recognizes(path)
+    }
+    fn render_support(&self) -> RenderSupport {
+        W::Renderer::SUPPORT
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.walk.skips()

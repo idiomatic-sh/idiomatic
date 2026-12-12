@@ -1,10 +1,11 @@
 //! Unit tests verifying display formatting for every `ParseMemoryError` variant.
 
-use super::errors::ParseMemoryError;
+use super::errors::{ParseMemoryError, ProjectContractError, RenderContractError};
 use super::types::{HeapBytes, ParseMemoryMultiplier};
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::connection::errors::WalkError;
-use crate::connection::types::FillCompleteness;
+use crate::connection::concepts::manifest::types::PerFileSupport;
+use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::types::{FillCompleteness, RenderSupport};
 use ryo_table::Count;
 
 #[test]
@@ -31,5 +32,33 @@ fn every_parse_memory_error_variant_formats_clearly() {
             !rendered.is_empty(),
             "error display must be non-empty for {err:?}"
         );
+    }
+    let project_errors = [
+        ProjectContractError::PerFileSupportMismatch {
+            expected: PerFileSupport::Supported,
+            actual: PerFileSupport::Unsupported,
+        },
+        ProjectContractError::UnsupportedFileRowsDidNotRefuse,
+        ProjectContractError::UnrelatedProjectFailed(ProjectError::Unsupported),
+        ProjectContractError::UnrelatedProjectParsedManifest {
+            refused_count: Count::from(1_usize),
+        },
+        ProjectContractError::UnrelatedProjectEmittedOutput,
+    ];
+    for err in project_errors {
+        assert_ne!(err.to_string(), "");
+    }
+    let render_errors = [
+        RenderContractError::RenderSupportMismatch {
+            expected: RenderSupport::Supported,
+            actual: RenderSupport::Unsupported,
+        },
+        RenderContractError::WalkFailed(WalkError::Library),
+        RenderContractError::NonCanonicalUnsupportedOutcome,
+        RenderContractError::RenderProbeFailed(WalkError::Library),
+        RenderContractError::NoVisit,
+    ];
+    for err in render_errors {
+        assert_ne!(err.to_string(), "");
     }
 }

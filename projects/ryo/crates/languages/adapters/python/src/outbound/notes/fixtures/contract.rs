@@ -5,7 +5,7 @@ use super::super::interface::NotesPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::Note;
 use crate::selects;
-use ryo_language::Bytes;
+use ryo_language::{ByteSlice, Bytes};
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
@@ -62,9 +62,11 @@ fn shown(present: bool) -> Result<Value, NotesError> {
 /// Puts `probe` to `adapter` and says what it answered.
 fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
     match probe {
-        Probe::NoNote => adapter.note_in(&Bytes::default()).map(|_| SOMETHING),
+        Probe::NoNote => adapter
+            .note_in(ByteSlice::from(&b""[..]))
+            .map(|_| SOMETHING),
         Probe::NotANote => adapter
-            .note_in(&Bytes::from(vec![2_u8, 7_u8]))
+            .note_in(ByteSlice::from(&[2_u8, 7_u8][..]))
             .map(|_| SOMETHING),
         Probe::Replaces => {
             let sentinel = vec![9_u8; 8_usize];

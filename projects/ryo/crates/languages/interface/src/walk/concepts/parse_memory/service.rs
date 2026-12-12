@@ -1,23 +1,36 @@
 //! Uniform syntax-only parse-memory multiplier contract check shared by every language adapter.
 
-use super::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
-use super::errors::{NamingContractError, ParseMemoryError, ScratchShrinkError};
+use super::constants::{MIN_PARSE_MEMORY_SAMPLE_BYTES, RENDER_PROBE_CONTEXT};
+use super::errors::{
+    NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
+    ScratchShrinkError,
+};
 use super::types::{
-    HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport, ScratchShrinkSample,
+    BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
+    ScratchShrinkSample,
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{ByteSlice, SourcePath};
+use crate::author::types::{
+    ByteSlice, Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope,
+    Repository, RootPath, SourcePath,
+};
 use crate::connection::concepts::language_connection::interface::NumberedReader;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
-use crate::connection::errors::WalkError;
+use crate::connection::concepts::manifest::types::{
+    ManifestFile, ManifestText, PerFileSupport, ProjectRequest,
+};
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
+use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
     FieldRequest, FileCompleteness, FillCompleteness, LanguageNaming, NoteRequest, Recognition,
-    VisitRequest, WalkRequest, WordRequest,
+    RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
 use core::hint::black_box;
-use ryo_relations::FileId;
-use ryo_table::Count;
+use ryo_operators::{RenderContext, RenderOutcome, RenderRequest};
+use ryo_relations::{FileId, Missing, Relation, ReportText, Rows};
+use ryo_table::{Count, Position};
 use ryo_tree::{FileTree, TreeRead as _};
 
 impl ParseMemoryReport {
@@ -352,4 +365,191 @@ pub fn check_naming_routing(
     }
 
     Ok(())
+}
+
+/// Counting `RowWriter` verifying zero rows and zero partials are emitted.
+#[derive(Default)]
+struct CountingProjectSink {
+    /// Total rows written across all catalog relations.
+    rows: Count,
+    /// Total partial reports written across all catalog relations.
+    partials: Count,
+}
+
+/// Implements `Rows<R>` for `CountingProjectSink` across every catalog relation.
+macro_rules! count_all_rows {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $(
+            impl Rows<::ryo_relations::$module::$row> for CountingProjectSink {
+                fn write(&mut self, _: ::ryo_relations::$module::$row) {
+                    self.rows = Count::from(usize::from(self.rows).saturating_add(1_usize));
+                }
+                fn partial(&mut self, _: ReportText<'_>, _: Missing) {
+                    self.partials = Count::from(usize::from(self.partials).saturating_add(1_usize));
+                }
+                fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {
+                    self.partials = Count::from(usize::from(self.partials).saturating_add(1_usize));
+                }
+            }
+        )* )*
+    };
+}
+
+ryo_relations::each_relation!(count_all_rows);
+
+/// Verifies the uniform H1 (`wanted` gate) and H2 (static `per_file_support`) contracts on `linked`.
+///
+/// # Errors
+///
+/// Returns [`ProjectContractError`] if any H1/H2 contract invariant is violated.
+pub fn check_project_wanted_gate(
+    linked: &LanguageConnection,
+    broken_manifest: BrokenManifestProbe<'_>,
+    expected_per_file: PerFileSupport,
+) -> Result<(), ProjectContractError> {
+    let actual = linked.project().per_file_support();
+    if actual != expected_per_file {
+        return Err(ProjectContractError::PerFileSupportMismatch {
+            expected: expected_per_file,
+            actual,
+        });
+    }
+
+    let root = RootPath::from(String::new());
+    let scope = ProjectSearchScope::Undeclared;
+    let inventory = GivenProjectInventory::default();
+    let observed = ObservedEntries::default();
+    let manifests: Vec<ManifestFile> = match broken_manifest {
+        BrokenManifestProbe::None => Vec::new(),
+        BrokenManifestProbe::Broken { path, text } => {
+            let text_str = String::from_utf8_lossy(<&[u8]>::from(text)).into_owned();
+            vec![ManifestFile {
+                path: FilePath::from(path.as_ref().to_owned()),
+                text: ManifestText::from(text_str),
+            }]
+        }
+    };
+    let files: Vec<FilePath> = manifests
+        .iter()
+        .map(|manifest| manifest.path.clone())
+        .collect();
+    let wanted = [Relation::SyntaxTree];
+    let request = ProjectRequest {
+        root: &root,
+        repository: Repository::Given,
+        search_scope: &scope,
+        given_inventory: &inventory,
+        observed_entries: &observed,
+        manifests: &manifests,
+        files: &files,
+        notes: &[],
+        wanted: &wanted,
+    };
+
+    let mut symbols = Symbols::default();
+    let mut file_rows = ProjectFileRows::new();
+    let outcome = linked.project().file_rows(
+        &request,
+        FileId::from(0_u32),
+        &Bytes::default(),
+        &observed,
+        &mut symbols,
+        &mut file_rows,
+    );
+    if expected_per_file == PerFileSupport::Unsupported {
+        if !matches!(outcome, Err(ProjectError::Unsupported)) {
+            return Err(ProjectContractError::UnsupportedFileRowsDidNotRefuse);
+        }
+    } else {
+        let _resolved = outcome.map_err(ProjectContractError::UnrelatedProjectFailed)?;
+        let mut file_sink = CountingProjectSink::default();
+        file_rows.drain_into(&mut file_sink);
+        if usize::from(file_sink.rows) != 0_usize || usize::from(file_sink.partials) != 0_usize {
+            return Err(ProjectContractError::UnrelatedProjectEmittedOutput);
+        }
+    }
+
+    for wanted_slice in [&wanted[..], &[][..]] {
+        let probe = ProjectRequest {
+            wanted: wanted_slice,
+            ..request
+        };
+        let mut sink = CountingProjectSink::default();
+        let resolved = linked
+            .project()
+            .project(&probe, &mut symbols, &mut sink)
+            .map_err(ProjectContractError::UnrelatedProjectFailed)?;
+        if !resolved.refused.is_empty() {
+            return Err(ProjectContractError::UnrelatedProjectParsedManifest {
+                refused_count: Count::from(resolved.refused.len()),
+            });
+        }
+        if usize::from(sink.rows) != 0_usize || usize::from(sink.partials) != 0_usize {
+            return Err(ProjectContractError::UnrelatedProjectEmittedOutput);
+        }
+    }
+    Ok(())
+}
+
+/// Verifies the uniform H3 syntax-rendering capability contract on `linked`.
+///
+/// # Errors
+///
+/// Returns [`RenderContractError`] if any H3 contract invariant is violated.
+pub fn check_render_capability(
+    linked: &LanguageConnection,
+    recognized_path: SourcePath<'_>,
+    source: ByteSlice<'_>,
+    expected_render: RenderSupport,
+) -> Result<(), RenderContractError> {
+    let actual = linked.walk().render_support();
+    if actual != expected_render {
+        return Err(RenderContractError::RenderSupportMismatch {
+            expected: expected_render,
+            actual,
+        });
+    }
+
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
+    let mut outcome: Option<Result<RenderOutcome, WalkError>> = None;
+    let visit = VisitRequest {
+        request: WalkRequest {
+            path: recognized_path,
+            file: FileId::from(0_u32),
+            source,
+            fields: FieldRequest::Unwanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        outcome = Some(file.facts.render(
+            RenderRequest {
+                node: Position::from(0_u32),
+                context: &context,
+            },
+            file.fact_words,
+        ));
+    })?;
+    let Some(result) = outcome else {
+        return Err(RenderContractError::NoVisit);
+    };
+    match expected_render {
+        RenderSupport::Unsupported => match result {
+            Ok(RenderOutcome::Unsupported(reason))
+                if u8::from(reason) == UNRENDERED_LANGUAGE_REASON =>
+            {
+                Ok(())
+            }
+            Ok(_) | Err(_) => Err(RenderContractError::NonCanonicalUnsupportedOutcome),
+        },
+        RenderSupport::Supported => match result {
+            Ok(_) => Ok(()),
+            Err(err) => Err(RenderContractError::RenderProbeFailed(err)),
+        },
+    }
 }

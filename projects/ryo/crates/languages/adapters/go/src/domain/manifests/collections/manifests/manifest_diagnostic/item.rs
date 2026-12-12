@@ -19,7 +19,7 @@ pub(crate) struct ManifestDiagnosticItem;
 // The tool says a refusal as text, with no place in it a byte span could be made of, so the row is at the origin of the file.
 ryo_language::reads! {
     ManifestDiagnosticItem => ManifestDiagnostic, manifests(Linked) |input, symbols|
-    model diagnosed: Vec<Diagnosed> = (Some(ModulesService.diagnoses_in(&input.request.files, LinksService.modules_in(input)))) {
+    model diagnosed: Vec<Diagnosed> = (Some(ModulesService.diagnoses_in(input.request.files, LinksService.modules_in(input)))) {
         each (diagnosed) as diagnosis {
             row {
                 file: value(diagnosis.file),

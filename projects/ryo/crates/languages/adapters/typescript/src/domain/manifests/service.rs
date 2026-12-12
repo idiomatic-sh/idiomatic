@@ -1,24 +1,21 @@
-//! Implementation of `Manifests`: TypeScript's six manifest-backed project relations.
+//! Implementation of `Manifests` for TypeScript project demand classification.
 
-use super::interface::Manifests;
+use super::interface::{LinksDemand, Manifests};
 use ryo_language::Relation;
-
-/// All manifest-backed catalog relations implemented by TypeScript.
-const RELATIONS: &[Relation] = &[
-    Relation::AnalyzedSource,
-    Relation::FilePackage,
-    Relation::ManifestDiagnostic,
-    Relation::PackageDependency,
-    Relation::SourceDependency,
-    Relation::WorkspaceMember,
-];
 
 /// Stateless service implementing `Manifests`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ManifestsService;
 
 impl Manifests for ManifestsService {
-    fn relations(&self) -> &'static [Relation] {
-        RELATIONS
+    fn links_demand(&self, wanted: &[Relation]) -> LinksDemand {
+        if wanted
+            .iter()
+            .any(|each| matches!(each, Relation::SourceDependency | Relation::AnalyzedSource))
+        {
+            LinksDemand::Needed
+        } else {
+            LinksDemand::Unneeded
+        }
     }
 }

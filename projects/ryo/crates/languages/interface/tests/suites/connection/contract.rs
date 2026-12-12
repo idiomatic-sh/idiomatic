@@ -143,22 +143,25 @@ fn exercise_project_points(
     symbols: &mut Symbols,
 ) {
     let main_fx = FilePath::from("src/main.fx".to_owned());
+    let root = RootPath::from("/repo".to_owned());
+    let search_scope = ProjectSearchScope::Undeclared;
+    let given_inventory = GivenProjectInventory::default();
+    let obs = ObservedEntries::default();
+    let files = [main_fx];
+    let raw_notes = [notes_bytes.as_slice()];
+    let wanted = [Relation::WorkspaceMember];
     let raw = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
+        root: &root,
         repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: vec![main_fx.clone()],
-        notes: vec![notes_bytes.clone()],
-        wanted: vec![Relation::WorkspaceMember],
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &obs,
+        manifests: &[],
+        files: &files,
+        notes: &raw_notes,
+        wanted: &wanted,
     };
-    let (mut entries, mut rows, obs) = (
-        ProjectEntries::default(),
-        ProjectFileRows::default(),
-        ObservedEntries::default(),
-    );
+    let (mut entries, mut rows) = (ProjectEntries::default(), ProjectFileRows::default());
     let (proj, fid) = (connection.project(), FileId::from(1_u32));
     proj.file_entries(&raw, fid, &notes_bytes, &mut entries);
     assert_eq!(entries.0.len(), 1_usize, "file_entries appended");
@@ -172,17 +175,15 @@ fn exercise_project_points(
         path: FilePath::from("fixture.toml".to_owned()),
         text: ManifestText::from("ok".to_owned()),
     }];
-    let files = [main_fx];
     let notes = [FileNote::Written {
         language: LanguageNumber::from(0_u32),
         notes: notes_bytes,
     }];
-    let wanted = [Relation::WorkspaceMember];
     let to_read = ProjectToRead {
-        root: &raw.root,
+        root: &root,
         repository: Repository::Given,
-        search_scope: &raw.search_scope,
-        given_inventory: &raw.given_inventory,
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
         observed_entries: &obs,
         manifests: &manifests,
         files: &files,

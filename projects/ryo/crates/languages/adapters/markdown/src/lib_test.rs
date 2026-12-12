@@ -103,16 +103,19 @@ fn check_project_behavior() {
             state: ObservedEntryState::Missing,
         },
     ]);
+    let root = RootPath::from(String::new());
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
     let request = ProjectRequest {
-        root: RootPath::from(String::new()),
+        root: &root,
         repository: Repository::Disk,
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: observed.clone(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let resolved = contract
         .resolve(&request)

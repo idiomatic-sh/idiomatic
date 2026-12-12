@@ -210,35 +210,44 @@ where
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
     sorted.sort_unstable();
     let paths: Vec<&str> = sorted.iter().map(|(path, _)| *path).collect();
+    let search_scope = ryo_language::ProjectSearchScope::default();
+    let given_inventory = ryo_language::GivenProjectInventory {
+        entries: Vec::new(),
+        completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+    };
+    let observed_entries = ryo_language::ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let manifests: Vec<ManifestFile> = files
+        .iter()
+        .map(|(path, text)| ManifestFile {
+            path: FilePath::from((*path).to_owned()),
+            text: ManifestText::from((*text).to_owned()),
+        })
+        .collect();
+    let file_paths: Vec<FilePath> = paths
+        .iter()
+        .map(|path| FilePath::from((*path).to_owned()))
+        .collect();
+    let owned_notes: Vec<Bytes> = sorted
+        .iter()
+        .map(|(path, text)| notes_of(path, text))
+        .collect();
+    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
+    let wanted = [
+        ryo_language::Relation::SourceDependency,
+        ryo_language::Relation::AnalyzedSource,
+        <Item::Relation as RelationsItem>::relation(),
+    ];
     let request = ProjectRequest {
-        search_scope: ryo_language::ProjectSearchScope::default(),
-        given_inventory: ryo_language::GivenProjectInventory {
-            entries: Vec::new(),
-            completeness: ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        },
-        observed_entries: ryo_language::ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Given,
-        root: RootPath::from(String::new()),
-        manifests: files
-            .iter()
-            .map(|(path, text)| ManifestFile {
-                path: FilePath::from((*path).to_owned()),
-                text: ManifestText::from((*text).to_owned()),
-            })
-            .collect(),
-        files: paths
-            .iter()
-            .map(|path| FilePath::from((*path).to_owned()))
-            .collect(),
-        notes: sorted
-            .iter()
-            .map(|(path, text)| notes_of(path, text))
-            .collect(),
-        wanted: vec![
-            ryo_language::Relation::SourceDependency,
-            ryo_language::Relation::AnalyzedSource,
-            <Item::Relation as RelationsItem>::relation(),
-        ],
+        root: &root,
+        manifests: &manifests,
+        files: &file_paths,
+        notes: &note_slices,
+        wanted: &wanted,
     };
     let contract = super::contracts::project();
     let resolved = match contract.resolve(&request) {

@@ -23,16 +23,20 @@ fn manifest_types_round_trip_and_format() {
         "ManifestText converts to String"
     );
 
+    let root = RootPath::from("/repo".to_owned());
+    let search_scope = ProjectSearchScope::Undeclared;
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
     let request = ProjectRequest {
-        root: RootPath::from("/repo".to_owned()),
+        root: &root,
         repository: Repository::Given,
-        search_scope: ProjectSearchScope::Undeclared,
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
-        manifests: Vec::new(),
-        files: Vec::new(),
-        notes: Vec::new(),
-        wanted: Vec::new(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
     };
     let derived = ();
     let input = ManifestInput {

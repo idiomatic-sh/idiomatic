@@ -7,12 +7,13 @@ pub(crate) mod test_tables;
 
 use super::{
     concepts::vocabulary::types::WalkVocabulary,
+    constants::UNRENDERED_LANGUAGE_REASON,
     errors::WalkError,
-    interface::{Connection as _, FactSource as _, Fillers},
+    interface::{Connection as _, FactSource as _, Fillers, NoSyntaxRenderer, SyntaxRenderer},
     service::ConnectionService,
     types::{
         Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
-        FillCompleteness, FillExtent, NamedRequest,
+        FillCompleteness, FillExtent, NamedRequest, RenderSupport,
     },
 };
 use crate::author::{
@@ -293,8 +294,29 @@ macro_rules! no_fillers_except_token_link_group {
     };
 }
 
+impl SyntaxRenderer<MockWalk> for MockWalk {
+    const SUPPORT: RenderSupport = RenderSupport::Supported;
+
+    fn render(
+        file: &mut MockState,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        file.seen_renders.push(request.node);
+        match u32::from(request.node) {
+            0_u32 => Ok(RenderOutcome::Rendered(
+                words.intern(TextBytes::from(&b"rendered"[..])),
+            )),
+            1_u32 => Ok(RenderOutcome::NotApplicable),
+            2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
+            _ => Err(WalkError::Library),
+        }
+    }
+}
+
 impl Fillers for MockWalk {
     type File<'f> = MockState;
+    type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
     compact_methods! {
@@ -311,15 +333,6 @@ impl Fillers for MockWalk {
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
-        fn render(file: &mut Self::File<'_>, request: RenderRequest<'_>, words: &mut Dictionary) -> Result<RenderOutcome, WalkError> {
-            file.seen_renders.push(request.node);
-            match u32::from(request.node) {
-                0_u32 => Ok(RenderOutcome::Rendered(words.intern(TextBytes::from(&b"rendered"[..])))),
-                1_u32 => Ok(RenderOutcome::NotApplicable),
-                2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
-                _ => Err(WalkError::Library),
-            }
-        }
         fn named(file: &mut Self::File<'_>, request: NamedRequest<'_, '_>, out: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
             if file.short_named { return vec![Ok(FileRows::Complete)]; }
             request.relations.iter().zip(out.iter_mut()).enumerate().map(|(idx, (schema, sink))| {
@@ -388,6 +401,46 @@ fn a_fill_crosses_once_per_column_and_writes_every_column() {
 #[test]
 fn file_source_forwards_render_outcomes() {
     verify_render_outcomes();
+}
+
+struct UnrenderedWalk;
+
+impl Fillers for UnrenderedWalk {
+    type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
+    ryo_relations::each_relation!(crate::no_fillers);
+    compact_methods! {
+        fn completeness((): &()) -> FileCompleteness {
+            FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
+        }
+        fn coverage(_: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
+        fn fills_are_complete((): &()) -> FillCompleteness { FillCompleteness::Complete }
+        fn named((): &mut (), _: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> { Vec::new() }
+        fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
+        fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
+    }
+}
+
+#[test]
+fn unsupported_renderer_returns_canonical_unrendered_outcome() {
+    let mut state = ();
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut source = ConnectionService.file_source::<UnrenderedWalk, Off>(&mut state, &Off);
+    let context = RenderContext::from("expr".to_owned());
+    let outcome = source
+        .render(
+            RenderRequest {
+                node: Position::from(0_u32),
+                context: &context,
+            },
+            &mut words,
+        )
+        .expect("wrapper answers unsupported without WalkError");
+    assert!(
+        matches!(outcome, RenderOutcome::Unsupported(reason) if u8::from(reason) == UNRENDERED_LANGUAGE_REASON),
+        "non-rendering language must return canonical UNRENDERED_LANGUAGE_REASON"
+    );
 }
 
 #[test]

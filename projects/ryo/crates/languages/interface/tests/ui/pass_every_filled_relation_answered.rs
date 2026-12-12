@@ -4,12 +4,11 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage, Demand,
-    Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileId, FileRelation, FileRows,
-    FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow,
-    KindBits, ManifestName, ManifestReader, NamedRequest, ObservedEntries,
-    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
-    ProjectRequest, ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest,
-    Resolved, RowWriter, Rows, SkippedDirectory, SourcePath, SourceWords, Support, Symbols,
+    Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileRows, FileTree,
+    FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow, KindBits,
+    ManifestName, ManifestReader, NamedRequest, OptionalCapability, ParseConfigurationIdentity,
+    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
+    Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Support,
     SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
     WalkVocabulary, absent,
 };
@@ -51,6 +50,7 @@ ryo_language::fills! {
 
 impl Fillers for CompleteLanguage {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(all_but_function);
 
@@ -91,14 +91,6 @@ impl Fillers for CompleteLanguage {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
@@ -164,18 +156,10 @@ impl WalkUseCase for CompleteLanguage {
 impl ProjectUseCase for CompleteLanguage {
     type Derived = ();
 
-    fn file_entries(&self, _: &ProjectRequest, _: FileId, _: &Bytes, _: &mut ProjectEntries) {}
+    type PerFile = ryo_language::NoPerFileProject;
 
-    fn file_rows(
-        &self,
-        _: &ProjectRequest,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
-        Err(ProjectError::Unsupported)
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
@@ -186,9 +170,9 @@ impl ProjectUseCase for CompleteLanguage {
         PrimaryFileRole::Source
     }
 
-    fn project_entries(&self, _: &ProjectRequest, _: &mut ProjectEntries) {}
+    fn project_entries(&self, _: &ProjectRequest<'_>, _: &mut ProjectEntries) {}
 
-    fn resolve(&self, _: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError> {
+    fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved::default())
     }
 

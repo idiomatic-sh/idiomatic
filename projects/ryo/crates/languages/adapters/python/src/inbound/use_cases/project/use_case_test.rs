@@ -9,8 +9,9 @@ use crate::domain::language::service::reads;
 use crate::fixtures::projects::notes_of;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    FilePath, GivenProjectInventory, ManifestFile, ManifestText, ObservedEntries, ProjectError,
-    ProjectRequest, ProjectSearchScope, Recognition, Relation, Repository, RootPath, SourcePath,
+    ByteSlice, Bytes, FilePath, GivenProjectInventory, ManifestFile, ManifestText, ObservedEntries,
+    ProjectError, ProjectRequest, ProjectSearchScope, Recognition, Relation, Repository, RootPath,
+    SourcePath,
 };
 
 /// Whether the run asks for a relation of the links between the files.
@@ -166,32 +167,41 @@ fn subject(ask: Input) -> Result<Value, Failure> {
         Ask::Scenario(given) => return Ok(Answer::Observed(scenario(given))),
     };
     let contract = fake_contract();
+    let search_scope = ProjectSearchScope::default();
+    let given_inventory = GivenProjectInventory::default();
+    let observed_entries = ObservedEntries::default();
+    let root = RootPath::from(String::new());
+    let manifests: Vec<ManifestFile> = files
+        .iter()
+        .filter(|(path, _)| reads(SourcePath::from(*path)) == Recognition::Declines)
+        .map(|(path, text)| ManifestFile {
+            path: FilePath::from((*path).to_owned()),
+            text: ManifestText::from((*text).to_owned()),
+        })
+        .collect();
+    let file_paths: Vec<FilePath> = files
+        .iter()
+        .map(|(path, _)| FilePath::from((*path).to_owned()))
+        .collect();
+    let owned_notes: Vec<Bytes> = files
+        .iter()
+        .map(|(path, text)| notes_of(path, text))
+        .collect();
+    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
+    let wanted: &[Relation] = match asked {
+        Asked::Nothing => &[],
+        Asked::Packages => &[Relation::PackageDependency],
+    };
     let resolved = contract.resolve(&ProjectRequest {
-        search_scope: ProjectSearchScope::default(),
-        given_inventory: GivenProjectInventory::default(),
-        observed_entries: ObservedEntries::default(),
+        search_scope: &search_scope,
+        given_inventory: &given_inventory,
+        observed_entries: &observed_entries,
         repository: Repository::Disk,
-        root: RootPath::from(String::new()),
-        manifests: files
-            .iter()
-            .filter(|(path, _)| reads(SourcePath::from(*path)) == Recognition::Declines)
-            .map(|(path, text)| ManifestFile {
-                path: FilePath::from((*path).to_owned()),
-                text: ManifestText::from((*text).to_owned()),
-            })
-            .collect(),
-        files: files
-            .iter()
-            .map(|(path, _)| FilePath::from((*path).to_owned()))
-            .collect(),
-        notes: files
-            .iter()
-            .map(|(path, text)| notes_of(path, text))
-            .collect(),
-        wanted: match asked {
-            Asked::Nothing => Vec::new(),
-            Asked::Packages => vec![Relation::PackageDependency],
-        },
+        root: &root,
+        manifests: &manifests,
+        files: &file_paths,
+        notes: &note_slices,
+        wanted,
     })?;
     Ok(Answer::Counts(
         contract.manifests().len(),

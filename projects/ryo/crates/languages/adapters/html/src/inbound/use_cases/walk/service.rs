@@ -15,9 +15,9 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
     Dictionary, FieldNames, FileCompleteness, FileRows, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NameText, NamedRequest, Relation, RelationsItem, RenderOutcome,
-    RenderRequest, Rows, SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError,
-    WalkKinds, WalkVocabulary,
+    FixedNames, KindBits, NameText, NamedRequest, NoSyntaxRenderer, Relation, RelationsItem, Rows,
+    SyntaxCompleteness, TableFill, TextCarriage, TreeText as _, WalkError, WalkKinds,
+    WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
@@ -60,6 +60,8 @@ where
         = HtmlFile<'f>
     where
         Self: 'f;
+
+    type Renderer = NoSyntaxRenderer;
 
     written! {
         comment: Comment => CommentItem;
@@ -275,14 +277,6 @@ where
         _bytes: ByteSlice<'_>,
         _out: &mut Bytes,
     ) {
-    }
-
-    fn render(
-        _file: &mut Self::File<'_>,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

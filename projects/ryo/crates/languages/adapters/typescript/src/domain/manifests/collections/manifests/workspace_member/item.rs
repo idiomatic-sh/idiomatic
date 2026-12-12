@@ -14,7 +14,7 @@ ryo_language::reads! {
     WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, _symbols|
     model projection: PackageProjection<ryo_language::WorkspaceMemberRow> = (Some(PackagesService.projected(
         LinksService.packages_in(input),
-        PackagesService.members(&input.request.files, LinksService.packages_in(input)),
+        PackagesService.members(input.request.files, LinksService.packages_in(input)),
     ))) {
         each (&projection.refused) as refused {
             partial refused.reason.as_ref() => ryo_language::Missing::Any;

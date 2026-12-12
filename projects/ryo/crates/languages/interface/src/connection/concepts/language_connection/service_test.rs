@@ -8,7 +8,7 @@ use crate::author::types::{
 };
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
-use crate::connection::concepts::manifest::types::{ProjectRequest, Resolved};
+use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
@@ -16,7 +16,9 @@ use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, VisitRequest};
+use crate::connection::types::{
+    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
+};
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter,
@@ -75,6 +77,9 @@ impl WalkEngine for CountingWalk {
     fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
+    }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.skips
     }
@@ -103,9 +108,16 @@ impl ProjectEngine for StubProject {
     fn coverage(&self, _relation: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
     fn file_entries(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _entries: &mut ProjectEntries,
@@ -113,7 +125,7 @@ impl ProjectEngine for StubProject {
     }
     fn file_rows(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
@@ -130,13 +142,13 @@ impl ProjectEngine for StubProject {
     }
     fn project(
         &self,
-        _request: &ProjectRequest,
+        _request: &ProjectRequest<'_>,
         _symbols: &mut Symbols,
         _out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
         Ok(Resolved::default())
     }
-    fn project_entries(&self, _request: &ProjectRequest, _entries: &mut ProjectEntries) {}
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
 #[test]

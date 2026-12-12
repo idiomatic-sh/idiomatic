@@ -92,7 +92,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         Ask::Corrupted => {
             let adapter = super::super::adapter::NotesPostcardAdapter;
             let bad = ryo_language::Bytes::from(vec![0xff_u8, 0xfe_u8, 0xfd_u8]);
-            let _decoded = adapter.note_in(&bad)?;
+            let _decoded = adapter.note_in(bad.as_slice())?;
             Ok("decoded")
         }
     }

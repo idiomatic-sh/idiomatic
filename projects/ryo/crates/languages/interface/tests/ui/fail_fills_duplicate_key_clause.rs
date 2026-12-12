@@ -1,16 +1,16 @@
 //! fills_duplicate_key_clause: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Column, Coverage, Dictionary, FileCompleteness, FileRows,
-    FillCompleteness, Fillers, KindBits, NamedRequest, Relation, RenderOutcome, RenderRequest,
-    SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn, WalkError,
-    WalkVocabulary,
+    AbsenceCause, ByteSlice, Bytes, Column, Coverage, FileCompleteness, FileRows, FillCompleteness,
+    Fillers, KindBits, NamedRequest, Relation, SyntaxCompleteness, TableFill, TextCarriage,
+    TokenLink, TokenLinkColumn, WalkError, WalkVocabulary,
 };
 
 struct DuplicateKeyWalk;
 
 impl Fillers for DuplicateKeyWalk {
     type File<'f> = ();
+    type Renderer = ryo_language::NoSyntaxRenderer;
 
     ryo_language::each_relation!(ryo_language::no_fillers);
 
@@ -42,14 +42,6 @@ impl Fillers for DuplicateKeyWalk {
     }
 
     fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
-
-    fn render(
-        _: &mut Self::File<'_>,
-        _: RenderRequest<'_>,
-        _: &mut Dictionary,
-    ) -> Result<RenderOutcome, WalkError> {
-        Ok(RenderOutcome::NotApplicable)
-    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
