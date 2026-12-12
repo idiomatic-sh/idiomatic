@@ -1,6 +1,6 @@
 //! Unit tests for `flow_table` recording, numbering, and per-file clearing.
 
-use super::service::{add_flow_block, add_flow_edge, add_flow_member, add_flow_step, flow_of};
+use super::fixtures::{add_flow_block, add_flow_edge, add_flow_member, add_flow_step, flow_of};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};

@@ -34,17 +34,17 @@ fn kind_from_word(word: NoteWord) -> Option<CellKind> {
 }
 
 /// Appends one `CellKind` tag word to `out`.
-pub(crate) fn encode_kind(kind: CellKind, out: &mut Vec<NoteWord>) {
+pub(super) fn encode_kind(kind: CellKind, out: &mut Vec<NoteWord>) {
     out.push(kind_word(kind));
 }
 
 /// Reads the next `CellKind` tag word from `words`.
-pub(crate) fn decode_kind(words: &mut impl Iterator<Item = NoteWord>) -> Option<CellKind> {
+pub(super) fn decode_kind(words: &mut impl Iterator<Item = NoteWord>) -> Option<CellKind> {
     kind_from_word(words.next()?)
 }
 
 /// Encodes one tagged `Value` into `out` (two or three `NoteWord`s).
-pub(crate) fn encode_value(value: Value, out: &mut Vec<NoteWord>) {
+pub(super) fn encode_value(value: Value, out: &mut Vec<NoteWord>) {
     match value {
         Value::Node(node) => out.extend([NoteWord::from(0_u64), NoteWord::from(u64::from(node))]),
         Value::Symbol(symbol) => out.extend([
@@ -88,7 +88,7 @@ fn high(word: NoteWord) -> Half {
 }
 
 /// Decodes one tagged `Value` from `words`.
-pub(crate) fn decode_value(words: &mut impl Iterator<Item = NoteWord>) -> Option<Value> {
+pub(super) fn decode_value(words: &mut impl Iterator<Item = NoteWord>) -> Option<Value> {
     let mut next = || words.next();
     Some(match u64::from(next()?) {
         0_u64 => Value::Node(NodeId::from(u64::from(next()?))),
@@ -117,7 +117,7 @@ pub(crate) fn decode_value(words: &mut impl Iterator<Item = NoteWord>) -> Option
 }
 
 /// Encodes a slice of `NamePlace` entries prefixed by their count into `out`.
-pub(crate) fn encode_places(places: &[NamePlace], out: &mut Vec<NoteWord>) {
+pub(super) fn encode_places(places: &[NamePlace], out: &mut Vec<NoteWord>) {
     out.push(NoteWord::from(u64::try_from(places.len()).unwrap_or(0_u64)));
     for place in places {
         let origin = match place.origin {
@@ -134,7 +134,7 @@ pub(crate) fn encode_places(places: &[NamePlace], out: &mut Vec<NoteWord>) {
 }
 
 /// Decodes `NamePlace` entries written by `encode_places` onto `into`.
-pub(crate) fn decode_places(
+pub(super) fn decode_places(
     words: &mut impl Iterator<Item = NoteWord>,
     into: &mut Vec<NamePlace>,
 ) -> Option<()> {

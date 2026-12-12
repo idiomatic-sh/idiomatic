@@ -1,5 +1,6 @@
 //! Private table completion helpers for kind/field vocabulary naming and decoded node interning.
 
-pub(crate) mod service;
 #[cfg(test)]
-mod service_test;
+pub(in crate::author) mod fixtures;
+#[cfg(test)]
+mod test;

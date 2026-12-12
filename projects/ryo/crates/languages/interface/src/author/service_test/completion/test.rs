@@ -1,6 +1,6 @@
 //! Restored unit tests for table completion (`name_kind`, `name_field`, `write_fields`, `write_notes`).
 
-use super::service::{completion, name_field, name_kind};
+use super::fixtures::{completion, name_field, name_kind};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service::BuildersService;
 use crate::author::concepts::element_reads::interface::ElementReads as _;

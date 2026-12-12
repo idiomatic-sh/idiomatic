@@ -167,3 +167,10 @@ fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers()
         }
     }
 }
+
+#[cfg(test)]
+pub(super) mod completion;
+#[cfg(test)]
+mod flow_table;
+#[cfg(test)]
+mod words;

@@ -1,6 +1,6 @@
 //! Unit tests for private `words` value, cell-kind, and name-place codecs.
 
-use super::service::{
+use super::fixtures::{
     decode_kind, decode_places, decode_value, encode_kind, encode_places, encode_value,
 };
 use ryo_relations::{

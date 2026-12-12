@@ -17,7 +17,7 @@ use ryo_tree::{FieldCode, KindBits, TOKEN};
 const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// Opens an `ElementCompletion` over `elements` and `symbols`, first interning any decoded node values.
-pub(crate) fn completion<'a>(
+pub(super) fn completion<'a>(
     elements: &'a mut Elements,
     symbols: &'a mut Symbols,
     source: ByteSlice<'a>,
@@ -33,7 +33,7 @@ pub(crate) fn completion<'a>(
 }
 
 /// Interns every primary decoded node value recorded on `elements` into `symbols`.
-pub(crate) fn intern_decoded(
+pub(in crate::author) fn intern_decoded(
     elements: &mut Elements,
     symbols: &mut Symbols,
     source: ByteSlice<'_>,
@@ -42,7 +42,7 @@ pub(crate) fn intern_decoded(
 }
 
 /// Interns primary decoded node values starting from index `from`, preserving prior symbols.
-pub(crate) fn intern_decoded_from(
+fn intern_decoded_from(
     elements: &mut Elements,
     symbols: &mut Symbols,
     source: ByteSlice<'_>,
@@ -76,7 +76,7 @@ pub(crate) fn intern_decoded_from(
 }
 
 /// Records the vocabulary name of `kind` on `completion` and updates the vocabulary checksum.
-pub(crate) fn name_kind(
+pub(super) fn name_kind(
     completion: &mut ElementCompletion<'_>,
     kind: KindBits,
     name: NameText<'_>,
@@ -101,7 +101,7 @@ pub(crate) fn name_kind(
 }
 
 /// Records the vocabulary name of `field` on `completion`.
-pub(crate) fn name_field(
+pub(super) fn name_field(
     completion: &mut ElementCompletion<'_>,
     field: FieldCode,
     name: NameText<'_>,

@@ -2,7 +2,6 @@
 
 use super::interface::Builders as _;
 use super::service::{BuildersService, diagnose_with_metadata, enter_implied_node};
-use crate::author::concepts::completion::service::intern_decoded;
 use crate::author::concepts::decoded::interface::Decoded as _;
 use crate::author::concepts::decoded::service::DecodedService;
 use crate::author::concepts::decoded::types::DecodedText;
@@ -16,6 +15,7 @@ use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
+use crate::author::service_test::completion::fixtures::intern_decoded;
 use crate::author::types::ByteSlice;
 use ryo_relations::ReportText;
 use ryo_table::{Count, NO_SPAN, NameText, Offset, Position};
