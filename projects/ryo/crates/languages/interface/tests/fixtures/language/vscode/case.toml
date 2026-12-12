@@ -39,7 +39,14 @@ path = "project-entries.capture"
 roles = ["expected"]
 sha256 = "74391405dd0d70b695084820624205be6af95a7726d80de7e2287f682dbc6fcc"
 
+# Expected receipt path and the exact ordered source file IDs after validation.
+[[files]]
+path = "project-delivery.capture"
+roles = ["expected"]
+sha256 = "6e0f3bf6bd20fe8273a95c7a992828975371044ca6be338c6a6f35aef506b381"
+
 [components]
+"language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
 "language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
 "language.fill.token_link" = "src/connection/service.rs"
@@ -47,6 +54,7 @@ sha256 = "74391405dd0d70b695084820624205be6af95a7726d80de7e2287f682dbc6fcc"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.project.delivery" = 1
 "language.columns.submit" = 1
 "language.project_entries" = 1
 "language.fill.token_link" = 1
@@ -240,7 +248,20 @@ point = "language.project_entries"
 calls = 1
 counts = { entries = 5 }
 
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.project.delivery"
+calls = 1
+counts = { entries = 12 }
+
+[[points]]
+operation = "language.project.delivery"
+point = "language.project.delivery"
+calls = 1
+counts = { entries = 12 }
+
 [expected_outputs]
+"language.project.delivery" = ["analyzed-sources", "no-extra-deliveries", "project-answer"]
 "language.columns.submit" = ["fill-extent", "link-columns"]
 "language.project_entries" = ["distinct-sorted-paths"]
 "language.fill.token_link" = ["fill-extent", "link-columns"]

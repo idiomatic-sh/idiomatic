@@ -1,7 +1,9 @@
 //! `Rows<R>` implementations and ordered draining for `ProjectFileRows`.
 
 use super::types::{ProjectEntry, ProjectFileRows, ProjectRow};
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::FillerSentence;
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{FileId, Missing, Relation, ReportText, RowWriter, Rows};
 
 /// Generates `Rows<Row>` for every catalog relation and ordered dispatch for one `ProjectEntry`.
@@ -80,6 +82,40 @@ macro_rules! project_rows_impls {
 }
 
 ryo_relations::each_relation!(project_rows_impls);
+
+/// Destination for a project batch after the linked languages agree on its receipt.
+pub(crate) struct ProjectDelivery<'a, W: RowWriter + ?Sized, I: Instruments> {
+    /// Request's row destination.
+    out: &'a mut W,
+    /// Worker kit borrowed from the project port.
+    instruments: &'a I,
+}
+
+impl<'a, W: RowWriter + ?Sized, I: Instruments> ProjectDelivery<'a, W, I> {
+    /// Binds a project destination and its observing worker.
+    pub(crate) fn new(out: &'a mut W, instruments: &'a I) -> Self {
+        Self { out, instruments }
+    }
+
+    /// Forwards one validated batch, counting both typed rows and partial reports.
+    pub(crate) fn deliver(self, mut rows: ProjectFileRows) {
+        if rows.entries.is_empty() {
+            return;
+        }
+        let entries = CountAmount::from(u64::try_from(rows.entries.len()).unwrap_or(u64::MAX));
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::ProjectDelivery));
+        rows.drain_into_writer(self.out);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Entries),
+                value: entries,
+            }],
+        );
+    }
+}
 
 impl ProjectFileRows {
     /// Creates an empty per-file project row buffer.

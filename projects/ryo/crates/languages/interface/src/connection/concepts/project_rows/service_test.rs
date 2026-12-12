@@ -92,3 +92,56 @@ fn drains_rows_and_partials_in_emission_order() {
         "second drain_into after draining emits nothing"
     );
 }
+
+#[derive(Default, Clone)]
+struct DeliveryProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+impl instrumentation::Instruments for DeliveryProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        assert_eq!(
+            point,
+            instrumentation::point_literal(b"language.project.delivery")
+        );
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        assert_eq!(
+            start,
+            instrumentation::point_literal(b"language.project.delivery")
+        );
+        let [count] = counts else {
+            panic!("expected one batch count")
+        };
+        assert_eq!(count.name, instrumentation::count_literal(b"entries"));
+        assert_eq!(u64::from(count.value), 2);
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn validated_delivery_counts_only_nonempty_batches_and_includes_partial_scope() {
+    let probe = DeliveryProbe::default();
+    let mut recorded = Recorded::default();
+    let mut rows = ProjectFileRows::new();
+    Rows::<SourceDependencyRow>::partial_at(
+        &mut rows,
+        FileId::from(7),
+        ReportText::from("gap"),
+        Missing::Any,
+    );
+    rows.write(WorkspaceMemberRow {
+        workspace: FileId::from(4),
+        package: FileId::from(9),
+    });
+    super::service::ProjectDelivery::new(&mut recorded, &probe).deliver(rows);
+    super::service::ProjectDelivery::new(&mut recorded, &probe).deliver(ProjectFileRows::new());
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        recorded.events,
+        [
+            "partial_at:SourceDependency:7:gap:Any",
+            "row:WorkspaceMember"
+        ]
+    );
+}

@@ -59,6 +59,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<walk::NumberedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::FileRowsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<project::DeliveryReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::EntriesReplay>(&subject_dir)?;
     suite.finish()
 }

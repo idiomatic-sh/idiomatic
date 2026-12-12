@@ -16,6 +16,7 @@ use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::project_rows::service::ProjectDelivery;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
@@ -126,7 +127,7 @@ fn run_project(
     languages: &Languages,
     project: &ProjectToRead<'_>,
     symbols: &mut Symbols,
-    rows: &mut (impl RowWriter + ?Sized),
+    delivery: ProjectDelivery<'_, impl RowWriter + ?Sized, impl Instruments>,
 ) -> Result<ProjectAnswer, LanguageError> {
     let mut buffered = ProjectFileRows::new();
     let mut refused = Vec::new();
@@ -184,7 +185,7 @@ fn run_project(
             .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
     });
     consulted.dedup();
-    buffered.drain_into_writer(rows);
+    delivery.deliver(buffered);
 
     Ok(ProjectAnswer {
         refused,
@@ -261,7 +262,8 @@ where
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::Project));
-        let outcome = run_project(&self.languages, project, symbols, rows);
+        let delivery = ProjectDelivery::new(rows, &self.instruments);
+        let outcome = run_project(&self.languages, project, symbols, delivery);
         let consulted_count = match &outcome {
             Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,
