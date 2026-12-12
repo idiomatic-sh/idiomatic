@@ -258,6 +258,7 @@ fn check_value_writers() -> Result<(), String> {
 
 /// The syntax-only writer precedes one model build shared by all modelled batches.
 fn assert_value_order(events: &[Event], source: &str) {
+    const VISIT: &str = "ryo_toml::domain::documents::service::DocumentReader.visit_document";
     const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";
     const STRING: &str =
         "ryo_toml::domain::walked_values::service::WalkedValuesService.string_literal_rows";
@@ -268,13 +269,15 @@ fn assert_value_order(events: &[Event], source: &str) {
     let measured: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            Event::Enter(name) if [STRING, ENTRY, ELEMENT, BUILD].contains(name) => Some(*name),
+            Event::Enter(name) if [STRING, ENTRY, ELEMENT, BUILD, VISIT].contains(name) => {
+                Some(*name)
+            }
             Event::Enter(_) | Event::Leave(..) => None,
         })
         .collect();
     assert_eq!(
         measured,
-        [STRING, STRING, BUILD, ENTRY, ENTRY, ELEMENT, ELEMENT],
+        [STRING, STRING, BUILD, VISIT, ENTRY, ENTRY, ELEMENT, ELEMENT],
         "batch order for {source}"
     );
 }

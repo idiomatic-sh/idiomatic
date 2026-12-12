@@ -6,9 +6,9 @@
 //! The pass is made once for a file, by the first fill that needs it.
 
 use super::interface::{BuildDocument, WalkedDocuments};
-use crate::domain::documents::interface::Documents as _;
+use crate::domain::documents::interface::{Documents as _, VisitDocument as _};
 use crate::domain::documents::service::DocumentsService;
-use crate::domain::documents::types::Keyness;
+use crate::domain::documents::types::{Header, Keyness};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
@@ -414,31 +414,16 @@ impl<I: ryo_language::Instruments> BuildDocument for FileViews<I> {
             root,
             Count::from(0_usize),
         );
-        let mut within = Some(root);
-        for each in FileViewService.children(tree, root) {
-            let found = FileViewService.kind(tree, each);
-            if found == Kind::Node(Node::Keyval) {
-                if let Some(owner) = within {
-                    pair(tree, model, owner, each);
-                }
-            } else if found == Kind::Node(Node::StdTable) {
-                within = table(tree, model, each);
-            } else if found == Kind::Node(Node::ArrayTable) {
-                within = member(tree, model, each);
-            } else {
-                continue;
-            }
-            // A header's node holds the key-values below it.
-            if let Some(owner) = within
-                && FileViewService.kind(tree, each) != Kind::Node(Node::Keyval)
-            {
-                for below in FileViewService.children(tree, each) {
-                    if FileViewService.kind(tree, below) == Kind::Node(Node::Keyval) {
-                        pair(tree, model, owner, below);
-                    }
-                }
-            }
-        }
+        DocumentsService.reader(&self.instruments).visit_document(
+            tree,
+            root,
+            model,
+            |model, header| match header {
+                Header::Table(at) => table(tree, model, at),
+                Header::Member(at) => member(tree, model, at),
+            },
+            |model, owner, at| pair(tree, model, owner, at),
+        );
         model.mappings.sort_unstable_by_key(|each| each.id);
         model.entries.sort_unstable_by_key(|each| each.occurrence);
         model.elements.sort_unstable_by_key(|each| each.occurrence);

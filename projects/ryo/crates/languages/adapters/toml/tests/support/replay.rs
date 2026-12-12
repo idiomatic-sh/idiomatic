@@ -78,6 +78,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         SequenceElement at "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows" => ("rows.sequence_element", "sequence_element", "input.toml"),
         StringLiteral at "ryo_toml::domain::walked_values::service::WalkedValuesService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.toml"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Entry at "ryo_toml::domain::documents::service::DocumentReader.visit_document" => ("document.visit", "entry", "input.toml"),
+    );
     suite.finish()
 }
 

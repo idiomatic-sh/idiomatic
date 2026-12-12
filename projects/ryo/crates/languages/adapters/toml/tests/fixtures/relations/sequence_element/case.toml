@@ -50,3 +50,9 @@ operation = "fill.sequence_element"
 point = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.sequence_element"
+point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
+calls = 1
+counts = {}

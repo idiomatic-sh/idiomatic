@@ -54,3 +54,9 @@ operation = "model.clear"
 point = "ryo_toml::domain::model::service::ModelService.clear"
 calls = 1
 counts = { used_tables = 5, nonempty_tables = 0 }
+
+[[points]]
+operation = "fill.mapping"
+point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
+calls = 1
+counts = {}

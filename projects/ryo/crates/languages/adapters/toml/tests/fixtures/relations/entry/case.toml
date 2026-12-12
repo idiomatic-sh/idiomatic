@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "3e349cadd4fdf990e231784add5ab753f25fc1c4f685c17d0c50540bb5d9bf4b"
 
 [components]
+"document.visit" = "src/domain/documents/service.rs"
 "rows.entry" = "src/domain/walked_values/service.rs"
 "fill.entry" = "src/domain/relations/collections/relations/entry/item.rs"
 
 [operations]
+"document.visit" = 1
 "rows.entry" = 1
 "fill.entry" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"document.visit" = ["decoded-rows"]
 "rows.entry" = ["decoded-rows"]
 "fill.entry" = ["decoded-rows"]
 
@@ -37,6 +40,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"document.visit" = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
 "rows.entry" = "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows"
 
 [[points]]
@@ -48,5 +52,17 @@ counts = {}
 [[points]]
 operation = "fill.entry"
 point = "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "document.visit"
+point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.entry"
+point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
 calls = 1
 counts = {}

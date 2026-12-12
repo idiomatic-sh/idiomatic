@@ -8,3 +8,19 @@ pub(crate) enum Keyness {
     /// It cannot.
     Other,
 }
+
+/// The two kinds of table header that can change the owner of subsequent keys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Header {
+    /// Standard table header.
+    Table(ryo_language::Position),
+    /// Array-of-tables member header.
+    Member(ryo_language::Position),
+}
+
+/// A document operation borrowing its caller's selected worker kit.
+#[derive(Debug)]
+pub(crate) struct DocumentReader<'i, I> {
+    /// The requesting worker's instrumentation.
+    pub(crate) instruments: &'i I,
+}
