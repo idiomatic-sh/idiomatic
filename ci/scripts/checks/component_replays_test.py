@@ -1,0 +1,42 @@
+from collections import Counter
+
+import pytest
+
+from ci.scripts.checks.component_replays import verify_report
+
+
+def sample(digest, name, answer=True):
+    prefix = "CHECK\tPASS\tprobe\t"
+    rows = [prefix + f"capture\tcase corpus={name} digest={digest}"]
+    if answer:
+        rows.append(prefix + f"oracle.value\tcorpus={name} sample=1 matched")
+    rows += [
+        prefix + f"component-entry\tcorpus={name} sample=1 matched",
+        f"REPLAY\tprobe\tsample=1\tcorpus={name}\tcapture={digest}\twall_ns=5\tthread_cpu_ns=4",
+    ]
+    return rows
+
+
+def finished(rows):
+    checks = sum(line.startswith("CHECK\t") for line in rows)
+    return "\n".join([*rows, f"CHECK-SUMMARY\tpassed={checks}\tfailed=0"])
+
+
+def test_each_capture_must_verify_its_own_answer():
+    a, b = "a" * 64, "b" * 64
+    expected = Counter([a, b])
+    verify_report("probe", expected, finished(sample(a, "first") + sample(b, "second")))
+    with pytest.raises(ValueError, match="answer"):
+        verify_report(
+            "probe", expected, finished(sample(a, "first") + sample(b, "second", False))
+        )
+
+
+def test_ignored_finish_and_failed_verifier_cannot_pass():
+    digest = "a" * 64
+    rows = sample(digest, "first")
+    with pytest.raises(ValueError, match="summary"):
+        verify_report("probe", Counter([digest]), "\n".join(rows))
+    rows.insert(1, "CHECK\tFAIL\tprobe\toracle\tcorpus=first sample=1 no verifier")
+    with pytest.raises(ValueError, match="failed"):
+        verify_report("probe", Counter([digest]), "\n".join(rows))
