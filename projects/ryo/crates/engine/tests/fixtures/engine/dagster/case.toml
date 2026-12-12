@@ -59,6 +59,7 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.rule.frontier" = "src/scan/concepts/outcomes/service.rs"
 "engine.scan.rule.coverage" = "src/scan/concepts/completeness/service.rs"
 "engine.scan.facts.fill" = "src/scan/concepts/fact_access/service.rs"
+"engine.screen.checks.fact_words" = "src/screen/concepts/fact_words/service.rs"
 
 [operations]
 "engine.scan.demand" = 1
@@ -105,6 +106,7 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.rule.frontier" = 1
 "engine.scan.rule.coverage" = 1
 "engine.scan.facts.fill" = 1
+"engine.screen.checks.fact_words" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -794,6 +796,18 @@ point = "execute.facts.fill"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.checks.fact_words"
+calls = 9
+counts = { rows_out = 8 }
+
+[[points]]
+operation = "engine.screen.checks.fact_words"
+point = "screen.checks.fact_words"
+calls = 1
+counts = { rows_out = 0 }
+
 [expected_outputs]
 "engine.scan.demand" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
@@ -839,3 +853,4 @@ counts = {}
 "engine.scan.rule.frontier" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.rule.coverage" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.facts.fill" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.screen.checks.fact_words" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]

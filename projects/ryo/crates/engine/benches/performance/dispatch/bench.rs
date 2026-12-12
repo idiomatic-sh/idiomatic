@@ -281,3 +281,10 @@ single_dispatch!(
     "execute.facts.fill",
     <scan::ScanReplay<1> as ReplayCase<ComponentKit>>::prepare
 );
+single_dispatch!(
+    FactWords,
+    screen::ScreenReplay,
+    "engine.screen.checks.fact_words",
+    "screen.checks.fact_words",
+    |capture, kit| screen::branch_case(capture, kit, Branch::Miss)
+);

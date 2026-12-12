@@ -65,15 +65,6 @@ fn row_number(idx: Count) -> Option<RowNumber> {
     Some(RowNumber::from(val))
 }
 
-/// Bundled pattern slot and polarity passed to cached word-matching helpers.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PatternCheck {
-    /// Compiled pattern slot inside `WitnessProgram::patterns`.
-    pub slot: PatternSlot,
-    /// Required match polarity.
-    pub polarity: Polarity,
-}
-
 /// Last tested `(word, hit)` cached in a register across tight word loops.
 #[derive(Clone, Copy)]
 pub(crate) struct LastWordHit {

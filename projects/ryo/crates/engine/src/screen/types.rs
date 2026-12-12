@@ -2,11 +2,12 @@
 
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
-    OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_ROW_GUARDS, POINT_CHECKS_WITNESS,
-    POINT_CONTENTS_POPULATE, POINT_PREPARE_ARRANGE, POINT_PREPARE_BIND_ATOMS,
-    POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_COMPACT, POINT_PREPARE_LIVE, POINT_PREPARE_PATTERN,
-    POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS, POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS,
-    POINT_SCREEN_CHECKS, POINT_SCREEN_CONTENTS,
+    OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_FACT_WORDS,
+    POINT_CHECKS_ROW_GUARDS, POINT_CHECKS_WITNESS, POINT_CONTENTS_POPULATE, POINT_PREPARE_ARRANGE,
+    POINT_PREPARE_BIND_ATOMS, POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_COMPACT,
+    POINT_PREPARE_LIVE, POINT_PREPARE_PATTERN, POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS,
+    POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS, POINT_SCREEN_CHECKS,
+    POINT_SCREEN_CONTENTS,
 };
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::WitnessProgram;
@@ -57,6 +58,8 @@ pub(crate) enum ScreenPoint {
     ScreenChecks,
     /// Row-guard evaluation during checks.
     ChecksRowGuards,
+    /// Match a pattern against words in one fact column.
+    ChecksFactWords,
     /// Witness expression evaluation during checks.
     ChecksWitness,
     /// Exact certificate evaluation during checks.
@@ -81,6 +84,7 @@ impl From<ScreenPoint> for PointName {
             ScreenPoint::ScreenContents => const { point_literal(POINT_SCREEN_CONTENTS) },
             ScreenPoint::ContentsPopulate => const { point_literal(POINT_CONTENTS_POPULATE) },
             ScreenPoint::ScreenChecks => const { point_literal(POINT_SCREEN_CHECKS) },
+            ScreenPoint::ChecksFactWords => const { point_literal(POINT_CHECKS_FACT_WORDS) },
             ScreenPoint::ChecksRowGuards => const { point_literal(POINT_CHECKS_ROW_GUARDS) },
             ScreenPoint::ChecksWitness => const { point_literal(POINT_CHECKS_WITNESS) },
             ScreenPoint::ChecksExact => const { point_literal(POINT_CHECKS_EXACT) },
