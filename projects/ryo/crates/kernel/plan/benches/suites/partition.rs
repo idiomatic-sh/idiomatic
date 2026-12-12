@@ -313,6 +313,35 @@ impl ReplayCase<ryo_replay::RecordingKit> for ProjectCrossingReplay {
     }
 }
 
+/// Track the file subject back to the local input.
+pub(crate) struct SubjectColumnsReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for SubjectColumnsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.subject-columns");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_crossing(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::columns::service::compute_subject_scopes"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_crossing(expected, &actual, checks);
+    }
+}
+
 /// Replace only the primary root, preserving all linked fragments and declarations.
 fn crossing_inputs(capture: &Capture, path: &str) -> Result<CorpusInputs, ReplayError> {
     use crate::suites::kind_check::PrepSyntaxEnv;

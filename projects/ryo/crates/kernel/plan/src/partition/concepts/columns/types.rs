@@ -57,3 +57,14 @@ pub(crate) struct EqualityPair {
     /// Right operand column.
     pub right: ResolvedColumn,
 }
+
+/// File-subject propagation lattice for one step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubjectUse {
+    /// No downstream consumer observed yet.
+    Unseen,
+    /// Multiple or non-file uses require every row.
+    Whole,
+    /// Every downstream use preserves this file column.
+    File(ColumnNumber),
+}

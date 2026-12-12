@@ -1,18 +1,21 @@
 //! Shared column lookup, step indexing, and select expression resolution helpers.
 
-use crate::expansion::service::shape;
+use crate::expansion::service::{calls, emit, shape};
 use crate::expansion::types::Steps;
+use crate::lower::types::RuleEmit;
 use crate::partition::concepts::columns::types::{
-    Constantness, EqualityPair, Locality, ResolvedColumn, ShapeMatch, StepReach,
+    Constantness, EqualityPair, Locality, ResolvedColumn, ShapeMatch, StepReach, SubjectUse,
 };
 use crate::partition::types::{CrossingKey, KeyBytes};
+use instrumentation::Instruments;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
-    Comparator, ExpressionColumn, PlanConstant, PlanExpression, RowCondition, SelectArguments,
-    SelectedColumns, SourceAlias, StepNumber,
+    Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, RowCondition,
+    RuleOrdinal, SelectArguments, SelectedColumns, SourceAlias, StepNumber,
 };
 use ryo_table::{CellKind, ColumnNumber, Count, NameText, Shape, ShapeColumn};
+use std::collections::BTreeSet;
 
 /// Borrow the admitted columns of a [`Shape`].
 pub(crate) fn shape_columns(step_shape: &Shape) -> &[ShapeColumn] {
@@ -231,4 +234,184 @@ pub(crate) fn find_column_kind(step_shape: &Shape, name: NameText<'_>) -> Option
         .iter()
         .find(|col| NameText::from(col.name.as_ref()) == name)
         .map(|col| col.kind)
+}
+
+/// Merge one downstream observation into the subject-use lattice.
+fn observe_subject(state: &mut SubjectUse, column: Option<ColumnNumber>) {
+    let seen = column.map_or(SubjectUse::Whole, SubjectUse::File);
+    *state = match (*state, seen) {
+        (SubjectUse::Unseen, next) => next,
+        (SubjectUse::File(prev), SubjectUse::File(next)) if prev == next => SubjectUse::File(prev),
+        (SubjectUse::Whole, _)
+        | (SubjectUse::File(_), SubjectUse::Whole | SubjectUse::File(_) | SubjectUse::Unseen) => {
+            SubjectUse::Whole
+        }
+    };
+}
+
+/// Resolve which crossing columns preserve the file subject.
+#[derive(Debug)]
+pub(crate) struct SubjectColumns<I> {
+    /// Shared with the enclosing rule cut.
+    instruments: I,
+}
+
+impl<I: Instruments> SubjectColumns<I> {
+    /// Bind the planner's instrumentation.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Propagate final file-subject column backward to crossing inputs.
+    pub(crate) fn compute_subject_scopes(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        cut: &BTreeSet<StepNumber>,
+    ) -> Vec<SubjectUse> {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::compute_subject_scopes)).into(),
+            || {
+                let count = calls(steps).len();
+                let mut uses = vec![SubjectUse::Unseen; count];
+                if let RuleEmit::Written(written) = emit(steps, rule) {
+                    let emit_shape = shape(steps, written.step);
+                    let col =
+                        find_column_index(emit_shape, NameText::from(written.subject.as_ref()))
+                            .filter(|&found| {
+                                shape_column(emit_shape, found)
+                                    .is_some_and(|item| item.kind == CellKind::File)
+                            });
+                    if let Some(slot) = uses.get_mut(usize::from(written.step)) {
+                        observe_subject(slot, col);
+                    }
+                }
+                for place in (0..count).rev() {
+                    let step_num = StepNumber::from(place);
+                    let step_inputs = step_inputs_of(steps, step_num);
+                    if cut.contains(&step_num) || step_inputs.is_empty() {
+                        continue;
+                    }
+                    match uses.get(place).copied().unwrap_or(SubjectUse::Unseen) {
+                        SubjectUse::Unseen => {}
+                        SubjectUse::Whole => {
+                            for &src in step_inputs {
+                                if let Some(slot) = uses.get_mut(usize::from(src)) {
+                                    observe_subject(slot, None);
+                                }
+                            }
+                        }
+                        SubjectUse::File(col) => {
+                            let mapped = subject_input_columns(steps, step_num, col);
+                            for (&src, key) in step_inputs.iter().zip(mapped) {
+                                if let Some(slot) = uses.get_mut(usize::from(src)) {
+                                    observe_subject(slot, key);
+                                }
+                            }
+                        }
+                    }
+                }
+                uses
+            },
+        )
+    }
+}
+
+/// Map a preserved file-subject output column back to each direct input step of `place`.
+fn subject_input_columns(
+    steps: &Steps,
+    place: StepNumber,
+    col: ColumnNumber,
+) -> Vec<Option<ColumnNumber>> {
+    let step_inputs = step_inputs_of(steps, place);
+    let mut out = vec![None; step_inputs.len()];
+    if step_inputs.is_empty() {
+        return out;
+    }
+    let Some(call) = calls(steps).get(usize::from(place)) else {
+        return out;
+    };
+    if let OperatorCall::Select(select) = call {
+        if let Some(resolved) = select_output_column(steps, select, col)
+            && resolved.kind == CellKind::File
+            && let Some(src_entry) = select.sources.get(usize::from(resolved.source))
+            && let Some(slot) = step_inputs.iter().position(|&step| step == src_entry.step)
+            && let Some(cell) = out.get_mut(slot)
+        {
+            *cell = Some(resolved.column);
+        }
+        return out;
+    }
+    let Some(col_name) = shape_column(shape(steps, place), col)
+        .map(|col_item| NameText::from(col_item.name.as_ref()))
+    else {
+        return out;
+    };
+    for (slot, &src) in step_inputs.iter().enumerate() {
+        if let Some(cell) = out.get_mut(slot) {
+            *cell = map_non_select_subject(steps, call, src, col, col_name);
+        }
+    }
+    out
+}
+
+/// Map a preserved file-subject column for a non-select operator back to one input step.
+fn map_non_select_subject(
+    steps: &Steps,
+    call: &OperatorCall,
+    src: StepNumber,
+    col: ColumnNumber,
+    col_name: NameText<'_>,
+) -> Option<ColumnNumber> {
+    let src_shape = shape(steps, src);
+    let inherited = || {
+        find_column_index(src_shape, col_name).filter(|&found| {
+            shape_column(src_shape, found).is_some_and(|item| item.kind == CellKind::File)
+        })
+    };
+    if matches!(call, OperatorCall::Union(_) | OperatorCall::Project(_)) {
+        inherited()
+    } else if matches!(
+        call,
+        OperatorCall::Capture(_)
+            | OperatorCall::Extend(_)
+            | OperatorCall::SpanBounds(_)
+            | OperatorCall::Words(_)
+    ) {
+        (shape_column(src_shape, col).map(|item| item.kind) == Some(CellKind::File)).then_some(col)
+    } else if let OperatorCall::Axis(axis) = call
+        && axis.from == src
+        && axis.domain != src
+        && axis.relation != src
+    {
+        inherited()
+    } else if let OperatorCall::GroupCount(args) = call {
+        args.keys
+            .iter()
+            .any(|key| NameText::from(key.as_ref()) == col_name)
+            .then(inherited)
+            .flatten()
+    } else if let OperatorCall::GroupDigest(args) = call {
+        args.keys
+            .iter()
+            .any(|key| NameText::from(key.as_ref()) == col_name)
+            .then(inherited)
+            .flatten()
+    } else if let OperatorCall::Antijoin(anti) = call
+        && anti.left != anti.right
+    {
+        if anti.left == src {
+            inherited()
+        } else {
+            let (_, right_key) = anti
+                .left_on
+                .iter()
+                .zip(&anti.right_on)
+                .find(|(left_key, _)| NameText::from(left_key.as_ref()) == col_name)?;
+            find_column_index(src_shape, NameText::from(right_key.as_ref())).filter(|&found| {
+                shape_column(src_shape, found).is_some_and(|item| item.kind == CellKind::File)
+            })
+        }
+    } else {
+        None
+    }
 }

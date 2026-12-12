@@ -5,17 +5,15 @@ use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::ExpansionService;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
-use crate::partition::concepts::crossings::service::{RuleCuts, compute_subject_scopes};
-use crate::partition::concepts::crossings::types::SubjectUse;
+use crate::partition::concepts::crossings::service::RuleCuts;
 use crate::partition::concepts::locality::service::compute_local_steps;
 use crate::partition::types::RuleCut;
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepScope};
 use ryo_relations::CatalogService;
-use std::collections::BTreeSet;
 
 #[test]
-fn compute_rule_cut_and_subject_scopes_handle_file_local_rule() {
+fn compute_rule_cut_handles_file_local_rule() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
@@ -43,10 +41,4 @@ fn compute_rule_cut_and_subject_scopes_handle_file_local_rule() {
     ));
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
-    let subjects = compute_subject_scopes(&expanded.steps, rule, &BTreeSet::new());
-    assert!(
-        subjects
-            .iter()
-            .any(|use_kind| matches!(use_kind, SubjectUse::File(_)))
-    );
 }

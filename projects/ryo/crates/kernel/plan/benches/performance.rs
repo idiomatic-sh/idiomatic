@@ -76,6 +76,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::partition::ProjectCrossingReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::KeyedDemandReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::NodeOriginReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::SubjectColumnsReplay>(&subject_dir)?;
     suite.finish()
 }
 
