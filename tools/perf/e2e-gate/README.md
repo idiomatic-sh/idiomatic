@@ -45,6 +45,15 @@ selection and with the full selection. It applies the difference in findings
 archived and expanded counts are pinned. A mismatch fails the gate, including
 when all worker counts produce the same incorrect findings.
 
+## Timing boundaries
+
+The table and BMF report both the lint call and the whole runner process.
+`wall_s` and `cpu_s` cover lint execution. `process_wall_s` covers launch
+through exit, including request construction, output serialization and teardown.
+`process_cpu_s` is the child process's user and system CPU time. Use the
+process metrics when comparing against a timed native CLI invocation. Peak RSS
+is measured for the whole process. Wall-time budgets apply to the lint interval.
+
 ## Budgets
 
 All parity targets, wall-time ceilings (seconds), and Peak RSS ceilings (MB, `1 MB = 1024 KiB`) live in [`budgets.toml`](budgets.toml). Exits `0` on full pass and `1` on any parity, determinism, health, wall-time, or Peak RSS regression.

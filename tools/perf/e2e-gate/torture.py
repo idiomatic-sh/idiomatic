@@ -485,6 +485,8 @@ def run_torture_gate(
                 "wall_s": wall_s,
                 "wall_budget_s": wall_budget,
                 "cpu_s": cpu_s,
+                "process_wall_s": max(r1["proc_wall_s"], r2["proc_wall_s"]),
+                "process_cpu_s": max(r1["proc_cpu_s"], r2["proc_cpu_s"]),
                 "rss_mb": rss_mb,
                 "rss_budget_mb": rss_budget,
                 "det": p1["sha256_all"][:8] if det_ok else "FAIL",
