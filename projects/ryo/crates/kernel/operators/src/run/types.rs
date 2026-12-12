@@ -229,6 +229,18 @@ pub(crate) struct KnownStop {
     pub answer: crate::stops::types::StopAnswer,
 }
 
+/// Per-file cached result of validating every `TextCarriage::Carries` span in a native extent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TreeSpanValidity {
+    /// Span validation has not run for this file and extent yet.
+    #[default]
+    Unchecked,
+    /// Every `TextCarriage::Carries` element in this extent has a valid source span.
+    Valid,
+    /// At least one `TextCarriage::Carries` element in this extent has an out-of-bounds span.
+    Invalid,
+}
+
 /// Deduplicated index into `WorkerStorage::prepared_shapes` for one canonical `Shape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PreparedShapeId(pub usize);
@@ -294,6 +306,8 @@ pub(crate) struct WorkerStorage<S: ryo_table::Tables> {
         rustc_hash::FxHashMap<crate::prepare::concepts::steps::types::PlanNodeId, PreparedShapeId>,
     /// Kernel-owned input materializations awaiting release when their readers leave scope.
     pub temporaries: Vec<S::Table>,
+    /// Per-file cached span-bounds validity for `[NativeExtent::Own, NativeExtent::Whole]`.
+    pub tree_spans_valid: [TreeSpanValidity; 2],
     /// Lazily boxed worker-local scratch for fused single-pass syntax prefix execution.
     /// Remains `None` (8 bytes) on host buffers and non-syntax runs with zero prefix matchers.
     pub prefix: Option<Box<crate::run::concepts::prefix::types::PrefixScratch>>,

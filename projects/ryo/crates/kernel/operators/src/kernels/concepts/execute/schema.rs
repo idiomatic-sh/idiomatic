@@ -60,6 +60,15 @@ pub(crate) enum PrimaryCount {
     Counted,
 }
 
+/// Whether a select input reader backs a retained frame/relation table or a step-ephemeral table.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrimaryOwnership {
+    /// Table belongs to an upstream node frame or shared relation.
+    Retained,
+    /// Table was materialized solely for this step (native probe, bucket scan, or restricted join).
+    Ephemeral,
+}
+
 /// Current stage of an antijoin's iterative keyed right-producer probe.
 pub(crate) enum AntiPhase<'a, S>
 where
@@ -100,6 +109,8 @@ where
     pub primary_counted: PrimaryCount,
     /// Logical column already bucket-filtered on `run.primary_reader` when opened via `select_bucket`.
     pub primary_bucket: Option<ryo_table::ColumnNumber>,
+    /// Whether `run.primary_reader` was materialized solely for this step (survives `NeedNode`).
+    pub primary_ownership: PrimaryOwnership,
     /// Active `ANTI_PROBE` instrumentation span when probing an antijoin's right side.
     pub probe_span: Option<Span>,
     /// Active antijoin probe stage once the left input is confirmed non-empty.

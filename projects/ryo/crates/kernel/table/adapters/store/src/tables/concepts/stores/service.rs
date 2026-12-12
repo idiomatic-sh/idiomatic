@@ -41,7 +41,7 @@ impl<P: ColumnPool, I: Instruments> StoreFactory for Stores<P, I> {
         let store = Store::from_parts(
             worker_pool,
             self.instruments().clone(),
-            Rc::new(WorkerRoom::default()),
+            Rc::new(WorkerRoom::with_share(share)),
             guard,
         );
         self.instruments().leave(start, &[]);

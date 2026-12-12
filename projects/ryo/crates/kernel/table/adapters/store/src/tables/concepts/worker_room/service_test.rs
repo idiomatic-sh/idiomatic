@@ -225,3 +225,24 @@ fn piece_rows_of_matches_every_encoding() {
         &[RowNumber::from(0), RowNumber::from(2)]
     );
 }
+
+#[test]
+fn worker_room_with_share_scales_retained_caps() {
+    let single = WorkerRoom::with_share(WorkerShare(Count::from(1)));
+    let ten = WorkerRoom::with_share(WorkerShare(Count::from(10)));
+
+    assert!(ten.max_key_scratch() < single.max_key_scratch());
+    assert!(ten.max_key_scratch_cap() < single.max_key_scratch_cap());
+    assert!(ten.max_distinct_scratch_cap() < single.max_distinct_scratch_cap());
+    assert!(ten.max_index_spare_rows() < single.max_index_spare_rows());
+    assert!(ten.max_fill_spare_cap() < single.max_fill_spare_cap());
+
+    // Oversized key_scratch returned to a 10-worker room is dropped rather than hoarded.
+    let oversized = Vec::with_capacity(usize::from(ten.max_key_scratch_cap()) + 64);
+    let ptr = oversized.as_ptr();
+    ten.return_key_scratch(oversized);
+    let rooms = RoomService::new(Rc::new(ten), Off);
+    let fresh = rooms.take_key_scratch();
+    assert_ne!(fresh.as_ptr(), ptr);
+    assert_eq!(fresh.capacity(), 0);
+}

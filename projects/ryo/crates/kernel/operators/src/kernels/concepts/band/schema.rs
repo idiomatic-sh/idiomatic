@@ -86,17 +86,28 @@ pub(crate) enum PairPhase {
     CrossFile,
 }
 
+/// Whether a select input table is consumed solely by this step or shared across consumers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceSharing {
+    /// Temporary (native keyed, bucketed, restricted) or unprotected single-consumer node table.
+    SingleUse,
+    /// Shared multi-consumer node or base relation whose built `ColumnIndex` can amortize.
+    Shared,
+}
+
 /// Execution context passed into two-source band and pushdown join executors.
 #[derive(Clone, Copy)]
 pub(crate) struct PairContext<'a, C> {
     /// Pre-opened column cursors for both input sources (`columns[0]`, `columns[1]`).
-    pub columns: &'a [Vec<C>],
+    pub columns: &'a [&'a [C]],
     /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
     pub bucketed: [Option<ColumnNumber>; 2],
     /// Single-file vs cross-file execution phase.
     pub phase: PairPhase,
     /// Piece-routing reach for each side's primary join key column (`EveryPiece` when non-population).
     pub reaches: [ryo_table::KeyReach; 2],
+    /// Whether each input source is single-use or potentially shared across consumers.
+    pub sharing: [SourceSharing; 2],
 }
 
 /// Decomposition of a two-source select predicate for single-source pushdown and equijoin execution.

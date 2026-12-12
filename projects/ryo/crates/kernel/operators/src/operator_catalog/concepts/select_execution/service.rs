@@ -44,14 +44,23 @@ pub(crate) enum ScanPhase {
     Exhausted,
 }
 
-/// Maximum contiguous single-source row count scanned linearly before `rows_of`.
-const SMALL_SINGLE_SCAN_LIMIT: usize = 16;
+/// Maximum contiguous shared single-source row count scanned linearly before `rows_of`.
+const SMALL_SINGLE_SCAN_LIMIT: usize = 128;
+
+/// Maximum key count in a `Member` predicate linearly scanned on a `SingleUse` source.
+const SINGLE_USE_MEMBER_SCAN_LIMIT: usize = 8;
 
 /// Maximum contiguous partner row count scanned linearly in `CandidateScan::LinearPair`.
-const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
+const SMALL_PAIR_PARTNER_LIMIT: usize = 32;
 
 /// Maximum `driver_rows * partner_rows` product scanned linearly in `CandidateScan::LinearPair`.
-const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
+const SMALL_PAIR_PRODUCT_LIMIT: usize = 2_048;
+
+/// Maximum driver row count for extended single-use partner linear scans.
+const SINGLE_USE_SMALL_DRIVER_LIMIT: usize = 2;
+
+/// Maximum partner row count for extended single-use linear scans with `<= 2` driver rows.
+const SINGLE_USE_PARTNER_SCAN_LIMIT: usize = 2_048;
 
 /// Stateful candidate row scanner shared by select execution and tests without requiring callbacks.
 pub(crate) enum CandidateScan<'a, S: TableRead> {
@@ -170,20 +179,25 @@ pub(crate) enum CandidateScan<'a, S: TableRead> {
     },
 }
 
-/// Open a single-source multi-key postings scan, scanning linearly on tiny tables, routing through
-/// `find` for `FilePieces` columns, or borrowing directly via `rows_of`.
+/// Open a single-source multi-key postings scan, scanning linearly on single-use or small tables,
+/// routing through `find` for `FilePieces` columns, or borrowing directly via `rows_of`.
 fn open_member<'a, S>(
     source: &'a S,
     column: ColumnNumber,
     keys: &[crate::compare::types::LiteralWord],
     reach: ryo_table::KeyReach,
     phase: crate::kernels::concepts::band::schema::PairPhase,
+    sharing: crate::kernels::concepts::band::schema::SourceSharing,
 ) -> CandidateScan<'a, S>
 where
     S: TableRead,
 {
     let total = usize::from(source.rows());
-    if total <= SMALL_SINGLE_SCAN_LIMIT {
+    let try_linear = reach == ryo_table::KeyReach::EveryPiece
+        && (total <= SMALL_SINGLE_SCAN_LIMIT
+            || (sharing == crate::kernels::concepts::band::schema::SourceSharing::SingleUse
+                && keys.len() <= SINGLE_USE_MEMBER_SCAN_LIMIT));
+    if try_linear {
         let cursor = source.column(column);
         match cursor.direct_slice() {
             ryo_table::DirectSlice::Contiguous(slice) => {
@@ -278,16 +292,26 @@ where
     }
 }
 
-/// Open a two-source equijoin candidate scan, bypassing postings on tiny partners and routing
-/// `FilePieces` partners through `matching` to avoid population materialization.
+/// Runtime context controlling piece routing, execution phase, and single-use index avoidance.
+#[derive(Clone, Copy)]
+pub(crate) struct CandidateContext {
+    /// Piece-routing reach for up to two inputs.
+    pub reaches: [ryo_table::KeyReach; 2],
+    /// Single-file vs cross-file execution phase.
+    pub phase: crate::kernels::concepts::band::schema::PairPhase,
+    /// Single-use vs shared ownership for up to two inputs.
+    pub sharing: [crate::kernels::concepts::band::schema::SourceSharing; 2],
+}
+
+/// Open a two-source equijoin candidate scan, bypassing postings on small/single-use partners and
+/// routing `FilePieces` partners through `matching` to avoid population materialization.
 fn open_pair_candidates<'a, S>(
     lhs: &'a S,
     rhs: &'a S,
     columns: [ColumnNumber; 2],
     probe_mode: ProbeMode,
     probe_direction: PairDirection,
-    reaches: [ryo_table::KeyReach; 2],
-    phase: crate::kernels::concepts::band::schema::PairPhase,
+    ctx: CandidateContext,
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
 where
     S: TableRead,
@@ -300,18 +324,24 @@ where
     } else {
         PairDirection::Forward
     };
-    let (driver, partner, driving_column, partner_column, partner_reach) = match direction {
-        PairDirection::Reversed => (rhs, lhs, right, left, reaches[0]),
-        PairDirection::Forward => (lhs, rhs, left, right, reaches[1]),
-    };
+    let (driver, partner, driving_column, partner_column, partner_reach, partner_sharing) =
+        match direction {
+            PairDirection::Reversed => (rhs, lhs, right, left, ctx.reaches[0], ctx.sharing[0]),
+            PairDirection::Forward => (lhs, rhs, left, right, ctx.reaches[1], ctx.sharing[1]),
+        };
     let driver_count = usize::from(driver.rows());
     let partner_count = usize::from(partner.rows());
     let _checked = u32::try_from(driver_count).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
-    if partner_count <= SMALL_PAIR_PARTNER_LIMIT
-        || driver_count.saturating_mul(partner_count) <= SMALL_PAIR_PRODUCT_LIMIT
-    {
+    let try_linear = partner_reach == ryo_table::KeyReach::EveryPiece
+        && (partner_count <= SMALL_PAIR_PARTNER_LIMIT
+            || driver_count.saturating_mul(partner_count) <= SMALL_PAIR_PRODUCT_LIMIT
+            || (partner_sharing
+                == crate::kernels::concepts::band::schema::SourceSharing::SingleUse
+                && driver_count <= SINGLE_USE_SMALL_DRIVER_LIMIT
+                && partner_count <= SINGLE_USE_PARTNER_SCAN_LIMIT));
+    if try_linear {
         let partner_key = partner.column(partner_column);
-        if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
+        if ctx.phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
             || matches!(
                 partner_key.direct_slice(),
                 ryo_table::DirectSlice::Contiguous(_)
@@ -445,6 +475,7 @@ pub(crate) fn open_candidates_with_reach<'a, S>(
     inputs: &'a [S],
     reaches: [ryo_table::KeyReach; 2],
     phase: crate::kernels::concepts::band::schema::PairPhase,
+    sharing: [crate::kernels::concepts::band::schema::SourceSharing; 2],
 ) -> Result<CandidateScan<'a, S>, OperatorFault>
 where
     S: TableRead,
@@ -465,7 +496,10 @@ where
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            if usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT {
+            let try_linear = reaches[0] == ryo_table::KeyReach::EveryPiece
+                && (sharing[0] == crate::kernels::concepts::band::schema::SourceSharing::SingleUse
+                    || usize::from(source.rows()) <= SMALL_SINGLE_SCAN_LIMIT);
+            if try_linear {
                 let col = source.column(*column);
                 if phase == crate::kernels::concepts::band::schema::PairPhase::CrossFile
                     || matches!(col.direct_slice(), ryo_table::DirectSlice::Contiguous(_))
@@ -498,7 +532,9 @@ where
             let [source] = inputs else {
                 return Err(OperatorFault::ShapeMismatch);
             };
-            Ok(open_member(source, *column, keys, reaches[0], phase))
+            Ok(open_member(
+                source, *column, keys, reaches[0], phase, sharing[0],
+            ))
         }
         Candidates::Pair { left, right } => {
             let [lhs, rhs] = inputs else {
@@ -515,8 +551,11 @@ where
                 [*left, *right],
                 probe_mode,
                 probe_direction,
-                reaches,
-                phase,
+                CandidateContext {
+                    reaches,
+                    phase,
+                    sharing,
+                },
             )
         }
         Candidates::All => {
@@ -551,6 +590,7 @@ where
         inputs,
         [ryo_table::KeyReach::EveryPiece; 2],
         crate::kernels::concepts::band::schema::PairPhase::SingleFile,
+        [crate::kernels::concepts::band::schema::SourceSharing::Shared; 2],
     )
 }
 

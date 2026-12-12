@@ -613,6 +613,27 @@ where
     if node.profile.probe_reachable != crate::prepare::types::ProbeReachability::HeavyPartition
         || node.profile.subgraph_weight.0 < PAIR_PROBE_MIN_WEIGHT
     {
+        if driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS
+            && let Some(target) =
+                pair_probe_target(program, buffers, phase, target_id, target_col, driver_rows)?
+            && let Form::Select(_) = target.form
+            && crate::run::concepts::native_keyed::service::resolve_tree_source(
+                program,
+                buffers,
+                target.node,
+                0.into(),
+            )
+            .is_some()
+            && crate::run::concepts::native_keyed::service::resolve_tree_source(
+                program,
+                buffers,
+                target.node,
+                1.into(),
+            )
+            .is_some()
+        {
+            return Ok(ProbeEligibility::Eligible);
+        }
         return Ok(ProbeEligibility::Skip);
     }
     if driver_count <= DIRECT_PROBE_MAX_DRIVER_ROWS

@@ -131,6 +131,7 @@ where
     state.fills.clear();
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
+    state.tree_spans_valid = [crate::run::types::TreeSpanValidity::Unchecked; 2];
     state.lines.clear();
     shrink_vec(&mut state.lines, ryo_table::Count::from(SOFT_CAP_LINES));
     state.spelling.0.clear();
@@ -181,6 +182,7 @@ where
     state.fills.clear();
     state.empty_fills_mask = crate::run::types::EmptyRelationMask(0);
     state.empty_fills_overflow = crate::run::types::OverflowEpoch(0);
+    state.tree_spans_valid = [crate::run::types::TreeSpanValidity::Unchecked; 2];
     clear_known(&mut state.known, &mut state.known_epoch);
     if let Some(prefix) = state.prefix.as_deref_mut() {
         crate::run::concepts::prefix::service::clear_file(prefix);
@@ -555,6 +557,7 @@ where
         shape_index: rustc_hash::FxHashMap::default(),
         prepared: rustc_hash::FxHashMap::default(),
         temporaries: Vec::new(),
+        tree_spans_valid: [super::types::TreeSpanValidity::Unchecked; 2],
         prefix: None,
         worklist:
             crate::operator_catalog::collections::operators::worklist::item::WorkQueue::default(),

@@ -5,7 +5,7 @@ use crate::tables::concepts::packed_table::types::{
 };
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape};
+use ryo_table::{CellWord, Count, IndexSpare, RowCount, RowNumber, Shape, WorkerShare};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 use std::sync::Arc;
@@ -81,10 +81,12 @@ pub(crate) struct DistinctScratch {
 }
 
 /// Shared worker-local state held behind one `Rc` across a `Store` and its tables.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct WorkerRoom {
     /// Unique 128-bit identity for this worker room.
     pub room_id: RoomId,
+    /// Active worker concurrency share scaling retained scratch caps.
+    pub share: WorkerShare,
     /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
     pub next_id: Cell<SequenceNumber>,
     /// Reusable index-building buffers (`IX_SCRATCH` / `IX_KEPT` in build 139).

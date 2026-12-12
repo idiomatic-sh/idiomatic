@@ -11,7 +11,8 @@ use crate::compare::service::{
 use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
+    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount,
+    PrimaryOwnership, PullKind,
 };
 use crate::kernels::concepts::execute::service::{self as execute, check_step_ready};
 use crate::kernels::concepts::keyed::schema::{
@@ -23,6 +24,10 @@ use crate::kernels::concepts::ordered_sets::service as sets;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep, StepRecipe};
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_order::service as select_order;
+use crate::kernels::concepts::select_plan::schema::{
+    ALL_COLUMNS_MASK, ColumnMask, CompiledSelectPlan,
+};
+use crate::kernels::concepts::select_plan::service as select_plan;
 use crate::kernels::concepts::unary::service as unary;
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{Evaluation, KernelRun, Replacements, Swapped};
@@ -183,6 +188,8 @@ where
         reader: Store::Reader<'r>,
         /// Optional bucketed column ordinal on the partner reader.
         bucket: Option<ryo_table::ColumnNumber>,
+        /// Whether the partner table was created solely for this step (native/bucket/restricted).
+        ownership: PrimaryOwnership,
     },
     /// Evaluation must suspend or finish immediately.
     Suspend(KernelProgress),
@@ -246,6 +253,52 @@ struct SelectSpec<'a> {
     phase: crate::kernels::concepts::band::schema::PairPhase,
     /// Piece-routing reach for each candidate key column (`EveryPiece` on single-file).
     reaches: [ryo_table::KeyReach; 2],
+    /// Whether each input source is single-use or potentially shared across consumers.
+    sharing: [crate::kernels::concepts::band::schema::SourceSharing; 2],
+    /// Optional worker-cached compiled `Select` plan for zero-allocation execution.
+    plan: Option<&'a CompiledSelectPlan>,
+}
+
+/// Bundled reader metadata passed to [`KernelsService::finish_select_readers`].
+#[derive(Clone, Copy)]
+struct SelectReaderMeta<'a> {
+    /// Logical column already bucket-filtered by `select_bucket` for each source, if any.
+    bucketed: [Option<ryo_table::ColumnNumber>; 2],
+    /// Piece-routing reach for each candidate key column (`EveryPiece` on single-file).
+    reaches: [ryo_table::KeyReach; 2],
+    /// Whether each input source is single-use or potentially shared across consumers.
+    sharing: [crate::kernels::concepts::band::schema::SourceSharing; 2],
+    /// Optional worker-cached compiled `Select` plan for zero-allocation execution.
+    plan: Option<&'a CompiledSelectPlan>,
+}
+
+/// Determine whether input `ordinal` of `node` is consumed solely by this step or may be shared.
+fn source_sharing_of<Store>(
+    program: &crate::prepare::types::PreparedProgram,
+    buffers: &crate::run::types::FileBuffers<Store>,
+    node: &BoundNode,
+    ordinal: SourceOrdinal,
+    ownership: PrimaryOwnership,
+) -> crate::kernels::concepts::band::schema::SourceSharing
+where
+    Store: Tables,
+{
+    use crate::kernels::concepts::band::schema::SourceSharing;
+    if ownership == PrimaryOwnership::Ephemeral {
+        return SourceSharing::SingleUse;
+    }
+    if let Some(crate::prepare::types::Producer::Node(up_id)) =
+        node.producers.get(usize::from(ordinal))
+        && !buffers.as_ref().protected.contains(up_id)
+        && program
+            .as_ref()
+            .nodes
+            .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)
+            .is_some_and(|up| up.consumers == crate::prepare::types::Consumers::Single)
+    {
+        return SourceSharing::SingleUse;
+    }
+    SourceSharing::Shared
 }
 
 /// Resolve piece-routing `KeyReach` for the columns probed by `candidates` on cross-file tables.
@@ -281,21 +334,254 @@ where
 struct SelectScanPlan<'a, C> {
     /// Effective candidate scan (falls back to `Candidates::All` when already bucketed).
     candidates: &'a operators::select::types::Candidates,
-    /// Compiled residual predicate checks.
-    checks: Vec<crate::kernels::concepts::flat_eval::schema::FlatCheck<'a, C>>,
+    /// Compiled residual predicate checks (stack-inline for `<= 8` checks).
+    checks: crate::kernels::concepts::flat_eval::schema::FlatChecks<'a, C>,
+}
+
+/// Cell-reading view over stack-inline `&[&[Col]]` or multi-source `&[Vec<Col>]` cursors.
+#[derive(Clone, Copy)]
+enum CursorSlices<'a, Col> {
+    /// Stack-inline cursor slices for 1..=2 select inputs.
+    Inline(&'a [&'a [Col]]),
+    /// Heap-owned per-source cursor vectors for 3+ select inputs.
+    Owned(&'a [Vec<Col>]),
+}
+
+impl<Col> CursorSlices<'_, Col>
+where
+    Col: ColumnRead,
+{
+    /// Read `(source, column)` at `rows[source]`.
+    #[inline]
+    fn cell(
+        self,
+        rows: &[RowNumber],
+        source: SourceOrdinal,
+        column: ryo_table::ColumnNumber,
+    ) -> Result<ryo_table::CellWord, OperatorFault> {
+        match self {
+            Self::Inline(slices) => crate::kernels::concepts::flat_eval::service::read_table_cell(
+                slices, rows, source, column,
+            ),
+            Self::Owned(vecs) => read_row_cell(vecs, rows, source, column),
+        }
+    }
+}
+
+/// Borrow cached active dedup column ordinals for `phase`, when a compiled plan exists.
+#[inline]
+fn cached_dedup_cols(
+    plan: Option<&CompiledSelectPlan>,
+    phase: crate::kernels::concepts::band::schema::PairPhase,
+) -> Option<&[ryo_table::ColumnNumber]> {
+    plan.map(|compiled| {
+        if phase == crate::kernels::concepts::band::schema::PairPhase::SingleFileClean {
+            compiled.dedup_clean.as_ref()
+        } else {
+            compiled.dedup_general.as_ref()
+        }
+    })
+}
+
+/// Convert a `Count` row index to `RowNumber`, faulting on `u32` overflow.
+#[inline]
+fn row_number_of(index: ryo_table::Count) -> Result<RowNumber, OperatorFault> {
+    u32::try_from(usize::from(index))
+        .map(RowNumber::from)
+        .map_err(|_overflow| OperatorFault::ShapeMismatch)
+}
+
+/// Resolve active dedup columns from `plan`, lazily collecting into `fallback` otherwise.
+fn resolve_dedup_slice<'a>(
+    plan: Option<&'a CompiledSelectPlan>,
+    phase: crate::kernels::concepts::band::schema::PairPhase,
+    fallback: &'a mut Option<ActiveDedupCols>,
+    values: &[Scalar],
+) -> &'a [ryo_table::ColumnNumber] {
+    cached_dedup_cols(plan, phase).unwrap_or_else(|| {
+        fallback
+            .get_or_insert_with(|| ActiveDedupCols::collect(values, phase))
+            .as_slice()
+    })
+}
+
+/// Open candidate scan state for `run_select_general_cols`.
+fn open_select_scan<'a, S>(
+    candidates: &'a operators::select::types::Candidates,
+    spec: SelectSpec<'_>,
+    inputs: &'a [S],
+) -> Result<
+    crate::operator_catalog::concepts::select_execution::service::CandidateScan<'a, S>,
+    OperatorFault,
+>
+where
+    S: TableRead,
+{
+    open_candidates_with_reach(
+        candidates,
+        &spec.args.probe,
+        inputs,
+        spec.reaches,
+        spec.phase,
+        spec.sharing,
+    )
+}
+
+/// Bind precompiled projections when `plan` is available, or compile from `values` otherwise.
+fn bind_or_compile_projs<'a, Col>(
+    plan: Option<&CompiledSelectPlan>,
+    values: &'a [Scalar],
+    columns: CursorSlices<'a, Col>,
+) -> crate::kernels::concepts::flat_eval::schema::FlatProjs<'a, Col>
+where
+    Col: ColumnRead,
+{
+    use crate::kernels::concepts::flat_eval::{
+        schema::FlatProjs,
+        service::{bind_projections, compile_projections},
+    };
+    match (plan, columns) {
+        (Some(compiled), CursorSlices::Inline(slices)) => {
+            bind_projections(compiled.proj_specs.as_slice(), values, slices)
+        }
+        (_, CursorSlices::Inline(slices)) => {
+            FlatProjs::from_vec(compile_projections(values, slices))
+        }
+        (_, CursorSlices::Owned(vecs)) => FlatProjs::from_vec(compile_projections(values, vecs)),
+    }
+}
+
+/// Return cached used-column bitmask for `ordinal`, falling back to scanning `condition`/`values`.
+fn used_cols_for(
+    plan: Option<&CompiledSelectPlan>,
+    condition: &Scalar,
+    values: &[Scalar],
+    ordinal: SourceOrdinal,
+) -> ColumnMask {
+    plan.map_or_else(
+        || select_plan::used_column_mask(condition, values, ordinal),
+        |compiled| {
+            compiled
+                .used_cols
+                .get(usize::from(ordinal))
+                .copied()
+                .unwrap_or(ALL_COLUMNS_MASK)
+        },
+    )
+}
+
+/// Pre-opened cursors, candidate scan plan, and optional projections for `run_select_general_cols`.
+struct GeneralScan<'a, C> {
+    /// Opened column cursors per input source.
+    columns: CursorSlices<'a, C>,
+    /// Candidate scan choice and compiled residual checks.
+    plan: SelectScanPlan<'a, C>,
+    /// Pre-bound projections when a cached `CompiledSelectPlan` was available.
+    projections: Option<crate::kernels::concepts::flat_eval::schema::FlatProjs<'a, C>>,
+}
+
+/// Whether a two-source select already has an active keyed partner probe in progress.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeActive {
+    /// No active probe state machine yet.
+    Idle,
+    /// Resuming an in-progress probe state machine.
+    Active,
+}
+
+/// Whether a two-source select partner should enter `try_select_pair_probe`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProbeCandidate {
+    /// Skip keyed partner probing and pull directly.
+    Skip,
+    /// Attempt keyed partner probing.
+    Candidate,
+}
+
+/// Check if an evaluation partner node is eligible for `try_select_pair_probe`.
+fn is_pair_probe_candidate<D, Store, P, R>(
+    run: &Evaluation<'_, D, Store, P, R>,
+    node: &BoundNode,
+    partner: SourceOrdinal,
+    active_probe: ProbeActive,
+) -> ProbeCandidate
+where
+    Store: Tables,
+    P: PlanInputs<Store>,
+{
+    let eligible = active_probe == ProbeActive::Active
+        || matches!(
+            node.producers.get(usize::from(partner)),
+            Some(crate::prepare::types::Producer::Node(partner_id))
+                if run
+                    .program
+                    .as_ref()
+                    .nodes
+                    .get(crate::prepare::concepts::demands::service::plan_index(*partner_id).0)
+                    .is_some_and(|target| {
+                        target.profile.probe_reachable
+                            == crate::prepare::types::ProbeReachability::HeavyPartition
+                            || (matches!(run.inputs.phase(), crate::run::types::RunPhase::File(_))
+                                && matches!(
+                                    target.call,
+                                    crate::operator_catalog::types::OperatorCall::Select(_)
+                                )
+                                && target.producers.len() == 2
+                                && (0..2).all(|ord| {
+                                    crate::run::concepts::native_keyed::service::resolve_tree_source(
+                                        run.program,
+                                        run.buffers,
+                                        target,
+                                        ord.into(),
+                                    )
+                                    .is_some()
+                                }))
+                    })
+        );
+    if eligible {
+        ProbeCandidate::Candidate
+    } else {
+        ProbeCandidate::Skip
+    }
+}
+
+/// Next keyed descent target produced by [`KernelsService::next_select_descent`].
+struct NextDescent<K> {
+    /// Downstream node ID to restrict.
+    target_id: PlanNodeId,
+    /// Output column on `target_id` to match against `keys`.
+    target_col: ryo_table::ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    keys: K,
+}
+
+/// Bundled partner lookup inputs passed to [`KernelsService::resolve_pair_partner`].
+#[derive(Clone, Copy)]
+struct PartnerLookup<'a, 'r> {
+    /// Bound two-source select node.
+    node: &'r BoundNode,
+    /// Bound selection recipe.
+    select: &'a Selection,
+    /// Partner input ordinal (`0` or `1`).
+    partner: SourceOrdinal,
+    /// Optional worker-cached compiled `Select` plan.
+    plan: Option<&'a CompiledSelectPlan>,
 }
 
 /// Choose effective candidates and compile residual checks, stripping constraints already
 /// guaranteed by `select_bucket` or `open_candidates`.
-fn plan_select_scan<'a, C>(
+fn plan_select_scan<'a, C, T>(
     select: &'a Selection,
     input_count: ryo_table::Count,
     bucketed_first: Option<ryo_table::ColumnNumber>,
-    columns: &'a [Vec<C>],
+    columns: &'a [T],
+    cached: Option<&CompiledSelectPlan>,
 ) -> SelectScanPlan<'a, C>
 where
     C: ColumnRead,
+    T: AsRef<[C]>,
 {
+    use crate::kernels::concepts::flat_eval::schema::FlatChecks;
     use crate::kernels::concepts::flat_eval::service::compile_checks;
     use crate::operator_catalog::collections::operators::select::types::Candidates;
     use crate::operator_catalog::concepts::select_execution::service::{
@@ -314,7 +600,8 @@ where
     } else {
         &select.candidates
     };
-    let pure = has_fallible(&select.condition) == Fallibility::Pure;
+    let pure = cached.map_or_else(|| has_fallible(&select.condition), |plan| plan.fallibility)
+        == Fallibility::Pure;
     if !matches!(select.condition, Scalar::And(..)) {
         if pure
             && is_single
@@ -324,12 +611,12 @@ where
         {
             return SelectScanPlan {
                 candidates,
-                checks: Vec::new(),
+                checks: FlatChecks::empty(),
             };
         }
         return SelectScanPlan {
             candidates,
-            checks: compile_checks(&[&select.condition], columns),
+            checks: FlatChecks::from_vec(compile_checks(&[&select.condition], columns)),
         };
     }
     let mut conjuncts = Vec::new();
@@ -344,8 +631,51 @@ where
     }
     SelectScanPlan {
         candidates,
-        checks: compile_checks(&conjuncts, columns),
+        checks: FlatChecks::from_vec(compile_checks(&conjuncts, columns)),
     }
+}
+
+/// Fast single-source scan planner using precompiled `CompiledSelectPlan::single_checks` with zero allocs.
+fn plan_single_select_scan<'a, C>(
+    select: &'a Selection,
+    bucketed_first: Option<ryo_table::ColumnNumber>,
+    columns: &'a [&'a [C]],
+    cached: Option<&CompiledSelectPlan>,
+) -> SelectScanPlan<'a, C>
+where
+    C: ColumnRead,
+{
+    use crate::operator_catalog::collections::operators::select::types::Candidates;
+    use crate::operator_catalog::concepts::select_execution::service::Fallibility;
+    if let Some(plan) = cached
+        && let Some(specs) = plan.single_checks.as_slice()
+    {
+        let skip_bucket_index = bucketed_first.is_some_and(|b_col| match &select.candidates {
+            Candidates::Literal { column, .. } | Candidates::Member { column, .. } => {
+                *column == b_col
+            }
+            Candidates::All | Candidates::Pair { .. } => false,
+        });
+        let candidates = if skip_bucket_index {
+            &Candidates::All
+        } else {
+            &select.candidates
+        };
+        let skip_bucket = (plan.fallibility == Fallibility::Pure)
+            .then_some(bucketed_first)
+            .flatten();
+        return SelectScanPlan {
+            candidates,
+            checks: crate::kernels::concepts::flat_eval::service::bind_tagged_checks(
+                specs,
+                skip_bucket,
+                None,
+                &select.condition,
+                columns,
+            ),
+        };
+    }
+    plan_select_scan(select, 1.into(), bucketed_first, columns, cached)
 }
 
 /// Borrow the comparison binder installed on `service` for sibling concept trait impls.
@@ -489,7 +819,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn evaluate_row<Col>(
         &self,
         term: &Scalar,
-        columns: &[Vec<Col>],
+        columns: CursorSlices<'_, Col>,
         rows: &[RowNumber],
         answers: &mut crate::compare::types::AnswerBank,
         res: &mut impl ScalarWords,
@@ -499,7 +829,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         Ok(match term {
             Scalar::Column(source, col, kind) => {
-                ScalarCell(*kind, read_row_cell(columns, rows, *source, *col)?)
+                ScalarCell(*kind, columns.cell(rows, *source, *col)?)
             }
             Scalar::Value(kind, word) => ScalarCell(*kind, *word),
             Scalar::And(left, right) => ScalarCell::from(
@@ -639,81 +969,81 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         S: TableRead,
         Store: Tables,
     {
-        use crate::kernels::concepts::band::schema::PairContext;
-        use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
+        use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
+        use crate::kernels::concepts::band::service::{BandPairTarget, run_pair};
+        use crate::kernels::concepts::flat_eval::schema::FlatProjs;
+        use crate::kernels::concepts::flat_eval::service::eval_proj;
+        let [lhs, rhs] = inputs else {
+            return Ok(BandHandled::Fallback);
+        };
         let select = spec.select;
-        let columns = inputs
-            .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
+        let left_cols = crate::kernels::concepts::flat_eval::service::open_table_cursors(lhs)?;
+        let right_cols = crate::kernels::concepts::flat_eval::service::open_table_cursors(rhs)?;
+        let columns = [left_cols.as_slice(), right_cols.as_slice()];
+        let cursor_view = CursorSlices::Inline(&columns);
         let width = select.values.len();
-        let mut projections = None;
+        let mut projections: Option<FlatProjs<'_, S::Cursor<'_>>> = None;
         let mut fields = Vec::new();
         let mut active_dedup_cols: Option<ActiveDedupCols> = None;
-        let mut seen_cleared = false;
-        let mut empty_emit = EmptyEmit::NoneYet;
-        let seen = &mut *scratch.seen;
-        let answers = &mut *scratch.answers;
+        let (mut seen_state, mut empty_emit) = (SeenState::Dirty, EmptyEmit::NoneYet);
+        let (seen, answers) = (&mut *scratch.seen, &mut *scratch.answers);
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, answers, resources)
+            self.evaluate_row(term, cursor_view, rows, answers, resources)
+        };
+        let target = BandPairTarget {
+            select,
+            probe: &spec.args.probe,
+            plan: spec.plan,
         };
         let ctx = PairContext {
             columns: &columns,
             bucketed: spec.bucketed,
             phase: spec.phase,
             reaches: spec.reaches,
+            sharing: spec.sharing,
         };
-        let outcome = crate::kernels::concepts::band::service::run_pair(
-            select,
-            &spec.args.probe,
-            inputs,
-            ctx,
-            &mut eval,
-            &mut |pair, eval_fn| {
-                if width == 0 {
-                    if empty_emit == EmptyEmit::Emitted {
-                        return Ok(());
-                    }
-                    empty_emit = EmptyEmit::Emitted;
-                    writer.row(&[]);
-                    return Ok(());
-                }
-                if !seen_cleared {
-                    seen_cleared = true;
-                    crate::run::concepts::resources::service::clear(seen);
-                }
-                let projs = projections
-                    .get_or_insert_with(|| compile_projections(&select.values, &columns));
-                if fields.is_empty() {
-                    let out = open_lazy(writer);
-                    fields.extend(
-                        std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width),
-                    );
-                }
-                let active = active_dedup_cols
-                    .get_or_insert_with(|| ActiveDedupCols::collect(&select.values, spec.phase));
-                let row_index = fields.first().map_or(0_usize, Vec::len);
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
-                    field.push(word);
-                }
-                let next_row = RowNumber::from(
-                    u32::try_from(row_index).map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        let outcome = run_pair(target, inputs, ctx, &mut eval, &mut |pair, eval_fn| {
+            if width == 0 {
+                Self::emit_empty_width(
+                    writer,
+                    operators::select::types::Multiplicity::Distinct,
+                    &mut empty_emit,
                 );
-                let dup = crate::run::concepts::resources::service::first_output_fields(
-                    seen,
-                    &fields,
-                    active.as_slice(),
-                    next_row,
-                );
-                if dup == crate::run::concepts::row_groups::schema::Occurrence::Repeated {
-                    for field in &mut fields {
-                        let _discarded = field.pop();
-                    }
+                return Ok(());
+            }
+            seen_state.ensure_clear(seen);
+            let projs = projections.get_or_insert_with(|| {
+                bind_or_compile_projs(spec.plan, &select.values, cursor_view)
+            });
+            if fields.is_empty() {
+                let out = open_lazy(writer);
+                fields
+                    .extend(std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width));
+            }
+            let active_slice = resolve_dedup_slice(
+                spec.plan,
+                spec.phase,
+                &mut active_dedup_cols,
+                &select.values,
+            );
+            let row_index = fields.first().map_or(0_usize, Vec::len);
+            for (field, proj) in fields.iter_mut().zip(projs.as_slice().iter()) {
+                field.push(eval_proj(proj, &pair, eval_fn)?);
+            }
+            let next_row = row_number_of(ryo_table::Count::from(row_index))?;
+            if crate::run::concepts::resources::service::first_output_fields(
+                seen,
+                &fields,
+                active_slice,
+                next_row,
+            ) == crate::run::concepts::row_groups::schema::Occurrence::Repeated
+            {
+                for field in &mut fields {
+                    let _discarded = field.pop();
                 }
-                Ok(())
-            },
-        );
+            }
+            Ok(())
+        });
         if !fields.is_empty() {
             let out = open_lazy(writer);
             for mut field in fields {
@@ -740,61 +1070,67 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Store: Tables,
     {
         use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
-        use crate::kernels::concepts::flat_eval::service::{compile_projections, eval_proj};
+        use crate::kernels::concepts::band::service::{BandPairTarget, run_pair};
+        use crate::kernels::concepts::flat_eval::schema::FlatProjs;
+        use crate::kernels::concepts::flat_eval::service::eval_proj;
         use crate::operator_catalog::collections::operators::select::types::Multiplicity;
         use crate::operator_catalog::concepts::select_execution::service::{
             Fallibility, has_fallible,
         };
+        let [lhs, rhs] = inputs else {
+            return Ok(BandHandled::Fallback);
+        };
         let select = spec.select;
-        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
+        let fallibility = spec
+            .plan
+            .map_or_else(|| has_fallible(&select.condition), |plan| plan.fallibility);
+        if fallibility == Fallibility::Fallible {
             return Ok(BandHandled::Fallback);
         }
         if select.multiplicity == Multiplicity::Distinct {
             return self.run_select_pair_distinct(spec, inputs, resources, writer, scratch);
         }
-        let columns = inputs
-            .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
+        let left_cols = crate::kernels::concepts::flat_eval::service::open_table_cursors(lhs)?;
+        let right_cols = crate::kernels::concepts::flat_eval::service::open_table_cursors(rhs)?;
+        let columns = [left_cols.as_slice(), right_cols.as_slice()];
+        let cursor_view = CursorSlices::Inline(&columns);
         let width = select.values.len();
-        let mut projections = None;
+        let mut projections: Option<FlatProjs<'_, S::Cursor<'_>>> = None;
         let mut fields = Vec::new();
         let answers = &mut *scratch.answers;
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, answers, resources)
+            self.evaluate_row(term, cursor_view, rows, answers, resources)
+        };
+        let target = BandPairTarget {
+            select,
+            probe: &spec.args.probe,
+            plan: spec.plan,
         };
         let ctx = PairContext {
             columns: &columns,
             bucketed: spec.bucketed,
             phase: spec.phase,
             reaches: spec.reaches,
+            sharing: spec.sharing,
         };
-        let outcome = crate::kernels::concepts::band::service::run_pair(
-            select,
-            &spec.args.probe,
-            inputs,
-            ctx,
-            &mut eval,
-            &mut |pair, eval_fn| {
-                if width == 0 {
-                    writer.row(&[]);
-                    return Ok(());
-                }
-                let projs = projections
-                    .get_or_insert_with(|| compile_projections(&select.values, &columns));
-                if fields.is_empty() {
-                    let out = open_lazy(writer);
-                    fields.extend(
-                        std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width),
-                    );
-                }
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
-                    let word = eval_proj(proj, &pair, eval_fn)?;
-                    field.push(word);
-                }
-                Ok(())
-            },
-        );
+        let outcome = run_pair(target, inputs, ctx, &mut eval, &mut |pair, eval_fn| {
+            if width == 0 {
+                writer.row(&[]);
+                return Ok(());
+            }
+            let projs = projections.get_or_insert_with(|| {
+                bind_or_compile_projs(spec.plan, &select.values, cursor_view)
+            });
+            if fields.is_empty() {
+                let out = open_lazy(writer);
+                fields
+                    .extend(std::iter::repeat_with(|| ryo_table::TableFill::take(out)).take(width));
+            }
+            for (field, proj) in fields.iter_mut().zip(projs.as_slice().iter()) {
+                field.push(eval_proj(proj, &pair, eval_fn)?);
+            }
+            Ok(())
+        });
         if !fields.is_empty() {
             let out = open_lazy(writer);
             for mut field in fields {
@@ -893,7 +1229,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         self.run_select_general(spec, inputs, resources, writer, scratch)
     }
 
-    /// General candidate-scan `Select` loop used when pair fast paths are ineligible.
+    /// General candidate-scan `Select` loop using stack-inline cursors for 1..=2 inputs.
     fn run_select_general<S, Store>(
         &self,
         spec: SelectSpec<'_>,
@@ -907,37 +1243,114 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Store: Tables,
     {
         use crate::kernels::concepts::flat_eval::{
-            schema::FlatVerdict,
-            service::{compile_projections, eval_checks, eval_proj},
+            schema::FlatProjs,
+            service::{bind_projections, compile_projections},
         };
-        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::run::concepts::row_groups::schema::Occurrence;
         let select = spec.select;
-        let columns = inputs
-            .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
-            .collect::<Result<Vec<_>, _>>()?;
+        match inputs {
+            [only] => {
+                let c0 = crate::kernels::concepts::flat_eval::service::open_table_cursors(only)?;
+                let cols = [c0.as_slice()];
+                let plan = plan_single_select_scan(select, spec.bucketed[0], &cols, spec.plan);
+                let projections = spec.plan.map(|cached| {
+                    bind_projections(cached.proj_specs.as_slice(), &select.values, &cols)
+                });
+                let scan = GeneralScan {
+                    columns: CursorSlices::Inline(&cols),
+                    plan,
+                    projections,
+                };
+                self.run_select_general_cols(spec, inputs, scan, resources, writer, scratch)
+            }
+            [lhs, rhs] => {
+                let c0 = crate::kernels::concepts::flat_eval::service::open_table_cursors(lhs)?;
+                let c1 = crate::kernels::concepts::flat_eval::service::open_table_cursors(rhs)?;
+                let cols = [c0.as_slice(), c1.as_slice()];
+                let plan = plan_select_scan(select, 2.into(), spec.bucketed[0], &cols, spec.plan);
+                let projections = spec.plan.map(|cached| {
+                    bind_projections(cached.proj_specs.as_slice(), &select.values, &cols)
+                });
+                let scan = GeneralScan {
+                    columns: CursorSlices::Inline(&cols),
+                    plan,
+                    projections,
+                };
+                self.run_select_general_cols(spec, inputs, scan, resources, writer, scratch)
+            }
+            many => {
+                let cols = many
+                    .iter()
+                    .map(crate::operator_catalog::concepts::columns::service::all_columns)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let plan = plan_select_scan(
+                    select,
+                    many.len().into(),
+                    spec.bucketed[0],
+                    &cols,
+                    spec.plan,
+                );
+                let projections = Some(FlatProjs::from_vec(compile_projections(
+                    &select.values,
+                    &cols,
+                )));
+                let scan = GeneralScan {
+                    columns: CursorSlices::Owned(&cols),
+                    plan,
+                    projections,
+                };
+                self.run_select_general_cols(spec, inputs, scan, resources, writer, scratch)
+            }
+        }
+    }
+
+    /// Execute the general candidate-scan `Select` loop over pre-opened cursor slices.
+    fn run_select_general_cols<'i, S, Store>(
+        &self,
+        spec: SelectSpec<'_>,
+        inputs: &'i [S],
+        general: GeneralScan<'_, S::Cursor<'i>>,
+        resources: &mut impl Resources,
+        writer: &mut LazyWriter<'_, Store>,
+        scratch: &mut crate::kernels::schema::SelectScratch<'_>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: TableRead,
+        Store: Tables,
+    {
+        use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
+        use crate::kernels::concepts::flat_eval::service::{eval_checks, eval_proj};
+        use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+        use crate::run::concepts::resources::service::first_output_fields;
+        use crate::run::concepts::row_groups::schema::Occurrence;
+        let GeneralScan {
+            columns,
+            plan,
+            mut projections,
+        } = general;
+        let select = spec.select;
         let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
+        let empty_mode = if multi_distinct {
+            Multiplicity::Distinct
+        } else {
+            Multiplicity::All
+        };
         let unique = Self::unique_columns_for_select(select, inputs, spec.phase)?;
         let width = select.values.len();
-        let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
+        let (mut fields, mut active_dedup_cols): (
+            Vec<Vec<ryo_table::CellWord>>,
+            Option<ActiveDedupCols>,
+        ) = (Vec::new(), None);
         let (mut seen_state, mut empty_emit, mut last_hit) =
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
-        let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
-        let mut scan = open_candidates_with_reach(
-            plan.candidates,
-            &spec.args.probe,
-            inputs,
-            spec.reaches,
-            spec.phase,
-        )?;
+        let mut scan = open_select_scan(plan.candidates, spec, inputs)?;
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
-            self.evaluate_row(term, &columns, rows, scratch.answers, resources)
+            self.evaluate_row(term, columns, rows, scratch.answers, resources)
         };
         let outcome = (|| -> Result<(), OperatorFault> {
             while let Some(current) = next_candidate(&mut scan, last_hit)? {
-                if !plan.checks.is_empty()
-                    && eval_checks(&plan.checks, current, &mut eval)? == FlatVerdict::Fails
+                if plan.checks.state() == ryo_tree::Presence::Present
+                    && eval_checks(plan.checks.as_slice(), current, &mut eval)?
+                        == FlatVerdict::Fails
                 {
                     last_hit = RowHit::Miss;
                     continue;
@@ -953,16 +1366,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     continue;
                 }
                 if width == 0 {
-                    let mode = if multi_distinct {
-                        Multiplicity::Distinct
-                    } else {
-                        Multiplicity::All
-                    };
-                    Self::emit_empty_width(writer, mode, &mut empty_emit);
+                    Self::emit_empty_width(writer, empty_mode, &mut empty_emit);
                     continue;
                 }
-                let projs = projections
-                    .get_or_insert_with(|| compile_projections(&select.values, &columns));
+                let projs = projections.get_or_insert_with(|| {
+                    bind_or_compile_projs(spec.plan, &select.values, columns)
+                });
                 if fields.is_empty() {
                     let out = open_lazy(writer);
                     fields.extend(
@@ -970,23 +1379,20 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                     );
                 }
                 let row_index = fields.first().map_or(0_usize, Vec::len);
-                for (field, proj) in fields.iter_mut().zip(projs.iter()) {
+                for (field, proj) in fields.iter_mut().zip(projs.as_slice().iter()) {
                     field.push(eval_proj(proj, current, &mut eval)?);
                 }
                 if multi_distinct {
                     seen_state.ensure_clear(scratch.seen);
-                    let active = active_dedup_cols.get_or_insert_with(|| {
-                        ActiveDedupCols::collect(&select.values, spec.phase)
-                    });
-                    let next = RowNumber::from(
-                        u32::try_from(row_index).map_err(|_ovf| OperatorFault::ShapeMismatch)?,
+                    let active = resolve_dedup_slice(
+                        spec.plan,
+                        spec.phase,
+                        &mut active_dedup_cols,
+                        &select.values,
                     );
-                    if crate::run::concepts::resources::service::first_output_fields(
-                        scratch.seen,
-                        &fields,
-                        active.as_slice(),
-                        next,
-                    ) == Occurrence::Repeated
+                    let next = row_number_of(ryo_table::Count::from(row_index))?;
+                    if first_output_fields(scratch.seen, &fields, active, next)
+                        == Occurrence::Repeated
                     {
                         for field in &mut fields {
                             let _discarded = field.pop();
@@ -1051,6 +1457,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             run.buffers.as_mut().store.release(filtered);
             return Err(OperatorFault::WrongOperation);
         };
+        let plan = select_plan::get_or_compile_select_plan(
+            step.as_ref().as_ref(),
+            ryo_table::Count::from(bound.source_shapes.len()),
+        );
         let result = {
             let state = run.buffers.as_mut();
             let slot_res = state
@@ -1084,6 +1494,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                             bucketed: [None, None],
                             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFile,
                             reaches: [ryo_table::KeyReach::EveryPiece; 2],
+                            sharing:
+                                [crate::kernels::concepts::band::schema::SourceSharing::SingleUse;
+                                    2],
+                            plan,
                         },
                         &next_readers,
                         run.resources,
@@ -1106,8 +1520,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         select: &Selection,
         args: &SelectArguments,
         sources: &[Store::Reader<'_>],
-        bucketed: [Option<ryo_table::ColumnNumber>; 2],
-        reaches: [ryo_table::KeyReach; 2],
+        meta: SelectReaderMeta<'_>,
     ) -> Result<KernelProgress, OperatorFault>
     where
         Store: Tables,
@@ -1147,9 +1560,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 SelectSpec {
                     select,
                     args,
-                    bucketed,
+                    bucketed: meta.bucketed,
                     phase,
-                    reaches,
+                    reaches: meta.reaches,
+                    sharing: meta.sharing,
+                    plan: meta.plan,
                 },
                 sources,
                 run.resources,
@@ -1273,68 +1688,46 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         Ok(None)
     }
 
-    /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
-    fn descend_pair_select<'r, D, Store, P, R>(
+    /// Load a cached step recipe for `(id, node)` or prepare and cache it on this worker.
+    fn load_or_prepare_step<D, Store, P, R>(
         &self,
-        run: &mut Evaluation<'r, D, Store, P, R>,
-        probe: &mut PairProbeState<'r, Store>,
-        descent: PairDescent<'r, Store>,
-        sel_key: crate::kernels::concepts::keyed::schema::SelectedKey<'r>,
-    ) -> Result<Option<PlanNodeId>, OperatorFault>
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        id: PlanNodeId,
+        node: &BoundNode,
+    ) -> Result<std::sync::Arc<PreparedStep>, OperatorFault>
     where
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources,
     {
-        use crate::prepare::types::Producer;
-        use crate::run::concepts::writers::service::gather_keys_ordered;
-        let PairDescent {
-            target_id,
-            target_node,
-            target_col,
-            keys,
-            policy,
-        } = descent;
-        let keyed_ord = sel_key.term.source;
-        let other_ord = select_order::kept_ordinal(keyed_ord);
-        if let Some(missing) = execute::missing_node(run, target_id, keyed_ord)? {
-            probe.phase = Some(PairProbePhase::Descend {
-                target_id,
-                target_col,
-                keys,
-                policy,
-            });
-            return Ok(Some(missing));
+        if let Some(found) = cached_recipe(run.buffers, id, node) {
+            return Ok(found);
         }
-        let keyed_slot = OnceCell::new();
-        let keyed_reader = self.pull_ready(run, target_id, keyed_ord, &keyed_slot)?;
-        let source_rows = usize::from(keyed_reader.rows());
-        if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows) {
-            probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(None);
-        }
-        let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
-            return Err(OperatorFault::MissingInput);
-        };
-        let filtered_source = gather_keys_ordered(
-            run.buffers,
-            keyed_shape,
-            &keyed_reader,
-            sel_key.term.column,
-            keys,
-            policy,
+        let shapes = node.source_shapes.iter().collect::<Vec<_>>();
+        let built = self.prepare(
+            run.program,
+            id,
+            &shapes,
+            run.inputs.kind_words(),
+            run.resources.symbols(),
         )?;
-        let filtered_rows = run.buffers.as_ref().store.read(&filtered_source).rows();
-        if usize::from(filtered_rows) == 0 {
-            run.buffers.as_mut().store.release(filtered_source);
-            crate::run::service::counted(run.buffers, target_id);
-            let empty = keyed::empty_table_of(run.buffers, target_id, &target_node.shape)?;
-            probe.phase = Some(PairProbePhase::Unwind {
-                current: Some(empty),
-            });
-            return Ok(None);
-        }
-        let eq_next = if let (Some(step), Some(Producer::Node(other_id))) = (
+        store_recipe(run.buffers, id, node, built)
+    }
+
+    /// Compute the next keyed descent step into `other_ord` after filtering `filtered_source`.
+    fn next_select_descent<D, Store, P, R>(
+        run: &Evaluation<'_, D, Store, P, R>,
+        target_node: &BoundNode,
+        other_ord: SourceOrdinal,
+        filtered_source: &Store::Table,
+        filtered_rows: ryo_table::RowCount,
+    ) -> Result<Option<NextDescent<Store::DistinctKeys>>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+    {
+        use crate::prepare::types::Producer;
+        if let (Some(step), Some(Producer::Node(other_id))) = (
             target_node.binding.as_ref(),
             target_node.producers.get(usize::from(other_ord)),
         ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
@@ -1353,11 +1746,102 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 .buffers
                 .as_ref()
                 .store
-                .each_key(&filtered_source, eq_cols.kept);
-            Some((*other_id, eq_cols.partner, next_keys))
+                .each_key(filtered_source, eq_cols.kept);
+            Ok(Some(NextDescent {
+                target_id: *other_id,
+                target_col: eq_cols.partner,
+                keys: next_keys,
+            }))
         } else {
-            None
+            Ok(None)
+        }
+    }
+
+    /// Descend one two-source `Form::Select` node during `Select` keyed partner restriction.
+    fn descend_pair_select<'r, D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'r, D, Store, P, R>,
+        probe: &mut PairProbeState<'r, Store>,
+        descent: PairDescent<'r, Store>,
+        sel_key: crate::kernels::concepts::keyed::schema::SelectedKey<'r>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        use crate::run::concepts::writers::service::gather_keys_ordered;
+        let PairDescent {
+            target_id,
+            target_node,
+            target_col,
+            keys,
+            policy,
+        } = descent;
+        let keyed_ord = sel_key.term.source;
+        let other_ord = select_order::kept_ordinal(keyed_ord);
+        let filtered_source = if let Some(native_gathered) =
+            crate::run::concepts::native_keyed::service::gather_tree_keys(
+                run,
+                target_node,
+                keyed_ord,
+                sel_key.term.column,
+                &keys,
+            )? {
+            native_gathered
+        } else {
+            if let Some(missing) = execute::missing_node(run, target_id, keyed_ord)? {
+                probe.phase = Some(PairProbePhase::Descend {
+                    target_id,
+                    target_col,
+                    keys,
+                    policy,
+                });
+                return Ok(Some(missing));
+            }
+            let keyed_slot = OnceCell::new();
+            let keyed_reader = self.pull_ready(run, target_id, keyed_ord, &keyed_slot)?;
+            let source_rows = usize::from(keyed_reader.rows());
+            if source_rows != 0
+                && (source_rows < 128 || keys.len().saturating_mul(4) >= source_rows)
+            {
+                probe.phase = Some(PairProbePhase::Unwind { current: None });
+                return Ok(None);
+            }
+            let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
+                return Err(OperatorFault::MissingInput);
+            };
+            gather_keys_ordered(
+                run.buffers,
+                keyed_shape,
+                &keyed_reader,
+                sel_key.term.column,
+                keys,
+                policy,
+            )?
         };
+        let filtered_rows = run.buffers.as_ref().store.read(&filtered_source).rows();
+        if usize::from(filtered_rows) == 0 {
+            run.buffers.as_mut().store.release(filtered_source);
+            crate::run::concepts::native_keyed::service::validate_tree_input(
+                run,
+                target_node,
+                other_ord,
+            )?;
+            crate::run::service::counted(run.buffers, target_id);
+            let empty = keyed::empty_table_of(run.buffers, target_id, &target_node.shape)?;
+            probe.phase = Some(PairProbePhase::Unwind {
+                current: Some(empty),
+            });
+            return Ok(None);
+        }
+        let eq_next = Self::next_select_descent(
+            run,
+            target_node,
+            other_ord,
+            &filtered_source,
+            filtered_rows,
+        )?;
         probe.stack.push(PendingPairFrame::Select {
             id: target_id,
             node: target_node,
@@ -1366,7 +1850,11 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             filtered_source,
         });
         probe.phase = Some(match eq_next {
-            Some((next_id, next_col, next_keys)) => PairProbePhase::Descend {
+            Some(NextDescent {
+                target_id: next_id,
+                target_col: next_col,
+                keys: next_keys,
+            }) => PairProbePhase::Descend {
                 target_id: next_id,
                 target_col: next_col,
                 keys: next_keys,
@@ -1474,19 +1962,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
-        let step_result = if let Some(found) = cached_recipe(run.buffers, frame.id, frame.node) {
-            Ok(found)
-        } else {
-            let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
-            self.prepare(
-                run.program,
-                frame.id,
-                &shapes,
-                run.inputs.kind_words(),
-                run.resources.symbols(),
-            )
-            .and_then(|built| store_recipe(run.buffers, frame.id, frame.node, built))
-        };
+        let step_result = self.load_or_prepare_step(run, frame.id, frame.node);
         let phase = if frame.node.profile.file_domain
             == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
         {
@@ -1498,20 +1974,52 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
                 return Err(OperatorFault::WrongOperation);
             };
+            let plan = select_plan::get_or_compile_select_plan(
+                step.as_ref().as_ref(),
+                ryo_table::Count::from(frame.node.source_shapes.len()),
+            );
             let spec = SelectSpec {
                 select: selection,
                 args: frame.args,
                 bucketed: [None, None],
                 phase,
                 reaches: [ryo_table::KeyReach::EveryPiece; 2],
+                sharing: [crate::kernels::concepts::band::schema::SourceSharing::SingleUse; 2],
+                plan,
             };
             if let Some(other_owned) = current.as_ref() {
                 let other_read = run.buffers.as_ref().store.read(other_owned);
-                self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
-            } else {
-                let slot = OnceCell::new();
-                let other_read = self.pull_ready(run, frame.id, frame.other_source, &slot)?;
-                self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
+                return self.run_restricted_pair_table(
+                    run,
+                    frame,
+                    spec,
+                    &filtered_source,
+                    other_read,
+                );
+            }
+            let slot = OnceCell::new();
+            let condition = operators::select::item::condition(selection);
+            let used_cols = used_cols_for(plan, condition, &selection.values, frame.other_source);
+            let native = crate::run::concepts::native_keyed::service::partner_for_table(
+                run,
+                frame.node,
+                condition,
+                frame.other_source,
+                &filtered_source,
+                used_cols,
+                &slot,
+            )?;
+            match native {
+                crate::run::concepts::native_keyed::schema::NativePartner::Matched(other_read) => {
+                    self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
+                }
+                crate::run::concepts::native_keyed::schema::NativePartner::Empty => {
+                    keyed::empty_table_of(run.buffers, frame.id, &frame.node.shape)
+                }
+                crate::run::concepts::native_keyed::schema::NativePartner::Declined => {
+                    let other_read = self.pull_ready(run, frame.id, frame.other_source, &slot)?;
+                    self.run_restricted_pair_table(run, frame, spec, &filtered_source, other_read)
+                }
             }
         });
         if let Some(other_owned) = current {
@@ -1561,11 +2069,31 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             }
             Some(PendingPairFrame::Select {
                 id: frame_id,
+                node: frame_node,
                 other_source: frame_other,
                 ..
             }) => {
                 let (missing_id, missing_ord) = (*frame_id, *frame_other);
+                let native_ready = current.is_none()
+                    && frame_node.binding.as_ref().is_some_and(|step| {
+                        match &step.as_ref().as_ref().data {
+                            BoundOperation::Select(sel) => {
+                                crate::run::concepts::native_keyed::service::can_probe_partner(
+                                    run,
+                                    frame_node,
+                                    operators::select::item::condition(sel),
+                                    missing_ord,
+                                ) == ryo_tree::Presence::Present
+                            }
+                            BoundOperation::Read
+                            | BoundOperation::Pattern(_)
+                            | BoundOperation::Ranks(_)
+                            | BoundOperation::Columns(_)
+                            | BoundOperation::Rows(_) => false,
+                        }
+                    });
                 if current.is_none()
+                    && !native_ready
                     && let Some(missing) = execute::missing_node(run, missing_id, missing_ord)?
                 {
                     probe.phase = Some(PairProbePhase::Unwind { current });
@@ -1629,12 +2157,18 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
             return Err(OperatorFault::WrongOperation);
         };
+        let plan = select_plan::get_or_compile_select_plan(
+            step.as_ref().as_ref(),
+            ryo_table::Count::from(entry.entry_node.source_shapes.len()),
+        );
         let spec = SelectSpec {
             select: selection,
             args: entry.entry_args,
             bucketed: [None, None],
             phase: crate::kernels::concepts::band::schema::PairPhase::SingleFileClean,
             reaches: [ryo_table::KeyReach::EveryPiece; 2],
+            sharing: [crate::kernels::concepts::band::schema::SourceSharing::SingleUse; 2],
+            plan,
         };
         if entry.entry_node.producers.len() == 2 {
             let other_source = select_order::kept_ordinal(entry.keyed_source);
@@ -1972,9 +2506,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     fn resolve_pair_partner<'r, D, Store, P, R>(
         &self,
         run: &mut Evaluation<'r, D, Store, P, R>,
-        node: &'r BoundNode,
-        select: &Selection,
-        partner: SourceOrdinal,
+        lookup: PartnerLookup<'_, 'r>,
         kept: &Store::Reader<'r>,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault>
@@ -1983,73 +2515,69 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
-        use crate::run::concepts::native_keyed::service::{BucketedScan, NativePartner};
+        use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
+        let PartnerLookup {
+            node,
+            select,
+            partner,
+            plan,
+        } = lookup;
         let kept_ord = select_order::kept_ordinal(partner);
         let owner = run.node;
         let condition = operators::select::item::condition(select);
+        let used_cols = used_cols_for(plan, condition, &select.values, partner);
         let partner_slot = &run.frame_slots[1];
-        let native = if state.pair_probe.is_none() {
-            crate::run::concepts::native_keyed::service::partner(
+        if state.pair_probe.is_none() {
+            match crate::run::concepts::native_keyed::service::partner(
                 run,
                 condition,
+                used_cols,
                 partner,
                 kept,
                 partner_slot,
-            )?
-        } else {
-            NativePartner::Declined
-        };
-        match native {
-            NativePartner::Matched(reader) => {
-                return Ok(PairPartner::Ready {
-                    reader,
-                    bucket: None,
-                });
+            )? {
+                NativePartner::Matched(reader) => {
+                    return Ok(PairPartner::Ready {
+                        reader,
+                        bucket: None,
+                        ownership: PrimaryOwnership::Ephemeral,
+                    });
+                }
+                NativePartner::Empty => {
+                    run.output = NodeTable::Empty;
+                    return Ok(PairPartner::Suspend(KernelProgress::Done));
+                }
+                NativePartner::Declined => {}
             }
-            NativePartner::Empty => {
-                run.output = NodeTable::Empty;
-                return Ok(PairPartner::Suspend(KernelProgress::Done));
-            }
-            NativePartner::Declined => {}
-        }
-        let bucket = if state.pair_probe.is_none() {
-            crate::run::concepts::native_keyed::service::select_bucket(
+            match crate::run::concepts::native_keyed::service::select_bucket(
                 run,
                 partner,
                 condition,
+                used_cols,
                 partner_slot,
-            )?
-        } else {
-            BucketedScan::Declined
-        };
-        match bucket {
-            BucketedScan::Matched(bucketed) => {
-                return Ok(PairPartner::Ready {
-                    reader: bucketed.reader,
-                    bucket: Some(bucketed.column),
-                });
+            )? {
+                BucketedScan::Matched(bucketed) => {
+                    return Ok(PairPartner::Ready {
+                        reader: bucketed.reader,
+                        bucket: bucketed.column,
+                        ownership: PrimaryOwnership::Ephemeral,
+                    });
+                }
+                BucketedScan::Empty => {
+                    run.output = NodeTable::Empty;
+                    return Ok(PairPartner::Suspend(KernelProgress::Done));
+                }
+                BucketedScan::Declined => {}
             }
-            BucketedScan::Empty => {
-                run.output = NodeTable::Empty;
-                return Ok(PairPartner::Suspend(KernelProgress::Done));
-            }
-            BucketedScan::Declined => {}
         }
-        let probe_candidate = state.pair_probe.is_some()
-            || matches!(
-                node.producers.get(usize::from(partner)),
-                Some(crate::prepare::types::Producer::Node(partner_id))
-                    if run
-                        .program
-                        .as_ref()
-                        .nodes
-                        .get(crate::prepare::concepts::demands::service::plan_index(*partner_id).0)
-                        .is_some_and(|target| {
-                            target.profile.probe_reachable
-                                == crate::prepare::types::ProbeReachability::HeavyPartition
-                        })
-            );
-        let outcome = if probe_candidate {
+        let active_probe = if state.pair_probe.is_some() {
+            ProbeActive::Active
+        } else {
+            ProbeActive::Idle
+        };
+        let outcome = if is_pair_probe_candidate(run, node, partner, active_probe)
+            == ProbeCandidate::Candidate
+        {
             self.try_select_pair_probe(run, node, select, partner, kept_ord, state)?
         } else {
             PairProbeOutcome::Fallback
@@ -2064,6 +2592,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(PairPartner::Ready {
                     reader: run.buffers.as_ref().store.read(table),
                     bucket: None,
+                    ownership: PrimaryOwnership::Ephemeral,
                 })
             }
             PairProbeOutcome::Fallback => {
@@ -2073,6 +2602,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 Ok(PairPartner::Ready {
                     reader: self.pull_ready(run, owner, partner, partner_slot)?,
                     bucket: None,
+                    ownership: PrimaryOwnership::Retained,
                 })
             }
         }
@@ -2085,6 +2615,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         node: &'r BoundNode,
         select: &Selection,
         args: &SelectArguments,
+        plan: Option<&CompiledSelectPlan>,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
@@ -2094,40 +2625,54 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     {
         let owner = run.node;
         let condition = operators::select::item::condition(select);
-        let partner = select_order::choose_pair_partner(
+        let partner = select_order::choose_pair_partner_with_hints(
             run.program,
             node,
             run.buffers,
             condition,
             &args.probe,
+            plan.map(|compiled| compiled.has_bucket_filter),
         );
         let kept_ord = select_order::kept_ordinal(partner);
         if run.primary_reader.is_none() {
+            let kept_used = used_cols_for(plan, condition, &select.values, kept_ord);
             match crate::run::concepts::native_keyed::service::select_bucket(
                 run,
                 kept_ord,
                 condition,
+                kept_used,
                 &run.frame_slots[0],
             )? {
-                crate::run::concepts::native_keyed::service::BucketedScan::Matched(bucketed) => {
+                crate::run::concepts::native_keyed::schema::BucketedScan::Matched(bucketed) => {
                     run.primary_reader = Some(bucketed.reader);
                     state.primary_counted = PrimaryCount::Counted;
-                    state.primary_bucket = Some(bucketed.column);
+                    state.primary_bucket = bucketed.column;
+                    state.primary_ownership = PrimaryOwnership::Ephemeral;
                 }
-                crate::run::concepts::native_keyed::service::BucketedScan::Empty => {
+                crate::run::concepts::native_keyed::schema::BucketedScan::Empty => {
                     run.output = NodeTable::Empty;
                     return Ok(KernelProgress::Done);
                 }
-                crate::run::concepts::native_keyed::service::BucketedScan::Declined => {}
+                crate::run::concepts::native_keyed::schema::BucketedScan::Declined => {}
             }
         }
         if let Some(done) = self.ensure_nonempty_primary(run, owner, kept_ord, state)? {
             return Ok(done);
         }
         let kept = execute::take_primary(run)?;
-        let (matched, partner_bucket) =
-            match self.resolve_pair_partner(run, node, select, partner, &kept, state)? {
-                PairPartner::Ready { reader, bucket } => (reader, bucket),
+        let lookup = PartnerLookup {
+            node,
+            select,
+            partner,
+            plan,
+        };
+        let (matched, partner_bucket, partner_ownership) =
+            match self.resolve_pair_partner(run, lookup, &kept, state)? {
+                PairPartner::Ready {
+                    reader,
+                    bucket,
+                    ownership,
+                } => (reader, bucket, ownership),
                 PairPartner::Suspend(KernelProgress::NeedNode(id)) => {
                     run.primary_reader = Some(kept);
                     return Ok(KernelProgress::NeedNode(id));
@@ -2141,24 +2686,122 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         let sources = select_order::order_pair_readers(partner, kept, matched);
         let bucketed =
             select_order::order_pair_readers(partner, state.primary_bucket, partner_bucket);
+        let sharing = select_order::order_pair_readers(
+            partner,
+            source_sharing_of(
+                run.program,
+                run.buffers,
+                node,
+                kept_ord,
+                state.primary_ownership,
+            ),
+            source_sharing_of(run.program, run.buffers, node, partner, partner_ownership),
+        );
         let reaches = if matches!(
             run.inputs.phase(),
             crate::run::types::RunPhase::AfterLastFile(_)
         ) {
-            let source_tables = select_order::order_pair_readers(
+            let tables = select_order::order_pair_readers(
                 partner,
                 run.frame_slots[0].get(),
                 run.frame_slots[1].get(),
             );
+            select_candidate_reaches(&run.buffers.as_ref().store, &select.candidates, &tables)
+        } else {
+            [ryo_table::KeyReach::EveryPiece; 2]
+        };
+        self.finish_select_readers(
+            run,
+            select,
+            args,
+            &sources,
+            SelectReaderMeta {
+                bucketed,
+                reaches,
+                sharing,
+                plan,
+            },
+        )
+    }
+
+    /// Advance a single-source `Call::Select` with native `select_bucket` shortcut.
+    fn step_select_single<D, Store, P, R>(
+        &self,
+        run: &mut Evaluation<'_, D, Store, P, R>,
+        node: &BoundNode,
+        select: &Selection,
+        args: &SelectArguments,
+        plan: Option<&CompiledSelectPlan>,
+    ) -> Result<KernelProgress, OperatorFault>
+    where
+        Store: Tables,
+        P: PlanInputs<Store>,
+        R: Resources,
+    {
+        let owner = run.node;
+        let slot = OnceCell::new();
+        let condition = operators::select::item::condition(select);
+        let used0 = used_cols_for(plan, condition, &select.values, 0.into());
+        let (source, bucket_col, ownership) =
+            match crate::run::concepts::native_keyed::service::select_bucket(
+                run,
+                0.into(),
+                condition,
+                used0,
+                &slot,
+            )? {
+                crate::run::concepts::native_keyed::schema::BucketedScan::Matched(bucketed) => (
+                    bucketed.reader,
+                    bucketed.column,
+                    PrimaryOwnership::Ephemeral,
+                ),
+                crate::run::concepts::native_keyed::schema::BucketedScan::Empty => {
+                    run.output = NodeTable::Empty;
+                    return Ok(KernelProgress::Done);
+                }
+                crate::run::concepts::native_keyed::schema::BucketedScan::Declined => {
+                    if let Some(id) = execute::missing_node(run, owner, 0.into())? {
+                        return Ok(KernelProgress::NeedNode(id));
+                    }
+                    (
+                        self.pull_ready(run, owner, 0.into(), &slot)?,
+                        None,
+                        PrimaryOwnership::Retained,
+                    )
+                }
+            };
+        if usize::from(source.rows()) == 0 {
+            run.output = NodeTable::Empty;
+            return Ok(KernelProgress::Done);
+        }
+        let sharing0 = source_sharing_of(run.program, run.buffers, node, 0.into(), ownership);
+        let reaches = if matches!(
+            run.inputs.phase(),
+            crate::run::types::RunPhase::AfterLastFile(_)
+        ) {
             select_candidate_reaches(
                 &run.buffers.as_ref().store,
                 &select.candidates,
-                &source_tables,
+                &[slot.get(), None],
             )
         } else {
             [ryo_table::KeyReach::EveryPiece; 2]
         };
-        self.finish_select_readers(run, select, args, &sources, bucketed, reaches)
+        self.finish_select_readers(
+            run,
+            select,
+            args,
+            &[source],
+            SelectReaderMeta {
+                bucketed: [bucket_col, None],
+                reaches,
+                sharing: [
+                    sharing0,
+                    crate::kernels::concepts::band::schema::SourceSharing::Shared,
+                ],
+                plan,
+            },
+        )
     }
 
     /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
@@ -2203,56 +2846,15 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             select_kernel::finish_seeded_table(run, &target, &driving, &dest?)?;
             return Ok(KernelProgress::Done);
         }
+        let plan = select_plan::get_or_compile_select_plan(
+            step,
+            ryo_table::Count::from(node.source_shapes.len()),
+        );
         if node.source_shapes.len() == 2 {
-            return self.step_select_pair(run, node, select, args, state);
+            return self.step_select_pair(run, node, select, args, plan, state);
         }
         if node.source_shapes.len() == 1 {
-            let slot = OnceCell::new();
-            let (source, bucket_col) =
-                match crate::run::concepts::native_keyed::service::select_bucket(
-                    run,
-                    0.into(),
-                    operators::select::item::condition(select),
-                    &slot,
-                )? {
-                    crate::run::concepts::native_keyed::service::BucketedScan::Matched(
-                        bucketed,
-                    ) => (bucketed.reader, Some(bucketed.column)),
-                    crate::run::concepts::native_keyed::service::BucketedScan::Empty => {
-                        run.output = NodeTable::Empty;
-                        return Ok(KernelProgress::Done);
-                    }
-                    crate::run::concepts::native_keyed::service::BucketedScan::Declined => {
-                        if let Some(id) = execute::missing_node(run, owner, 0.into())? {
-                            return Ok(KernelProgress::NeedNode(id));
-                        }
-                        (self.pull_ready(run, owner, 0.into(), &slot)?, None)
-                    }
-                };
-            if usize::from(source.rows()) == 0 {
-                run.output = NodeTable::Empty;
-                return Ok(KernelProgress::Done);
-            }
-            let reaches = if matches!(
-                run.inputs.phase(),
-                crate::run::types::RunPhase::AfterLastFile(_)
-            ) {
-                select_candidate_reaches(
-                    &run.buffers.as_ref().store,
-                    &select.candidates,
-                    &[slot.get(), None],
-                )
-            } else {
-                [ryo_table::KeyReach::EveryPiece; 2]
-            };
-            return self.finish_select_readers(
-                run,
-                select,
-                args,
-                &[source],
-                [bucket_col, None],
-                reaches,
-            );
+            return self.step_select_single(run, node, select, args, plan);
         }
         let count = node.source_shapes.len();
         if let Some(id) =
@@ -2269,8 +2871,12 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             select,
             args,
             &sources,
-            [None, None],
-            [ryo_table::KeyReach::EveryPiece; 2],
+            SelectReaderMeta {
+                bucketed: [None, None],
+                reaches: [ryo_table::KeyReach::EveryPiece; 2],
+                sharing: [crate::kernels::concepts::band::schema::SourceSharing::Shared; 2],
+                plan,
+            },
         )
     }
 
@@ -2707,6 +3313,7 @@ impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<St
         let mut state = KernelState {
             primary_counted: PrimaryCount::Pending,
             primary_bucket: None,
+            primary_ownership: PrimaryOwnership::Retained,
             probe_span: None,
             anti_phase: None,
             union_next: 0,

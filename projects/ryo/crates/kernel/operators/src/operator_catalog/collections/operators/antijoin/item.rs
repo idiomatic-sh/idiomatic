@@ -276,10 +276,10 @@ where
 }
 
 /// Maximum right-side row count scanned linearly before building a postings index via `right.find`.
-const SMALL_SCAN_RIGHT_LIMIT: usize = 4;
+const SMALL_SCAN_RIGHT_LIMIT: usize = 32;
 
 /// Maximum `left_rows * right_rows` product scanned linearly before building a postings index.
-const SMALL_SCAN_PRODUCT_LIMIT: usize = 64;
+const SMALL_SCAN_PRODUCT_LIMIT: usize = 2_048;
 
 /// Minimum `EveryPiece` cross-file right-side row count required to flip to build-left / scan-right.
 const ASYMMETRIC_SCAN_MIN_RIGHT: usize = 4_096;

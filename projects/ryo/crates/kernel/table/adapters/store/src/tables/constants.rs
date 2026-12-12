@@ -11,11 +11,41 @@ pub(crate) const POOL_COLUMN_CAP: usize = POOL_CELLS / 16;
 /// Upper bound on cells retained when returning a filled column to the column pool (256 KiB of 8-byte words).
 pub(crate) const MAX_SPARE_COLUMN_CAP: usize = 32_768;
 
+/// Lower floor on retained fill-column capacity per worker after dividing by `WorkerShare`.
+pub(crate) const MIN_SPARE_COLUMN_CAP: usize = 4_096;
+
 /// Number of power-of-two size classes (`2^0..2^19` cells).
 pub(crate) const CLASSES: usize = 20;
 
-/// Maximum cached outer column lists per thread.
+/// Maximum cached outer column lists per thread for a single worker.
 pub(crate) const KEEP: usize = 1 << 14;
+
+/// Lower floor on cached outer column lists per worker after dividing by `WorkerShare`.
+pub(crate) const MIN_KEEP_LISTS: usize = 128;
+
+/// Maximum sorted key scratch vectors kept per worker room for a single worker.
+pub(crate) const MAX_KEY_SCRATCH: usize = 16;
+
+/// Lower floor on sorted key scratch vectors per worker room after dividing by `WorkerShare`.
+pub(crate) const MIN_KEY_SCRATCH: usize = 2;
+
+/// Maximum retained capacity of a single recycled key scratch vector for a single worker (512 KiB).
+pub(crate) const MAX_KEY_SCRATCH_CAP: usize = 65_536;
+
+/// Lower floor on recycled key scratch vector capacity after dividing by `WorkerShare` (32 KiB).
+pub(crate) const MIN_KEY_SCRATCH_CAP: usize = 4_096;
+
+/// Upper capacity bound for retained distinct scratch buffers for a single worker.
+pub(crate) const MAX_DISTINCT_SCRATCH_CAP: usize = 65_536;
+
+/// Lower floor on retained distinct scratch capacity after dividing by `WorkerShare`.
+pub(crate) const MIN_DISTINCT_SCRATCH_CAP: usize = 4_096;
+
+/// Maximum table row count whose `ColumnIndex` reuses `WorkerRoom::index_spare` for a single worker.
+pub(crate) const MAX_INDEX_SPARE_ROWS: usize = 262_144;
+
+/// Lower floor on `index_spare` reuse row bound after dividing by `WorkerShare`.
+pub(crate) const MIN_INDEX_SPARE_ROWS: usize = 4_096;
 
 /// Maximum outer column-list capacity retained in `COLS`.
 pub(crate) const COLUMN_LIST_CAP: usize = 64;

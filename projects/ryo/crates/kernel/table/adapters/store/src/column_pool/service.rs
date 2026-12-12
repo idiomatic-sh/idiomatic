@@ -6,7 +6,8 @@ use super::types::{
     ThreadPool, ThreadSlot,
 };
 use crate::tables::constants::{
-    CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, UNKNOWN_ROOM_MAX_CLASS,
+    CLASSES, COLUMN_LIST_CAP, KEEP, MIN_KEEP_LISTS, POOL_CELLS, POOL_COLUMN_CAP,
+    UNKNOWN_ROOM_MAX_CLASS,
 };
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
@@ -229,6 +230,11 @@ impl Drop for PoolShare {
                 .shares
                 .last()
                 .map_or(CellBudget(POOL_CELLS), |entry| entry.limit);
+            guard.pool.max_lists = guard
+                .pool
+                .shares
+                .last()
+                .map_or(Count::from(KEEP), |entry| entry.max_lists);
             if guard.active_shares.0 == 0 {
                 drained_buckets = Some(core::mem::replace(
                     &mut guard.pool.buckets,
@@ -240,6 +246,10 @@ impl Drop for PoolShare {
                 true
             } else {
                 evict_excess_pooled(&mut guard.pool, &mut evicted);
+                let max_lists = usize::from(guard.pool.max_lists);
+                if guard.pool.lists.len() > max_lists {
+                    drained_lists.extend(guard.pool.lists.drain(max_lists..));
+                }
                 false
             }
         };
@@ -264,9 +274,11 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
     fn share(&self, share: WorkerShare) -> Self::Share {
         let workers = usize::from(share.0).max(1);
         let next_limit = POOL_CELLS / workers;
+        let next_lists = Count::from((KEEP / workers).max(MIN_KEEP_LISTS));
         let start = self.kit.enter(StorePoint::PoolShare.into());
         let thread_id = std::thread::current().id();
         let slot = get_or_insert_slot(&self.registry, thread_id);
+        let mut drained_lists: Vec<Vec<Vec<CellWord>>> = Vec::new();
         let share_id = {
             let mut guard = lock_slot(&slot);
             guard.active_shares = ActiveShares(guard.active_shares.0.saturating_add(1));
@@ -275,10 +287,17 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
             guard.pool.shares.push(ShareEntry {
                 id: current,
                 limit: CellBudget(next_limit),
+                max_lists: next_lists,
             });
             guard.pool.limit = CellBudget(next_limit);
+            guard.pool.max_lists = next_lists;
+            let max_lists = usize::from(next_lists);
+            if guard.pool.lists.len() > max_lists {
+                drained_lists.extend(guard.pool.lists.drain(max_lists..));
+            }
             current
         };
+        drop(drained_lists);
         self.kit.leave(
             start,
             &[
@@ -567,7 +586,10 @@ fn pop_pooled_column(pool: &mut ThreadPool, room: RowCount) -> Option<Vec<CellWo
 /// Returns an emptied outer column list to this thread's cache, or returns it to drop outside the lock.
 fn give_list(pool: &mut ThreadPool, list: Vec<Vec<CellWord>>) -> Option<Vec<Vec<CellWord>>> {
     let capacity = list.capacity();
-    if capacity == 0 || capacity > COLUMN_LIST_CAP || pool.lists.len() >= KEEP {
+    if capacity == 0
+        || capacity > COLUMN_LIST_CAP
+        || pool.lists.len() >= usize::from(pool.max_lists)
+    {
         return Some(list);
     }
     pool.lists.push(list);

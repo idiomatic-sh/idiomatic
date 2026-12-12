@@ -17,9 +17,6 @@ use ryo_table::{CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, Sh
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Upper capacity bound for retained distinct scratch buffers before releasing oversized allocations.
-const MAX_DISTINCT_SCRATCH_CAP: usize = 65_536;
-
 impl DistinctKeys {
     /// Creates a `DistinctKeys` cursor positioned at the beginning of `storage`.
     #[must_use = "discarding the key iterator drops the computed keys"]
@@ -114,16 +111,17 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
         } else {
             Some(self.build_distinct_output(shape, width, &kept, cell))
         };
+        let max_cap = usize::from(self.context.rooms.max_distinct_scratch_cap());
         let mut scratch = self.context.rooms.borrow_distinct();
-        if kept.capacity() <= MAX_DISTINCT_SCRATCH_CAP {
+        if kept.capacity() <= max_cap {
             let mut returned = kept;
             returned.clear();
             scratch.kept = returned;
         }
-        if scratch.order.capacity() > MAX_DISTINCT_SCRATCH_CAP {
+        if scratch.order.capacity() > max_cap {
             scratch.order = Vec::new();
         }
-        if scratch.seen.capacity() > MAX_DISTINCT_SCRATCH_CAP {
+        if scratch.seen.capacity() > max_cap {
             scratch.seen = rustc_hash::FxHashSet::default();
         }
         output
