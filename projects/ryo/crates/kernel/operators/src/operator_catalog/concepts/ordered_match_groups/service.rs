@@ -1,5 +1,6 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
-use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::columns::interface::OrderedProjection as _;
+use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
@@ -269,14 +270,6 @@ where
     })
 }
 
-/// A resolved output column uses the reader for its side.
-enum Pick<Left, Right> {
-    /// A column of the left source.
-    Left(Left),
-    /// A column of the right source.
-    Right(Right),
-}
-
 /// Consume strictly later rows, or emit every right-hand tie at the selected nearest order.
 fn join_group(
     left: &[OrderedRow],
@@ -409,26 +402,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         }
         let mut left_opened = opened_columns();
         let mut right_opened = opened_columns();
-        let mut picks = Vec::with_capacity(output.len());
-        for column in output {
-            let selection = match column.side {
-                Side::Left => {
-                    let at = ordinal(left.shape, &column.column)?;
-                    (
-                        left.rows.kind(at),
-                        Pick::Left(open_column(&mut left_opened, left.rows, at)),
-                    )
-                }
-                Side::Right => {
-                    let at = ordinal(right.shape, &column.column)?;
-                    (
-                        right.rows.kind(at),
-                        Pick::Right(open_column(&mut right_opened, right.rows, at)),
-                    )
-                }
-            };
-            picks.push(selection);
-        }
+        let picks =
+            self.bind_projection(left, right, output, &mut left_opened, &mut right_opened)?;
         let pick = |column: ColumnNumber| {
             picks.get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
         };
@@ -436,9 +411,9 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             crate::operator_catalog::concepts::columns::service::append_row(
                 writer,
                 picks.len().into(),
-                |column| pick(column).map_or(CellKind::Number, |(kind, _)| *kind),
+                |column| pick(column).map_or(CellKind::Number, |column| column.kind),
                 |column| {
-                    pick(column).map_or_else(CellWord::default, |(_, source)| match source {
+                    pick(column).map_or_else(CellWord::default, |column| match &column.source {
                         Pick::Left(cursor) => cursor.at(left_row),
                         Pick::Right(cursor) => cursor.at(right_row),
                     })

@@ -473,8 +473,25 @@ pub(crate) fn historical_worker_replays(
             "kernel.merge-keys",
             "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys"
         ),
+        (
+            ProjectionBindingReplay,
+            OrderedMatch,
+            "ordered-match",
+            "kernel.bind-projection",
+            "ryo_operators::kernels::concepts::columns::service::bind_projection"
+        ),
         (OrderedMatchReplay, OrderedMatch, "ordered-match"),
         (RowsReplay, Rows, "rows"),
+    );
+    graph_worker_replays(suite, directory)
+}
+
+/// Replay graph traversal and syntax tree operations on their captured inputs.
+fn graph_worker_replays(
+    suite: &mut ryo_replay::Suite,
+    directory: &std::path::Path,
+) -> Result<(), ReplayError> {
+    worker_case!(suite, directory;
         (ClosureReplay, Closure, "closure"),
         (CyclesReplay, Cycles, "cycles"),
         (FollowReplay, Follow, "follow"),
