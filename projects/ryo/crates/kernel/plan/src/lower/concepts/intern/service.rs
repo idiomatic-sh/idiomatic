@@ -2,6 +2,7 @@
 
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
 use crate::lower::concepts::canonical::service::canonicalize_select_in_place;
+use crate::lower::concepts::canonical::types::UnwrittenMode;
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::constants::{
     CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
@@ -17,10 +18,14 @@ use ryo_operators::{
     RowCondition, RuleOrdinal, SelectedColumns, WholeNumber,
 };
 use ryo_ryoql::ParameterType;
-use ryo_table::Count;
+use ryo_table::{Count, Shape};
 
 /// Intern `Capture` separators and shared literal payloads across `steps`.
-pub(crate) fn intern_steps(shared: &mut SharedPlanData, steps: &mut [OperatorCall]) {
+pub(crate) fn intern_steps(
+    shared: &mut SharedPlanData,
+    steps: &mut [OperatorCall],
+    shapes: &[Shape],
+) {
     for call in steps {
         match call {
             OperatorCall::Capture(capture) => {
@@ -31,7 +36,14 @@ pub(crate) fn intern_steps(shared: &mut SharedPlanData, steps: &mut [OperatorCal
             }
             OperatorCall::Rows(rows) => intern_set(&mut shared.rows, rows),
             OperatorCall::Select(select) => {
-                canonicalize_select_in_place(select);
+                let mode = if let [src] = select.sources.as_slice()
+                    && let Some(shape) = shapes.get(usize::from(src.step))
+                {
+                    UnwrittenMode::CheckedShape(shape)
+                } else {
+                    UnwrittenMode::PreserveAll
+                };
+                canonicalize_select_in_place(select, mode);
                 if let RowCondition::Tested(cond) = &mut select.condition {
                     intern_set(&mut shared.conditions, cond);
                 }

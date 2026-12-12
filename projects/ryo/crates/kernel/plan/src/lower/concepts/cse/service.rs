@@ -143,7 +143,7 @@ fn preserves_tree_unique_key(
 fn select_consumer_is_widen_safe(
     select: &SelectArguments,
     scan_step: StepNumber,
-    orig_scan_col_count: Count,
+    orig_projected: &[ColumnName],
     base: &OwnedInput,
     base_shape: &Shape,
 ) -> Presence {
@@ -154,8 +154,20 @@ fn select_consumer_is_widen_safe(
         return Presence::Absent;
     };
     if select.sources.len() == 1_usize {
+        // Every referenced column must already exist in `orig_projected`; otherwise an unqualified
+        // literal fallback (e.g. `"text" as "tag"`) could be silently captured by a widened column.
+        if all_select_columns(select, &|col| {
+            if orig_projected.contains(&col.column) {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        }) == Presence::Absent
+        {
+            return Presence::Absent;
+        }
         let consumer_items = select_items(shared);
-        if consumer_items.len() < usize::from(orig_scan_col_count) {
+        if consumer_items.len() < orig_projected.len() {
             return Presence::Present;
         }
         let consumer_src_cols: Vec<ColumnName> = consumer_items
@@ -180,10 +192,17 @@ fn select_consumer_is_widen_safe(
         }
     }
     all_select_columns(select, &|col| {
-        if matches!(col.alias, SourceAlias::Written(_)) {
-            Presence::Present
-        } else {
+        if !matches!(col.alias, SourceAlias::Written(_)) {
+            return Presence::Absent;
+        }
+        let targets_scan = select
+            .sources
+            .iter()
+            .any(|src| src.step == scan_step && src.alias == col.alias);
+        if targets_scan && !orig_projected.contains(&col.column) {
             Presence::Absent
+        } else {
+            Presence::Present
         }
     })
 }
@@ -203,7 +222,7 @@ fn consumer_is_widen_safe(
             return select_consumer_is_widen_safe(
                 select,
                 scan_step,
-                Count::from(orig_projected.len()),
+                orig_projected,
                 base,
                 base_shape,
             );
@@ -426,8 +445,13 @@ fn collect_rule_widen_candidates(
         }
         let orig_alias = &src.alias;
         let cond_expr = expression(cond);
+        let shape_cols = ryo_table::table::service::columns(&resolved.shape);
         let matches_alias = |col: &ExpressionColumn| {
-            if col.alias == SourceAlias::Unwritten || col.alias == *orig_alias {
+            if (col.alias == SourceAlias::Unwritten || col.alias == *orig_alias)
+                && shape_cols
+                    .iter()
+                    .any(|shape_col| shape_col.name == col.column)
+            {
                 Presence::Present
             } else {
                 Presence::Absent
@@ -443,7 +467,6 @@ fn collect_rule_widen_candidates(
         else {
             continue;
         };
-        let shape_cols = ryo_table::table::service::columns(&resolved.shape);
         if !projected_sources
             .iter()
             .all(|col_name| shape_cols.iter().any(|col| col.name == *col_name))

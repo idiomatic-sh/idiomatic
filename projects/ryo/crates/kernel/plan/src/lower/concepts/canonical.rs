@@ -3,4 +3,4 @@
 pub(crate) mod service;
 #[cfg(test)]
 mod service_test;
-mod types;
+pub(crate) mod types;

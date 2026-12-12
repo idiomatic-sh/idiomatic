@@ -46,6 +46,7 @@ fn collect_base_projections(
         let Some(plan_rel) = relations.get(rel_idx) else {
             continue;
         };
+        let base_cols = ryo_table::table::service::columns(&plan_rel.shape);
         let items = select_items(shared);
         let mut col_map: FxHashMap<ColumnName, ColumnName> = FxHashMap::default();
         let mut seen_src: FxHashSet<ColumnName> = FxHashSet::default();
@@ -55,7 +56,9 @@ fn collect_base_projections(
                 valid = false;
                 break;
             };
-            if col.alias != SourceAlias::Unwritten && col.alias != src.alias {
+            if (col.alias != SourceAlias::Unwritten && col.alias != src.alias)
+                || !base_cols.iter().any(|field| field.name == col.column)
+            {
                 valid = false;
                 break;
             }
@@ -71,7 +74,7 @@ fn collect_base_projections(
         if !valid || col_map.is_empty() {
             continue;
         }
-        let base_width = ryo_table::table::service::columns(&plan_rel.shape).len();
+        let base_width = base_cols.len();
         let full_width = if items.len() == base_width {
             Presence::Present
         } else {

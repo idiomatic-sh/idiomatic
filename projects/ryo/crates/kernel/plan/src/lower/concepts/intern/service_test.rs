@@ -24,7 +24,7 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         captures: vec![ColumnName::from(String::from("a"))],
         separator: CaptureSeparator::Unwritten,
     })];
-    intern_steps(&mut shared, &mut calls);
+    intern_steps(&mut shared, &mut calls, &[]);
     let OperatorCall::Capture(capture) = &calls[0] else {
         panic!("expected capture call");
     };

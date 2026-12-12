@@ -1,7 +1,10 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 
 use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::canonical::service::{canonicalize_call_for_key, canonicalize_expr};
+use crate::lower::concepts::canonical::service::{
+    canonicalize_call_for_key, canonicalize_expr, canonicalize_select_in_place,
+};
+use crate::lower::concepts::canonical::types::UnwrittenMode;
 use crate::lower::concepts::merge::service::{
     finish_logical_builder, intern_merged_node, new_logical_builder,
 };
@@ -131,4 +134,86 @@ fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_a
 
     let prepared = finish_logical_builder(builder);
     assert_eq!(prepared.nodes.len(), 1);
+}
+
+#[test]
+fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
+    let source_shape = ryo_table::Shape::from(vec![
+        ryo_table::ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: ryo_table::CellKind::File,
+        },
+        ryo_table::ShapeColumn {
+            name: ColumnName::from("target".to_owned()),
+            kind: ryo_table::CellKind::Symbol,
+        },
+    ]);
+    let mut select = SelectArguments {
+        sources: vec![SelectSource {
+            step: StepNumber::from(0_usize),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::Items(
+            vec![
+                SelectItem {
+                    name: ColumnName::from("file".to_owned()),
+                    value: col_expr(SourceAlias::Unwritten, "file"),
+                },
+                SelectItem {
+                    name: ColumnName::from("binding".to_owned()),
+                    value: col_expr(SourceAlias::Unwritten, "off"),
+                },
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(eq_text(SourceAlias::Unwritten, "target", "foo").into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    };
+
+    let mut preserve_copy = select.clone();
+    canonicalize_select_in_place(&mut select, UnwrittenMode::CheckedShape(&source_shape));
+
+    let canon_zero = SourceAlias::Written(AliasName::from("$0".to_owned()));
+    assert_eq!(select.sources[0].alias, canon_zero);
+    let SelectedColumns::Items(shared) = &select.columns else {
+        panic!("expected listed columns");
+    };
+    let items = ryo_operators::operator_catalog::service::items(shared);
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0].value,
+        col_expr(canon_zero.clone(), "file"),
+        "real source columns normalize to $0 for cross-rule CSE"
+    );
+    assert_eq!(
+        items[1].value,
+        col_expr(SourceAlias::Unwritten, "off"),
+        "missing unqualified names stay Unwritten so operator binding preserves text-literal fallback"
+    );
+    let RowCondition::Tested(cond) = &select.condition else {
+        panic!("expected tested condition");
+    };
+    assert_eq!(
+        *ryo_operators::compare::service::expression(cond),
+        eq_text(canon_zero.clone(), "target", "foo"),
+        "real condition columns normalize to $0"
+    );
+
+    canonicalize_select_in_place(&mut preserve_copy, UnwrittenMode::PreserveAll);
+    assert_eq!(preserve_copy.sources[0].alias, canon_zero);
+    let SelectedColumns::Items(preserved_shared) = &preserve_copy.columns else {
+        panic!("expected listed columns");
+    };
+    let preserved_items = ryo_operators::operator_catalog::service::items(preserved_shared);
+    assert_eq!(preserved_items.len(), 2);
+    assert_eq!(
+        preserved_items[0].value,
+        col_expr(SourceAlias::Unwritten, "file"),
+        "PreserveAll fails closed without a source shape"
+    );
+    assert_eq!(
+        preserved_items[1].value,
+        col_expr(SourceAlias::Unwritten, "off"),
+    );
 }
