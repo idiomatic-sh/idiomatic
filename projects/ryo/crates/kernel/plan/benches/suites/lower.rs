@@ -206,7 +206,41 @@ where
     }
 }
 
-/// Replay case measuring full typed query judgment over checked corpus queries.
+/// Select the complete judgment or a single production entry inside it.
+pub(crate) trait JudgeTarget {
+    /// Manifest operation for this measurement.
+    const OPERATION: OperationId;
+    /// Select just the first root (the corpus rule) for a single component dispatch.
+    const PRIMARY_ONLY: bool;
+    /// Recorder injected through the production constructor.
+    type Kit: Instruments;
+    /// Bind the target before running the checked queries.
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit;
+}
+
+/// Observe the complete judgment with all its nested events.
+pub(crate) struct FullJudgment;
+impl JudgeTarget for FullJudgment {
+    const OPERATION: OperationId = OperationId::new("plan.judge");
+    const PRIMARY_ONLY: bool = false;
+    type Kit = ryo_replay::RecordingKit;
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit {
+        kit
+    }
+}
+
+/// Count the distinct dependencies of each emitted result.
+pub(crate) struct ReachableSteps;
+impl JudgeTarget for ReachableSteps {
+    const OPERATION: OperationId = OperationId::new("plan.reachable-steps");
+    const PRIMARY_ONLY: bool = true;
+    type Kit = ryo_replay::ComponentKit;
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit {
+        kit.at_point("ryo_plan::lower::concepts::split::service::count_reachable_steps")
+    }
+}
+
+/// Replay a typed query judgment over checked corpus queries.
 pub(crate) struct JudgeReplay<I>(PhantomData<I>);
 
 /// Prepared state for [`JudgeReplay`].
@@ -230,12 +264,9 @@ pub(crate) struct JudgeExpected {
     rule_ids: Vec<String>,
 }
 
-impl<I> ReplayCase<I> for JudgeReplay<I>
-where
-    I: Instruments,
-{
-    const OPERATION: OperationId = OperationId::new("plan.judge");
-    type Prepared = JudgeInput<I>;
+impl<T: JudgeTarget> ReplayCase<ryo_replay::RecordingKit> for JudgeReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = JudgeInput<T::Kit>;
     type Expected = JudgeExpected;
     type Output<'a>
         = Vec<Result<JudgedQuery, PlanError>>
@@ -244,17 +275,22 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
+        let mut inputs = load_inputs(capture)?;
+        let mut rows = expected_lines(capture, "JUDGE\t")?;
+        if T::PRIMARY_ONLY {
+            inputs.requests.truncate(1);
+            inputs.rule_ids.truncate(1);
+            rows.truncate(1);
+        }
         let checked = check_queries(&inputs.requests)?;
         if u64::try_from(checked.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
             return Err(ReplayError::new("judge query count differs from capture"));
         }
-        let rows = expected_lines(capture, "JUDGE\t")?;
         Ok(Preparation {
             prepared: JudgeInput {
-                service: service(kit),
+                service: service(T::kit(kit)),
                 checked,
                 kinds: inputs.kinds,
             },

@@ -249,7 +249,8 @@ emit items subject \"file\" key(\"span\");";
 
 #[test]
 fn judge_with_observations_and_lower_and_judge_refuse_alike() {
-    let service = lower_service();
+    let log = TestEventLog::default();
+    let service = recording_lower_service(log.clone());
     let kinds = sample_kinds();
     let obs = vec![BoundObservationInput {
         name: ObservationBindingName::from(String::from("obs-in")),
@@ -277,6 +278,13 @@ emit used subject \"file\" key(\"span\");";
     let judged = service
         .judge(&checked, &kinds)
         .expect("query with observations judges");
+    assert_eq!(
+        count_enters(
+            &log.events(),
+            "ryo_plan::lower::concepts::split::service::count_reachable_steps"
+        ),
+        0
+    );
     assert!(u64::from(judged.steps) >= 2);
 
     let empty_vocab = KindVocabularies(Vec::new());

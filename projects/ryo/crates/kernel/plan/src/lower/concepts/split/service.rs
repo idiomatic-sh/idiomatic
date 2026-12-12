@@ -5,6 +5,7 @@ use crate::expansion::service::{bases, calls, shape};
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
 use crate::lower::concepts::split::types::{SplitRuleSteps, VisitState};
 use crate::lower::types::{PlanEmit, RuleEmit};
+use instrumentation::Instruments;
 use ryo_operators::{RuleOrdinal, StepCount, StepNumber};
 use ryo_table::Shape;
 use ryo_tree::Presence;
@@ -173,25 +174,44 @@ fn reachable_steps(all_inputs: &[Vec<StepNumber>], root: StepNumber) -> Vec<Step
     reached
 }
 
-/// Count distinct steps reachable from `root`.
-pub(crate) fn count_reachable_steps(steps: &Steps, root: StepNumber) -> StepCount {
-    let all_inputs = &steps.as_ref().inputs;
-    let mut seen = vec![VisitState::Unseen; all_inputs.len()];
-    let mut stack = vec![root];
-    let mut count = 0_u64;
-    while let Some(step) = stack.pop() {
-        let idx = usize::from(step);
-        let Some(slot) = seen.get_mut(idx) else {
-            continue;
-        };
-        if *slot == VisitState::Seen {
-            continue;
-        }
-        *slot = VisitState::Seen;
-        count += 1;
-        if let Some(ins) = all_inputs.get(idx) {
-            stack.extend(ins.iter().copied());
-        }
+/// Count the distinct dependencies of each emitted result.
+#[derive(Debug)]
+pub(crate) struct StepReachability<I> {
+    /// Shared with the lowering service.
+    instruments: I,
+}
+
+impl<I: Instruments> StepReachability<I> {
+    /// Bind the measuring adapter once at planner construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    StepCount::from(count)
+
+    /// Count distinct steps reachable from `root`.
+    pub(crate) fn count_reachable_steps(&self, steps: &Steps, root: StepNumber) -> StepCount {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::count_reachable_steps)).into(),
+            || {
+                let all_inputs = &steps.as_ref().inputs;
+                let mut seen = vec![VisitState::Unseen; all_inputs.len()];
+                let mut stack = vec![root];
+                let mut count = 0_u64;
+                while let Some(step) = stack.pop() {
+                    let idx = usize::from(step);
+                    let Some(slot) = seen.get_mut(idx) else {
+                        continue;
+                    };
+                    if *slot == VisitState::Seen {
+                        continue;
+                    }
+                    *slot = VisitState::Seen;
+                    count += 1;
+                    if let Some(ins) = all_inputs.get(idx) {
+                        stack.extend(ins.iter().copied());
+                    }
+                }
+                StepCount::from(count)
+            },
+        )
+    }
 }

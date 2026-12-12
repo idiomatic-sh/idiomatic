@@ -73,6 +73,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.kind_check",
         "plan.logical",
         "plan.judge",
+        "ryo_plan::lower::concepts::split::service::count_reachable_steps",
     ]
     .into_iter()
     .collect();
