@@ -27,6 +27,7 @@ struct MemberPair {
     package: FileId,
 }
 
+#[derive(Default)]
 struct MembersReader;
 
 crate::reads! {
@@ -510,4 +511,91 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
         assert_eq!(sink.members.len(), 0_usize);
         assert_eq!(sink.partials.len(), 0_usize);
     }
+}
+
+struct MemberPlan;
+
+impl crate::ManifestPlan<MockProjectUseCase> for MemberPlan {
+    type WorkspaceMember = MembersReader;
+    type FilePackage = crate::RegisteredManifest;
+    type AnalyzedSource = crate::RegisteredManifest;
+    type ManifestDiagnostic = crate::RegisteredManifest;
+    type ModuleIdentity = crate::RegisteredManifest;
+    type PackageDependency = crate::RegisteredManifest;
+    type ProjectNamespaceMembership = crate::RegisteredManifest;
+    type SourceDependency = crate::RegisteredManifest;
+}
+
+#[derive(Default, Clone)]
+struct MemberProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl instrumentation::Instruments for MemberProbe {
+    type Start = ();
+
+    fn enter(&self, point: instrumentation::PointName) {
+        if point
+            == instrumentation::PointName::from(concat!(module_path!(), "::MembersReader.read"))
+        {
+            let _prior = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn leave(&self, (): Self::Start, _: &[instrumentation::MeasurementCount]) {}
+
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
+    let pair = MemberPair {
+        workspace: FileId::from(0_u32),
+        package: FileId::from(1_u32),
+    };
+    let engine = LinkedProject::<_, _, MemberPlan>::with_manifests(
+        MockProjectUseCase {
+            mode: ProjectMode::Resolve(vec![pair, pair], Vec::new()),
+        },
+        MemberProbe::default(),
+    );
+    let mut symbols = Symbols::default();
+    let mut sink = Sink::default();
+    let skipped = SampleRequestStorage::new(vec![Relation::PackageDependency]);
+    let _skipped_result = engine
+        .project(&skipped.as_request(), &mut symbols, &mut sink)
+        .expect("unsupported request");
+    assert_eq!(sink.members.len(), 0);
+    assert_eq!(
+        engine
+            .instruments
+            .0
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let _resolved = engine
+        .project(&sample_request().as_request(), &mut symbols, &mut sink)
+        .expect("read members");
+    assert_eq!(sink.members.len(), 2);
+    assert_eq!(
+        engine
+            .instruments
+            .0
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+}
+
+#[test]
+fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
+    assert_eq!(
+        size_of::<LinkedProject<MockProjectUseCase, Off, MemberPlan>>(),
+        size_of::<MockProjectUseCase>()
+    );
+    assert_eq!(
+        size_of::<LinkedProject<MockProjectUseCase, Off>>(),
+        size_of::<MockProjectUseCase>()
+    );
+    assert_eq!(
+        size_of::<ManifestReader<WorkspaceMember, Vec<MemberPair>>>(),
+        size_of::<usize>()
+    );
 }

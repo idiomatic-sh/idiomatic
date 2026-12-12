@@ -102,7 +102,8 @@ pub use connection::types::{
     PartialRows, ProjectUse, Recognition, RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
 
-pub use project::concepts::linked::types::LinkedProject;
+pub use project::concepts::linked::interface::ManifestRoute;
+pub use project::concepts::linked::types::{LinkedProject, ManifestPlan, RegisteredManifest};
 pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject};
 pub use project::service::{absent, reads_manifests};
 

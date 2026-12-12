@@ -7,13 +7,13 @@ use ryo_language::author::service::AuthorService;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Coverage, DependencyKind, DependencyOrigin, FileId, FilePath,
-    Flag, GivenProjectInventory, LinkedProject, ManifestFile, ManifestName, ManifestReader,
-    ManifestText, Missing, NO_FILE, NO_SYMBOL, NameText, ObservedEntries, Optionality,
-    PackageDependency, PackageDependencyRow, PrimaryFileRole, ProjectEngine as _, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, Refused, Relation,
-    ReportText, Repository, Resolved, RootPath, RowWriter, Rows, SourcePath, Support,
-    SymbolTable as _, Symbols, ToolMessage, WorkspaceMember, WorkspaceMemberRow, absent,
-    reads_manifests,
+    Flag, GivenProjectInventory, LinkedProject, ManifestFile, ManifestInput, ManifestItem as _,
+    ManifestName, ManifestReader, ManifestRoute as _, ManifestText, Missing, NO_FILE, NO_SYMBOL,
+    NameText, ObservedEntries, Optionality, PackageDependency, PackageDependencyRow,
+    PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
+    RootPath, RowWriter, Rows, SourcePath, Support, SymbolTable as _, Symbols, ToolMessage,
+    WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -438,12 +438,28 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
             .collect();
         let request = build_request(&fixture.manifests, &files);
         let manifest_count = fixture.manifests.len();
-        let engine = LinkedProject::new(
-            BenchProject {
-                manifests: fixture.manifests,
-            },
-            kit,
-        );
+        let project = BenchProject {
+            manifests: fixture.manifests,
+        };
+        // Check the item route independently of the measured SDK dispatch.
+        let request_view = request.as_request();
+        let resolved = project
+            .resolve(&request_view)
+            .map_err(|error| ReplayError::new(format!("{error:?}")))?;
+        let input = ManifestInput {
+            request: &request_view,
+            derived: &resolved.derived,
+        };
+        let mut counter = ProjectRowCounter::default();
+        WorkspaceMembersReader.emit(&Off, &WorkspaceMembersReader::READER, |item| {
+            (item.read)(&input, &mut Symbols::default(), &mut counter);
+        });
+        if counter.workspace_rows != workspace_rows {
+            return Err(ReplayError::new(
+                "workspace reader disagrees with captured member count",
+            ));
+        }
+        let engine = LinkedProject::new(project, kit);
         Ok(Preparation {
             prepared: ProjectPrepared {
                 engine,

@@ -1,6 +1,7 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
 
-use super::types::LinkedProject;
+use super::interface::ManifestRoute;
+use super::types::{LinkedProject, ManifestPlan, RegisteredManifest};
 use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -9,7 +10,7 @@ use crate::author::types::{
 };
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
-    ManifestInput, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
+    ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
@@ -29,18 +30,22 @@ macro_rules! manifest_readings {
         engine { $( $engine_variant:ident $engine_module:ident $engine_row:ident $engine_column:ident ; )* }
     ) => {
         /// Emits rows for every wanted manifest relation supported by `language`.
-        fn write_wanted<P>(
-            language: &P,
+        fn write_wanted<P, I, D>(
+            language: &LinkedProject<P, I, D>,
             input: &ManifestInput<'_, P::Derived>,
             symbols: &mut Symbols,
             out: &mut dyn RowWriter,
         ) where
-            P: ProjectUseCase + ?Sized,
+            P: ProjectUseCase,
+            I: Instruments,
+            D: ManifestPlan<P>,
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
-                    if let SupportAnswer::Reads(reader) = language.$module().as_answer() {
-                        (reader.read)(input, symbols, out);
+                    if let SupportAnswer::Reads(reader) = language.project.$module().as_answer() {
+                        D::$variant::default().emit(&language.instruments, reader, |item| {
+                            (item.read)(input, symbols, out);
+                        });
                     }
                 }
             )*
@@ -113,15 +118,45 @@ where
     /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
     #[must_use = "discarding the linked project drops the configured project engine"]
     pub fn new(project: P, instruments: I) -> Self {
+        Self::with_manifests(project, instruments)
+    }
+}
+
+impl<R, D> ManifestRoute<R, D> for RegisteredManifest
+where
+    R: ryo_relations::RelationsItem,
+    ryo_relations::CatalogMembership: From<[R; 0]>,
+{
+    #[inline]
+    fn emit<I, F>(&self, _instruments: &I, registered: &ManifestReader<R, D>, emit: F)
+    where
+        I: Instruments,
+        F: FnOnce(&ManifestReader<R, D>),
+    {
+        emit(registered);
+    }
+}
+
+impl<P, I, D> LinkedProject<P, I, D>
+where
+    P: ProjectUseCase,
+    I: Instruments,
+    D: ManifestPlan<P>,
+{
+    /// Bind the concrete project and its chosen manifest plan to the root kit.
+    #[must_use = "discarding the linked project drops its manifest dispatch plan"]
+    pub fn with_manifests(project: P, instruments: I) -> Self {
         Self {
             project,
             instruments,
+            dispatch: core::marker::PhantomData,
         }
     }
 }
 
-impl<P, I> ProjectEngine for LinkedProject<P, I>
+impl<P, I, D> ProjectEngine for LinkedProject<P, I, D>
 where
+    D: ManifestPlan<P>,
     P: ProjectUseCase,
     I: Instruments,
 {
@@ -247,7 +282,7 @@ where
                     request,
                     derived: &resolved.derived,
                 };
-                write_wanted(&self.project, &input, symbols, out);
+                write_wanted(self, &input, symbols, out);
                 let refused_count = u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX);
                 instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
                 instruments.leave(
