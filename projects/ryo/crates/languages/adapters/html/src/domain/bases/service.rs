@@ -6,6 +6,7 @@ use super::constants::{
 };
 use super::interface::Bases;
 use super::types::{Base, BasePath, BaseReader, RelativePathShape, Targeting, UrlBuffer, Whose};
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{
     NameText, SourcePath, TargetReach, Targets as _, TargetsService, WrittenTarget,
 };
@@ -100,7 +101,8 @@ impl<I: ryo_language::Instruments> super::interface::ReadBase for BaseReader<I> 
                     Base::Absent
                 } else {
                     let named = String::from(
-                        TargetsService.resolve_target(file, WrittenTarget(NameText::from(path))),
+                        TargetResolutionService::new(&self.instruments)
+                            .resolve_target(file, WrittenTarget(NameText::from(path))),
                     );
                     // A base that ends in a separator is a directory; any other is a file in its directory, which is the base.
                     Base::Inside(BasePath(if path.ends_with(SEPARATOR) || named.is_empty() {

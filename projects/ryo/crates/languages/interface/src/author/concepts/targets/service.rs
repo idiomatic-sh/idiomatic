@@ -1,4 +1,4 @@
-//! Stateless service implementing `Targets` reach classification and path normalization.
+//! Services implementing `Targets` reach classification and path normalization.
 
 use super::constants::{
     EMPTY, FRAGMENT, HERE, HOST, QUERY, SCHEME_CHARACTERS, SCHEME_END, SEPARATOR, UP,
@@ -123,5 +123,43 @@ fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
             out.push_separator();
         }
         out.push_part(PathPart(part));
+    }
+}
+
+/// Resolve link targets with the instruments selected by the calling walk.
+#[derive(Debug)]
+pub struct TargetResolutionService<'i, I: instrumentation::Instruments> {
+    /// Borrowed from the link reader.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> TargetResolutionService<'i, I> {
+    /// Bind target resolution to the caller's instruments.
+    #[must_use = "use the bound service to resolve targets"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: instrumentation::Instruments> Targets for TargetResolutionService<'_, I> {
+    fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
+        TargetsService.reach_of(written)
+    }
+
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: WrittenTarget<'_>,
+    ) -> ResolvedTarget {
+        let start = self
+            .instruments
+            .enter(instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TargetResolutionService.resolve_target)
+            )));
+        let resolved = TargetsService.resolve_target(located, written);
+        self.instruments.leave(start, &[]);
+        resolved
     }
 }

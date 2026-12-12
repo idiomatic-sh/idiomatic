@@ -1,5 +1,8 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
 
+/// Independent author service requests.
+#[path = "../tests/support/author/builder.rs"]
+mod author_requests;
 /// Adapter for captured connection and language-port requests.
 #[path = "../tests/support/connection/fake.rs"]
 mod connection_fake;
@@ -54,6 +57,10 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
+    suite.run::<author_requests::TargetReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/relative_target/case.toml"),
+    )?;
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
     suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;

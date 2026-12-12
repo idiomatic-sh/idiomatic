@@ -8,9 +8,18 @@ use ryo_table::NameText;
 
 /// Resolves `written` against `located` and compares with `expected`.
 fn assert_resolved(located: &str, written: &str, expected: &str) {
-    let resolved = TargetsService.resolve_target(
-        SourcePath::from(located),
-        WrittenTarget(NameText::from(written)),
+    let resolved = super::service::TargetResolutionService::new(&instrumentation::Off)
+        .resolve_target(
+            SourcePath::from(located),
+            WrittenTarget(NameText::from(written)),
+        );
+    assert_eq!(
+        resolved,
+        TargetsService.resolve_target(
+            SourcePath::from(located),
+            WrittenTarget(NameText::from(written))
+        ),
+        "link resolution must be identical for callers using the stateless API"
     );
     assert_eq!(
         resolved.as_ref(),

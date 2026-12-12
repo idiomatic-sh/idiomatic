@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 const EXPECTED_POINTS: [&str; 2] = ["html.walk.syntax", "html.walk.finished"];
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -111,12 +111,21 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let sources: [(&str, &[u8]); 2] = [
+    let sources: [(&str, &[u8]); 5] = [
         ("index.html", b"<!doctype html><p>Hello</p>\n"),
         (
             "about.htm",
             b"<!-- note --><section id=\"a\"><h1>Hi</h1></section>\n",
         ),
+        (
+            "docs/external.html",
+            br#"<base href="https://example.org/docs/">"#,
+        ),
+        (
+            "docs/relative.html",
+            br#"<base href="../assets/?raw=1#main">"#,
+        ),
+        ("docs/fragment.html", br##"<base href="#here">"##),
     ];
     for (idx, (path, bytes)) in sources.iter().enumerate() {
         let file_id = FileId::from(u32::try_from(idx + 1_usize).unwrap_or(u32::MAX));
@@ -138,6 +147,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 
     let events = log.snapshot()?;
     assert_all_points_lifo_balanced(&events);
+    assert_base_resolution(&events);
 
     let bad_visit = VisitRequest {
         request: WalkRequest {
@@ -249,4 +259,37 @@ fn check_writer_rounds() -> Result<(), String> {
         assert_eq!(actual, ordered, "one writer per request for {source}");
     }
     Ok(())
+}
+
+/// Only the relative document base has a path requiring repository resolution.
+fn assert_base_resolution(events: &[Event]) {
+    const BASE: &str = "ryo_html::domain::bases::service::BaseReader.based";
+    const RESOLVE: &str =
+        "ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target";
+    let seen = events
+        .iter()
+        .filter(|event| {
+            let (Event::Enter(name) | Event::Leave(name, _)) = event;
+            matches!(*name, BASE | RESOLVE)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seen,
+        [
+            Event::Enter(BASE),
+            Event::Leave(BASE, 0),
+            Event::Enter(BASE),
+            Event::Leave(BASE, 0),
+            Event::Enter(BASE),
+            Event::Leave(BASE, 0),
+            Event::Enter(BASE),
+            Event::Enter(RESOLVE),
+            Event::Leave(RESOLVE, 0),
+            Event::Leave(BASE, 0),
+            Event::Enter(BASE),
+            Event::Leave(BASE, 0),
+        ],
+        "the linked walk must lend its kit exactly once while resolving the relative base"
+    );
 }
