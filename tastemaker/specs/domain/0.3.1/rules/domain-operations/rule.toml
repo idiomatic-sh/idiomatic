@@ -69,10 +69,13 @@ let ctor-fns = select owner, file, fn_id, fn_span from svc-method-names where gl
 let visibilities = select id from nodes where kind = "visibility";
 let vis-inners = select l.parent as vis_id, r.id as inner_id from "syntax-child" as l join nodes as r on l.child = r.id where r.kind = "visibility-inner";
 let crate-kws = select id from tokens where kind = "crate-kw";
-let vis-inner-toks = select l.vis_id as vis_id, c.child as tok from vis-inners as l join "syntax-child" as c on l.inner_id = c.parent;
-let crate-vis-inners = select l.vis_id as id from vis-inner-toks as l join crate-kws as k on l.tok = k.id;
+let in-kws = select id from tokens where kind = "in-kw";
+let vis-with-crate = axis(from=visibilities, relation="syntax-child", direction=descendant, domain=crate-kws);
+let vis-with-in = axis(from=visibilities, relation="syntax-child", direction=descendant, domain=in-kws);
+let crate-vis-inners = antijoin(left=vis-with-crate, right=vis-with-in, left-on=["id"], right-on=["id"]);
+let crate-visible = project(from=crate-vis-inners, columns=["id"]);
 let plain-pub-vis = antijoin(left=visibilities, right=vis-inners, left-on=["id"], right-on=["vis_id"]);
-let allowed-ctor-vis = union(left=plain-pub-vis, right=crate-vis-inners);
+let allowed-ctor-vis = union(left=plain-pub-vis, right=crate-visible);
 let ctor-children = select l.owner as owner, l.file as file, l.fn_id as fn_id, l.fn_span as fn_span, c.id as cid from ctor-fns as l join children as c on l.fn_id = c.parent;
 let visible-ctor-fns = select l.owner as owner, l.file as file, l.fn_id as fn_id, l.fn_span as fn_span from ctor-children as l join allowed-ctor-vis as v on l.cid = v.id;
 
@@ -248,4 +251,32 @@ then.findings = [
   { path = "src/lookup/service.rs", line = 7 },
   { path = "src/lookup/service.rs", line = 11 },
   { path = "src/lookup/service.rs", line = 20 },
+]
+
+[[scenarios]]
+id = "crate-visible-generic-constructor"
+scenario = "A worker with private injected state may expose its constructor within the crate."
+given.files.'src/lookup/service.rs' = '''
+pub(crate) struct ScopedWorker<I> { instruments: I }
+impl<I> ScopedWorker<I> {
+    pub(crate) fn new(instruments: I) -> Self { Self { instruments } }
+}
+'''
+
+[[scenarios]]
+id = "narrow-constructor-remains-private"
+scenario = "A constructor restricted to its parent or to a named module cannot satisfy crate-wide injection."
+given.files.'src/lookup/service.rs' = '''
+pub(crate) struct ParentWorker<I> { instruments: I }
+impl<I> ParentWorker<I> {
+    pub(super) fn new(instruments: I) -> Self { Self { instruments } }
+}
+pub(crate) struct InternalWorker<I> { instruments: I }
+impl<I> InternalWorker<I> {
+    pub(in crate::lookup) fn new(instruments: I) -> Self { Self { instruments } }
+}
+'''
+then.findings = [
+  { path = "src/lookup/service.rs", line = 1 },
+  { path = "src/lookup/service.rs", line = 5 },
 ]
