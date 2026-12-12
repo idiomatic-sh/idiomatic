@@ -520,3 +520,61 @@ fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order
     );
     row_lookup::give_back(low_index, &mut spare);
 }
+
+#[test]
+fn dense_and_sparse_postings_keep_distinct_high_and_null_keys_across_reuse() {
+    let kit = instrumentation::recording::Recorder::default();
+    let indexes = crate::IndexBuilder::new(kit.clone());
+    let mut spare = IndexSpare::default();
+    for base in [u64::MAX - 4, 0, 1_u64 << 40_u32] {
+        let next = if base == 0 { u64::MAX - 1 } else { base + 1 };
+        let keys = [next, base, u64::MAX, base, next, next, u64::MAX].map(IndexKey::from);
+        let index = indexes.build(keys.into_iter(), &mut spare);
+        let storage = index.as_ref();
+        assert_eq!(
+            storage.offsets.is_empty(),
+            base == 0,
+            "dense and sparse branches must both be exercised"
+        );
+        assert_eq!(storage.spans.len(), if base == 0 { 3 } else { 0 });
+        assert_eq!(
+            row_lookup::get(&index, base.into()).0,
+            [1_u32, 3].map(RowNumber::from)
+        );
+        assert_eq!(
+            row_lookup::get(&index, next.into()).0,
+            [0_u32, 4, 5].map(RowNumber::from)
+        );
+        assert_eq!(
+            row_lookup::get(&index, u64::MAX.into()).0,
+            [2_u32, 6].map(RowNumber::from)
+        );
+        row_lookup::give_back(index, &mut spare);
+    }
+    let snapshot = kit.snapshot().expect("closed spans");
+    let point = &snapshot.threads[&std::thread::current().id()].points["table.row_lookup.build"];
+    assert_eq!(point.counts["rows_in"], 21);
+    assert_eq!(point.counts["rows_out"], 21);
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
+    let kit = Recorder::default();
+    let indexes = crate::IndexBuilder::new(kit.clone());
+    let mut spare = IndexSpare::default();
+    spare.as_mut().keys.push(IndexKey::from(91));
+    let count = usize::try_from(u32::MAX).expect("native width") + 1;
+    let oversized = std::iter::repeat_n(IndexKey::from(7), count);
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        drop(indexes.build(oversized, &mut spare));
+    }))
+    .expect_err("cannot address more than u32::MAX rows");
+    assert!(
+        failure
+            .downcast_ref::<String>()
+            .is_some_and(|message| message.contains("posting offsets exceed the row number range"))
+    );
+    assert_eq!(spare.as_ref().keys, [IndexKey::from(91)]);
+    assert_eq!(kit.0.lock().expect("events").len(), 0);
+}

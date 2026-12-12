@@ -317,3 +317,18 @@ impl<I: instrumentation::Instruments> WordTranslator<I> {
             })
     }
 }
+
+/// Widen a stored half word losslessly on all supported targets.
+impl From<Half> for usize {
+    fn from(ordinal: Half) -> Self {
+        const {
+            assert!(
+                usize::BITS >= u32::BITS,
+                "half words require at least 32 address bits"
+            );
+        }
+        let [first, second, third, fourth] = u32::from(ordinal).to_le_bytes();
+        usize::from(u16::from_le_bytes([first, second]))
+            | (usize::from(u16::from_le_bytes([third, fourth])) << 16_u32)
+    }
+}

@@ -14,3 +14,13 @@ fn scalar_constants_preserve_their_words() {
         "absent span"
     );
 }
+
+#[test]
+fn half_words_preserve_both_halves_when_widened_for_addressing() {
+    for bits in [0_u32, 65_535, 65_536, 0xABCD_1234, u32::MAX] {
+        assert_eq!(
+            usize::from(super::types::Half::from(bits)),
+            usize::try_from(bits).expect("native width holds a half word")
+        );
+    }
+}
