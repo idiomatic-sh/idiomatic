@@ -12,6 +12,7 @@ request_sha256 = "357df7c74b7f416261c186f9d71d57a133b8a94ebe00a6069db5bb9e1e9cc5
 findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d447e6"
 
 [components]
+"ryoql.root-link" = "src/expanding/service.rs"
 "ryoql.root-sites" = "src/rooting/service.rs"
 "ryoql.fragment-signature" = "src/checking/service.rs"
 "ryoql.input-columns" = "src/observation_inputs/service.rs"
@@ -21,6 +22,7 @@ findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d44
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.root-link" = 1
 "ryoql.root-sites" = 1
 "ryoql.fragment-signature" = 1
 "ryoql.input-columns" = 1
@@ -1139,7 +1141,104 @@ point = "ryo_ryoql::rooting::service::attribute_root"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.root-link"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::expanding::service::prepare_root_link"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.root-link" = ["ordered-expanded-step-names", "linked-origin-and-trace-depth"]
 "ryoql.root-sites" = ["root-emit-attribution", "linked-origin-and-trace-depth"]
 "ryoql.fragment-signature" = ["duplicate-output-column-and-declaration-origin"]
 "ryoql.input-columns" = ["duplicate-column"]

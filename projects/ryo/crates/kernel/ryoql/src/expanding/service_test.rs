@@ -92,3 +92,43 @@ fn identities_refuses_undeclared_returned_step() {
     .expect_err("unidentified returned step is refused");
     assert!(matches!(error, LinkingError::Located { origin, .. } if origin.span == fixture_span()));
 }
+
+#[test]
+fn root_link_checks_once_on_success_and_once_on_an_absent_import() {
+    let kit = instrumentation::recording::Recorder::default();
+    let service = checker(kit.clone());
+    let empty = catalog(&[]);
+    let _query = service
+        .check(request(crate::cases::ROOT, &empty))
+        .expect("plain select");
+    let error = service
+        .check(request(crate::cases::IMPORT, &empty))
+        .expect_err("missing fragment");
+    assert!(matches!(error, CheckError::Located { .. }));
+    let snapshot = kit.snapshot().expect("balanced root checks");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_ryoql::expanding::service::prepare_root_link"].calls,
+        2
+    );
+}
+
+#[test]
+fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
+    use crate::Syntax as _;
+    use crate::checking::types::{FragmentChecks, ImportAlias};
+    let modules = catalog(&[("fragment", crate::cases::FRAGMENT)]);
+    let bundle = request(crate::cases::IMPORT, &modules).text;
+    let mut root = crate::cases::parser()
+        .read(crate::syntax::service::root(&bundle))
+        .expect("valid root");
+    let prepared = super::service::RootLink::new(&Off)
+        .prepare_root_link(&bundle, &mut root, &FragmentChecks::default())
+        .expect("resolved root import");
+    assert_eq!(prepared.next, StepIdentity::from(1));
+    assert_eq!(prepared.root_imports.0.len(), 1);
+    assert_eq!(
+        prepared.root_imports.0[&ImportAlias("pick".into())],
+        root.imports[0]
+    );
+}

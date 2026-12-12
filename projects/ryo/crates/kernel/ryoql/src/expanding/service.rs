@@ -8,6 +8,7 @@ use crate::program::types::{FragmentContract, FragmentContractInput, FragmentPro
 use crate::query_tokens::types::{
     QueryOrigin, QuerySourceId, QuerySpan, QueryTraceSite, StepIdentity, StepName,
 };
+use instrumentation::Instruments;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -77,44 +78,64 @@ pub(crate) struct PreparedRootLink {
     pub next: StepIdentity,
 }
 
-/// Validate root step names, imports, and acyclic target bindings before fragment expansion.
-pub(crate) fn prepare_root_link(
-    bundle: &RyoQlQuery,
-    root: &mut WrittenProgram,
-    checks: &FragmentChecks,
-) -> Result<PreparedRootLink, LinkingError> {
-    let root_id = crate::syntax::service::root_id(bundle).clone();
-    assign_root_identities(root);
-    validate_step_names(&root_id, &root.steps)?;
-    let root_imports = imports_for(&root_id, &root.imports)?;
-    if let Some(refused) = &checks.refused {
-        return Err(refused.clone());
+/// Validate root imports and reserve fresh identities for fragment expansion.
+#[derive(Debug)]
+pub(crate) struct RootLink<'i, I> {
+    /// Instruments supplied by the checker.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> RootLink<'i, I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
     }
-    let own = BTreeMap::from([(root_id.clone(), root_imports.clone())]);
-    let own_target = validate_import_targets(bundle, &own);
-    match (&checks.target, own_target) {
-        (Some(target), Err(_)) if target.source < root_id => return Err(target.error.clone()),
-        (_, Err(target_error)) => return Err(target_error),
-        (Some(target), Ok(())) => return Err(target.error.clone()),
-        (None, Ok(())) => {}
+    /// Validate root step names, imports, and acyclic target bindings before fragment expansion.
+    pub(crate) fn prepare_root_link(
+        &self,
+        bundle: &RyoQlQuery,
+        root: &mut WrittenProgram,
+        checks: &FragmentChecks,
+    ) -> Result<PreparedRootLink, LinkingError> {
+        let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
+        self.instruments.measure(point, || {
+            let root_id = crate::syntax::service::root_id(bundle).clone();
+            assign_root_identities(root);
+            validate_step_names(&root_id, &root.steps)?;
+            let root_imports = imports_for(&root_id, &root.imports)?;
+            if let Some(refused) = &checks.refused {
+                return Err(refused.clone());
+            }
+            let own = BTreeMap::from([(root_id.clone(), root_imports.clone())]);
+            let own_target = validate_import_targets(bundle, &own);
+            match (&checks.target, own_target) {
+                (Some(target), Err(_)) if target.source < root_id => {
+                    return Err(target.error.clone());
+                }
+                (_, Err(target_error)) => return Err(target_error),
+                (Some(target), Ok(())) => return Err(target.error.clone()),
+                (None, Ok(())) => {}
+            }
+            reject_root_cycles(&root_id, &root_imports, &checks.imports)?;
+            if let Some(cycle) = &checks.cycle {
+                return Err(cycle.clone());
+            }
+            let next = StepIdentity::from(
+                root.steps
+                    .iter()
+                    .filter_map(|step| {
+                        crate::program::service::identity_of(step.name.1).map(u64::from)
+                    })
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1),
+            );
+            Ok(PreparedRootLink {
+                root_id,
+                root_imports,
+                next,
+            })
+        })
     }
-    reject_root_cycles(&root_id, &root_imports, &checks.imports)?;
-    if let Some(cycle) = &checks.cycle {
-        return Err(cycle.clone());
-    }
-    let next = StepIdentity::from(
-        root.steps
-            .iter()
-            .filter_map(|step| crate::program::service::identity_of(step.name.1).map(u64::from))
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1),
-    );
-    Ok(PreparedRootLink {
-        root_id,
-        root_imports,
-        next,
-    })
 }
 
 /// Replace source-local identities, preserving the result identity visible at the call.

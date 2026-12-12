@@ -13,8 +13,8 @@ use crate::checking::service::FragmentChecker;
 use crate::checking::types::{FragmentChecks, ImportIndex};
 use crate::conditions::service::ConditionSites;
 use crate::expanding::service::{
-    ExpansionState, FragmentInvocation, PreparedRootLink, RemapContext, contract, identities,
-    prepare_root_link,
+    ExpansionState, FragmentInvocation, PreparedRootLink, RemapContext, RootLink, contract,
+    identities,
 };
 use crate::linking::errors::LinkingError;
 use crate::linking::service::{located, source_id, trace_site};
@@ -332,7 +332,7 @@ impl<E: CheckEnv> CheckService<E> {
             root_id,
             root_imports,
             mut next,
-        } = prepare_root_link(bundle, &mut root, checks)?;
+        } = RootLink::new(&self.instruments).prepare_root_link(bundle, &mut root, checks)?;
         let mut linked = Vec::new();
         let mut root_visible = Vec::new();
         let mut contracts = Vec::new();
