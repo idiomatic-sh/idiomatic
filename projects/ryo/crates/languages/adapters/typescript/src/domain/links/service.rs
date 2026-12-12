@@ -61,17 +61,17 @@ fn configuration_at<'a>(packages: &'a PackageSet, path: &ManifestPath) -> Option
 
 /// Effective `paths` and `baseUrl` following `extends` chains up to `EXTENDS_DEPTH`.
 fn options_of<'a>(packages: &'a PackageSet, configuration: &'a Package) -> Options<'a> {
-    let mut aliases: Option<&[PathAlias]> = None;
+    let mut aliases: &[PathAlias] = &[];
     let mut base: Option<&ManifestPath> = None;
     let mut pending = vec![configuration];
     let mut followed = 0;
     while let Some(each) = pending.pop() {
-        if followed == EXTENDS_DEPTH || (aliases.is_some() && base.is_some()) {
+        if followed == EXTENDS_DEPTH || (!aliases.is_empty() && base.is_some()) {
             break;
         }
         followed += 1;
-        if aliases.is_none() && !each.declared.aliases.is_empty() {
-            aliases = Some(&each.declared.aliases);
+        if aliases.is_empty() {
+            aliases = &each.declared.aliases;
         }
         base = base.or(each.declared.base_url.as_ref());
         pending.extend(
@@ -81,10 +81,7 @@ fn options_of<'a>(packages: &'a PackageSet, configuration: &'a Package) -> Optio
                 .filter_map(|path| configuration_at(packages, path)),
         );
     }
-    Options {
-        aliases: aliases.unwrap_or_default(),
-        base,
-    }
+    Options { aliases, base }
 }
 
 /// Matches `specifier` against a `paths` alias pattern containing at most one `*`.
