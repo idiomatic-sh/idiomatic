@@ -130,107 +130,167 @@ fn has_pattern_carriers(
     has_regexp_constructor(tree, script, decoded)
 }
 
-/// Lazily populates `file.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
-fn ensure_semantics<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
+impl<S, N> TypeScriptWalkFile<'_, S, S::Scratch, N>
 where
     S: SyntaxPort,
 {
-    if file.semantics_ready == PassState::Unloaded {
-        file.syntax.read_semantics(
-            SyntaxSource(<&[u8]>::from(file.script)),
-            file.dialect,
-            file.table,
-            file.syntax_scratch,
-            file.semantics_buf,
-        );
-        file.semantics_ready = PassState::Loaded;
-    }
-}
-
-/// Lazily populates `file.flow_buf.blocks` and `edges` without a second arena, piggybacking semantics.
-fn ensure_flow_graph<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
-where
-    S: SyntaxPort,
-{
-    if file.flow_graph_ready == PassState::Unloaded {
-        let piggyback = file.semantics_ready == PassState::Unloaded;
-        let semantics_out = piggyback.then_some(&mut *file.semantics_buf);
-        file.syntax.read_flow(
-            FlowInput {
-                text: SyntaxSource(<&[u8]>::from(file.script)),
-                dialect: file.dialect,
-                scope: FlowScope::GraphOnly,
-            },
-            file.table,
-            file.syntax_scratch,
-            file.flow_buf,
-            semantics_out,
-        );
-        file.flow_graph_ready = PassState::Loaded;
-        if piggyback {
-            file.semantics_ready = PassState::Loaded;
+    /// Lazily populates `self.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
+    fn ensure_semantics(&mut self) {
+        if self.semantics_ready == PassState::Unloaded {
+            self.syntax.read_semantics(
+                SyntaxSource(<&[u8]>::from(self.script)),
+                self.dialect,
+                self.table,
+                self.syntax_scratch,
+                self.semantics_buf,
+            );
+            self.semantics_ready = PassState::Loaded;
         }
     }
-}
 
-/// Lazily populates `file.flow_buf.steps` and `members`, piggybacking graph and semantics if unloaded.
-fn ensure_flow_nodes<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
-where
-    S: SyntaxPort,
-{
-    if file.flow_nodes_ready == PassState::Unloaded {
-        let include_graph = file.flow_graph_ready == PassState::Unloaded;
-        let scope = if include_graph {
-            FlowScope::Full
-        } else {
-            FlowScope::NodesOnly
+    /// Lazily populates `self.flow_buf.blocks` and `edges` without a second arena, piggybacking semantics.
+    fn ensure_flow_graph(&mut self) {
+        if self.flow_graph_ready == PassState::Unloaded {
+            let piggyback = self.semantics_ready == PassState::Unloaded;
+            let semantics_out = piggyback.then_some(&mut *self.semantics_buf);
+            self.syntax.read_flow(
+                FlowInput {
+                    text: SyntaxSource(<&[u8]>::from(self.script)),
+                    dialect: self.dialect,
+                    scope: FlowScope::GraphOnly,
+                },
+                self.table,
+                self.syntax_scratch,
+                self.flow_buf,
+                semantics_out,
+            );
+            self.flow_graph_ready = PassState::Loaded;
+            if piggyback {
+                self.semantics_ready = PassState::Loaded;
+            }
+        }
+    }
+
+    /// Lazily populates `self.flow_buf.steps` and `members`, piggybacking graph and semantics if unloaded.
+    fn ensure_flow_nodes(&mut self) {
+        if self.flow_nodes_ready == PassState::Unloaded {
+            let include_graph = self.flow_graph_ready == PassState::Unloaded;
+            let scope = if include_graph {
+                FlowScope::Full
+            } else {
+                FlowScope::NodesOnly
+            };
+            let piggyback = self.semantics_ready == PassState::Unloaded;
+            let semantics_out = piggyback.then_some(&mut *self.semantics_buf);
+            self.syntax.read_flow(
+                FlowInput {
+                    text: SyntaxSource(<&[u8]>::from(self.script)),
+                    dialect: self.dialect,
+                    scope,
+                },
+                self.table,
+                self.syntax_scratch,
+                self.flow_buf,
+                semantics_out,
+            );
+            self.flow_nodes_ready = PassState::Loaded;
+            if include_graph {
+                self.flow_graph_ready = PassState::Loaded;
+            }
+            if piggyback {
+                self.semantics_ready = PassState::Loaded;
+            }
+        }
+    }
+
+    /// Lazily populates `self.patterns_buf` at most once per visited file, invoking `ensure_semantics`
+    /// only when a `RegExp(...)` constructor call exists in the file.
+    fn ensure_patterns(&mut self) {
+        if self.patterns_ready == PassState::Unloaded {
+            if has_regexp_constructor(self.table, self.script, self.decoded)
+                == CarrierPresence::Present
+            {
+                self.ensure_semantics();
+            }
+            let semantics = match self.semantics_ready {
+                PassState::Loaded => Some(&*self.semantics_buf),
+                PassState::Unloaded => None,
+            };
+            self.syntax.read_patterns(
+                SyntaxSource(<&[u8]>::from(self.script)),
+                self.table,
+                self.decoded,
+                semantics,
+                self.patterns_buf,
+            );
+            self.patterns_ready = PassState::Loaded;
+        }
+    }
+
+    /// Ensures `semantics_buf` is populated and borrows a `TypeScriptFile` exposing `semantics`.
+    fn with_semantics<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+        self.ensure_semantics();
+        let mut view = TypeScriptFile {
+            table: self.table,
+            source: self.source,
+            file: self.file,
+            model: self.model,
+            semantics: Some(&*self.semantics_buf),
+            flow: None,
+            patterns: None,
+            decoded: self.decoded,
         };
-        let piggyback = file.semantics_ready == PassState::Unloaded;
-        let semantics_out = piggyback.then_some(&mut *file.semantics_buf);
-        file.syntax.read_flow(
-            FlowInput {
-                text: SyntaxSource(<&[u8]>::from(file.script)),
-                dialect: file.dialect,
-                scope,
-            },
-            file.table,
-            file.syntax_scratch,
-            file.flow_buf,
-            semantics_out,
-        );
-        file.flow_nodes_ready = PassState::Loaded;
-        if include_graph {
-            file.flow_graph_ready = PassState::Loaded;
-        }
-        if piggyback {
-            file.semantics_ready = PassState::Loaded;
-        }
+        run(&mut view)
     }
-}
 
-/// Lazily populates `file.patterns_buf` at most once per visited file, invoking `ensure_semantics`
-/// only when a `RegExp(...)` constructor call exists in the file.
-fn ensure_patterns<S, N>(file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>)
-where
-    S: SyntaxPort,
-{
-    if file.patterns_ready == PassState::Unloaded {
-        if has_regexp_constructor(file.table, file.script, file.decoded) == CarrierPresence::Present
-        {
-            ensure_semantics(file);
+    /// Ensures CFG blocks and edges are populated and borrows a `TypeScriptFile` exposing `flow`.
+    fn with_flow_graph<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+        self.ensure_flow_graph();
+        with_flow_view(self, run)
+    }
+
+    /// Ensures node-positioned CFG steps and memberships are populated and borrows a `TypeScriptFile`.
+    fn with_flow_nodes<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+        self.ensure_flow_nodes();
+        with_flow_view(self, run)
+    }
+
+    /// Ensures `patterns_buf` is populated and borrows a `TypeScriptFile` exposing `patterns`.
+    fn with_patterns<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+        self.ensure_patterns();
+        let mut view = TypeScriptFile {
+            table: self.table,
+            source: self.source,
+            file: self.file,
+            model: self.model,
+            semantics: None,
+            flow: None,
+            patterns: Some(&*self.patterns_buf),
+            decoded: self.decoded,
+        };
+        run(&mut view)
+    }
+
+    /// Ensures `patterns_buf` only when the file carries regexes, then borrows a `TypeScriptFile`.
+    fn with_source_location<R>(&mut self, run: impl FnOnce(&mut TypeScriptFile<'_>) -> R) -> R {
+        if has_pattern_carriers(self.table, self.script, self.decoded) == CarrierPresence::Present {
+            self.ensure_patterns();
         }
-        let semantics = match file.semantics_ready {
-            PassState::Loaded => Some(&*file.semantics_buf),
+        let patterns = match self.patterns_ready {
+            PassState::Loaded => Some(&*self.patterns_buf),
             PassState::Unloaded => None,
         };
-        file.syntax.read_patterns(
-            SyntaxSource(<&[u8]>::from(file.script)),
-            file.table,
-            file.decoded,
-            semantics,
-            file.patterns_buf,
-        );
-        file.patterns_ready = PassState::Loaded;
+        let mut view = TypeScriptFile {
+            table: self.table,
+            source: self.source,
+            file: self.file,
+            model: self.model,
+            semantics: None,
+            flow: None,
+            patterns,
+            decoded: self.decoded,
+        };
+        run(&mut view)
     }
 }
 
@@ -252,52 +312,6 @@ fn with_syntax_only<S, P, N, R>(
     run(&mut view)
 }
 
-/// Ensures `semantics_buf` is populated and borrows a `TypeScriptFile` exposing `semantics`.
-fn with_semantics<S, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R
-where
-    S: SyntaxPort,
-{
-    ensure_semantics(file);
-    let mut view = TypeScriptFile {
-        table: file.table,
-        source: file.source,
-        file: file.file,
-        model: file.model,
-        semantics: Some(&*file.semantics_buf),
-        flow: None,
-        patterns: None,
-        decoded: file.decoded,
-    };
-    run(&mut view)
-}
-
-/// Ensures CFG blocks and edges are populated and borrows a `TypeScriptFile` exposing `flow`.
-fn with_flow_graph<S, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R
-where
-    S: SyntaxPort,
-{
-    ensure_flow_graph(file);
-    with_flow_view(file, run)
-}
-
-/// Ensures node-positioned CFG steps and memberships are populated and borrows a `TypeScriptFile`.
-fn with_flow_nodes<S, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R
-where
-    S: SyntaxPort,
-{
-    ensure_flow_nodes(file);
-    with_flow_view(file, run)
-}
-
 /// Borrows a `TypeScriptFile` exposing `file.flow_buf`.
 fn with_flow_view<S, P, N, R>(
     file: &mut TypeScriptWalkFile<'_, S, P, N>,
@@ -311,56 +325,6 @@ fn with_flow_view<S, P, N, R>(
         semantics: None,
         flow: Some(&*file.flow_buf),
         patterns: None,
-        decoded: file.decoded,
-    };
-    run(&mut view)
-}
-
-/// Ensures `patterns_buf` is populated and borrows a `TypeScriptFile` exposing `patterns`.
-fn with_patterns<S, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R
-where
-    S: SyntaxPort,
-{
-    ensure_patterns(file);
-    let mut view = TypeScriptFile {
-        table: file.table,
-        source: file.source,
-        file: file.file,
-        model: file.model,
-        semantics: None,
-        flow: None,
-        patterns: Some(&*file.patterns_buf),
-        decoded: file.decoded,
-    };
-    run(&mut view)
-}
-
-/// Ensures `patterns_buf` only when the file carries regexes, then borrows a `TypeScriptFile`.
-fn with_source_location<S, N, R>(
-    file: &mut TypeScriptWalkFile<'_, S, S::Scratch, N>,
-    run: impl FnOnce(&mut TypeScriptFile<'_>) -> R,
-) -> R
-where
-    S: SyntaxPort,
-{
-    if has_pattern_carriers(file.table, file.script, file.decoded) == CarrierPresence::Present {
-        ensure_patterns(file);
-    }
-    let patterns = match file.patterns_ready {
-        PassState::Loaded => Some(&*file.patterns_buf),
-        PassState::Unloaded => None,
-    };
-    let mut view = TypeScriptFile {
-        table: file.table,
-        source: file.source,
-        file: file.file,
-        model: file.model,
-        semantics: None,
-        flow: None,
-        patterns,
         decoded: file.decoded,
     };
     run(&mut view)
@@ -752,11 +716,11 @@ where
 
     typescript_fillers_body! {
         syntax: with_syntax_only,
-        semantics: with_semantics,
-        flow_graph: with_flow_graph,
-        flow_nodes: with_flow_nodes,
-        patterns: with_patterns,
-        source_location: with_source_location,
+        semantics: TypeScriptWalkFile::with_semantics,
+        flow_graph: TypeScriptWalkFile::with_flow_graph,
+        flow_nodes: TypeScriptWalkFile::with_flow_nodes,
+        patterns: TypeScriptWalkFile::with_patterns,
+        source_location: TypeScriptWalkFile::with_source_location,
     }
 
     fn completeness(file: &Self::File<'_>) -> FileCompleteness {

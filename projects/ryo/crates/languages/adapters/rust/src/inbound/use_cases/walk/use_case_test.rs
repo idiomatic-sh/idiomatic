@@ -254,28 +254,28 @@ fn probe_error_closes_span() -> &'static str {
 
 /// Checks the public fill answer and the nested production instrumentation together.
 fn probe_demand_columns() -> Result<&'static str, WalkError> {
-    let kit = CountingKit {
-    point: Some("ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill".into()),
-    ..CountingKit::default()
-};
-    let summary = fill_with(
-        &walk_with(kit.clone()),
-        SourcePath::from("sample.rs"),
-        SyntaxSource(b"fn alpha() {}"),
-        Relation::Function,
-        all_columns(Count::from(4_usize)),
-    )?;
-    assert_eq!(
-        kit.enters.load(Ordering::Relaxed),
-        1,
-        "root kit must enter the function fill once"
-    );
-    assert_eq!(
-        kit.leaves.load(Ordering::Relaxed),
-        1,
-        "root kit must leave the function fill once"
-    );
-    Ok(classify_fill(&summary))
+    for point in [
+        "rust.walk.syntax",
+        "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
+        "ryo_rust::inbound::use_cases::walk::service::function",
+        "ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill",
+    ] {
+        let kit = CountingKit {
+            point: Some(point.into()),
+            ..CountingKit::default()
+        };
+        let summary = fill_with(
+            &walk_with(kit.clone()),
+            SourcePath::from("sample.rs"),
+            SyntaxSource(b"fn alpha() {}"),
+            Relation::Function,
+            all_columns(Count::from(4_usize)),
+        )?;
+        assert_eq!(kit.enters.load(Ordering::Relaxed), 1, "enter {point}");
+        assert_eq!(kit.leaves.load(Ordering::Relaxed), 1, "leave {point}");
+        assert_eq!(classify_fill(&summary), "asked,4,1");
+    }
+    Ok("asked,4,1")
 }
 
 /// Executes one `walk` behavioral scenario.
