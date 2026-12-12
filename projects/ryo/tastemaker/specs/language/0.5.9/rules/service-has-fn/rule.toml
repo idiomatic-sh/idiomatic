@@ -1,0 +1,65 @@
+description = "A service declares at least one free function available outside an explicit #[cfg(test)] gate."
+why = "A test-only helper belongs in the proof for the concept. Creating a service for it would demand a production replay of code that does not exist in production."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let files = select * from tree-nodes where kind = "source-file";
+let kids = select l."id" as "id", l."file" as "file", l."span" as "span", r."child" as "child" from files as l join "syntax-child" as r on l."id" = r."parent";
+let fns = select * from tree-nodes where kind = "fn";
+let attrs = select * from tree-nodes where kind = "attr";
+let cfg = select * from tree-nodes where kind = "cfg-meta";
+let atoms = select * from tree-nodes where kind = "cfg-atom";
+let tests = select id from "syntax-tree" where kind = "ident" and text = "test";
+let test-atoms = select l."parent" as "atom" from "syntax-child" as l join tests as r on l."child" = r."id";
+let test-ids = select l."id" as "id" from atoms as l join test-atoms as r on l."id" = r."atom";
+let test-cfg = select l."parent" as "id" from "syntax-child" as l join test-ids as r on l."child" = r."id";
+let gates = select l."id" as "id" from cfg as l join test-cfg as r on l."id" = r."id";
+let test-attrs = select l."parent" as "id" from "syntax-child" as l join gates as r on l."child" = r."id";
+let gated = select l."id" as "id" from attrs as l join test-attrs as r on l."id" = r."id";
+let gated-items = select l."parent" as "id" from "syntax-child" as l join gated as r on l."child" = r."id";
+let runtime = antijoin(left=fns, right=gated-items, left-on=["id"], right-on=["id"]);
+let with-fn = select l."id" as "id" from kids as l join runtime as r on l."child" = r."id";
+let hollow = antijoin(left=files, right=with-fn, left-on=["id"], right-on=["id"]);
+let rows = project(from=hollow, columns=["file", "span"]);
+emit rows subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this service declares no production function"
+help = "Keep test helpers in the test module. Declare the production operation here or remove the empty service and retain the vocabulary cases."
+
+[given]
+include = ['**/service.rs']
+
+[[scenarios]]
+id = 'with-fn'
+scenario = 'A service with a function.'
+given.files.'src/service.rs' = '''
+pub fn double(value: u8) -> u8 {
+    value
+}
+'''
+
+[[scenarios]]
+id = 'without-fn'
+scenario = 'A service with no function.'
+given.files.'src/service.rs' = '''
+//! Nothing here.
+
+use std::fmt::Debug;
+'''
+then.findings = [
+  { path = 'src/service.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'test-only-function'
+scenario = 'An operation present only in tests cannot establish a service.'
+given.files.'src/service.rs' = '#[cfg(test)] pub(crate) fn standard() {}'
+then.findings = [{ path = 'src/service.rs', line = 1 }]
+
+[[scenarios]]
+id = 'runtime-and-test-functions'
+scenario = 'A real operation still counts alongside a test helper.'
+given.files.'src/service.rs' = '#[cfg(test)] fn fixture() {} #[cfg(not(test))] fn category() {}'

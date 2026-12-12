@@ -1,18 +1,7 @@
 //! The `nodes` service: free functions named by verb over the domain's types, with no IO and no ports. It says a node's name and
 //! its category, the ASDL type it is a constructor of.
 
-#[cfg(test)]
-use super::constants::STANDARD;
 use super::types::{Category, Node};
-#[cfg(test)]
-use ryo_language::NameText;
-
-/// The standard the node names come from, and its version.
-#[cfg(test)]
-#[must_use = "caller checks the pinned Python ASDL standard label"]
-pub(crate) fn standard() -> NameText<'static> {
-    NameText::from(STANDARD)
-}
 
 /// Classifies module, statement, and expression `Node` kinds.
 const fn primary_category(node: Node) -> Option<Category> {
