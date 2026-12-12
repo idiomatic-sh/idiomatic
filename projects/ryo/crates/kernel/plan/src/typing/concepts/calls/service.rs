@@ -38,27 +38,27 @@ use ryo_table::{CellKind, ColumnName};
 
 /// Dispatch typed operator calls to their specialized checks.
 #[derive(Debug)]
-pub(crate) struct CallTypes<I> {
+pub(crate) struct CallTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
     /// Check regex replacement typing and its appended text column.
-    replace: ReplaceTypes<I>,
+    replace: ReplaceTypes<'i, I>,
     /// Validate tree axis arguments and derive the related node heading.
-    axis: AxisTypes<I>,
+    axis: AxisTypes<'i, I>,
     /// Check both numeric columns produced by a span projection.
-    bounds: BoundsTypes<I>,
+    bounds: BoundsTypes<'i, I>,
     /// Derive column types and order for table reshaping operators.
-    reshape: ReshapeTypes<I>,
+    reshape: ReshapeTypes<'i, I>,
 }
 
-impl<I: Instruments> CallTypes<I> {
+impl<'i, I: Instruments> CallTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self {
-            reshape: ReshapeTypes::new(instruments.clone()),
-            bounds: BoundsTypes::new(instruments.clone()),
-            axis: AxisTypes::new(instruments.clone()),
-            replace: ReplaceTypes::new(instruments.clone()),
+            reshape: ReshapeTypes::new(instruments),
+            bounds: BoundsTypes::new(instruments),
+            axis: AxisTypes::new(instruments),
+            replace: ReplaceTypes::new(instruments),
             instruments,
         }
     }

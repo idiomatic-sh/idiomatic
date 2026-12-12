@@ -13,7 +13,7 @@ fn type_select_produces_projected_columns_in_order() {
         panic!("expected select expression");
     };
     let log = crate::cases::TestEventLog::default();
-    let owner = SelectTypes::new(log.clone());
+    let owner = SelectTypes::new(&log);
     let point = "ryo_plan::typing::concepts::select::service::type_select";
     assert_eq!(crate::cases::count_enters(&log.events(), point), 0);
     let typed = owner

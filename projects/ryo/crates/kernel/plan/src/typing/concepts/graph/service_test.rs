@@ -8,7 +8,7 @@ use ryo_ryoql::Expression;
 #[test]
 fn type_axis_produces_related_column_for_ancestor_axis() {
     let log = crate::cases::TestEventLog::default();
-    let owner = AxisTypes::new(log.clone());
+    let owner = AxisTypes::new(&log);
     let point = "ryo_plan::typing::concepts::graph::service::type_axis";
     let checked = check_query(
         "let nodes = select id, file, span from \"syntax-tree\";\n\
@@ -21,7 +21,7 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");
         };
-        let typed = SelectTypes::new(instrumentation::Off)
+        let typed = SelectTypes::new(&instrumentation::Off)
             .type_select(&state, &step.name, select)
             .expect("select");
         state.steps.push(typed);

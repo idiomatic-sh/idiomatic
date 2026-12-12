@@ -119,14 +119,14 @@ pub(crate) fn resolve_relation_step(
 
 /// Resolve a select source to its complete typed schema.
 #[derive(Debug)]
-pub(crate) struct SourceTypes<I> {
+pub(crate) struct SourceTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> SourceTypes<I> {
+impl<'i, I: Instruments> SourceTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 

@@ -34,7 +34,7 @@ fn output_checks_preserve_field_order_and_require_subject_and_every_key() {
     use crate::typing::concepts::checks::service::OutputChecks;
     use ryo_table::ColumnName;
     let log = crate::cases::TestEventLog::default();
-    let owner = OutputChecks::new(log.clone());
+    let owner = OutputChecks::new(&log);
     let point = "ryo_plan::typing::concepts::checks::service::output_headings";
     let fields = [
         open_col(ArgWord(String::from("id")), CellKind::Node),

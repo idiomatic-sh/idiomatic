@@ -250,14 +250,14 @@ pub(crate) fn type_span_between(
 
 /// Check both numeric columns produced by a span projection.
 #[derive(Debug)]
-pub(crate) struct BoundsTypes<I> {
+pub(crate) struct BoundsTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> BoundsTypes<I> {
+impl<'i, I: Instruments> BoundsTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 

@@ -95,12 +95,6 @@ pub struct TypingService<C, D, T, I> {
     terms: T,
     /// Measuring adapter injected at construction.
     instruments: I,
-    /// Resolve select inputs, filter validity and projected column types.
-    selects: SelectTypes<I>,
-    /// Dispatch typed operator calls to their specialized checks.
-    calls: CallTypes<I>,
-    /// Validate the emitted subject and keys before publishing headings.
-    output: OutputChecks<I>,
 }
 
 impl<C, D, T, I> TypingService<C, D, T, I>
@@ -112,14 +106,11 @@ where
 {
     /// Construct the typing service with its collaborators and measuring adapter.
     #[must_use = "Constructing TypingService has no effect unless the service is used."]
-    pub fn new(catalog: C, description: D, terms: T, instruments: I) -> Self {
+    pub const fn new(catalog: C, description: D, terms: T, instruments: I) -> Self {
         Self {
             catalog,
             description,
             terms,
-            selects: SelectTypes::new(instruments.clone()),
-            calls: CallTypes::new(instruments.clone()),
-            output: OutputChecks::new(instruments.clone()),
             instruments,
         }
     }
@@ -210,6 +201,8 @@ where
 
     /// Run all typed checks in statement order and verify emit/observation columns.
     fn run_typing(&self, state: &mut TypingState<'_>) -> Result<TypedQuery, Box<LocatedFault>> {
+        let selects = SelectTypes::new(&self.instruments);
+        let calls = CallTypes::new(&self.instruments);
         let program = &state.query.linked;
         for let_step in &program.steps {
             let identity = step_identity(&let_step.name);
@@ -226,10 +219,8 @@ where
                 .and_then(|id| program.step_origins.get(&id).cloned())
                 .map_or(Attribution::Unlocated, Attribution::Located);
             let typed = match &let_step.expression {
-                Expression::Select(select) => {
-                    self.selects.type_select(state, &let_step.name, select)
-                }
-                Expression::Call(call) => self.calls.type_call(state, &let_step.name, call),
+                Expression::Select(select) => selects.type_select(state, &let_step.name, select),
+                Expression::Call(call) => calls.type_call(state, &let_step.name, call),
             };
             let step = typed.map_err(|error| box_fault(origin.clone(), error))?;
             state.steps.push(step);
@@ -252,8 +243,7 @@ where
             let _obs_step = find_step(state, &obs.step)
                 .map_err(|error| box_fault(obs.origin.clone(), error))?;
         }
-        let headings = self
-            .output
+        let headings = OutputChecks::new(&self.instruments)
             .output_headings(
                 &emit_step.fields,
                 &program.emit.subject,

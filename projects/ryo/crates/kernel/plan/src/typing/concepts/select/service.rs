@@ -30,21 +30,21 @@ use ryo_table::{CellKind, ColumnName};
 
 /// Resolve select inputs, filter validity and projected column types.
 #[derive(Debug)]
-pub(crate) struct SelectTypes<I> {
+pub(crate) struct SelectTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
     /// Resolve a select source to its complete typed schema.
-    sources: SourceTypes<I>,
+    sources: SourceTypes<'i, I>,
     /// Check all filters of a select against its resolved inputs.
-    conditions: ConditionTypes<I>,
+    conditions: ConditionTypes<'i, I>,
 }
 
-impl<I: Instruments> SelectTypes<I> {
+impl<'i, I: Instruments> SelectTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self {
-            conditions: ConditionTypes::new(instruments.clone()),
-            sources: SourceTypes::new(instruments.clone()),
+            conditions: ConditionTypes::new(instruments),
+            sources: SourceTypes::new(instruments),
             instruments,
         }
     }

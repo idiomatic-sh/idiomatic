@@ -9,7 +9,7 @@ use ryo_ryoql::Expression;
 #[test]
 fn typing_operators_validates_group_count_and_span_bounds() {
     let log = crate::cases::TestEventLog::default();
-    let owner = BoundsTypes::new(log.clone());
+    let owner = BoundsTypes::new(&log);
     let point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds";
     let checked = check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
@@ -21,7 +21,7 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = SelectTypes::new(instrumentation::Off)
+    let first = SelectTypes::new(&instrumentation::Off)
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);

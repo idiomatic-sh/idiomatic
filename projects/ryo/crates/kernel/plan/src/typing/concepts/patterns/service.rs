@@ -145,14 +145,14 @@ pub(crate) fn type_source_matches(
 
 /// Check regex replacement typing and its appended text column.
 #[derive(Debug)]
-pub(crate) struct ReplaceTypes<I> {
+pub(crate) struct ReplaceTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> ReplaceTypes<I> {
+impl<'i, I: Instruments> ReplaceTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 

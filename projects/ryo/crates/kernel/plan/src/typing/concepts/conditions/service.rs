@@ -24,14 +24,14 @@ use ryo_table::{CellKind, Count};
 
 /// Check all filters of a select against its resolved inputs.
 #[derive(Debug)]
-pub(crate) struct ConditionTypes<I> {
+pub(crate) struct ConditionTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> ConditionTypes<I> {
+impl<'i, I: Instruments> ConditionTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 

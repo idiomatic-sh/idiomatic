@@ -23,14 +23,14 @@ use ryo_table::{CellKind, Count};
 
 /// Derive column types and order for table reshaping operators.
 #[derive(Debug)]
-pub(crate) struct ReshapeTypes<I> {
+pub(crate) struct ReshapeTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> ReshapeTypes<I> {
+impl<'i, I: Instruments> ReshapeTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 

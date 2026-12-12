@@ -16,13 +16,13 @@ fn type_call_validates_union_and_antijoin_calls() {
     );
     let mut state = typing_state(&checked);
     let log = crate::cases::TestEventLog::default();
-    let owner = CallTypes::new(log.clone());
+    let owner = CallTypes::new(&log);
     let point = "ryo_plan::typing::concepts::calls::service::type_call";
     assert_eq!(crate::cases::count_enters(&log.events(), point), 0);
     for step in &checked.linked.steps {
         let typed = match &step.expression {
             Expression::Select(select) => {
-                SelectTypes::new(instrumentation::Off).type_select(&state, &step.name, select)
+                SelectTypes::new(&instrumentation::Off).type_select(&state, &step.name, select)
             }
             Expression::Call(call) => owner.type_call(&state, &step.name, call),
         }

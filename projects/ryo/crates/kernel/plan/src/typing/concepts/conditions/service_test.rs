@@ -10,7 +10,7 @@ use ryo_table::CellKind;
 #[test]
 fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
     let log = crate::cases::TestEventLog::default();
-    let owner = ConditionTypes::new(log.clone());
+    let owner = ConditionTypes::new(&log);
     let point = "ryo_plan::typing::concepts::conditions::service::check_conditions";
     let fields = vec![open_col(ArgWord(String::from("kind")), CellKind::Symbol)];
     let ok = check_query(

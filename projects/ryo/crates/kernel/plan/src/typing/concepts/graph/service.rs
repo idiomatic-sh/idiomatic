@@ -24,14 +24,14 @@ use ryo_table::CellKind;
 
 /// Validate tree axis arguments and derive the related node heading.
 #[derive(Debug)]
-pub(crate) struct AxisTypes<I> {
+pub(crate) struct AxisTypes<'i, I> {
     /// Shared with the typing service.
-    instruments: I,
+    instruments: &'i I,
 }
 
-impl<I: Instruments> AxisTypes<I> {
+impl<'i, I: Instruments> AxisTypes<'i, I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(crate) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 

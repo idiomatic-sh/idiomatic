@@ -242,3 +242,21 @@ emit walk subject \"file\" key(\"pos\");";
         vec!["file", "id", "parent", "child", "child", "pos"]
     );
 }
+
+#[test]
+fn const_typing_service_accepts_a_query_with_select_and_call() {
+    use crate::{Typing as _, TypingService};
+    use instrumentation::Off;
+    use ryo_relations::{CatalogService, DescriptionService, TermsService};
+    const SERVICE: TypingService<CatalogService, DescriptionService, TermsService, Off> =
+        TypingService::new(CatalogService, DescriptionService, TermsService, Off);
+    let checked = check_query(
+        "let n = select id, file, span from \"syntax-tree\";\nlet kept = project(from=n, columns=[\"span\",\"file\"]);\nemit kept subject file key(span);",
+    );
+    let typed = SERVICE.check(&checked).expect("typed projection");
+    assert_eq!(u64::from(typed.steps), 2);
+    assert_eq!(
+        typed.headings.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["span", "file"]
+    );
+}

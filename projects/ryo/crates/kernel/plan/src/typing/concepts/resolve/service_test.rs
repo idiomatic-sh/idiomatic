@@ -28,7 +28,7 @@ fn source_resolves_catalog_columns_and_reports_a_missing_prior_step() {
     );
     let state = typing_state(&checked);
     let log = crate::cases::TestEventLog::default();
-    let owner = SourceTypes::new(log.clone());
+    let owner = SourceTypes::new(&log);
     let point = "ryo_plan::typing::concepts::resolve::service::resolve_source";
     let Expression::Select(first) = &checked.linked.steps[0].expression else {
         panic!("expected catalog select")
