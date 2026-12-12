@@ -28,40 +28,43 @@ pub(crate) struct StringLiteralItem;
 impl RustFill for StringLiteralItem {
     type Relation = StringLiteral;
 
-    fn fill(
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<StringLiteralRow>,
-    ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::Literal)),
-            kind_bits(Kind::Token(Token::String)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
+    ryo_language::fills! {
+        method StringLiteralItem;
+        fn fill(
+            file: &mut RustFile<'_>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<StringLiteralRow>,
+        ) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::Literal)),
+                kind_bits(Kind::Token(Token::String)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+                    continue;
+                }
+                let Some(string) = StringLiteralsService.string_token(&tree, at) else {
+                    continue;
+                };
+                let DecodedText::Text(decoded) = DecodedService.decoded_at(tree.elements, string)
+                else {
+                    continue;
+                };
+                let value = SymbolTableService.intern_derived(symbols, tree.source, decoded);
+                let owner = ScopesService.owner(&tree, at);
+                rows.write(StringLiteralRow {
+                    occurrence: CellsService.node_id(tree.file, at),
+                    owner: FileViewService.cell(owner, symbols, tree.source, words),
+                    value: FileViewService.cell(value, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, at),
+                        end: end(&tree, at),
+                    },
+                    import: FactExtractionService.specifier(&tree, at),
+                });
             }
-            let Some(string) = StringLiteralsService.string_token(&tree, at) else {
-                continue;
-            };
-            let DecodedText::Text(decoded) = DecodedService.decoded_at(tree.elements, string)
-            else {
-                continue;
-            };
-            let value = SymbolTableService.intern_derived(symbols, tree.source, decoded);
-            let owner = ScopesService.owner(&tree, at);
-            rows.write(StringLiteralRow {
-                occurrence: CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                value: FileViewService.cell(value, symbols, tree.source, words),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
-                },
-                import: FactExtractionService.specifier(&tree, at),
-            });
         }
     }
 }

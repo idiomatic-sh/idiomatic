@@ -20,51 +20,54 @@ pub(crate) struct InheritsItem;
 impl RustFill for InheritsItem {
     type Relation = Inherits;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<InheritsRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::Trait)),
-            kind_bits(Kind::Node(Node::Impl)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
-            }
-            if kind(&tree, at) == Kind::Node(Node::Trait) {
-                if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
+    ryo_language::fills! {
+        method InheritsItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<InheritsRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::Trait)),
+                kind_bits(Kind::Node(Node::Impl)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
                     continue;
                 }
-                for raw_bound in DeclarationsService.supertrait_bounds(&tree, at) {
-                    let Some(bound) = DeclarationsService.supertrait(&tree, symbols, raw_bound)
+                if kind(&tree, at) == Kind::Node(Node::Trait) {
+                    if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
+                        continue;
+                    }
+                    for raw_bound in DeclarationsService.supertrait_bounds(&tree, at) {
+                        let Some(bound) = DeclarationsService.supertrait(&tree, symbols, raw_bound)
+                        else {
+                            continue;
+                        };
+                        rows.write(InheritsRow {
+                            occurrence: CellsService.node_id(tree.file, bound.contract),
+                            declaration: CellsService.node_id(tree.file, at),
+                            target: FileViewService.cell(bound.target, symbols, tree.source, words),
+                            file: tree.file,
+                            span: ByteSpan {
+                                start: start(&tree, bound.contract),
+                                end: end(&tree, bound.contract),
+                            },
+                        });
+                    }
+                } else {
+                    let Some(implemented) = DeclarationsService.implementation(&tree, symbols, at)
                     else {
                         continue;
                     };
                     rows.write(InheritsRow {
-                        occurrence: CellsService.node_id(tree.file, bound.contract),
-                        declaration: CellsService.node_id(tree.file, at),
-                        target: FileViewService.cell(bound.target, symbols, tree.source, words),
+                        occurrence: CellsService.node_id(tree.file, implemented.contract),
+                        declaration: CellsService.node_id(tree.file, implemented.declaration),
+                        target: FileViewService.cell(implemented.target, symbols, tree.source, words),
                         file: tree.file,
                         span: ByteSpan {
-                            start: start(&tree, bound.contract),
-                            end: end(&tree, bound.contract),
+                            start: start(&tree, implemented.contract),
+                            end: end(&tree, implemented.contract),
                         },
                     });
                 }
-            } else {
-                let Some(implemented) = DeclarationsService.implementation(&tree, symbols, at)
-                else {
-                    continue;
-                };
-                rows.write(InheritsRow {
-                    occurrence: CellsService.node_id(tree.file, implemented.contract),
-                    declaration: CellsService.node_id(tree.file, implemented.declaration),
-                    target: FileViewService.cell(implemented.target, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, implemented.contract),
-                        end: end(&tree, implemented.contract),
-                    },
-                });
             }
         }
     }

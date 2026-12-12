@@ -22,32 +22,35 @@ pub(crate) struct ScopeItem;
 impl RustFill for ScopeItem {
     type Relation = Scope;
 
-    fn fill(file: &mut RustFile<'_>, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>) {
-        let FileParts { tree, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::SourceFile)),
-            kind_bits(Kind::Node(Node::Module)),
-            kind_bits(Kind::Node(Node::Impl)),
-            kind_bits(Kind::Node(Node::Trait)),
-            kind_bits(Kind::Node(Node::Fn)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
+    ryo_language::fills! {
+        method ScopeItem;
+        fn fill(file: &mut RustFile<'_>, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>) {
+            let FileParts { tree, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::SourceFile)),
+                kind_bits(Kind::Node(Node::Module)),
+                kind_bits(Kind::Node(Node::Impl)),
+                kind_bits(Kind::Node(Node::Trait)),
+                kind_bits(Kind::Node(Node::Fn)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+                    continue;
+                }
+                if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
+                    continue;
+                }
+                let enclosing = ScopesService.enclosing_scope(&tree, at);
+                rows.write(ScopeRow {
+                    parent: CellsService.node_id(tree.file, enclosing),
+                    child: CellsService.node_id(tree.file, at),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, at),
+                        end: end(&tree, at),
+                    },
+                });
             }
-            if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
-                continue;
-            }
-            let enclosing = ScopesService.enclosing_scope(&tree, at);
-            rows.write(ScopeRow {
-                parent: CellsService.node_id(tree.file, enclosing),
-                child: CellsService.node_id(tree.file, at),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
-                },
-            });
         }
     }
 }

@@ -22,30 +22,33 @@ pub(crate) struct StaticCallItem;
 impl RustFill for StaticCallItem {
     type Relation = StaticCall;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<StaticCallRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
+    ryo_language::fills! {
+        method StaticCallItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<StaticCallRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::CallExpr)),
+                kind_bits(Kind::Node(Node::MethodCallExpr)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+                    continue;
+                }
+                let Some(call) = ReferencesService.called(&tree, symbols, at) else {
+                    continue;
+                };
+                let owner = ScopesService.owner(&tree, at);
+                rows.write(StaticCallRow {
+                    occurrence: CellsService.node_id(tree.file, call.callee),
+                    owner: FileViewService.cell(owner, symbols, tree.source, words),
+                    target: FileViewService.cell(call.target, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, call.callee),
+                        end: end(&tree, call.callee),
+                    },
+                });
             }
-            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
-                continue;
-            };
-            let owner = ScopesService.owner(&tree, at);
-            rows.write(StaticCallRow {
-                occurrence: CellsService.node_id(tree.file, call.callee),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                target: FileViewService.cell(call.target, symbols, tree.source, words),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, call.callee),
-                    end: end(&tree, call.callee),
-                },
-            });
         }
     }
 }

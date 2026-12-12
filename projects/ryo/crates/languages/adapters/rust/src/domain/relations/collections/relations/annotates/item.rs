@@ -20,36 +20,39 @@ pub(crate) struct AnnotatesItem;
 impl RustFill for AnnotatesItem {
     type Relation = Annotates;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<AnnotatesRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::Fn)),
-            kind_bits(Kind::Node(Node::ClosureExpr)),
-            kind_bits(Kind::Node(Node::LetStmt)),
-            kind_bits(Kind::Node(Node::Const)),
-            kind_bits(Kind::Node(Node::Static)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
-            }
-            for annotated in BindingsService.annotations(&tree, at) {
-                let text = written(
-                    &tree,
-                    symbols,
-                    start(&tree, annotated.annotation),
-                    end(&tree, annotated.annotation),
-                );
-                rows.write(AnnotatesRow {
-                    occurrence: CellsService.node_id(tree.file, annotated.annotation),
-                    owner: CellsService.node_id(tree.file, annotated.owner),
-                    annotation: FileViewService.cell(text, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, annotated.annotation),
-                        end: end(&tree, annotated.annotation),
-                    },
-                });
+    ryo_language::fills! {
+        method AnnotatesItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<AnnotatesRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::Fn)),
+                kind_bits(Kind::Node(Node::ClosureExpr)),
+                kind_bits(Kind::Node(Node::LetStmt)),
+                kind_bits(Kind::Node(Node::Const)),
+                kind_bits(Kind::Node(Node::Static)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+                    continue;
+                }
+                for annotated in BindingsService.annotations(&tree, at) {
+                    let text = written(
+                        &tree,
+                        symbols,
+                        start(&tree, annotated.annotation),
+                        end(&tree, annotated.annotation),
+                    );
+                    rows.write(AnnotatesRow {
+                        occurrence: CellsService.node_id(tree.file, annotated.annotation),
+                        owner: CellsService.node_id(tree.file, annotated.owner),
+                        annotation: FileViewService.cell(text, symbols, tree.source, words),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: start(&tree, annotated.annotation),
+                            end: end(&tree, annotated.annotation),
+                        },
+                    });
+                }
             }
         }
     }

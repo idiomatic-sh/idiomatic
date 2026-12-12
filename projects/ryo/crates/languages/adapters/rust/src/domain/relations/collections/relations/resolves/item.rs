@@ -21,31 +21,34 @@ pub(crate) struct ResolvesItem;
 impl RustFill for ResolvesItem {
     type Relation = Resolves;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ResolvesRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let path_type_kind = kind_bits(Kind::Node(Node::PathType));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != path_type_kind {
-                continue;
+    ryo_language::fills! {
+        method ResolvesItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ResolvesRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let path_type_kind = kind_bits(Kind::Node(Node::PathType));
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if ElementReadsService.kind_at(tree.elements, at) != path_type_kind {
+                    continue;
+                }
+                let Some(name) = ResolutionsService.plain_type_name(&tree, at) else {
+                    continue;
+                };
+                let Some(definition) = ResolutionsService.binding_of(&tree, at, name) else {
+                    continue;
+                };
+                let owner = ResolutionsService.holder(&tree, at);
+                rows.write(ResolvesRow {
+                    occurrence: CellsService.node_id(tree.file, at),
+                    owner: FileViewService.cell(owner, symbols, tree.source, words),
+                    name: FileViewService.cell(name, symbols, tree.source, words),
+                    definition: CellsService.node_id(tree.file, definition),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, at),
+                        end: end(&tree, at),
+                    },
+                });
             }
-            let Some(name) = ResolutionsService.plain_type_name(&tree, at) else {
-                continue;
-            };
-            let Some(definition) = ResolutionsService.binding_of(&tree, at, name) else {
-                continue;
-            };
-            let owner = ResolutionsService.holder(&tree, at);
-            rows.write(ResolvesRow {
-                occurrence: CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                name: FileViewService.cell(name, symbols, tree.source, words),
-                definition: CellsService.node_id(tree.file, definition),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
-                },
-            });
         }
     }
 }

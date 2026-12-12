@@ -51,6 +51,7 @@ impl FileView for FileViewService {
 
     fn fill_relation<F>(
         &self,
+        instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,
@@ -58,7 +59,7 @@ impl FileView for FileViewService {
         F: RustFill,
         CatalogMembership: From<[F::Relation; 0]>,
     {
-        F::fill(file, words, rows);
+        F::fill(instruments, file, words, rows);
     }
 }
 

@@ -23,45 +23,48 @@ pub(crate) struct ExpressionShapeItem;
 impl RustFill for ExpressionShapeItem {
     type Relation = ExpressionShape;
 
-    fn fill(
-        file: &mut RustFile<'_>,
-        _words: &mut Dictionary,
-        rows: &mut impl Rows<ExpressionShapeRow>,
-    ) {
-        let FileParts {
-            tree,
-            symbols,
-            model,
-        } = FileViewService.split(file);
-        let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != root_kind {
-                continue;
-            }
-            match RustShapesService.prepare(&tree, model, symbols) {
-                Some(index) => {
-                    for expression in ElementReadsService.positions(tree.elements) {
-                        if is_token(&tree, expression) != Leaf::Node || expression == at {
-                            continue;
-                        }
-                        let ShapeClass::Class(shape) =
-                            KernelShapesService.shape_class_at(&index, expression)
-                        else {
-                            continue;
-                        };
-                        rows.write(ExpressionShapeRow {
-                            id: CellsService.node_id(tree.file, expression),
-                            shape: CellsService.node_id(tree.file, shape),
-                            file: tree.file,
-                            span: ByteSpan {
-                                start: start(&tree, expression),
-                                end: end(&tree, expression),
-                            },
-                        });
-                    }
+    ryo_language::fills! {
+        method ExpressionShapeItem;
+        fn fill(
+            file: &mut RustFile<'_>,
+            _words: &mut Dictionary,
+            rows: &mut impl Rows<ExpressionShapeRow>,
+        ) {
+            let FileParts {
+                tree,
+                symbols,
+                model,
+            } = FileViewService.split(file);
+            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if ElementReadsService.kind_at(tree.elements, at) != root_kind {
+                    continue;
                 }
-                None => {
-                    rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
+                match RustShapesService.prepare(&tree, model, symbols) {
+                    Some(index) => {
+                        for expression in ElementReadsService.positions(tree.elements) {
+                            if is_token(&tree, expression) != Leaf::Node || expression == at {
+                                continue;
+                            }
+                            let ShapeClass::Class(shape) =
+                                KernelShapesService.shape_class_at(&index, expression)
+                            else {
+                                continue;
+                            };
+                            rows.write(ExpressionShapeRow {
+                                id: CellsService.node_id(tree.file, expression),
+                                shape: CellsService.node_id(tree.file, shape),
+                                file: tree.file,
+                                span: ByteSpan {
+                                    start: start(&tree, expression),
+                                    end: end(&tree, expression),
+                                },
+                            });
+                        }
+                    }
+                    None => {
+                        rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
+                    }
                 }
             }
         }

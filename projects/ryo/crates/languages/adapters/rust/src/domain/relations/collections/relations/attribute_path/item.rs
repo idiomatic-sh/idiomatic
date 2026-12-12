@@ -21,31 +21,34 @@ pub(crate) struct AttributePathItem;
 impl RustFill for AttributePathItem {
     type Relation = AttributePath;
 
-    fn fill(
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<AttributePathRow>,
-    ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::Path)),
-            kind_bits(Kind::Node(Node::TokenTree)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
-            }
-            for path in AttributePathsService.written_paths(&tree, at) {
-                let name = AttributePathsService.path_name(&tree, symbols, path);
-                rows.write(AttributePathRow {
-                    id: CellsService.node_id(tree.file, path.first),
-                    name: FileViewService.cell(name, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, path.first),
-                        end: end(&tree, path.last),
-                    },
-                });
+    ryo_language::fills! {
+        method AttributePathItem;
+        fn fill(
+            file: &mut RustFile<'_>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<AttributePathRow>,
+        ) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::Path)),
+                kind_bits(Kind::Node(Node::TokenTree)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+                    continue;
+                }
+                for path in AttributePathsService.written_paths(&tree, at) {
+                    let name = AttributePathsService.path_name(&tree, symbols, path);
+                    rows.write(AttributePathRow {
+                        id: CellsService.node_id(tree.file, path.first),
+                        name: FileViewService.cell(name, symbols, tree.source, words),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: start(&tree, path.first),
+                            end: end(&tree, path.last),
+                        },
+                    });
+                }
             }
         }
     }

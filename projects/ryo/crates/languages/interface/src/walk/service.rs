@@ -9,9 +9,24 @@ impl super::interface::WalkScratch for () {
 ///
 /// Expands to an implementation of `FillItem`, and when one or more `key(...)` clauses are
 /// present, an implementation of `KeyedFillItem` whose key columns are verified at compile time
-/// against `<Relation as RelationsItem>::KEYS`.
+/// against `<Relation as RelationsItem>::KEYS`. The `method` form instruments a provider-local
+/// fill trait over its own borrowed file view using the same composition-root kit and point identity.
 #[macro_export]
 macro_rules! fills {
+    (
+        method $item:ident;
+        fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
+    ) => {
+        fn $method(instruments: &impl $crate::Instruments, $( $arg: $ty ),*) {
+            $crate::fills!(@measure instruments, $item.$method, $body)
+        }
+    };
+    (@measure $kit:ident, $item:ident.$method:ident, $body:block) => {
+        $kit.measure(
+            ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.$method)).into(),
+            || $body,
+        )
+    };
     (
         $item:ident => $relation:ty, walk ($walk:ty)
         |$file:ident, $words:ident, $rows:ident|
@@ -32,10 +47,7 @@ macro_rules! fills {
                 $words: &mut $crate::Dictionary,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-                instruments.measure(
-                    ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill)).into(),
-                    || { $($body)* },
-                )
+                $crate::fills!(@measure instruments, $item.fill, { $($body)* })
             }
         }
 
@@ -84,10 +96,7 @@ macro_rules! fills {
                 $(
                     if column == $column {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
-                        return instruments.measure(
-                            ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
-                            || { $($body)* },
-                        );
+                        return $crate::fills!(@measure instruments, $item.fill_key, { $($body)* });
                     }
                 )+
             }

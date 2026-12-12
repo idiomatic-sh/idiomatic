@@ -59,44 +59,47 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 impl RustFill for SourceLocationItem {
     type Relation = SourceLocation;
 
-    fn fill(
-        file: &mut RustFile<'_>,
-        _words: &mut Dictionary,
-        rows: &mut impl Rows<<SourceLocation as RelationsItem>::Row>,
-    ) {
-        /// One row of the relation.
-        type Row = <SourceLocation as RelationsItem>::Row;
-        let FileParts {
-            tree: owned, model, ..
-        } = FileViewService.split(file);
-        let tree = &owned;
-        let source_bytes: &[u8] = tree.source.into();
-        if model.line_starts.is_empty() {
-            fill_line_starts(tree.source, &mut model.line_starts);
-        }
-        let starts = &model.line_starts;
-        for position in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
-            let start = ElementReadsService.start_at(tree.elements, position);
-            let end = ElementReadsService.end_at(tree.elements, position);
-            let span = ByteSpan { start, end };
-            if span.start > span.end
-                || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX) > source_bytes.len()
-            {
-                continue;
+    ryo_language::fills! {
+        method SourceLocationItem;
+        fn fill(
+            file: &mut RustFile<'_>,
+            _words: &mut Dictionary,
+            rows: &mut impl Rows<<SourceLocation as RelationsItem>::Row>,
+        ) {
+            /// One row of the relation.
+            type Row = <SourceLocation as RelationsItem>::Row;
+            let FileParts {
+                tree: owned, model, ..
+            } = FileViewService.split(file);
+            let tree = &owned;
+            let source_bytes: &[u8] = tree.source.into();
+            if model.line_starts.is_empty() {
+                fill_line_starts(tree.source, &mut model.line_starts);
             }
-            let begin = place(starts, span.start);
-            let finish = place(starts, span.end);
-            rows.write(Row {
-                id: CellsService.node_id(tree.file, position),
-                file: tree.file,
-                span,
-                start_line: begin.line,
-                end_line: finish.line,
-                start_byte: Integer::from(i64::from(u32::from(span.start))),
-                end_byte: Integer::from(i64::from(u32::from(span.end))),
-                start_column: begin.column,
-                end_column: finish.column,
-            });
+            let starts = &model.line_starts;
+            for position in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+                let start = ElementReadsService.start_at(tree.elements, position);
+                let end = ElementReadsService.end_at(tree.elements, position);
+                let span = ByteSpan { start, end };
+                if span.start > span.end
+                    || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX) > source_bytes.len()
+                {
+                    continue;
+                }
+                let begin = place(starts, span.start);
+                let finish = place(starts, span.end);
+                rows.write(Row {
+                    id: CellsService.node_id(tree.file, position),
+                    file: tree.file,
+                    span,
+                    start_line: begin.line,
+                    end_line: finish.line,
+                    start_byte: Integer::from(i64::from(u32::from(span.start))),
+                    end_byte: Integer::from(i64::from(u32::from(span.end))),
+                    start_column: begin.column,
+                    end_column: finish.column,
+                });
+            }
         }
     }
 }
