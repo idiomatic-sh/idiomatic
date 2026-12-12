@@ -58,3 +58,23 @@ fn a_noted_word_is_seen_until_the_names_are_cleared() {
         "clearing symbols resets noted words to Nothing"
     );
 }
+
+#[test]
+fn replacing_a_note_preserves_earlier_notes_and_the_unassigned_gap() {
+    let mut symbols = Symbols::default();
+    let notes = super::service::NoteAssignmentService::new(&instrumentation::Off);
+    for (at, value) in [(1_u32, 7_u32), (4, 31), (4, 700)] {
+        notes.set_note(&mut symbols, Symbol::from(at), NameNote::from(value));
+    }
+    assert_eq!(
+        [0_u32, 1, 2, 3, 4, 5]
+            .map(|at| u32::from(NotesService.note_of(&symbols, Symbol::from(at)))),
+        [0, 7, 0, 0, 700, 0],
+        "a repeated assignment only updates its own symbol"
+    );
+    assert_eq!(
+        notes.has_noted_words(&symbols),
+        Noted::Nothing,
+        "an indexed write must not append listed words"
+    );
+}

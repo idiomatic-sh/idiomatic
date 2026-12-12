@@ -85,7 +85,14 @@ fn subject(scenario: Input) -> Value {
             let reader = ImplementationsService.index(&log);
             let first = reader.declared_once(&tree, &mut symbols, name);
             let next = reader.declared_once(&tree, &mut symbols, name);
-            if log.0.load(std::sync::atomic::Ordering::Relaxed) != 1 {
+            let expected_notes = if matches!(scenario, Scenario::Unique) {
+                1
+            } else {
+                2
+            };
+            if log.notes.load(std::sync::atomic::Ordering::Relaxed) != expected_notes {
+                "unexpected note assignments"
+            } else if log.builds.load(std::sync::atomic::Ordering::Relaxed) != 1 {
                 "unexpected index builds"
             } else if first != next {
                 "changed"
@@ -137,30 +144,39 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Count completed name table builds for one file.
+/// Observe the one index build and its assignment for each declaration.
 #[derive(Clone, Debug, Default)]
-struct IndexLog(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct IndexLog {
+    /// Completed index builds.
+    builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Completed note assignments.
+    notes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
 
 impl ryo_language::Instruments for IndexLog {
     type Start = ryo_language::PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
-        assert_eq!(
-            point,
-            ryo_language::PointName::from(
-                "ryo_rust::domain::implementations::service::ImplementationNames.index"
-            )
-        );
         point
     }
     fn leave(&self, start: Self::Start, counts: &[ryo_language::MeasurementCount]) {
-        assert_eq!(
-            start,
-            ryo_language::PointName::from(
-                "ryo_rust::domain::implementations::service::ImplementationNames.index"
-            )
-        );
         assert_eq!(counts.len(), 0);
-        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let counter = if <&str>::from(start)
+            == "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note"
+        {
+            assert_eq!(
+                self.builds.load(std::sync::atomic::Ordering::Relaxed),
+                0,
+                "all writes belong to the first build"
+            );
+            &self.notes
+        } else {
+            assert_eq!(
+                <&str>::from(start),
+                "ryo_rust::domain::implementations::service::ImplementationNames.index"
+            );
+            &self.builds
+        };
+        let _previous = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     fn outcome(&self, _point: Self::Start, _outcome: ryo_language::OutcomeName) {}
 }

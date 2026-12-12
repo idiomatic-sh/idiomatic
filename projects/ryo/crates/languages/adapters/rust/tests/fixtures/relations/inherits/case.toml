@@ -60,3 +60,9 @@ operation = "fill.inherits"
 point = "ryo_rust::domain::implementations::service::ImplementationNames.index"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note"
+calls = 1
+counts = {}

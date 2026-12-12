@@ -104,9 +104,10 @@ impl<I: ryo_language::Instruments> super::interface::Index
         symbols: &mut ryo_language::Symbols,
         name: ryo_language::Symbol,
     ) -> Option<ryo_language::Position> {
-        if ryo_language::Notes::has_noted_words(&ryo_language::NotesService, symbols)
-            == ryo_language::Noted::Nothing
-        {
+        let notes = ryo_language::author::concepts::notes::service::NoteAssignmentService::new(
+            self.instruments,
+        );
+        if ryo_language::Notes::has_noted_words(&notes, symbols) == ryo_language::Noted::Nothing {
             let mark = self
                 .instruments
                 .enter(ryo_language::PointName::from(concat!(
@@ -114,11 +115,7 @@ impl<I: ryo_language::Instruments> super::interface::Index
                     stringify!(::),
                     stringify!(ImplementationNames.index)
                 )));
-            ryo_language::Notes::note_word(
-                &ryo_language::NotesService,
-                symbols,
-                ryo_language::CellWord::from(0),
-            );
+            ryo_language::Notes::note_word(&notes, symbols, ryo_language::CellWord::from(0));
             for at in ryo_language::ElementReads::positions(
                 &ryo_language::ElementReadsService,
                 tree.elements,
@@ -131,10 +128,9 @@ impl<I: ryo_language::Instruments> super::interface::Index
                 else {
                     continue;
                 };
-                let before =
-                    ryo_language::Notes::note_of(&ryo_language::NotesService, symbols, declared);
+                let before = ryo_language::Notes::note_of(&notes, symbols, declared);
                 ryo_language::Notes::set_note(
-                    &ryo_language::NotesService,
+                    &notes,
                     symbols,
                     declared,
                     if before == ryo_language::NameNote::from(0) {
@@ -146,7 +142,7 @@ impl<I: ryo_language::Instruments> super::interface::Index
             }
             self.instruments.leave(mark, &[]);
         }
-        let recorded = ryo_language::Notes::note_of(&ryo_language::NotesService, symbols, name);
+        let recorded = ryo_language::Notes::note_of(&notes, symbols, name);
         if recorded == ryo_language::NameNote::from(0) || recorded == MANY {
             None
         } else {

@@ -12,7 +12,7 @@ use ryo_rust::RustPoint;
 use std::sync::{Arc, Mutex};
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -279,7 +279,7 @@ fn check_reference_batches() -> Result<(), String> {
 
 /// Compare repeated rows and the exact nested owner sequence on both inputs.
 fn check_writer_batches<const N: usize>(
-    writers: [(Relation, &str, &str); N],
+    writers: [(Relation, &'static str, &'static str); N],
     cases: [(&str, [usize; N]); 2],
 ) -> Result<(), String> {
     check_writer_cases(writers, cases.map(|(source, counts)| (source, counts, 0)))
@@ -287,12 +287,15 @@ fn check_writer_batches<const N: usize>(
 
 /// Include the expected cold implementation index builds for each source.
 fn check_writer_cases<const N: usize, const M: usize>(
-    writers: [(Relation, &str, &str); N],
+    writers: [(Relation, &'static str, &'static str); N],
     cases: [(&str, [usize; N], usize); M],
 ) -> Result<(), String> {
     use super::contract::all_columns;
     use super::tables_fake::ColumnSink;
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
+    const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
+    const NOTE: &str =
+        "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note";
     for (source, counts, builds) in cases {
         let log = PointLog::default();
         let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
@@ -337,27 +340,33 @@ fn check_writer_cases<const N: usize, const M: usize>(
                 },
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
-        let events = log.snapshot()?;
-        check_impl_index(&events, source, builds)?;
-        let actual: Vec<_> = events
-            .iter()
-            .map(|event| match event {
-                Event::Enter(name) => (*name, true),
-                Event::Leave(name, _) => (*name, false),
-            })
-            .filter(|(name, _)| {
-                writers
-                    .iter()
-                    .any(|(_, item, point)| name == item || name == point)
-            })
-            .collect();
-        let expected: Vec<_> = writers
+        let actual: Vec<_> = log
+            .snapshot()?
             .into_iter()
-            .flat_map(|(_, item, point)| {
-                let batch = [(item, true), (point, true), (point, false), (item, false)];
-                batch.into_iter().chain(batch)
+            .filter(|event| {
+                let (Event::Enter(name) | Event::Leave(name, _)) = event;
+                matches!(*name, INDEX | NOTE)
+                    || writers
+                        .iter()
+                        .any(|(_, item, point)| name == item || name == point)
             })
             .collect();
+        let mut expected = Vec::new();
+        for (relation, item, point) in writers {
+            for attempt in 0..2 {
+                expected.extend([Event::Enter(item), Event::Enter(point)]);
+                // Only the first inheritance fill indexes the fixture's single struct.
+                if relation == Relation::Inherits && attempt < builds {
+                    expected.extend([
+                        Event::Enter(INDEX),
+                        Event::Enter(NOTE),
+                        Event::Leave(NOTE, 0),
+                        Event::Leave(INDEX, 0),
+                    ]);
+                }
+                expected.extend([Event::Leave(point, 0), Event::Leave(item, 0)]);
+            }
+        }
         assert_eq!(actual, expected, "one batch per request for {source}");
     }
     Ok(())
@@ -736,25 +745,6 @@ fn check_manifest_roles() -> Result<(), String> {
         );
     }
     Ok(())
-}
-
-/// The lazy implementation index is shared by repeated inheritance fills.
-fn check_impl_index(events: &[Event], source: &str, builds: usize) -> Result<(), String> {
-    const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
-    let index: Vec<_> = events
-        .iter()
-        .filter(|event| matches!(event, Event::Enter(INDEX) | Event::Leave(INDEX, _)))
-        .collect();
-    if matches!(
-        (builds, index.as_slice()),
-        (0, []) | (1, [Event::Enter(INDEX), Event::Leave(INDEX, 0)])
-    ) {
-        Ok(())
-    } else {
-        Err(format!(
-            "expected {builds} index builds for {source:?}, observed {index:?}"
-        ))
-    }
 }
 
 /// Each vocabulary request gets exactly one ordered, complete field batch after its kind batch.

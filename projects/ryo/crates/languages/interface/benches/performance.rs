@@ -67,6 +67,10 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/relative_target/case.toml"),
     )?;
+    suite.run::<author_requests::NoteReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/indexed_note/case.toml"),
+    )?;
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
     suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
