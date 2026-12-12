@@ -28,6 +28,7 @@ pub(crate) mod test_tables;
 pub(crate) mod test_worker;
 
 use super::service::{counts, ended, protect, request_ended, rows, seed, with_restricted_frame};
+use crate::run::concepts::evaluate::interface::OutputInstallation as _;
 use crate::test_streams::all_selected;
 use crate::{NodeRows, NodeTable, OperatorCall, PlanInput, ProjectArguments};
 use instrumentation::Off;
@@ -403,7 +404,7 @@ mod worker_contract;
 #[test]
 fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     use crate::prepare::types::{PlanNodeId, StepScope};
-    use crate::run::service::{ended, install, release_frame_nodes, rows, set_coloring};
+    use crate::run::service::{ended, release_frame_nodes, rows, set_coloring};
     use crate::run::types::{
         ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
     };
@@ -427,7 +428,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Empty,
@@ -448,13 +449,13 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         rows(buffers, PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(table_b)),
         StepScope::PerFile,
     );
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(2_u32),
         NodeTable::Materialized(TableHandle::Owned(table_a)),
@@ -488,9 +489,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
 #[test]
 fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     use crate::prepare::types::{PlanNodeId, StepScope};
-    use crate::run::service::{
-        ended, install, protect, release_frame_nodes, rows, set_coloring, table,
-    };
+    use crate::run::service::{ended, protect, release_frame_nodes, rows, set_coloring, table};
     use crate::run::types::{
         ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
     };
@@ -513,14 +512,14 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
     protect(buffers, &[PlanNodeId::from(0_u32)]);
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[11]]))),
         StepScope::PerFile,
     );
     release_frame_nodes(buffers, &[PlanNodeId::from(0_u32)]);
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[22]]))),
@@ -544,14 +543,14 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
     request_ended(buffers);
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(1_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[33]]))),
         StepScope::PerFile,
     );
     protect(buffers, &[PlanNodeId::from(1_u32)]);
-    install(
+    work.driver.install(
         buffers,
         PlanNodeId::from(0_u32),
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(&shape, &[&[44]]))),

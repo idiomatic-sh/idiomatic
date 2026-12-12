@@ -165,6 +165,12 @@ physical_operation!(
     "run.resolve-input",
     "ryo_operators::run::concepts::inputs::service::resolve_input"
 );
+physical_operation!(
+    Install,
+    ProjectReplay,
+    "run.install",
+    "ryo_operators::run::service::install"
+);
 /// Run the measured production body below the regular kernel dispatch.
 pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
 impl<T: ReplayCase<ryo_replay::ComponentKit>, Scope: PhysicalOperation<T>>

@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "63b080764c766e76708dbf0017ec4cc6df2a6cd65ac26d9401a167cfa9ed1370"
 
 [components]
+"run.install" = "src/run/service.rs"
 "prepare.collect-demands" = "src/prepare/concepts/demands/service.rs"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/resources/service.rs"
@@ -39,6 +40,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"run.install" = 1
 "prepare.collect-demands" = 1
 "run.resolve-input" = 1
 "run.first-rows" = 1
@@ -260,3 +262,24 @@ operation = "prepare-union"
 point = "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs"
 calls = 1
 counts = { rows_in = 1, rows_out = 0 }
+
+[[points]]
+operation = "run.install"
+point = "ryo_operators::run::service::install"
+calls = 1
+counts = {}
+outcomes = { FirstWrite = 1 }
+
+[[points]]
+operation = "project"
+point = "ryo_operators::run::service::install"
+calls = 1
+counts = {}
+outcomes = { FirstWrite = 1 }
+
+[[points]]
+operation = "union"
+point = "ryo_operators::run::service::install"
+calls = 1
+counts = {}
+outcomes = { FirstWrite = 1 }

@@ -1,4 +1,5 @@
 //! Compare file-decided stops with the actual prepared worker execution.
+use crate::run::concepts::evaluate::interface::OutputInstallation as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::{self as worker, Work};
 use crate::{
@@ -429,7 +430,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     .unwrap();
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
-    crate::run::service::install(
+    work.driver.install(
         &mut work.worker,
         0.into(),
         NodeTable::Materialized(crate::run::types::TableHandle::Owned(empty_seed)),
@@ -442,7 +443,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
-    crate::run::service::install(
+    work.driver.install(
         &mut work.worker,
         0.into(),
         NodeTable::Materialized(crate::run::types::TableHandle::Owned(populated_seed)),
