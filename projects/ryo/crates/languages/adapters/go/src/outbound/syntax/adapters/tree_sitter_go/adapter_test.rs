@@ -422,4 +422,30 @@ fn succeeds() {
         instruments: crate::fixtures::contract::QuietKit,
     });
     run(CASES, Word::Succeeds, subject);
+
+    // The syntax tree must preserve the exact quoted bytes. Project facts decode
+    // this same import lazily when they need its logical path.
+    let source = br#"package p
+import "f\x6dt"
+"#;
+    let tree = tree_of(source);
+    let mut strings = Vec::new();
+    preorder(&tree, Position::from(0_u32), 0, &mut |at, _depth| {
+        if kind_of(tree.kind_of(at))
+            == crate::domain::syntax::types::Kind::Token(
+                crate::domain::tokens::types::Token::String,
+            )
+        {
+            let span = tree.span_of(at);
+            strings.push((
+                u32::from(span.start),
+                u32::from(span.end),
+                tree.decoded_of(at),
+            ));
+        }
+    });
+    assert_eq!(
+        strings,
+        [(17_u32, 25_u32, ryo_language::TokenText::AsWritten)]
+    );
 }

@@ -1,6 +1,4 @@
-//! The `pieces` service's cases: the nodes and tokens found are kept in the order of the file, and a string keeps what it stands for.
-
-use ryo_language::NameText;
+//! The `pieces` service's cases: the nodes and tokens found are kept in the order of the file, and a string keeps its source span.
 
 use super::interface::Pieces as _;
 use super::service::PiecesService;
@@ -15,7 +13,7 @@ use crate::domain::tokens::types::Token;
 enum Finding {
     /// Nodes over the same bytes, found outer first, and one that starts earlier found last.
     Nodes,
-    /// A string with its value, and a token with none.
+    /// A string and its following operator with their original spans.
     Strings,
 }
 
@@ -37,10 +35,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ),
     },
     Case {
-        name: CaseName("a_string_keeps_its_value_and_a_token_has_none"),
+        name: CaseName("a_string_keeps_its_source_span_before_the_operator"),
         word: Word::Succeeds,
         input: || Finding::Strings,
-        expect: Expect::Value("String x, Add none"),
+        expect: Expect::Value("String 0..3, Add 3..4"),
     },
 ];
 
@@ -62,17 +60,12 @@ fn answer(finding: Input) -> String {
                 .join(", ")
         }
         Finding::Strings => {
-            PiecesService.string(&mut pieces, ByteIndex(0), ByteIndex(3), NameText::from("x"));
+            PiecesService.token(&mut pieces, Token::String, ByteIndex(0), ByteIndex(3));
             PiecesService.token(&mut pieces, Token::Add, ByteIndex(3), ByteIndex(4));
             pieces
                 .lexemes
                 .iter()
-                .map(|each| {
-                    let value = PiecesService
-                        .value_of(&pieces, each)
-                        .map_or("none", <&str>::from);
-                    format!("{:?} {value}", each.kind)
-                })
+                .map(|each| format!("{:?} {}..{}", each.kind, each.span.start.0, each.span.end.0))
                 .collect::<Vec<_>>()
                 .join(", ")
         }

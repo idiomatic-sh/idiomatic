@@ -3,9 +3,15 @@
 use super::interface::Modfile as _;
 use super::service::ModfileService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::extras::types::Extra;
 use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::service::kinds;
-use ryo_language::{ByteSlice, Count, FileTree, TreeRead as _, TreeText as _, finished, writer};
+use crate::domain::syntax::types::Kind;
+use ryo_language::{
+    ByteSlice, Count, FileTree, NameText, Offset, Position, TokenText, TreeRead as _,
+    TreeText as _, finished, writer,
+};
 
 type Input = &'static str;
 type Value = (usize, usize);
@@ -44,4 +50,29 @@ fn subject(source: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+
+    let mut table = FileTree::default();
+    let mut builder = writer(&mut table, Count::from(kinds().count()));
+    let mut out = GoTreeWriter {
+        builder: &mut builder,
+    };
+    let word = Kind::Extra(Extra::ModWord);
+    out.enter(Kind::Extra(Extra::ModFile), Offset::from(0_u32));
+    out.token(word, Offset::from(0_u32), Offset::from(6_u32), None);
+    out.token(
+        word,
+        Offset::from(6_u32),
+        Offset::from(12_u32),
+        Some(NameText::from("path")),
+    );
+    out.leave(Offset::from(12_u32));
+    let built = finished(&mut builder);
+    assert_eq!(
+        built.decoded_of(Position::from(1_u32)),
+        TokenText::AsWritten
+    );
+    assert_eq!(
+        built.decoded_of(Position::from(2_u32)),
+        TokenText::Decoded(NameText::from("path"))
+    );
 }

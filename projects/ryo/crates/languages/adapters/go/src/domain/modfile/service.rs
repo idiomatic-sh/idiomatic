@@ -16,9 +16,14 @@ impl Output for GoTreeWriter<'_, '_> {
             .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);
     }
 
-    fn token(&mut self, kind: Kind, start: Offset, end: Offset, _decoded: Option<NameText<'_>>) {
-        self.builder
-            .token(kind_bits(kind), FieldCode::from(0_u16), start, end);
+    fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
+        let field = FieldCode::from(0_u16);
+        match decoded {
+            Some(text) => self
+                .builder
+                .decoded_token(kind_bits(kind), field, start, end, text),
+            None => self.builder.token(kind_bits(kind), field, start, end),
+        }
     }
 
     fn leave(&mut self, end: Offset) {
