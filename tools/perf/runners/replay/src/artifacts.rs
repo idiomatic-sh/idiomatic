@@ -20,6 +20,8 @@ pub(crate) struct Artifacts {
     pub operations: BTreeMap<RecordedOperation, Calls>,
     /// Canonical production files for independently selected component operations.
     pub components: BTreeMap<RecordedOperation, PathBuf>,
+    /// Named production clocks whose single span must enclose all measured calls.
+    pub entry_clocks: BTreeMap<RecordedOperation, RecordedName>,
     /// Verified artifact bytes keyed by their relative paths.
     pub files: BTreeMap<PathBuf, VerifiedArtifactBytes>,
     /// Input paths in manifest order.

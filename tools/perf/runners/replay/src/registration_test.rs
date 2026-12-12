@@ -300,3 +300,29 @@ fn one_selector_cannot_register_different_case_types() {
             .contains("multiple replay implementations registered for sample")
     );
 }
+
+#[test]
+fn sibling_with_the_same_counts_cannot_claim_the_enclosing_clock() {
+    let capture = Capture::load(&Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point"),
+    ))
+    .expect("nested capture");
+    let operation = OperationId::new("nested-entry");
+    let kit = RecordingKit::default();
+    let outer = kit.enter("component.outer".into());
+    let inner = kit.enter("component.inner".into());
+    kit.leave(inner, &[]);
+    kit.leave(outer, &[]);
+    kit.verify_points(&capture, operation)
+        .expect("one enclosing production span");
+
+    let sibling = RecordingKit::default();
+    let first = sibling.enter("component.outer".into());
+    sibling.leave(first, &[]);
+    let second = sibling.enter("component.inner".into());
+    sibling.leave(second, &[]);
+    let error = sibling
+        .verify_points(&capture, operation)
+        .expect_err("identical point counts cannot turn siblings into one call");
+    assert!(error.to_string().contains("component-clock"));
+}
