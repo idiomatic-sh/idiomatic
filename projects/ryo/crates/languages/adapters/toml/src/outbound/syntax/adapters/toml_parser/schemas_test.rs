@@ -180,5 +180,19 @@ fn subject(given: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    use toml_parser::{ParseError, Span};
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let refusals = [
+        ParseError::new("document"),
+        ParseError::new("context").with_context(Span::new_unchecked(0, 5)),
+        ParseError::new("token")
+            .with_context(Span::new_unchecked(0, 5))
+            .with_unexpected(Span::new_unchecked(4, 5)),
+    ];
+    let reports = super::reports(super::TomlText("k = 1"), &refusals);
+    let spans = reports
+        .into_iter()
+        .map(|report| usize::from(report.start)..usize::from(report.end))
+        .collect::<Vec<_>>();
+    assert_eq!(spans, [0..0, 0..5, 4..5]);
 }

@@ -85,27 +85,25 @@ pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseR
     {
         errors.push(error);
     }
-    let parsed = errors.iter().map(|error| {
-        let span = error.span().unwrap_or_default();
-        ParseReport {
-            message: ReportMessage(error.message().to_owned()),
-            start: Count::from(span.start),
-            end: Count::from(span.end),
-        }
-    });
+    let parsed = errors
+        .iter()
+        .map(|error| (ReportMessage(error.message().to_owned()), error.span()));
     let decoded = refusals.iter().map(|error| {
-        let span = error
+        let location = error
             .unexpected()
             .or_else(|| error.context())
-            .unwrap_or_default();
-        ParseReport {
-            message: ReportMessage(error.description().to_owned()),
-            start: Count::from(span.start()),
-            end: Count::from(span.end()),
-        }
+            .map(|span| span.start()..span.end());
+        (ReportMessage(error.description().to_owned()), location)
     });
     let mut said: Vec<ParseReport> = Vec::new();
-    for each in parsed.chain(decoded) {
+    for (message, location) in parsed.chain(decoded) {
+        // A document-wide diagnostic points to byte zero and highlights no text.
+        let span = location.unwrap_or(0..0);
+        let each = ParseReport {
+            message,
+            start: Count::from(span.start),
+            end: Count::from(span.end),
+        };
         if !said.contains(&each) {
             said.push(each);
         }
