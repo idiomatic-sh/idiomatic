@@ -1,3 +1,7 @@
+## 0.2.5
+
+Use the Rust spec that distinguishes local data structs from unrelated collaborator traits.
+
 ## 0.2.4
 
 Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.

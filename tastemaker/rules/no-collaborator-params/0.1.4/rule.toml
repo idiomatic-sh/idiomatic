@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait as a parameter or generic/where bound, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. When a direct parameter resolves via crate or a sibling module to a local data struct, the name of an unrelated facade trait does not turn it into a collaborator. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on a function's own generic parameters or direct parameter types are checked. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing inherent `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. Trait declarations, trait implementations (`impl Trait for Type`), crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -408,7 +408,24 @@ let param-obj-traits = select l."fn" as "fn", l."file" as "file", l."span" as "s
 let plist-trait-obj-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."trait_name" as "trait_name" from param-obj-traits as l join collaborators as r on l."trait_name" = r."trait_name";
 let param-ptypes-all = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."ptype" as "ptype", r."leaf_name" as "leaf_name" from cand-param-unwrapped as l join ptype-leaf as r on l."ty" = r."ptype";
 let param-direct-ptypes = antijoin(left=param-ptypes-all, right=anchored-ptypes, left-on=["ptype"], right-on=["ptype"]);
-let plist-ptype-matched = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "trait_name" from param-direct-ptypes as l join collaborators as r on l."leaf_name" = r."trait_name";
+let candidate-params = select l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "trait_name", l."ptype" as "ptype" from param-direct-ptypes as l join collaborators as r on l."leaf_name" = r."trait_name";
+let candidate-paths = select l."ptype" as "ptype", l."file" as "file", l."trait_name" as "name", r."target" as "target" from candidate-params as l join ptype-ref-res as r on l."ptype" = r."ptype";
+let data-structs = antijoin(left=prod-structs, right=collab-structs, left-on=["sname"], right-on=["sname"]);
+let struct-files = select l."sname" as "name", l."file" as "file", r."package" as "package" from data-structs as l join prod-struct-pkgs as r on l."sid" = r."sid";
+let struct-modules = replace(from=struct-files, text="file", pattern="^.*[/]src/|[.]rs$", replacement="", output="module");
+let struct-paths = replace(from=struct-modules, text="module", pattern="/", replacement="::", output="module_path");
+let crate-params = select l."ptype" as "ptype", l."name" as "name", l."target" as "target", r."package" as "package" from candidate-paths as l join "file-package" as r on l."file" = r."path" where starts_with(l."target", "crate::");
+let crate-paths = replace(from=crate-params, text="target", pattern="^crate::|::[^:]+$", replacement="", output="module_path");
+let crate-data = select l."ptype" as "ptype" from crate-paths as l join struct-paths as r on l."package" = r."package" and l."module_path" = r."module_path" and l."name" = r."name";
+let sibling-params = select * from candidate-paths where starts_with(target, "super::");
+let sibling-dirs = replace(from=sibling-params, text="file", pattern="/[^/]*$", replacement="", output="directory");
+let sibling-paths = replace(from=sibling-dirs, text="target", pattern="^super::|::[^:]+$", replacement="", output="module_name");
+let struct-dirs = replace(from=struct-files, text="file", pattern="/[^/]*$", replacement="", output="directory");
+let sibling-structs = replace(from=struct-dirs, text="file", pattern="^.*/|[.]rs$", replacement="", output="module_name");
+let sibling-data = select l."ptype" as "ptype" from sibling-paths as l join sibling-structs as r on l."directory" = r."directory" and l."module_name" = r."module_name" and l."name" = r."name";
+let local-data = union(left=crate-data, right=sibling-data);
+let candidate-collaborators = antijoin(left=candidate-params, right=local-data, left-on=["ptype"], right-on=["ptype"]);
+let plist-ptype-matched = project(from=candidate-collaborators, columns=["file", "span", "fn_name", "trait_name"]);
 let plist-direct-matched = union(left=plist-trait-obj-matched, right=plist-ptype-matched);
 let param-direct-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "leaf_name", r."target" as "raw_target" from param-direct-ptypes as l join ptype-refs as r on l."ptype" = r."ptype";
 let param-bare-raw = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."raw_target" as "param_name" from param-direct-raw as l where not glob_any(l."raw_target", "*::*");
@@ -1492,4 +1509,59 @@ pub fn smuggle_direct<P: ColumnPool>(pool: &P) -> usize {
 then.findings = [
   { path = 'crates/engine/src/service.rs', line = 31 },
   { path = 'crates/engine/src/service.rs', line = 35 },
+]
+
+[[scenarios]]
+id = 'facade-name-shared-with-local-struct'
+scenario = 'A facade does not turn another package’s imported struct into an injected service. Actual facade parameters still fail.'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/provider", "crates/reader"]
+resolver = "3"
+'''
+given.files.'crates/provider/Cargo.toml' = '''
+[package]
+name = "provider"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/provider/src/service.rs' = '''
+pub(crate) trait Index { fn read(&self); }
+struct Worker<I> { instruments: I }
+impl<I: Instruments> Index for Worker<I> {
+    fn read(&self) { self.instruments.record("read"); }
+}
+fn inject(index: &impl Index) { index.read() }
+'''
+given.files.'crates/reader/Cargo.toml' = '''
+[package]
+name = "reader"
+version = "0.1.0"
+edition = "2024"
+'''
+given.files.'crates/reader/src/input/types.rs' = '''
+pub(crate) struct Index(pub usize);
+'''
+given.files.'crates/reader/src/input/service.rs' = '''
+use super::types::{Index, Other};
+fn read(value: &Index) -> usize { value.0 }
+fn via_dyn(index: &dyn provider::Index) { index.read() }
+'''
+given.files.'crates/reader/src/consume/service.rs' = '''
+use crate::input::types::Index;
+fn read(value: &Index) -> usize { value.0 }
+fn external(value: &provider::Index) {}
+fn wrong_module(value: &crate::unrelated::Index) {}
+use crate::input::types::Index as Value;
+fn nested(value: &Option<Box<Value>>) {}
+fn wrapper(value: &Option<Box<dyn provider::Index>>) {}
+fn bound<T: provider::Index>(value: T) {}
+'''
+then.findings = [
+  { path = 'crates/provider/src/service.rs', line = 6 },
+  { path = 'crates/reader/src/input/service.rs', line = 3 },
+  { path = 'crates/reader/src/consume/service.rs', line = 3 },
+  { path = 'crates/reader/src/consume/service.rs', line = 4 },
+  { path = 'crates/reader/src/consume/service.rs', line = 7 },
+  { path = 'crates/reader/src/consume/service.rs', line = 8 },
 ]

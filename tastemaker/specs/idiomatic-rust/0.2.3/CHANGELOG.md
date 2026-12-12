@@ -1,3 +1,7 @@
+## 0.2.3
+
+Use the module-aware collaborator parameter check.
+
 ## 0.2.2
 
 - Place `no-unwrap-or-default@0.1.0`, `no-ignored-port-params@0.1.0`, and `no-conditional-contract-test@0.1.0` across production Rust code and contract fixtures.

@@ -1,5 +1,9 @@
 # no-collaborator-params
 
+## 0.1.4
+
+Check the module and package of local data structs before matching direct parameters by trait name. Keep trait objects, bounds, collaborator structs and unresolved paths subject to the existing checks.
+
 ## 0.1.3
 
 Precision fixes for `*Env` associated-type qualification and service-struct field storage resolution:
