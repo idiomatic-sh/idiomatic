@@ -22,6 +22,18 @@ sha256 = "b929ee2575730454330c75cb4e8e504403733fda3bede4f38e40446c8f549bfd"
 
 [[points]]
 operation = "language.connection.fill_and_read"
+point = "performance::suites::connection::ConnTokenLinkFill.fill"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "performance::suites::connection::ConnTokenLinkFill.fill_key"
+calls = 10
+counts = { key_count = 10, key_ordinal = 10 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
 point = "language.fill.token_link"
 calls = 20
 counts = { rows = 73 }

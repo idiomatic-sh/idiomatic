@@ -379,3 +379,37 @@ fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
     assert_eq!(answer.refused.len(), 0_usize);
     assert_eq!(writer.workspace_rows, 0_usize);
 }
+
+#[test]
+fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows() {
+    let connection = make_conn(
+        ("alpha", "1.0.0"),
+        &[],
+        &[],
+        &["pkg.cfg"],
+        NoteLog::default(),
+        ok_mode(Vec::new(), Vec::new(), true),
+    );
+    let port = LanguagePortService::new(Languages(vec![connection]), Off);
+    with_req(&[], &[], |requested| {
+        let empty = ProjectToRead {
+            wanted: &[],
+            ..*requested
+        };
+        let mut symbols = Symbols::default();
+        let mut sink = CountingWriter::default();
+        assert_eq!(port.project_entries(&empty).0.len(), 0);
+        let _skipped = port
+            .project(&empty, &mut symbols, &mut sink)
+            .expect("no demand");
+        assert_eq!(sink.workspace_rows, 0);
+        assert_eq!(
+            port.project_entries(requested).0,
+            vec![file_path("pkg.cfg")]
+        );
+        let _answered = port
+            .project(requested, &mut symbols, &mut sink)
+            .expect("requested");
+        assert_eq!(sink.workspace_rows, 1);
+    });
+}
