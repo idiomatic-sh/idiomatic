@@ -2,16 +2,17 @@
 
 use crate::outbound::corpus::memory::{expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
+use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::memory::factory::sysinfo as sysinfo_memory;
 use ryo_query::outbound::memory::interface::MemoryPort as _;
-use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget};
+use ryo_query::outbound::memory::types::{BudgetBasisPoints, MemoryBudget, MemoryBytes};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::marker::PhantomData;
 
 /// Prepared state for [`MemoryReplay`].
 pub(crate) struct MemoryState<I> {
-    /// Corpus file count used to vary requested budget basis points deterministically.
-    files: usize,
+    /// Policy fixed before the timed probe.
+    policy: MemoryBudget,
     /// Recording measurement kit.
     kit: I,
 }
@@ -36,10 +37,12 @@ where
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = load_corpus(capture)?;
+        let bps = u16::try_from(5000_usize.saturating_add(fixture.files.len().saturating_mul(100)))
+            .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = expected_lines(capture, "query.memory\t")?;
         Ok(Preparation {
             prepared: MemoryState {
-                files: fixture.files.len(),
+                policy: MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(bps)),
                 kit,
             },
             expected,
@@ -47,18 +50,18 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let bps = u16::try_from(5000_usize.saturating_add(state.files.saturating_mul(100)))
-            .unwrap_or(9000_u16);
-        let adapter = sysinfo_memory(
-            MemoryBudget::FractionOfTotal(BudgetBasisPoints::from(bps)),
-            state.kit.clone(),
-        );
+        let adapter = sysinfo_memory(state.policy, state.kit.clone());
         let budget = adapter
             .budget()
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let resident = adapter
             .resident_bytes()
             .map_err(|err| ReplayError::new(err.to_string()))?;
+        if budget.0 == u64::MAX || resident.0 == u64::MAX {
+            return Err(ReplayError::new(
+                "fractional budget and resident bytes must be finite",
+            ));
+        }
         Ok(vec![format!(
             "query.memory\tbudget_pos={}\tresident_pos={}",
             budget.0 > 0,
@@ -74,5 +77,72 @@ where
             Ok(rows) => matches_rows(checks, "query.memory summary", expected, &rows),
             Err(err) => checks.check("query.memory summary", Err(err)),
         }
+    }
+}
+
+/// One budget request without the separate process probe.
+pub(crate) struct ExactBudgetReplay<const UNBOUNDED: bool>;
+
+impl<I: Instruments, const UNBOUNDED: bool> ReplayCase<I> for ExactBudgetReplay<UNBOUNDED> {
+    const OPERATION: OperationId = OperationId::new(if UNBOUNDED {
+        "query.memory.unbounded"
+    } else {
+        "query.memory.bytes"
+    });
+    type Prepared = MemoryState<I>;
+    type Expected = MemoryBytes;
+    type Output<'a>
+        = Result<MemoryBytes, MemoryError>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        // The independent reference already records the exact aggregate byte count.
+        let rows = expected_lines(capture, "query.budget\t")?;
+        let [row] = rows.as_slice() else {
+            return Err(ReplayError::new("expected one captured budget"));
+        };
+        let recorded = row
+            .split('\t')
+            .find_map(|part| part.strip_prefix("bytes="))
+            .and_then(|bytes| bytes.parse::<u64>().ok())
+            .ok_or_else(|| ReplayError::new("missing budget byte count"))?;
+        let fixture = load_corpus(capture)?;
+        let bytes: usize = fixture.files.iter().map(|file| file.bytes().len()).sum();
+        Ok(Preparation {
+            prepared: MemoryState {
+                policy: if UNBOUNDED {
+                    MemoryBudget::Unbounded
+                } else {
+                    MemoryBudget::Bytes(MemoryBytes::from(
+                        u64::try_from(bytes).map_err(|err| ReplayError::new(err.to_string()))?,
+                    ))
+                },
+                kit,
+            },
+            expected: MemoryBytes::from(if UNBOUNDED { u64::MAX } else { recorded }),
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        sysinfo_memory(state.policy, state.kit.clone()).budget()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "exact budget bytes",
+            match actual {
+                Ok(bytes) if bytes == *expected => Ok(()),
+                other => Err(ReplayError::new(format!(
+                    "expected {expected:?}, observed {other:?}"
+                ))),
+            },
+        );
     }
 }
