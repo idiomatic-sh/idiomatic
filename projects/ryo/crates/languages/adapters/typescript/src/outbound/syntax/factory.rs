@@ -7,5 +7,5 @@
 pub(crate) fn oxc_parser(
     instruments: impl ryo_language::Instruments,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort {
-    super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter { instruments }
+    super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter::new(instruments)
 }

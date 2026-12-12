@@ -11,8 +11,12 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
-use ryo_language::{Count, FileTree, TreeText as _, finished, writer};
+use ryo_language::{
+    Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
+    finished, writer,
+};
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use strum::EnumCount as _;
 
 /// Adapter test question.
@@ -96,9 +100,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxOxcParserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    };
+    let adapter = SyntaxOxcParserAdapter::new(crate::fixtures::contract::QuietKit);
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::EmptyRoot => {
@@ -174,16 +176,40 @@ fn subject(ask: Input) -> Value {
                 String::new()
             }
         }
-        Ask::PiggybackedSemanticsMatchesStandalone => check_piggybacked_semantics(&adapter),
+        Ask::PiggybackedSemanticsMatchesStandalone => check_piggybacked_semantics(),
+    }
+}
+
+/// Completed production passes, in completion order.
+#[derive(Clone, Debug, Default)]
+struct OxcPassLog(Arc<Mutex<Vec<PointName>>>);
+
+impl Instruments for OxcPassLog {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> PointName {
+        point
+    }
+    fn leave(&self, start: PointName, _counts: &[MeasurementCount]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(start);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+impl OxcPassLog {
+    fn completed(&self) -> Vec<PointName> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
 /// Verifies standalone `read_semantics`, `GraphOnly` + `NodesOnly`, and `Full` produce identical
 /// semantics and control-flow facts across TypeScript, TSX, and JavaScript samples (including
 /// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
-fn check_piggybacked_semantics(
-    adapter: &SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit>,
-) -> String {
+fn check_piggybacked_semantics() -> String {
+    let log = OxcPassLog::default();
+    let adapter = SyntaxOxcParserAdapter::new(log.clone());
     let samples = [
         (
             Dialect::TypeScript,
@@ -204,7 +230,7 @@ fn check_piggybacked_semantics(
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
         let mut scratch =
-            <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
+            <SyntaxOxcParserAdapter<OxcPassLog> as crate::outbound::syntax::interface::SyntaxPort>::Scratch::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,
@@ -214,6 +240,17 @@ fn check_piggybacked_semantics(
         ) {
             return format!("walk failed unexpectedly for {dialect:?}: {err:?}");
         }
+        assert_eq!(
+            log.completed(),
+            [
+                PointName::from(
+                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+                ),
+                PointName::from(
+                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read"
+                ),
+            ]
+        );
         let finalized = finished(&mut file_writer);
         let mut standalone = SemanticFacts::default();
         adapter.read_semantics(
@@ -223,66 +260,118 @@ fn check_piggybacked_semantics(
             &mut scratch,
             &mut standalone,
         );
-        let mut graph_flow = FlowFacts::default();
-        let mut graph_piggybacked = SemanticFacts::default();
-        adapter.read_flow(
-            FlowInput {
-                text: SyntaxSource(source.as_bytes()),
-                dialect,
-                scope: FlowScope::GraphOnly,
-            },
+        assert_eq!(
+            log.completed(),
+            [PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts"
+            )]
+        );
+        adapter.read_patterns(
+            SyntaxSource(source.as_bytes()),
+            finalized,
+            &buffers.decoded,
+            Some(&standalone),
+            &mut buffers.patterns,
+        );
+        assert_eq!(
+            log.completed(),
+            [PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
+            )]
+        );
+        if let Err(error) = check_flow_passes(
+            &adapter,
+            &log,
+            dialect,
+            source,
             finalized,
             &mut scratch,
-            &mut graph_flow,
-            Some(&mut graph_piggybacked),
-        );
-        if !graph_flow.steps.is_empty() || !graph_flow.members.is_empty() {
-            return format!("GraphOnly unexpectedly populated steps or members for {dialect:?}");
-        }
-        let mut full_flow = FlowFacts::default();
-        let mut piggybacked = SemanticFacts::default();
-        adapter.read_flow(
-            FlowInput {
-                text: SyntaxSource(source.as_bytes()),
-                dialect,
-                scope: FlowScope::Full,
-            },
-            finalized,
-            &mut scratch,
-            &mut full_flow,
-            Some(&mut piggybacked),
-        );
-        adapter.read_flow(
-            FlowInput {
-                text: SyntaxSource(source.as_bytes()),
-                dialect,
-                scope: FlowScope::NodesOnly,
-            },
-            finalized,
-            &mut scratch,
-            &mut graph_flow,
-            None,
-        );
-        if standalone != piggybacked
-            || standalone != graph_piggybacked
-            || graph_flow != full_flow
-            || full_flow.blocks.is_empty()
-            || full_flow.steps.is_empty()
-            || full_flow.members.is_empty()
-        {
-            return format!(
-                "semantics or split flow diverged for {dialect:?}: standalone={standalone:?} graph={graph_piggybacked:?} full={piggybacked:?}"
-            );
+            &standalone,
+        ) {
+            return error;
         }
     }
     String::new()
 }
 
+/// Compare graph-only, full and nodes-only work with the standalone semantic pass.
+fn check_flow_passes(
+    adapter: &SyntaxOxcParserAdapter<OxcPassLog>,
+    log: &OxcPassLog,
+    dialect: Dialect,
+    source: &str,
+    finalized: &FileTree,
+    scratch: &mut super::types::OxcWalkScratch,
+    standalone: &SemanticFacts,
+) -> Result<(), String> {
+    let pass = PointName::from(
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
+    );
+    let graph = PointName::from(
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph",
+    );
+    let mut graph_flow = FlowFacts::default();
+    let mut graph_piggybacked = SemanticFacts::default();
+    adapter.read_flow(
+        FlowInput {
+            text: SyntaxSource(source.as_bytes()),
+            dialect,
+            scope: FlowScope::GraphOnly,
+        },
+        finalized,
+        scratch,
+        &mut graph_flow,
+        Some(&mut graph_piggybacked),
+    );
+    assert_eq!(log.completed(), [graph, pass]);
+    if !graph_flow.steps.is_empty() || !graph_flow.members.is_empty() {
+        return Err(format!(
+            "GraphOnly unexpectedly populated steps or members for {dialect:?}"
+        ));
+    }
+    let mut full_flow = FlowFacts::default();
+    let mut piggybacked = SemanticFacts::default();
+    adapter.read_flow(
+        FlowInput {
+            text: SyntaxSource(source.as_bytes()),
+            dialect,
+            scope: FlowScope::Full,
+        },
+        finalized,
+        scratch,
+        &mut full_flow,
+        Some(&mut piggybacked),
+    );
+    assert_eq!(log.completed(), [graph, pass]);
+    adapter.read_flow(
+        FlowInput {
+            text: SyntaxSource(source.as_bytes()),
+            dialect,
+            scope: FlowScope::NodesOnly,
+        },
+        finalized,
+        scratch,
+        &mut graph_flow,
+        None,
+    );
+    assert_eq!(log.completed(), [pass]);
+    if *standalone != piggybacked
+        || *standalone != graph_piggybacked
+        || graph_flow != full_flow
+        || full_flow.blocks.is_empty()
+        || full_flow.steps.is_empty()
+        || full_flow.members.is_empty()
+    {
+        return Err(format!(
+            "semantics or split flow diverged for {dialect:?}: standalone={standalone:?} graph={graph_piggybacked:?} full={piggybacked:?}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn succeeds() {
-    let adapter = SyntaxOxcParserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    };
+    let adapter = SyntaxOxcParserAdapter::new(crate::fixtures::contract::QuietKit);
     check(&adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

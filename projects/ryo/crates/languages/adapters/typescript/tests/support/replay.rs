@@ -49,6 +49,20 @@ impl RowProvider for Provider {
     }
 }
 
+/// Select the complete lazy pass and the narrower projections independently.
+fn register_oxc(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow" => ("oxc.read_flow", "flow_edge", "input.ts"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph" => ("oxc.project_graph", "flow_edge", "input.ts"),
+        PatternParse at "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts" => ("oxc.pattern_facts", "pattern_parse", "input.ts"),
+        BindingRead at "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts" => ("oxc.semantic_facts", "binding_read", "input.ts"),
+        SyntaxChild at "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree" => ("oxc.write_tree", "syntax_child", "input.ts"),
+    );
+    Ok(())
+}
+
 /// Register each independently selectable fixture with the verified replay suite.
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
@@ -90,6 +104,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "notes.extract",
         "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
     );
+    register_oxc(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         VueComment as Comment at "ryo_typescript::outbound::embedded::adapters::vue::adapter::EmbeddedVueAdapter.blocks" => ("embedded.vue", "embedded", "input.vue"),
         SvelteComment as Comment at "ryo_typescript::outbound::embedded::adapters::svelte::adapter::EmbeddedSvelteAdapter.blocks" => ("embedded.svelte", "embedded", "input.svelte"),

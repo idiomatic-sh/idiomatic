@@ -7,6 +7,7 @@
 //! high-bit namespace starting at `PATTERN_ELEMENT_BASE` (`0xC000_0000`).
 
 use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_ELEMENT_BASE, UNKNOWN_FLAGS};
+use super::super::types::OxcPasses;
 use super::super::types::{Carrier, PatternFlags, PatternForm, PatternOrigin, PatternReach};
 use crate::domain::file_view::types::{
     CarrierFacts, PatternElementFact, PatternFacts, PatternFlagStatus, PatternFlagText,
@@ -412,7 +413,7 @@ impl<'a> Visit<'a> for PatternElementCollector<'_> {
 }
 
 /// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
-pub(in super::super) fn collect_patterns(
+fn collect_patterns(
     bytes: ByteSlice<'_>,
     tree: &FileTree,
     decoded: &TokenSpellings,
@@ -514,4 +515,38 @@ fn slice(source: NameText<'_>, span: Span) -> NameText<'_> {
             )
             .unwrap_or_default(),
     )
+}
+
+/// The Oxc adapter's patterns pass over one file.
+pub(in super::super) trait PatternCollection {
+    /// Collect the regular-expression patterns requested for one file.
+    fn pattern_facts(
+        &self,
+        bytes: ByteSlice<'_>,
+        tree: &FileTree,
+        decoded: &TokenSpellings,
+        semantics: Option<&SemanticFacts>,
+        out: &mut PatternFacts,
+    );
+}
+
+impl<I: ryo_language::Instruments> PatternCollection for OxcPasses<I> {
+    fn pattern_facts(
+        &self,
+        bytes: ByteSlice<'_>,
+        tree: &FileTree,
+        decoded: &TokenSpellings,
+        semantics: Option<&SemanticFacts>,
+        out: &mut PatternFacts,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OxcPasses.pattern_facts)
+            )));
+        collect_patterns(bytes, tree, decoded, semantics, out);
+        self.instruments.leave(mark, &[]);
+    }
 }

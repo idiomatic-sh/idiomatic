@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "5b7f98f51124bdde56c3d078ae5101ecfdae93caeccfe071de192928130f27c0"
 
 [components]
+"oxc.semantic_facts" = "src/outbound/syntax/adapters/oxc_parser/semantics/service.rs"
 "fill.binding_read" = "src/domain/relations/collections/relations/binding_read/item.rs"
 
 [operations]
+"oxc.semantic_facts" = 1
 "fill.binding_read" = 1
 
 [[points]]
@@ -25,4 +27,14 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"oxc.semantic_facts" = ["decoded-rows"]
 "fill.binding_read" = ["decoded-rows"]
+
+[entry_clocks]
+"oxc.semantic_facts" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts"
+
+[[points]]
+operation = "oxc.semantic_facts"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts"
+calls = 1
+counts = {}

@@ -8,6 +8,7 @@ use super::super::arena::service::{
 };
 use super::super::constants::NO_INDEX;
 use super::super::semantics::service::collect_semantics;
+use super::super::types::OxcPasses;
 use super::super::types::{
     DraftStep, FlatArena, FlowDraft, NodeIndex, OxcWalkScratch, PieceHandle, PieceRef,
     WrittenNodePosition,
@@ -32,7 +33,7 @@ use ryo_language::{
 /// intermediate draft buffering. `live` is the reach of control once a loop whose test is the
 /// literal `true` exits only through a break, as oxlint's walk finds it with oxc's
 /// `is_infinite_loop_start`.
-pub(in super::super) fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
+fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
     out.blocks.clear();
     out.edges.clear();
     let Some(cfg) = semantic.cfg() else {
@@ -414,5 +415,25 @@ fn remap_flow_and_semantics(
         sem_out
             .redeclarations
             .sort_unstable_by_key(|entry| entry.at);
+    }
+}
+
+/// Project blocks and edges from an existing CFG. The enclosing `read_flow` clock includes parsing and CFG construction.
+pub(in super::super) trait OxcGraphCollection {
+    /// Project a completed control-flow graph into blocks and edges.
+    fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
+}
+
+impl<I: ryo_language::Instruments> OxcGraphCollection for OxcPasses<I> {
+    fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OxcPasses.project_graph)
+            )));
+        collect_flow_graph(semantic, out);
+        self.instruments.leave(mark, &[]);
     }
 }

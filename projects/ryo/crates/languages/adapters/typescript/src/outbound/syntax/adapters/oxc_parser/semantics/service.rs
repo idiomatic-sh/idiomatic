@@ -1,9 +1,15 @@
 //! Lazy `oxc_semantic` binding facts and semantic early-error collection mapped onto finalized
 //! `FileTree` positions.
 
+use super::super::arena::service::{
+    clear_and_shrink_sorted_idents, return_allocator, take_allocator,
+};
 use super::super::projection::service::declaration_start;
 use super::super::schemas::{parse_options, source_type_of};
-use super::super::types::{DraftRedeclaration, DraftReference, FlowDraft, IdentPlace};
+use super::super::types::OxcPasses;
+use super::super::types::{
+    DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcWalkScratch,
+};
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
 use crate::domain::file_view::types::{
     DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
@@ -246,4 +252,48 @@ pub(in super::super) fn collect_semantics(
         sorted_idents,
         out,
     );
+}
+
+/// The Oxc adapter's semantics pass over one file.
+pub(in super::super) trait SemanticAnalysis {
+    /// Perform the on-demand standalone semantic pass, including scratch recycling.
+    fn semantic_facts(
+        &self,
+        text: SyntaxSource<'_>,
+        dialect: Dialect,
+        tree: &FileTree,
+        scratch: &mut OxcWalkScratch,
+        out: &mut SemanticFacts,
+    );
+}
+
+impl<I: ryo_language::Instruments> SemanticAnalysis for OxcPasses<I> {
+    fn semantic_facts(
+        &self,
+        text: SyntaxSource<'_>,
+        dialect: Dialect,
+        tree: &FileTree,
+        scratch: &mut OxcWalkScratch,
+        out: &mut SemanticFacts,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OxcPasses.semantic_facts)
+            )));
+        let allocator = take_allocator(scratch);
+        collect_semantics(
+            text,
+            dialect,
+            tree,
+            &allocator,
+            &mut scratch.sorted_idents,
+            out,
+        );
+        return_allocator(scratch, allocator);
+        clear_and_shrink_sorted_idents(scratch);
+        self.instruments.leave(mark, &[]);
+    }
 }

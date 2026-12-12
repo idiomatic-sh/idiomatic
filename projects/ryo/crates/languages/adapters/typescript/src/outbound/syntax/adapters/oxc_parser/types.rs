@@ -386,3 +386,10 @@ pub(crate) struct DraftStep {
 /// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
 #[derive(Debug, Default)]
 pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);
+
+/// File-level parser passes bound to the adapter's single instrument kit.
+#[derive(Debug)]
+pub(super) struct OxcPasses<I> {
+    /// The instrument kit supplied by the language composition root.
+    pub(super) instruments: I,
+}

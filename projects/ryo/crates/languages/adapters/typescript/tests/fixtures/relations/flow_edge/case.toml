@@ -13,9 +13,13 @@ roles = ["expected"]
 sha256 = "ae544c097d76d28431de4575bd937bb2624539a46cbabd51d77e8010277467a3"
 
 [components]
+"oxc.read_flow" = "src/outbound/syntax/adapters/oxc_parser/adapter.rs"
+"oxc.project_graph" = "src/outbound/syntax/adapters/oxc_parser/flow/service.rs"
 "fill.flow_edge" = "src/domain/relations/collections/relations/flow_edge/item.rs"
 
 [operations]
+"oxc.read_flow" = 1
+"oxc.project_graph" = 1
 "fill.flow_edge" = 1
 
 [[points]]
@@ -25,4 +29,22 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"oxc.read_flow" = ["decoded-rows"]
+"oxc.project_graph" = ["decoded-rows"]
 "fill.flow_edge" = ["decoded-rows"]
+
+[entry_clocks]
+"oxc.read_flow" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow"
+"oxc.project_graph" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph"
+
+[[points]]
+operation = "oxc.project_graph"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "oxc.read_flow"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow"
+calls = 1
+counts = {}
