@@ -212,3 +212,11 @@ pub(crate) enum StepResult {
     /// Fused multi-branch union of compatible `Direct` chains.
     Union(Vec<ChainState>),
 }
+
+/// Compiled [`TreePattern`] paired with output columns remapped to emitted hit slots `0..emit_regs.len()`.
+pub(crate) struct BuiltPattern {
+    /// Canonical multi-hop tree pattern ready for deduplication.
+    pub pattern: TreePattern,
+    /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.
+    pub remapped_output: Box<[PrefixOutCol]>,
+}

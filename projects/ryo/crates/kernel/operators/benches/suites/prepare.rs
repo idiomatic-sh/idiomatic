@@ -704,6 +704,13 @@ pub(crate) fn syntax_replays(
     );
     register!(
         PrefixReplay,
+        BindNodes,
+        edge,
+        "prepare.bind-nodes",
+        "ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes"
+    );
+    register!(
+        PrefixReplay,
         JoinPrefix,
         edge,
         "prepare.join-prefix",
