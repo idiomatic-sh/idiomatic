@@ -10,7 +10,7 @@ use super::types::{NameProvenance, ProvenanceWords};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::interface::{BatchNames as _, ModelNames as _};
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_resolution::interface::ModelResolution as _;
 use crate::domain::model_resolution::service::ModelResolutionService;
@@ -500,20 +500,24 @@ impl<I: ryo_language::Instruments> super::interface::WriteLexicalFacts
             let mut path = read.model.qualified_path.borrow_mut();
             let labels = {
                 let held = &mut read.model.words.borrow_mut().fixed;
+                let [import, builtin, local, unresolved, ambiguous] =
+                    ModelNamesService.batch(&self.instruments).fixed_words(
+                        words,
+                        held,
+                        [
+                            NameText::from(refinements::IMPORT),
+                            NameText::from(BUILTIN),
+                            NameText::from(LOCAL),
+                            NameText::from(UNRESOLVED),
+                            NameText::from(AMBIGUOUS),
+                        ],
+                    );
                 ProvenanceWords {
-                    import: ModelNamesService.fixed_word(
-                        words,
-                        held,
-                        NameText::from(refinements::IMPORT),
-                    ),
-                    builtin: ModelNamesService.fixed_word(words, held, NameText::from(BUILTIN)),
-                    local: ModelNamesService.fixed_word(words, held, NameText::from(LOCAL)),
-                    unresolved: ModelNamesService.fixed_word(
-                        words,
-                        held,
-                        NameText::from(UNRESOLVED),
-                    ),
-                    ambiguous: ModelNamesService.fixed_word(words, held, NameText::from(AMBIGUOUS)),
+                    import,
+                    builtin,
+                    local,
+                    unresolved,
+                    ambiguous,
                 }
             };
             for at in positions(read) {

@@ -102,6 +102,14 @@ fn grow(table: &mut NameTable) {
 pub(crate) struct ModelNamesService;
 
 impl ModelNames for ModelNamesService {
+    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::NameBatch<'i, I>;
+    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::NameBatch { instruments }
+    }
+
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
         found(table, text, hashed(text))
     }
@@ -231,5 +239,25 @@ impl Hasher for KeyHasher {
 
     fn write_u64(&mut self, i: u64) {
         self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types::NameBatch<'_, I> {
+    fn fixed_words<const N: usize>(
+        &self,
+        words: &mut Dictionary,
+        known: &mut FixedWords,
+        names: [NameText<'static>; N],
+    ) -> [Symbol; N] {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NameBatch.fixed_words)
+            )));
+        let symbols = names.map(|name| ModelNamesService.fixed_word(words, known, name));
+        self.instruments.leave(mark, &[]);
+        symbols
     }
 }

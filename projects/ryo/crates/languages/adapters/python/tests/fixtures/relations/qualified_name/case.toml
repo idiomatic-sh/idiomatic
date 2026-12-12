@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "9d41bf9aa35b9d83cc1a39cbca52815a2277dd3aea8a30d02d8801eab4e23005"
 
 [components]
+"model.fixed_words" = "src/domain/model_names/service.rs"
 "rows.qualified_name" = "src/domain/lexical_facts/service.rs"
 "fill.qualified_name" = "src/domain/relations/collections/relations/qualified_name/item.rs"
 
 [operations]
+"model.fixed_words" = 1
 "rows.qualified_name" = 1
 "fill.qualified_name" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"model.fixed_words" = ["decoded-rows"]
 "rows.qualified_name" = ["decoded-rows"]
 "fill.qualified_name" = ["decoded-rows"]
 
@@ -61,6 +64,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"model.fixed_words" = "ryo_python::domain::model_names::service::NameBatch.fixed_words"
 "rows.qualified_name" = "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows"
 
 [[points]]
@@ -72,5 +76,17 @@ counts = {}
 [[points]]
 operation = "fill.qualified_name"
 point = "ryo_python::domain::lexical_facts::service::LexicalWriter.qualified_name_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "model.fixed_words"
+point = "ryo_python::domain::model_names::service::NameBatch.fixed_words"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "ryo_python::domain::model_names::service::NameBatch.fixed_words"
 calls = 1
 counts = {}

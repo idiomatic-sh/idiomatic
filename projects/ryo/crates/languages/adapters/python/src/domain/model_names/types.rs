@@ -88,3 +88,10 @@ pub(crate) struct FactWords {
 /// The hasher of the model's keyed tables: the keys are a few small numbers, mixed one multiply each.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct KeyHasher(pub u64);
+
+/// Resolves a fixed vocabulary against the current file's dictionary.
+#[derive(Debug)]
+pub(crate) struct NameBatch<'i, I> {
+    /// Instruments selected by the linked worker.
+    pub(crate) instruments: &'i I,
+}

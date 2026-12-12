@@ -7,6 +7,13 @@ use ryo_language::{Dictionary, NameText, Symbol};
 
 /// The `model_names` concept interface.
 pub(crate) trait ModelNames {
+    /// Ordered word batches tied to the requesting worker.
+    type Batch<'i, I: ryo_language::Instruments + 'i>: BatchNames;
+    /// Bind the worker kit for one batch of fixed names.
+    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// The code `text` has in the table, when it is a name of the file.
     #[must_use = "returns a value that should be used by the caller"]
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode>;
@@ -50,4 +57,15 @@ pub(crate) trait ModelNames {
 
     /// Forgets the words of the last file's names, keeping the buffers. The handles of the fixed texts hold for the run.
     fn clear_words(&self, known: &mut FactWords);
+}
+
+/// Resolve a complete vocabulary for a projection in declaration order.
+pub(crate) trait BatchNames {
+    /// Preserve dictionary insertion order, duplicates and the empty symbol.
+    fn fixed_words<const N: usize>(
+        &self,
+        words: &mut Dictionary,
+        known: &mut FixedWords,
+        names: [NameText<'static>; N],
+    ) -> [Symbol; N];
 }
