@@ -112,15 +112,8 @@ impl SyntaxReading for SyntaxReadingService {
     }
 
     fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {
-        let from = usize::try_from(u32::from(self.start_of(file, at))).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(self.end_of(file, at))).unwrap_or(usize::MAX);
-        NameText::from(
-            <&[u8]>::from(file.source)
-                .get(from..to)
-                .map_or(Default::default(), |bytes| {
-                    std::str::from_utf8(bytes).unwrap_or_default()
-                }),
-        )
+        file.source
+            .row_text(self.start_of(file, at), self.end_of(file, at))
     }
 
     fn spelling(
@@ -192,14 +185,7 @@ impl SyntaxReading for SyntaxReadingService {
         start: Offset,
         end: Offset,
     ) {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let text = <&[u8]>::from(source)
-            .get(from..to)
-            .map_or(Default::default(), |bytes| {
-                std::str::from_utf8(bytes).unwrap_or_default()
-            });
-        words.built.0.push_str(text);
+        self.push_text(words, source.row_text(start, end));
     }
 
     fn push_name(&self, words: &mut WordSink<'_>, symbol: Symbol) {

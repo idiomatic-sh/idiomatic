@@ -35,12 +35,7 @@ impl FileView for FileViewService {
 
     fn written<'f>(&self, file: &TypeScriptFile<'f>, at: Position) -> NameText<'f> {
         let span = file.table.span_of(at);
-        let from = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-        let bytes = <&[u8]>::from(file.source);
-        NameText::from(bytes.get(from..to).map_or(Default::default(), |slice| {
-            std::str::from_utf8(slice).unwrap_or_default()
-        }))
+        file.source.row_text(span.start, span.end)
     }
 
     fn node_cell(&self, file: &TypeScriptFile<'_>, at: Position) -> NodeId {

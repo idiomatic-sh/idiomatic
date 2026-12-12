@@ -77,17 +77,9 @@ impl FactExtraction for FactExtractionService {
 
 /// The text of the element at `at`, as the file wrote it.
 fn written_text<'a>(tree: &Tree<'a>, at: Position) -> LexemeText<'a> {
-    let (from, to) = (u32::from(start(tree, at)), u32::from(end(tree, at)));
-    let source: &[u8] = tree.source.into();
-    LexemeText(
-        source
-            .get(
-                usize::try_from(from).unwrap_or(usize::MAX)
-                    ..usize::try_from(to).unwrap_or(usize::MAX),
-            )
-            .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-            .unwrap_or_default(),
-    )
+    LexemeText(<&str>::from(
+        tree.source.row_text(start(tree, at), end(tree, at)),
+    ))
 }
 
 /// The text of the element at `at` as the file wrote it, its whitespace left out.

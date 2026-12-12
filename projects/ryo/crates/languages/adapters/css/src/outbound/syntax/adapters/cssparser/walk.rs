@@ -53,14 +53,7 @@ pub(super) struct Numbered<'b, 'w, 't, 'd> {
 
 /// Returns the UTF-8 text of `from..to` in `text`, or empty when out of range / non-UTF-8.
 fn spelled_slice(text: ByteSlice<'_>, from: Offset, to: Offset) -> NameText<'_> {
-    let start = usize::try_from(u32::from(from)).unwrap_or(usize::MAX);
-    let end = usize::try_from(u32::from(to)).unwrap_or(usize::MAX);
-    let raw: &[u8] = text.into();
-    let slice = raw
-        .get(start..end)
-        .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-        .unwrap_or_default();
-    NameText::from(slice)
+    text.row_text(from, to)
 }
 
 /// Builds a `Word` view for `part` using `source` and `held_text`.

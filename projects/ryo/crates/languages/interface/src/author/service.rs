@@ -12,6 +12,7 @@ use super::concepts::notes::service::NotesService;
 use super::concepts::project_context::service::ProjectContextService;
 use super::concepts::shapes::service::ShapesService;
 use super::concepts::symbol_table::service::SymbolTableService;
+use super::concepts::symbol_table::types::SymbolText;
 use super::concepts::targets::service::TargetsService;
 use super::concepts::trees::service::TreesService;
 use super::errors::FixedNamesError;
@@ -19,7 +20,7 @@ use super::types::{
     ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
     ObservedEntries, Why,
 };
-use ryo_table::NameText;
+use ryo_table::{NameText, Offset};
 use ryo_tree::KindBits;
 use std::sync::Arc;
 
@@ -37,6 +38,38 @@ const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
     Ok(text) => text,
     Err(_) => panic!("empty slice is valid UTF-8"),
 };
+
+impl<'a> ByteSlice<'a> {
+    /// Borrow exactly the span `start..end`. Report unavailable bytes separately
+    /// from invalid UTF-8. A valid empty range is a present, empty spelling.
+    #[inline]
+    #[must_use = "returns the spelling or the reason it is unavailable"]
+    pub fn text_between(self, start: Offset, end: Offset) -> SymbolText<'a> {
+        let source = <&[u8]>::from(self);
+        let (Ok(from), Ok(to)) = (
+            usize::try_from(u32::from(start)),
+            usize::try_from(u32::from(end)),
+        ) else {
+            return SymbolText::NoBytes;
+        };
+        match source.get(from..to).map(std::str::from_utf8) {
+            Some(Ok(spelling)) => SymbolText::Text(NameText::from(spelling)),
+            Some(Err(_)) => SymbolText::NotUtf8,
+            None => SymbolText::NoBytes,
+        }
+    }
+
+    /// Spell a row that must keep its position even when its source has no text.
+    /// Use [`Self::text_between`] if an invalid span must differ from an empty name.
+    #[inline]
+    #[must_use = "returns the complete spelling or the empty row name"]
+    pub fn row_text(self, start: Offset, end: Offset) -> NameText<'a> {
+        match self.text_between(start, end) {
+            SymbolText::Text(spelling) => spelling,
+            SymbolText::NoBytes | SymbolText::NotUtf8 => NameText::default(),
+        }
+    }
+}
 
 impl Bytes {
     /// Borrows this buffer as a `ByteSlice`.

@@ -1,11 +1,12 @@
 //! Unit tests for shared author value types (`CheckedNames`, `ObservedEntries`, `Bytes`, `DependencyFingerprint`).
 
+use super::concepts::symbol_table::types::SymbolText;
 use super::errors::FixedNamesError;
 use super::types::{
-    Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedWord,
+    ByteSlice, Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedWord,
     ManifestName, NameNote, ObservedEntries, ObservedEntryState, Why,
 };
-use ryo_table::NameText;
+use ryo_table::{NameText, Offset};
 
 #[test]
 fn fixed_names_each_stated_once_are_checked_as_given() {
@@ -150,4 +151,23 @@ fn manifest_name_literal_rejects_invalid_utf8() {
 #[should_panic(expected = "Why::literal requires valid UTF-8 bytes")]
 fn why_literal_rejects_invalid_utf8() {
     let _invalid = Why::literal(&[0xff_u8]);
+}
+
+#[test]
+fn row_text_requires_a_complete_in_bounds_utf8_span() {
+    let bytes = ByteSlice::from(b"a\xc3\xa9\xffz".as_slice());
+    for (from, to, expected, row) in [
+        (0_u32, 3_u32, SymbolText::Text(NameText::from("aé")), "aé"),
+        (1, 3, SymbolText::Text(NameText::from("é")), "é"),
+        (0, 2, SymbolText::NotUtf8, ""),
+        (0, 4, SymbolText::NotUtf8, ""),
+        (4, 5, SymbolText::Text(NameText::from("z")), "z"),
+        (4, 4, SymbolText::Text(NameText::from("")), ""),
+        (3, 1, SymbolText::NoBytes, ""),
+        (4, 6, SymbolText::NoBytes, ""),
+    ] {
+        let (start, end) = (Offset::from(from), Offset::from(to));
+        assert_eq!(bytes.text_between(start, end), expected);
+        assert_eq!(bytes.row_text(start, end), NameText::from(row));
+    }
 }
