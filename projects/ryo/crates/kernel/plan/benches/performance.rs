@@ -59,6 +59,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::typing::TypingReplay<ryo_replay::RecordingKit>>(
         &subject_dir,
     )?;
+    suite.run_corpus_matrix::<suites::passes::SemijoinsReplay>(&subject_dir)?;
     suite.finish()
 }
 

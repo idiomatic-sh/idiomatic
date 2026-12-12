@@ -306,3 +306,139 @@ pub(crate) fn passes_mark(
         });
     Ok(())
 }
+
+/// Price only the semijoin analysis within the production pass sequence.
+pub(crate) struct SemijoinsReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for SemijoinsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.semijoins");
+    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Expected = (Vec<String>, Vec<String>);
+    type Output<'a> = &'a Steps;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let Preparation { prepared, expected } = prepare_passes(
+            capture,
+            kit.at_point("plan.passes.semijoins"),
+            Self::OPERATION,
+        )?;
+        let probes = projected_probes(&prepared.steps);
+        Ok(Preparation {
+            prepared,
+            expected: (expected, probes),
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+
+    fn verify<'a>(
+        (summary, probes): &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        verify_passes("archived-mark-counts", summary, actual, checks);
+        let found = calls(actual)
+            .iter()
+            .enumerate()
+            .filter_map(|(index, call)| {
+                let OperatorCall::Select(select) = call else {
+                    return None;
+                };
+                let ProbeMark::Probed(side) = select.probe else {
+                    return None;
+                };
+                Some(format!("{index}:{}", usize::from(side)))
+            })
+            .collect::<Vec<_>>();
+        matches_rows(checks, "semijoin-probe-sides", probes, &found);
+    }
+}
+
+/// These packs have two ordering barriers for probes. Work backwards from the
+/// ordering inputs through their row-preserving paths in the unmarked DAG.
+fn ordering_inputs(steps: &Steps) -> std::collections::BTreeSet<usize> {
+    use ryo_plan::expansion::service::readers;
+    let mut observed = std::collections::BTreeSet::new();
+    let graph = calls(steps);
+    for index in (0..graph.len()).rev() {
+        let step = index.into();
+        let feeds_order = readers(steps, step).iter().any(|reader| {
+            let target = usize::from(*reader);
+            let Some(consumer) = graph.get(target) else {
+                return false;
+            };
+            matches!(
+                consumer,
+                OperatorCall::GroupMax(_)
+                    | OperatorCall::GroupMin(_)
+                    | OperatorCall::OrderedMatch(_)
+            ) || (observed.contains(&target)
+                && (matches!(
+                    consumer,
+                    OperatorCall::Select(_)
+                        | OperatorCall::SpanBetween(_)
+                        | OperatorCall::SourceMatches(_)
+                ) || matches!(consumer, OperatorCall::Antijoin(join) if join.left == step)))
+        });
+        if feeds_order {
+            let _added = observed.insert(index);
+        }
+    }
+    observed
+}
+
+/// Outside the ordering inputs, the other source of a two-way column join
+/// supplies existence only. Derive its ordinal before any passes run.
+fn projected_probes(steps: &Steps) -> Vec<String> {
+    use ryo_operators::operator_catalog::service::items;
+    use ryo_operators::{PlanExpression, RowCondition, SelectedColumns};
+    let observed = ordering_inputs(steps);
+    calls(steps)
+        .iter()
+        .enumerate()
+        .filter_map(|(index, call)| {
+            let OperatorCall::Select(select) = call else {
+                return None;
+            };
+            let [left, right] = select.sources.as_slice() else {
+                return None;
+            };
+            let SelectedColumns::Items(columns) = &select.columns else {
+                return None;
+            };
+            let RowCondition::Tested(_) = &select.condition else {
+                return None;
+            };
+            let columns = items(columns);
+            let mut aliases = columns.iter().filter_map(|item| {
+                if let PlanExpression::Column(column) = &item.value {
+                    Some(&column.alias)
+                } else {
+                    None
+                }
+            });
+            if observed.contains(&index) {
+                return None;
+            }
+            let first = aliases.next()?;
+            if !aliases.all(|other| other == first) {
+                return None;
+            }
+            let probe: usize = if first == &left.alias {
+                1
+            } else if first == &right.alias {
+                0
+            } else {
+                return None;
+            };
+            Some(format!("{index}:{probe}"))
+        })
+        .collect()
+}
