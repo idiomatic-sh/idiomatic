@@ -4,6 +4,7 @@ use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -62,6 +63,7 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
     ProjectContract::new(
         QuietKit,
+        LinksService.resolver(QuietKit),
         NativeProjectPorts {
             manifest: gomod(QuietKit),
             notes: postcard(QuietKit),

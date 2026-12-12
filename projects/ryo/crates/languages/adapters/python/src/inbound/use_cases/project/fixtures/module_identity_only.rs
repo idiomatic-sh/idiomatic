@@ -2,6 +2,7 @@
 //!
 //! The case `module_identity_only_preserves_inputs_without_projecting_or_validating`.
 
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
@@ -64,6 +65,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
         crate::outbound::module_context::factory::filesystem(QuietKit),
     );
     let contract = ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: NoProjectionFactory {
             reads: Arc::clone(&reads),

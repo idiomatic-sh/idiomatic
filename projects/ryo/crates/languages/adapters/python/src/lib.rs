@@ -36,6 +36,7 @@ use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::factory::ruff_python_parser;
 use crate::settings::parser_settings::value::PythonParserSettings;
+use domain::links::{interface::Links as _, service::LinksService};
 use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, ManifestFile,
     ManifestName,
@@ -132,6 +133,7 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(instruments.clone()),
         language: domain::language::service::LanguageService::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
@@ -192,6 +194,7 @@ where
         },
     };
     let project = ProjectContract::new(ProjectPorts {
+        links: LinksService.resolver(instruments.clone()),
         language: domain::language::service::LanguageService::new(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),

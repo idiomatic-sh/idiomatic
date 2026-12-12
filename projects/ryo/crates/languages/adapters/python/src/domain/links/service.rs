@@ -4,7 +4,8 @@
 //! `.py`, or failing those their stubs, and a directory of Python files without either is a namespace package. `from m import n` names
 //! the module `m.n` when there is one, and `m` otherwise.
 
-use super::interface::Links;
+use super::interface::{Links, ResolveLinks};
+use super::types::LinkResolver;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
 use std::collections::BTreeSet;
@@ -95,6 +96,15 @@ fn written_import(import: &ImportNote) -> WrittenImport {
 pub(crate) struct LinksService;
 
 impl Links for LinksService {
+    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
+
+    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        LinkResolver { instruments }
+    }
+
     fn file_id(&self, place: PythonFileIndex) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
@@ -245,8 +255,17 @@ impl Links for LinksService {
         }
         directories
     }
+}
 
+impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinkResolver.linked)
+            )));
         let directories = LinksService.python_directories(files);
         let listing = Listing {
             files,
@@ -285,6 +304,7 @@ impl Links for LinksService {
             .dependencies
             .sort_by_key(|link| (link.source, link.start, link.target));
         found.packages = packages;
+        self.instruments.leave(start, &[]);
         found
     }
 }

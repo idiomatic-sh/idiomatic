@@ -6,8 +6,7 @@ use super::service::{
 };
 use crate::domain::fact_notes::types::Note;
 use crate::domain::language::interface::Language as _;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
+use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::project_namespace::interface::ProjectNamespace as _;
@@ -423,7 +422,7 @@ where
         let mut derived = if ManifestsService.links_demand(request.wanted) == LinksDemand::Needed {
             let mut notes = Vec::new();
             self.decode_notes(request.notes, &mut notes);
-            LinksService.linked(request.files, &notes, packages)
+            self.ports.links.linked(request.files, &notes, packages)
         } else {
             Linked {
                 packages,

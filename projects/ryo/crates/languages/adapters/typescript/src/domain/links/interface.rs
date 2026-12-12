@@ -9,6 +9,14 @@ use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 
 /// Operations resolving module specifiers to repository files and building `Linked` models.
 pub(crate) trait Links {
+    /// Resolver constructed at provider link time.
+    type Resolver<I: ryo_language::Instruments>: ResolveLinks;
+
+    /// Bind the kit once for all project requests.
+    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
+    where
+        I: ryo_language::Instruments;
+
     /// Converts `place` to its `FileId`.
     fn file_id(&self, place: FilePlace) -> FileId;
     /// Byte span of `link`.
@@ -31,6 +39,10 @@ pub(crate) trait Links {
         path: RepositoryPath<'_>,
         specifier: &Specifier,
     ) -> ImportOutcome;
+}
+
+/// One whole-project operation over notes and manifest data.
+pub(crate) trait ResolveLinks {
     /// Links all per-file `notes` against `files` and `packages`.
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked;
 }

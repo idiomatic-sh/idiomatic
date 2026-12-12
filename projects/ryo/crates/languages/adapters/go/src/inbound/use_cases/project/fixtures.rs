@@ -1,5 +1,6 @@
 //! Test support local to the `project` use case tests: wiring `ProjectContract` with `ManifestReadingFake`.
 
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::notes::factory::postcard;
@@ -35,6 +36,7 @@ pub(crate) fn fake_project()
 -> ProjectContract<impl ProjectPorts, crate::fixtures::contract::QuietKit> {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
+        LinksService.resolver(crate::fixtures::contract::QuietKit),
         FakeProjectPorts {
             manifest: ManifestReadingFake,
             notes: postcard(crate::fixtures::contract::QuietKit),

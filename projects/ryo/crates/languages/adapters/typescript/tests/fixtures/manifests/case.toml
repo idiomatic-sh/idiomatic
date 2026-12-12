@@ -179,6 +179,7 @@ roles = ["expected"]
 sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 
 [components]
+"links.resolve" = "src/domain/links/service.rs"
 "parser.npm.valid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
 "parser.npm.invalid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
 "parser.bun.valid" = "src/outbound/manifest_reading/adapters/bun/adapter.rs"
@@ -195,6 +196,7 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"links.resolve" = 1
 "parser.npm.valid" = 1
 "parser.npm.invalid" = 1
 "parser.bun.valid" = 1
@@ -211,6 +213,7 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"links.resolve" = "ryo_typescript::domain::links::service::LinkResolver.linked"
 "parser.npm.valid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
 "parser.npm.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
 "parser.bun.valid" = "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared"
@@ -311,6 +314,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"links.resolve" = ["project-answer"]
 "parser.npm.valid" = ["project-answer"]
 "parser.npm.invalid" = ["project-answer"]
 "parser.bun.valid" = ["project-answer"]
@@ -325,3 +329,9 @@ counts = {}
 "manifest.package_dependency" = ["project-answer"]
 "manifest.source_dependency" = ["project-answer"]
 "manifest.workspace_member" = ["project-answer"]
+
+[[points]]
+operation = "links.resolve"
+point = "ryo_typescript::domain::links::service::LinkResolver.linked"
+calls = 1
+counts = {}

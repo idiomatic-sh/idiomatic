@@ -3,6 +3,7 @@
 use super::contract::QuietKit;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::links::types::Linked;
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::factory::postcard;
@@ -28,6 +29,7 @@ pub(crate) fn walk() -> TypeScriptWalk<
 pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     ProjectContract::new(
         QuietKit,
+        LinksService.resolver(QuietKit),
         ProjectPorts {
             readers: crate::TypeScriptManifestReaders {
                 instruments: QuietKit,

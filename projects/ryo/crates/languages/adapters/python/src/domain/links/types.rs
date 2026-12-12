@@ -98,3 +98,10 @@ pub(crate) struct Dotted<'a>(pub &'a str);
 /// The place of a file among the files the run lists, in the order of their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PythonFileIndex(pub usize);
+
+/// Resolves all imports in one project with the provider's measuring kit.
+#[derive(Debug)]
+pub(crate) struct LinkResolver<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

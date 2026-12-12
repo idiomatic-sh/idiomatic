@@ -40,6 +40,7 @@ use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::factory::oxc_parser;
+use domain::links::{interface::Links as _, service::LinksService};
 use ryo_language::{
     ByteSlice, FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
     ManifestFile, ManifestName, NameText, Recognition, Refused, SourcePath, ToolMessage,
@@ -194,6 +195,7 @@ where
 {
     ProjectContract::new(
         instruments.clone(),
+        LinksService.resolver(instruments.clone()),
         ProjectPorts {
             readers: TypeScriptManifestReaders {
                 instruments: instruments.clone(),

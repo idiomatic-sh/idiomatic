@@ -1,7 +1,8 @@
 //! Implementation of `Links`: cross-file Go package import resolution in module mode.
 
 use super::constants::{GO, ROOT, SEPARATOR, TEST, UNREAD_CAUSE, UNRESOLVED_CAUSE};
-use super::interface::Links;
+use super::interface::{Links, ResolveLinks};
+use super::types::LinkResolver;
 use super::types::{
     Doubt, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest, Root,
     UnlinkedFile,
@@ -49,6 +50,15 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
 }
 
 impl Links for LinksService {
+    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
+
+    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        LinkResolver { instruments }
+    }
+
     fn file_id(&self, place: GoFileIndex) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
@@ -149,17 +159,26 @@ impl Links for LinksService {
                 ImportOutcome::Files(files)
             })
     }
+}
 
+impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinkResolver.linked)
+            )));
         let mut found = Linked::default();
         {
-            let layout = self.layout_of(files, &modules);
+            let layout = LinksService.layout_of(files, &modules);
             for (place, (file, note)) in files.iter().zip(notes).enumerate() {
                 let Some(note) = note else {
                     continue;
                 };
-                let source = self.file_id(GoFileIndex(place));
-                let module = match self.owner_of(&layout, directory(file)) {
+                let source = LinksService.file_id(GoFileIndex(place));
+                let module = match LinksService.owner_of(&layout, directory(file)) {
                     Owner::Module(module) => Some(module),
                     Owner::Refused(manifest) => {
                         found.unresolved.push(UnlinkedFile {
@@ -175,7 +194,7 @@ impl Links for LinksService {
                     continue;
                 };
                 for import in &note.imports {
-                    match self.outcome(&layout, module, &import.path) {
+                    match LinksService.outcome(&layout, module, &import.path) {
                         ImportOutcome::Files(targets) => {
                             found.dependencies.extend(
                                 targets
@@ -203,6 +222,7 @@ impl Links for LinksService {
             .dependencies
             .sort_by_key(|link| (link.source, link.start, link.target));
         found.modules = modules;
+        self.instruments.leave(start, &[]);
         found
     }
 }

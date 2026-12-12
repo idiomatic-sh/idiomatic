@@ -1,5 +1,6 @@
 //! Test fixtures for the `project` use case.
 
+use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::{Fact, ManifestPath};
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
@@ -59,6 +60,7 @@ pub(crate) fn fake_project(
 ) -> ProjectContract<FakeManifestReaders, NotesFake, crate::fixtures::contract::QuietKit> {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
+        LinksService.resolver(crate::fixtures::contract::QuietKit),
         ProjectPorts {
             readers: FakeManifestReaders { reader },
             notes: NotesFake,

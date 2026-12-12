@@ -27,6 +27,8 @@ pub(crate) trait ReaderFactory: Send + Sync {
 
 /// Collaborator ports injected into `ProjectContract::new`.
 pub(crate) struct ProjectPorts<R, C, N, I> {
+    /// Project link resolution over decoded notes.
+    pub(crate) links: crate::domain::links::types::LinkResolver<I>,
     /// File classification, bound at provider construction.
     pub(crate) language: crate::domain::language::service::LanguageService<I>,
     /// Request-scoped manifest reader factory.

@@ -9,6 +9,14 @@ use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 
 /// Operations for resolving cross-file Go package import links.
 pub(crate) trait Links {
+    /// Resolver constructed at provider link time.
+    type Resolver<I: ryo_language::Instruments>: ResolveLinks;
+
+    /// Bind the kit once for all project requests.
+    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
+    where
+        I: ryo_language::Instruments;
+
     /// Converts a `GoFileIndex` to a `FileId`.
     fn file_id(&self, place: GoFileIndex) -> FileId;
     /// Returns the byte span of an import link.
@@ -28,6 +36,10 @@ pub(crate) trait Links {
         module: &Manifest,
         path: &ImportPath,
     ) -> ImportOutcome<'a>;
+}
+
+/// One whole-project operation over notes and manifest data.
+pub(crate) trait ResolveLinks {
     /// Computes all cross-file source dependencies and unlinked files for the run.
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked;
 }

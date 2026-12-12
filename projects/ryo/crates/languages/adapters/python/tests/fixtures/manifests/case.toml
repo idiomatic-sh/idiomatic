@@ -184,6 +184,7 @@ roles = ["expected"]
 sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 
 [components]
+"links.resolve" = "src/domain/links/service.rs"
 "project.module_context" = "src/outbound/module_context/adapters/filesystem/adapter.rs"
 "parser.pep621.valid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
 "parser.pep621.invalid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
@@ -205,6 +206,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"links.resolve" = 1
 "project.module_context" = 1
 "parser.pep621.valid" = 1
 "parser.pep621.invalid" = 1
@@ -226,6 +228,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"links.resolve" = "ryo_python::domain::links::service::LinkResolver.linked"
 "project.module_context" = "ryo_python::outbound::module_context::adapters::filesystem::adapter::ModuleContextFilesystemAdapter.resolve"
 "parser.pep621.valid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
 "parser.pep621.invalid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
@@ -361,6 +364,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"links.resolve" = ["project-answer"]
 "parser.pep621.valid" = ["project-answer"]
 "parser.pep621.invalid" = ["project-answer"]
 "parser.poetry.valid" = ["project-answer"]
@@ -380,3 +384,9 @@ counts = {}
 "manifest.source_dependency" = ["project-answer"]
 "manifest.workspace_member" = ["project-answer"]
 "project.module_context" = ["project-answer"]
+
+[[points]]
+operation = "links.resolve"
+point = "ryo_python::domain::links::service::LinkResolver.linked"
+calls = 1
+counts = {}

@@ -445,6 +445,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         ProjectNamespaceMembership, "project_namespace_membership", "workspace",
             "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read";
         SourceDependency, "source_dependency", "workspace",
+            "ryo_python::domain::links::service::LinkResolver.linked" as "links.resolve";
+        SourceDependency, "source_dependency", "workspace",
             "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
         WorkspaceMember, "workspace_member", "workspace",
             "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
