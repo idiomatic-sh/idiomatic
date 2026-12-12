@@ -1,5 +1,6 @@
 //! Unit proofs for [`super::service`] wire encoding, bounds checking, and fail-closed decoding.
 
+use super::service::PayloadWriter;
 use super::service::{
     finish_reader, read_bytes, read_i64, read_i128, read_string, read_u16, read_u32, read_u64,
     read_u64_fixed, read_vec, reader_new, write_bytes, write_i64, write_i128, write_slice,
@@ -91,4 +92,19 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
         read_vec(&mut amp_reader, read_i128).unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
+}
+
+#[test]
+fn starts_a_payload_with_the_complete_length_prefixed_pool() {
+    let kit = instrumentation::recording::Recorder::default();
+    let encoder = PayloadWriter::new(kit.clone());
+    let pool = [0xA5_u8; 128];
+    let writer = encoder.writer_with_bytes(WireBytes(&pool));
+    assert_eq!(
+        writer.bytes.0.split_at(2),
+        (&[0x80_u8, 1][..], pool.as_slice())
+    );
+    let snapshot = kit.snapshot().expect("completed byte pool span");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"];
+    assert_eq!(point.calls, 1_u64);
 }

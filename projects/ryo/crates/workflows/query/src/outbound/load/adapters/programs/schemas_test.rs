@@ -2,7 +2,7 @@
 
 use super::super::constants::PACK_FILE_HEADER;
 use super::super::types::{EncodedPack, PackGroupKey};
-use super::{CompiledPackSchemaError, decode_pack, encode_pack};
+use super::{CompiledPackSchemaError, decode_pack};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::load::types::PackBuildIdentity;
 use instrumentation::Off;
@@ -153,7 +153,8 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 /// Builds a valid encoded `.ryopack` frame for `(build, key)` and returns its frame bytes.
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
-    encode_pack(build, key, &programs)
+    super::PackEncoder::new(Off)
+        .encode_pack(build, key, &programs)
         .expect("refusal-free programs encode")
         .0
 }
