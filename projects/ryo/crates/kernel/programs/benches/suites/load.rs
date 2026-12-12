@@ -308,3 +308,10 @@ impl LoadTarget for ParsePacks {
     const OPERATION: OperationId = OperationId::new("programs.parse-packs");
     const POINT: &'static str = "programs.load.parse";
 }
+
+/// Select the assembly stage of the real loader.
+pub(crate) struct Assemble;
+impl LoadTarget for Assemble {
+    const OPERATION: OperationId = OperationId::new("programs.assemble");
+    const POINT: &'static str = "programs.load.assemble";
+}

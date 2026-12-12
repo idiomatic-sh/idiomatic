@@ -41,6 +41,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::ParsePacks>>(
         &subject_dir,
     )?;
+    suite
+        .run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::Assemble>>(&subject_dir)?;
     suite.finish()
 }
 

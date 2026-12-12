@@ -14,12 +14,14 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.assemble" = "src/load/concepts/assembly/service.rs"
 "programs.parse-packs" = "src/load/concepts/catalog_parse/service.rs"
 "programs.snapshot" = "src/load/concepts/snapshot/service.rs"
 "programs.load" = "src/load/service.rs"
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
+"programs.assemble" = 1
 "programs.parse-packs" = 1
 "programs.snapshot" = 1
 "programs.load" = 1
@@ -136,7 +138,15 @@ point = "programs.load.parse"
 calls = 1
 counts = { rows_in = 2, rows_out = 2 }
 
+[[points]]
+operation = "programs.assemble"
+point = "programs.load.assemble"
+calls = 1
+counts = { rows_in = 2, rows_out = 2 }
+outcomes = { accepted = 2 }
+
 [expected_outputs]
+"programs.assemble" = ["load-summary", "load-admitted-rules"]
 "programs.parse-packs" = ["load-summary", "load-admitted-rules"]
 "programs.snapshot" = ["shared-plan-pool", "load-summary", "load-admitted-rules"]
 "programs.load" = ["load-summary", "load-admitted-rules"]
