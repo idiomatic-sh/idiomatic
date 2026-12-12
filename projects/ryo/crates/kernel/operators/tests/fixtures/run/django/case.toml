@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "f09c970e37404799325e7fadd85ab9e7aeebe7d9342acaa134c0c39a06c4dc14"
 
 [components]
+"run.first-rows" = "src/run/concepts/resources/service.rs"
 "kernel.bind-project" = "src/kernels/concepts/binding/service.rs"
 "prepare.graph" = "src/prepare/concepts/binding/service.rs"
 project = "src/run/concepts/evaluate/service.rs"
@@ -36,6 +37,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"run.first-rows" = 1
 "kernel.bind-project" = 1
 "prepare.graph" = 1
 "item.project" = 1
@@ -184,3 +186,21 @@ point = "operators.prepare.project"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "run.first-rows"
+point = "ryo_operators::run::concepts::resources::service::first_rows"
+calls = 1
+counts = { rows_out = 15 }
+
+[[points]]
+operation = "project"
+point = "ryo_operators::run::concepts::resources::service::first_rows"
+calls = 1
+counts = { rows_out = 15 }
+
+[[points]]
+operation = "item.project"
+point = "ryo_operators::run::concepts::resources::service::first_rows"
+calls = 1
+counts = { rows_out = 15 }

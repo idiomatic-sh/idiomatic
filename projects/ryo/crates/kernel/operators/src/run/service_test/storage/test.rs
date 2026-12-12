@@ -1,7 +1,8 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
 use crate::cases::check;
-use crate::run::concepts::resources::service::{first_rows, membership};
+use crate::run::concepts::resources::service::membership;
+use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::test_dispatch::{hosted_rowset, numeric_shape};
 use crate::test_streams::{all_selected, column, number, project, select};
@@ -84,7 +85,12 @@ fn stored_side() {
     let right = [asked_read.column(0.into())];
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
-    first_rows(&mut keys, &left, (0..4_u32).map(Into::into), &mut retained);
+    crate::test_worker::kernels(instrumentation::Off).first_rows(
+        &mut keys,
+        &left,
+        (0..4_u32).map(Into::into),
+        &mut retained,
+    );
     let answers = (0..4_u32)
         .map(|n| membership(&keys, &left, &right, n.into()))
         .collect::<Vec<_>>();

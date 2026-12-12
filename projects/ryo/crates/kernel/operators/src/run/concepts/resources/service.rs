@@ -199,73 +199,94 @@ fn insert_single_bijective(
     Occurrence::Repeated
 }
 
-/// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
-/// multi-column keys compare all projected columns on equal full hashes.
-pub(crate) fn first_rows(
-    keys: &mut DistinctRows,
-    columns: &[impl ColumnRead],
-    input: impl Iterator<Item = RowNumber>,
-    output: &mut Vec<RowNumber>,
-) {
-    clear(keys);
-    output.clear();
-    match columns {
-        [c0] => {
-            if let ryo_table::DirectSlice::Contiguous(s0) = c0.direct_slice() {
-                for row in input {
-                    if insert_single_bijective(keys, slice_at(s0, row), row) == Occurrence::First {
-                        output.push(row);
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    crate::run::concepts::row_groups::interface::DistinctProjection for Owner
+{
+    /// Keep first occurrences in input order. Single-column keys use bijective 64-bit word mixing;
+    /// multi-column keys compare all projected columns on equal full hashes.
+    fn first_rows(
+        &self,
+        keys: &mut DistinctRows,
+        columns: &[impl ColumnRead],
+        input: impl Iterator<Item = RowNumber>,
+        output: &mut Vec<RowNumber>,
+    ) {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::first_rows)).into();
+        let start = kit.enter(point);
+
+        clear(keys);
+        output.clear();
+        match columns {
+            [c0] => {
+                if let ryo_table::DirectSlice::Contiguous(s0) = c0.direct_slice() {
+                    for row in input {
+                        if insert_single_bijective(keys, slice_at(s0, row), row)
+                            == Occurrence::First
+                        {
+                            output.push(row);
+                        }
                     }
-                }
-            } else {
-                for row in input {
-                    if insert_single_bijective(keys, c0.at(row), row) == Occurrence::First {
-                        output.push(row);
+                } else {
+                    for row in input {
+                        if insert_single_bijective(keys, c0.at(row), row) == Occurrence::First {
+                            output.push(row);
+                        }
                     }
                 }
             }
-        }
-        [c0, c1] => {
-            if let (
-                ryo_table::DirectSlice::Contiguous(s0),
-                ryo_table::DirectSlice::Contiguous(s1),
-            ) = (c0.direct_slice(), c1.direct_slice())
-            {
-                for row in input {
-                    if keys.slots.is_empty()
-                        || keys.len.saturating_add(1).saturating_mul(4)
-                            > keys.slots.len().saturating_mul(3)
-                    {
-                        grow_distinct(keys);
-                    }
-                    let (w0, w1) = (slice_at(s0, row), slice_at(s1, row));
-                    let hash = hash_pair(w0, w1);
-                    let mask = keys.slots.len() - 1;
-                    let epoch = keys.epoch;
-                    let mut idx = slot_index(hash, DistinctMask(mask)).0;
-                    while let Some(slot) = keys.slots.get_mut(idx) {
-                        if slot.epoch != epoch {
-                            *slot = DistinctSlot { epoch, row, hash };
-                            keys.len += 1;
-                            output.push(row);
-                            break;
-                        }
-                        if slot.hash == hash
-                            && slice_at(s0, slot.row) == w0
-                            && slice_at(s1, slot.row) == w1
+            [c0, c1] => {
+                if let (
+                    ryo_table::DirectSlice::Contiguous(s0),
+                    ryo_table::DirectSlice::Contiguous(s1),
+                ) = (c0.direct_slice(), c1.direct_slice())
+                {
+                    for row in input {
+                        if keys.slots.is_empty()
+                            || keys.len.saturating_add(1).saturating_mul(4)
+                                > keys.slots.len().saturating_mul(3)
                         {
-                            break;
+                            grow_distinct(keys);
                         }
-                        idx = (idx + 1) & mask;
+                        let (w0, w1) = (slice_at(s0, row), slice_at(s1, row));
+                        let hash = hash_pair(w0, w1);
+                        let mask = keys.slots.len() - 1;
+                        let epoch = keys.epoch;
+                        let mut idx = slot_index(hash, DistinctMask(mask)).0;
+                        while let Some(slot) = keys.slots.get_mut(idx) {
+                            if slot.epoch != epoch {
+                                *slot = DistinctSlot { epoch, row, hash };
+                                keys.len += 1;
+                                output.push(row);
+                                break;
+                            }
+                            if slot.hash == hash
+                                && slice_at(s0, slot.row) == w0
+                                && slice_at(s1, slot.row) == w1
+                            {
+                                break;
+                            }
+                            idx = (idx + 1) & mask;
+                        }
                     }
+                } else {
+                    output.extend(
+                        input.filter(|&row| first(keys, columns, row) == Occurrence::First),
+                    );
                 }
-            } else {
+            }
+            _ => {
                 output.extend(input.filter(|&row| first(keys, columns, row) == Occurrence::First));
             }
         }
-        _ => {
-            output.extend(input.filter(|&row| first(keys, columns, row) == Occurrence::First));
-        }
+        kit.leave(
+            start,
+            &[instrumentation::MeasurementCount {
+                name: crate::run::constants::ROWS_OUT.into(),
+                value: u64::try_from(output.len()).unwrap_or(u64::MAX).into(),
+            }],
+        );
     }
 }
 

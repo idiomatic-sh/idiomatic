@@ -35,6 +35,9 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     suite.run_corpus_matrix::<prepare::BindingReplay<prepare::Project>>(&run_dir)?;
     suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;
     suite.run_corpus_matrix::<kernels::ProjectReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<run::IsolatedReplay<kernels::ProjectReplay, run::FirstRows>>(
+        &run_dir,
+    )?;
     suite.run_corpus_matrix::<run::UnionReplay>(&run_dir)?;
     suite.run_corpus_matrix::<run::BoundItemReplay<true>>(&run_dir)?;
     suite.run_corpus_matrix::<run::BoundItemReplay<false>>(&run_dir)?;

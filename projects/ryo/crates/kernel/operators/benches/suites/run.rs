@@ -115,40 +115,50 @@ pub(crate) trait PhysicalOperation<T> {
 }
 /// Select the item called by the worker.
 pub(crate) struct Item;
-impl PhysicalOperation<crate::kernels::BandReplay> for Item {
-    const ISOLATED: OperationId = OperationId::new("item.select");
-}
-impl PhysicalOperation<crate::kernels::AxisReplay> for Item {
-    const ISOLATED: OperationId = OperationId::new("item.axis");
-}
-impl PhysicalOperation<crate::kernels::CaptureReplay> for Item {
-    const ISOLATED: OperationId = OperationId::new("item.capture");
-}
-impl PhysicalOperation<crate::kernels::AntijoinReplay> for Item {
-    const ISOLATED: OperationId = OperationId::new("item.antijoin");
-}
 
-/// Select the materialized edge walk.
-pub(crate) struct AxisWalk;
-impl PhysicalOperation<crate::kernels::AxisReplay> for AxisWalk {
-    const ISOLATED: OperationId = OperationId::new("kernel.run-filled");
-    const POINT: Option<&'static str> =
-        Some("ryo_operators::kernels::concepts::axis::service::run_filled");
+/// Bind each operation to the worker that restores its inputs and verifies its answer.
+macro_rules! physical_operation {
+    ($scope:ident, $worker:ident, $operation:literal, $point:literal) => {
+        #[doc = $operation]
+        pub(crate) struct $scope;
+        physical_operation!(@bind $scope, $worker, $operation, $point);
+    };
+    (@bind $scope:ident, $worker:ident, $operation:literal $(, $point:literal)?) => {
+        impl PhysicalOperation<crate::kernels::$worker> for $scope {
+            const ISOLATED: OperationId = OperationId::new($operation);
+            $(const POINT: Option<&'static str> = Some($point);)?
+        }
+    };
 }
-/// Select two-reader dispatch.
-pub(crate) struct Pair;
-impl PhysicalOperation<crate::kernels::BandReplay> for Pair {
-    const ISOLATED: OperationId = OperationId::new("kernel.run-pair");
-    const POINT: Option<&'static str> =
-        Some("ryo_operators::kernels::concepts::band::service::run_pair");
-}
-/// Select the first row's projection compilation.
-pub(crate) struct Projection;
-impl PhysicalOperation<crate::kernels::BandReplay> for Projection {
-    const ISOLATED: OperationId = OperationId::new("kernel.compile-projections");
-    const POINT: Option<&'static str> =
-        Some("ryo_operators::kernels::concepts::flat_eval::service::compile_projections");
-}
+physical_operation!(@bind Item, BandReplay, "item.select");
+physical_operation!(@bind Item, AxisReplay, "item.axis");
+physical_operation!(@bind Item, CaptureReplay, "item.capture");
+physical_operation!(@bind Item, AntijoinReplay, "item.antijoin");
+physical_operation!(
+    FirstRows,
+    ProjectReplay,
+    "run.first-rows",
+    "ryo_operators::run::concepts::resources::service::first_rows"
+);
+physical_operation!(
+    AxisWalk,
+    AxisReplay,
+    "kernel.run-filled",
+    "ryo_operators::kernels::concepts::axis::service::run_filled"
+);
+physical_operation!(
+    Pair,
+    BandReplay,
+    "kernel.run-pair",
+    "ryo_operators::kernels::concepts::band::service::run_pair"
+);
+physical_operation!(
+    Projection,
+    BandReplay,
+    "kernel.compile-projections",
+    "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
+);
+
 /// Run the measured production body below the regular kernel dispatch.
 pub(crate) struct IsolatedReplay<T, Scope = Item>(std::marker::PhantomData<(T, Scope)>);
 impl<T: ReplayCase<ryo_replay::ComponentKit>, Scope: PhysicalOperation<T>>

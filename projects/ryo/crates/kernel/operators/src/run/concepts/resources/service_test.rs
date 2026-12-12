@@ -1,5 +1,6 @@
 //! Verify capture path wrapping, native byte borrowing, and bijective 1-column distinct hashing.
-use super::service::{ODD_K_64, bytes, capture_path, first, first_rows};
+use super::service::{ODD_K_64, bytes, capture_path, first};
+use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use ryo_table::{CellWord, ColumnRead, RowNumber};
 use std::{path::Path, sync::Arc};
@@ -43,11 +44,23 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
     );
     assert!(first(&mut keys, &[col], RowNumber::from(2)) == Occurrence::Repeated);
     let mut out = Vec::new();
-    first_rows(
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
+    kernels.first_rows(
         &mut keys,
         &[col],
         [0_u32, 1, 2].into_iter().map(RowNumber::from),
         &mut out,
     );
     assert_eq!(out, vec![RowNumber::from(0), RowNumber::from(1)]);
+    let snapshot = kit.snapshot().expect("duplicate removal closed");
+    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::resources::service::first_rows"];
+    assert_eq!(measured.calls, 1);
+    assert_eq!(measured.counts["rows_out"], 2);
+    kernels.first_rows(&mut keys, &[col], std::iter::empty(), &mut out);
+    assert_eq!(out, Vec::<RowNumber>::new());
+    let empty_snapshot = kit.snapshot().expect("empty input closed");
+    let empty_measurement = &empty_snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::resources::service::first_rows"];
+    assert_eq!(empty_measurement.calls, 2);
+    assert_eq!(empty_measurement.counts["rows_out"], 2);
 }

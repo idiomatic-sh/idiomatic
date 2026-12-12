@@ -3,6 +3,7 @@ use crate::operator_catalog::collections::operators::interface::ProjectKernel;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::prepare::concepts::steps::types::StepNumber;
+use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use instrumentation::Instruments as _;
 
 /// `project`: the distinct rows of some columns of the input.
@@ -71,7 +72,7 @@ impl<Owner: OperationInstruments> ProjectKernel for Owner {
             concat!(module_path!(), stringify!(::project)).into(),
             || {
                 use crate::operator_catalog::concepts::columns::service::{cursors, row_numbers};
-                crate::run::concepts::resources::service::first_rows(
+                self.first_rows(
                     seen,
                     &cursors(source, selected),
                     row_numbers(source.rows())?,
