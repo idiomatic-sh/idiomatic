@@ -10,6 +10,27 @@ use ryo_table::Shape;
 use ryo_tree::Presence;
 use std::collections::HashMap;
 
+/// A rewrite can leave a single-rule plan with unconsumed intermediate steps.
+/// In a DAG every disconnected branch ends at a sink other than the rule's emit.
+/// Check after kind validation so even an unused invalid kind still refuses the rule.
+pub(crate) fn compact_disconnected(steps: &mut Steps, ordinal: RuleOrdinal, emit: &mut RuleEmit) {
+    let RuleEmit::Written(written) = emit else {
+        return;
+    };
+    let root = usize::from(written.step);
+    if steps
+        .as_ref()
+        .readers
+        .iter()
+        .enumerate()
+        .any(|(index, readers)| readers.is_empty() && index != root)
+    {
+        let compacted = split_rule_steps(steps, ordinal, emit);
+        *steps = compacted.steps;
+        *emit = compacted.emit;
+    }
+}
+
 /// Extract the reachable step subset for one emitting rule, renumbered densely from 0.
 pub(crate) fn split_rule_steps(
     pack_steps: &Steps,

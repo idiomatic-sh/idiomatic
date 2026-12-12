@@ -26,7 +26,9 @@ use crate::lower::concepts::merge::service::{
     new_logical_builder, worker_rule_scopes,
 };
 use crate::lower::concepts::merge::types::{LogicalBuilder, PreparedLogical};
-use crate::lower::concepts::split::service::{count_reachable_steps, split_rule_steps};
+use crate::lower::concepts::split::service::{
+    compact_disconnected, count_reachable_steps, split_rule_steps,
+};
 use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::concepts::unfold::service::unfold_base_projections;
 use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS};
@@ -228,6 +230,9 @@ impl<E: LowerEnv> LowerService<E> {
                     reason: PlanError::UnknownKind(unknown),
                 });
                 continue;
+            }
+            if single_rule_pack {
+                compact_disconnected(&mut rule_steps, rule.ordinal, &mut rule_emit);
             }
             if crate::partition::service::pushdown_cut_filters(
                 &mut rule_steps,
