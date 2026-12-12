@@ -911,3 +911,38 @@ where
     }
     out
 }
+
+/// Catalog for resolving named relations and freezing worker metadata.
+#[derive(Debug)]
+pub(crate) struct ScanCatalog<Cat, I> {
+    /// Source of immutable relation definitions.
+    catalog: Cat,
+    /// Recorder used when freezing those definitions.
+    instruments: I,
+}
+impl<Cat, I> ScanCatalog<Cat, I>
+where
+    Cat: Catalog,
+    I: instrumentation::Instruments,
+{
+    /// Bind the catalog and recorder at scan construction.
+    pub(crate) const fn new(catalog: Cat, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
+    }
+
+    /// Capture relation metadata once for all workers in a scan.
+    pub(crate) fn capture(&self) -> CatalogSnapshot {
+        self.instruments
+            .measure(crate::scan::types::ScanPoint::ShareCatalog.into(), || {
+                CatalogSnapshot::capture(&self.catalog)
+            })
+    }
+
+    /// Resolve a project relation in the same catalog as the snapshot.
+    pub(crate) fn relation_named(&self, name: NameRef<'_>) -> ryo_relations::RelationLookup {
+        self.catalog.relation_named(name)
+    }
+}

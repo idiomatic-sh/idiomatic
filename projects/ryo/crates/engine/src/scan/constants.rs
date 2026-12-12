@@ -179,3 +179,15 @@ pub(crate) const SOFT_CAP_BASE_WORD_CACHE: usize = 16_384_usize;
 /// Source byte threshold above which `ScanScratchCore::visit_symbols` is replaced after a file visit
 /// so oversized per-file symbol tables are freed immediately without touching small-file reuse.
 pub(crate) const LARGE_FILE_SYMBOLS_SHRINK_BYTES: usize = 64 * 1024;
+
+/// Capture relation metadata once for all workers in a scan.
+pub(crate) const POINT_EXECUTE_SHARE_CATALOG: &[u8] = b"execute.share.catalog";
+
+/// Index the relations needed before group screening.
+pub(crate) const POINT_EXECUTE_SHARE_UPFRONT: &[u8] = b"execute.share.upfront";
+
+/// Register the shared crossing outputs of a split binding.
+pub(crate) const POINT_EXECUTE_SHARE_CROSSINGS: &[u8] = b"execute.share.crossings";
+
+/// Group admitted file entries by load and language before screening.
+pub(crate) const POINT_EXECUTE_SCAN_GROUP_ENTRIES: &[u8] = b"execute.scan.group_entries";

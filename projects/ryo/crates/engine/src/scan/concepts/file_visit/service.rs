@@ -9,17 +9,18 @@ use super::types::{
     ScanScratchSplit, SelectionKey, SharedHostTable, SharedHostTables, SharedScan, WorkerLocator,
 };
 use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerText, AnswerWords};
+use crate::scan::concepts::crossing_origins::service::CrossingRegistrar;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::HostTables;
 #[cfg(test)]
 use crate::scan::concepts::file_relations::service::fill_job_host_tables;
-use crate::scan::concepts::file_relations::service::fill_shared_host_tables;
+use crate::scan::concepts::file_relations::service::{ScanCatalog, fill_shared_host_tables};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
-use crate::scan::concepts::upfront_fill::service::build_upfront_relation_index;
+use crate::scan::concepts::upfront_fill::service::UpfrontIndexer;
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
 };
@@ -437,7 +438,11 @@ pub(crate) struct FileVisitService<St, B, Sc, L, Cat, T, I> {
     /// Template locator cloned once per worker during `open`.
     locate: L,
     /// Static relation catalog metadata captured once during `share`.
-    catalog: Cat,
+    catalog: ScanCatalog<Cat, I>,
+    /// Per-group upfront relation index builder.
+    upfront: UpfrontIndexer<I>,
+    /// Split-binding crossing registration.
+    registrar: CrossingRegistrar<I>,
     /// Static declared and unknown symbol terms.
     terms: T,
     /// Measuring adapter.
@@ -470,7 +475,9 @@ where
             bind,
             prepare_screens,
             locate,
-            catalog,
+            catalog: ScanCatalog::new(catalog, instruments.clone()),
+            upfront: UpfrontIndexer::new(instruments.clone()),
+            registrar: CrossingRegistrar::new(instruments.clone()),
             terms,
             instruments,
         }
@@ -539,8 +546,8 @@ where
                             RuleCut::Split(_)
                         ) {
                             let _inserted = cut_places.insert(place);
+                            self.registrar.register(&mut crossings, &bound, binding_num);
                         }
-                        crossings.register_binding(&bound, binding_num);
                     }
                     Err(rule_refusal) => {
                         let _old =
@@ -550,7 +557,8 @@ where
             }
         }
         let upfront_index =
-            build_upfront_relation_index(catalog, &vocab.walk, &bound, Count::from(places.len()));
+            self.upfront
+                .build(catalog, &vocab.walk, &bound, Count::from(places.len()));
         let release_schedule = build_release_schedule(&bound, Count::from(places.len()));
         let requirement_programs = screens.requirement_programs();
         let reserved = self.build_reserved_words_from_parts(absent, &vocab.reserved_ids, &mut dict);
@@ -648,7 +656,7 @@ where
     #[must_use = "Lend the returned FrozenScan to every worker opened for this call."]
     pub(crate) fn share<'p, H>(&self, inputs: ScanInputs<'p, H>) -> FrozenScan<'p, H> {
         let share_start = self.instruments.enter(ScanPoint::Share.into());
-        let snapshot = CatalogSnapshot::capture(&self.catalog);
+        let snapshot = self.catalog.capture();
         let mut groups: BTreeMap<GroupKey, PreparedGroup> = BTreeMap::new();
         let mut target_languages: FxHashSet<FileLanguage> = FxHashSet::default();
         let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
@@ -777,7 +785,7 @@ where
         H: HostTables,
     {
         let share_start = self.instruments.enter(ScanPoint::Share.into());
-        let snapshot = CatalogSnapshot::capture(&self.catalog);
+        let snapshot = self.catalog.capture();
         let mut groups: BTreeMap<GroupKey, PreparedGroup> = BTreeMap::new();
         let mut target_languages: FxHashSet<FileLanguage> = FxHashSet::default();
         let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
