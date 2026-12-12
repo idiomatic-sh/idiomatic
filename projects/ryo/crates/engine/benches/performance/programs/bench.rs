@@ -280,7 +280,7 @@ fn admit_local_rule(
 }
 
 /// Builds a 3-rule `Programs`: Rule 0 (`function` pure `Project` certifying Option A `ExactCandidate`),
-/// Rule 1 (`function` filtering `Select` returning `Run`/`Skip` under Option A), and Rule 2 (split
+/// Rule 1 (`function` literal-filtering `Select` with guarded exact provenance), and Rule 2 (split
 /// `token-link` joined with `workspace-member`).
 pub(crate) fn build_engine_programs(present_word: &str) -> Programs {
     let (lower, prepare) = (

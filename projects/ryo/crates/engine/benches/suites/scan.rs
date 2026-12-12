@@ -28,7 +28,7 @@ use ryo_plan::BindingSlice;
 use ryo_programs::Programs;
 use ryo_relations::{CatalogService, LanguageName, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::{Count, StoredRead as _, WorkerShare};
+use ryo_table::{ColumnNumber, Count, RowNumber, StoredRead as _, WorkerShare};
 use ryo_tree::LocateService;
 use std::collections::HashMap;
 use std::hint::black_box;
@@ -109,9 +109,94 @@ where
     type Instruments = I;
 }
 
-/// Observed totals `(files, rows, cert, prod, skip, frontiers, blocks)` from one [`ScanReplay`] run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ScanObserved([u64; 7]);
+/// Keep published answers for verification outside the measured scan.
+pub(crate) struct ScanObserved([u64; 7], Vec<FileAnswers<BenchStore>>);
+
+/// Each file has an all-token projection, a literal filter, and a carried rule.
+type PublishedRows = [Vec<[u64; 3]>; 3];
+
+/// Derive the two local projections directly from the capture, independently of
+/// the language walker, screen proofs, evaluator and table codecs.
+fn expected_rows(
+    file: &FixtureFile,
+    ordinal: usize,
+    literal: &[u8],
+) -> Result<PublishedRows, ReplayError> {
+    let ordinal = u32::try_from(ordinal).map_err(|err| ReplayError::new(err.to_string()))?;
+    let file_id = u64::from(ordinal);
+    let mut rows = [Vec::new(), Vec::new(), Vec::new()];
+    // Tree positions assign all nodes first, then tokens in capture order.
+    let mut position = u64::try_from(file.events.iter().filter(|event| event.0 == 0).count())
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let offset =
+        |value: u32| usize::try_from(value).map_err(|err| ReplayError::new(err.to_string()));
+    for event in &file.events {
+        if matches!(event.0, 1 | 2) {
+            let (start, end) = (event.2, event.3);
+            let text = file
+                .source
+                .get(offset(start)?..offset(end)?)
+                .ok_or_else(|| ReplayError::new("token outside source"))?;
+            let row = [
+                (file_id << u32::BITS) | position,
+                file_id,
+                (u64::from(start) << u32::BITS) | u64::from(end),
+            ];
+            rows[0].push(row);
+            if text == literal {
+                rows[1].push(row);
+            }
+
+            position += 1;
+        }
+    }
+    Ok(rows)
+}
+
+/// Check each binding separately, including empty and partial answers.
+fn verify_rows(
+    expected: &[PublishedRows],
+    actual: &[FileAnswers<BenchStore>],
+) -> Result<(), ReplayError> {
+    if expected.len() != actual.len() {
+        return Err(ReplayError::new("missing or extra file answers"));
+    }
+    for (file, (want, got)) in expected.iter().zip(actual).enumerate() {
+        if got.rules.len() != want.len() {
+            return Err(ReplayError::new(format!(
+                "file {file}: wrong binding count"
+            )));
+        }
+        for (binding, (rows_expected, outcome)) in want.iter().zip(&got.rules).enumerate() {
+            let matches =
+                match &outcome.answer {
+                    RuleAnswer::Empty { partial } => partial.is_empty() && rows_expected.is_empty(),
+                    RuleAnswer::Rows { rows, partial, .. } => {
+                        partial.is_empty()
+                            && !rows_expected.is_empty()
+                            && usize::from(rows.width()) == 5
+                            && usize::from(rows.rows()) == rows_expected.len()
+                            && rows_expected.iter().zip(0_u32..).all(|(wanted, index)| {
+                                *wanted
+                                    == [0_u32, 1, 2].map(|column| {
+                                        u64::from(rows.cell(
+                                            RowNumber::from(index),
+                                            ColumnNumber::from(column),
+                                        ))
+                                    })
+                            })
+                    }
+                    RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => false,
+                };
+            if !matches || outcome.binding != BindingPlace(Count::from(binding)) {
+                return Err(ReplayError::new(format!(
+                    "file {file} binding {binding}: projected rows disagree with capture tokens"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Prepared state `(service, programs, connection, files)` for one [`ScanReplay`] iteration.
 pub(crate) struct ScanPrepared<I>(
@@ -300,7 +385,9 @@ where
         FileAnswers::default(),
     );
     with_session(state, &state.1, &[0, 1, 2], |svc, scratch| {
+        let retain = bencher.is_none();
         let mut run_once = || {
+            let mut answers = Vec::new();
             let (mut sink, mut obs) = (CountingSink::default(), [0_u64; 7]);
             for (idx, (path, bytes)) in state.3.iter().enumerate() {
                 findings.rules.clear();
@@ -316,14 +403,17 @@ where
                             .saturating_add(u64::try_from(usize::from(rows.rows())).unwrap_or(0));
                     }
                 }
+                if retain {
+                    answers.push(std::mem::take(&mut findings));
+                }
             }
             obs[5] = sink.1;
             obs[6] = sink.0;
-            ScanObserved(obs)
+            ScanObserved(obs, answers)
         };
         if let Some(bench) = bencher {
             bench.bench_local(|| black_box(run_once()));
-            ScanObserved::default()
+            ScanObserved([0; 7], Vec::new())
         } else {
             run_once()
         }
@@ -338,7 +428,7 @@ where
 {
     const OPERATION: OperationId = OperationId::new("engine.scan.visit_and_publish");
     type Prepared = ScanPrepared<I>;
-    type Expected = ScanObserved;
+    type Expected = ([u64; 7], Vec<PublishedRows>);
     type Output<'a>
         = ScanObserved
     where
@@ -354,9 +444,18 @@ where
             fixture.files.len(),
         )?;
         let exp = fixture.expected;
+        let rows = fixture
+            .files
+            .iter()
+            .enumerate()
+            .map(|(index, file)| expected_rows(file, index, fixture.present_word.as_bytes()))
+            .collect::<Result<_, _>>()?;
         Ok(Preparation {
             prepared: build_scan_state(&fixture.present_word, fixture.files, kit)?,
-            expected: ScanObserved([exp[5], exp[6], exp[7], exp[8], exp[9], exp[10], exp[11]]),
+            expected: (
+                [exp[5], exp[6], exp[7], exp[8], exp[9], exp[10], exp[11]],
+                rows,
+            ),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -376,6 +475,7 @@ where
             "scan-carried-blocks",
         ];
         check_all(checks, &NAMES, &expected.0, &actual.0);
+        checks.check("scan-projected-rows", verify_rows(&expected.1, &actual.1));
     }
 }
 

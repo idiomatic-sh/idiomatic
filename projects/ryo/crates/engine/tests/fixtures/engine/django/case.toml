@@ -1,7 +1,7 @@
 format = 1
 corpus = "django/django"
 corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
-engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+engine_revision = "83814f2ccd5adb699a68863ccb0858a214dd853f"
 source = "django/db/models/query.py"
 source_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
 workload = "django multi-file engine replay (screen, scan, cross_file)."
@@ -12,7 +12,7 @@ corpus_matrix = true
 [[files]]
 path = "capture.bin"
 roles = ["input", "expected"]
-sha256 = "e50f29e77662c103ce08dc0e161fcac17eecfb96edb40ec922b6c93561c0ea7d"
+sha256 = "120633142059fbae277e0db11fdbe2d8df965132ba84b88d04326d5cde957cd7"
 
 [operations]
 "engine.screen.contents_and_checks" = 8
@@ -23,7 +23,7 @@ sha256 = "e50f29e77662c103ce08dc0e161fcac17eecfb96edb40ec922b6c93561c0ea7d"
 operation = "engine.screen.contents_and_checks"
 point = "screen.checks.exact"
 calls = 13
-counts = { rows_out = 7 }
+counts = { rows_out = 13 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -65,7 +65,7 @@ counts = { rows_in = 2 }
 operation = "engine.screen.contents_and_checks"
 point = "screen.prepare.proof"
 calls = 1
-counts = { rows_out = 1 }
+counts = { rows_out = 2 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -89,8 +89,8 @@ counts = { rows_in = 2, rows_out = 2 }
 operation = "engine.screen.contents_and_checks"
 point = "screen.screen.checks"
 calls = 8
-counts = { rows_in = 16, rows_out = 8 }
-outcomes = { exact_candidate = 7, run = 8, skip = 1 }
+counts = { rows_in = 16, rows_out = 2 }
+outcomes = { exact_candidate = 13, run = 2, skip = 1 }
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -149,21 +149,8 @@ counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
-point = "execute.rule.evaluate"
-calls = 6
-counts = {}
-outcomes = { productive = 6 }
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
 point = "execute.rule.frame"
 calls = 24
-counts = {}
-
-[[points]]
-operation = "engine.scan.visit_and_publish"
-point = "execute.rule.locate"
-calls = 6
 counts = {}
 
 [[points]]
@@ -242,9 +229,9 @@ counts = {}
 [[points]]
 operation = "engine.scan.visit_and_publish"
 point = "execute.scan.publish"
-calls = 8
+calls = 14
 counts = {}
-outcomes = { certified = 8 }
+outcomes = { certified = 14 }
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
