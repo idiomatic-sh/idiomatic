@@ -8,7 +8,7 @@ use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     source_dependency::item::SourceDependencyItem,
 };
-use crate::domain::links::interface::Links as _;
+use crate::domain::links::interface::{Links as _, MergeLinks};
 use crate::domain::links::service::LinksService;
 use crate::domain::links::types::{LinkRun, Linked};
 use crate::domain::manifests::collections::manifests::{
@@ -91,6 +91,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
     type Conditions: ConditionsPort;
     /// Per-file note codec adapter.
     type Notes: NotesPort;
+    /// Merges per-file examination results into project links.
+    type Merger: MergeLinks;
     /// Measuring kit injected at link time.
     type Kit: Instruments;
 
@@ -111,6 +113,9 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
     /// Borrows the per-file notes codec adapter.
     fn notes(&self) -> &Self::Notes;
+
+    /// Borrows the merger for the serial end of the project run.
+    fn merger(&self) -> &Self::Merger;
 
     /// Borrows the measuring kit.
     fn instruments(&self) -> &Self::Kit;
@@ -217,7 +222,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
         drop(trees);
         drop(externs);
         drop(owners);
-        Ok(LinksService.merged(run, gaps, examined))
+        Ok(self.env.merger().merged(run, gaps, examined))
     }
 
     /// Reads packages either from disk or from a host-supplied file list.

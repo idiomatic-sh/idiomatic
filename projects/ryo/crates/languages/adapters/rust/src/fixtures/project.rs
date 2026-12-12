@@ -2,6 +2,7 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
@@ -32,6 +33,8 @@ pub(crate) struct Wrote {
 
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
 pub(crate) struct FakeProjectPorts<M, P, C, N> {
+    /// Serial project link merger.
+    merger: LinkMerger<QuietKit>,
     /// Manifest parser adapter.
     pub(crate) manifest: M,
     /// In-memory files served by `RepositoryFake`.
@@ -60,6 +63,7 @@ where
     type Scheduler = JobSchedulingFake;
     type Conditions = C;
     type Notes = N;
+    type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -86,6 +90,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn merger(&self) -> &Self::Merger {
+        &self.merger
     }
 
     fn instruments(&self) -> &Self::Kit {
@@ -345,6 +353,7 @@ pub(crate) fn use_case(
         files.push((source.to_owned(), String::new()));
     }
     ProjectContract::new(FakeProjectPorts {
+        merger: LinksService.merger(QuietKit),
         manifest: toml(QuietKit),
         files,
         matching: globset(QuietKit),

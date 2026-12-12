@@ -134,6 +134,7 @@ roles = ["expected"]
 sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
 
 [components]
+"links.merge" = "src/domain/links/service.rs"
 "project.repository_text" = "src/outbound/repository/adapters/native/adapter.rs"
 "project.match_batch" = "src/outbound/pattern_matching/adapters/globset/adapter.rs"
 "project.platform" = "src/outbound/conditions/adapters/cargo_platform/adapter.rs"
@@ -147,6 +148,7 @@ sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"links.merge" = 1
 "project.repository_text" = 1
 "project.match_batch" = 1
 "project.platform" = 1
@@ -160,6 +162,7 @@ sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"links.merge" = "ryo_rust::domain::links::service::LinkMerger.merged"
 "project.repository_text" = "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text"
 "project.match_batch" = "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch"
 "project.platform" = "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show"
@@ -239,6 +242,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"links.merge" = ["project-answer"]
 "parser.toml.valid" = ["project-answer"]
 "parser.toml.invalid" = ["project-answer"]
 "manifest.analyzed_source" = ["project-answer"]
@@ -250,3 +254,9 @@ counts = {}
 "project.match_batch" = ["project-answer"]
 "project.platform" = ["project-answer"]
 "project.repository_text" = ["project-answer"]
+
+[[points]]
+operation = "links.merge"
+point = "ryo_rust::domain::links::service::LinkMerger.merged"
+calls = 1
+counts = {}
