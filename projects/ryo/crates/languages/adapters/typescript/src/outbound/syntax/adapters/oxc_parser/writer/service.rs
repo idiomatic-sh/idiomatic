@@ -5,6 +5,7 @@ use super::super::arena::service::{
     kind_and_span_of, leaf_at, next_sibling, node_at, node_handle, piece_ref, pooled_text, span_of,
 };
 use super::super::constants::NO_INDEX;
+use super::super::types::OxcPasses;
 use super::super::types::{
     FlatArena, LeafIndex, NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, ScratchHandles,
 };
@@ -74,12 +75,7 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
     }
 
     /// Writes the projected `FlatArena` tree into `self.builder` using reusable sibling stacks.
-    pub(in super::super) fn tree(
-        &mut self,
-        arena: &FlatArena,
-        root: NodeIndex,
-        source: NameText<'_>,
-    ) {
+    fn tree(&mut self, arena: &FlatArena, root: NodeIndex, source: NameText<'_>) {
         let mut state = WriteState {
             tokens: TokenOrdinal(0_u32),
             source,
@@ -260,4 +256,36 @@ fn write_numbered(
     state.buffers.sibling_ends.truncate(kind_base);
     state.buffers.sibling_pieces.truncate(piece_base);
     state.builder.leave_node(end);
+}
+
+/// The Oxc adapter's writer pass over one file.
+pub(in super::super) trait TreeProjection {
+    /// Publish one projected syntax tree with all grammar roles.
+    fn write_tree(
+        &self,
+        out: &mut NumberedWriter<'_, '_, '_>,
+        arena: &FlatArena,
+        root: NodeIndex,
+        source: NameText<'_>,
+    );
+}
+
+impl<I: ryo_language::Instruments> TreeProjection for OxcPasses<I> {
+    fn write_tree(
+        &self,
+        out: &mut NumberedWriter<'_, '_, '_>,
+        arena: &FlatArena,
+        root: NodeIndex,
+        source: NameText<'_>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(OxcPasses.write_tree)
+            )));
+        out.tree(arena, root, source);
+        self.instruments.leave(mark, &[]);
+    }
 }

@@ -1,0 +1,31 @@
+corpus_revision = "1c56ec5a01131fe9eed002b2b86c0556c07b76ca"
+engine_revision = "1c56ec5a01131fe9eed002b2b86c0556c07b76ca"
+producer = "Provider syntax-child conformance source and independently authored ordered field rows."
+
+[[files]]
+path = "input.ts"
+roles = ["input"]
+sha256 = "258080b973e3b175185ab3a2c805b3d3bea4cbb1d7ee9dbae2198fe4fb5331d6"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "82474a5a5663a063acbbb8f6de43e4ab48d8175d02e94061d924c2287a2b158e"
+
+[components]
+"oxc.write_tree" = "src/outbound/syntax/adapters/oxc_parser/writer/service.rs"
+
+[operations]
+"oxc.write_tree" = 1
+
+[expected_outputs]
+"oxc.write_tree" = ["decoded-rows"]
+
+[entry_clocks]
+"oxc.write_tree" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+
+[[points]]
+operation = "oxc.write_tree"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+calls = 1
+counts = {}

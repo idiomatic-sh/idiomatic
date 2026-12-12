@@ -10,21 +10,23 @@ use super::constants::{
     IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, SCRATCH_RETAIN_LIMIT,
     TYPESCRIPT_SOURCE_WORD_COLUMNS,
 };
-use super::flow::service::{collect_flow_graph, draft_flow_nodes, finalize_flow_positions};
-use super::patterns::service::collect_patterns;
+use super::flow::service::OxcGraphCollection as _;
+use super::flow::service::{draft_flow_nodes, finalize_flow_positions};
+use super::patterns::service::PatternCollection as _;
 use super::projection::service::{
     annotate, attach, expression_body, gap, insert_leaf, jsx_names, meta_words, node_properties,
     normalized, parameter,
 };
 use super::schemas::{node_kind, parse_options, source_type_of, token_kind};
-use super::semantics::service::{
-    collect_semantics, draft_semantics_from_nodes, populate_semantics_from_return,
-};
+use super::semantics::service::SemanticAnalysis as _;
+use super::semantics::service::{draft_semantics_from_nodes, populate_semantics_from_return};
 use super::types::{
-    ArenaCapacity, CollectDecoded, DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcWalkScratch,
-    PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TrackNodes, VisitorStack,
+    ArenaCapacity, CollectDecoded, DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcPasses,
+    OxcWalkScratch, PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TrackNodes,
+    VisitorStack,
 };
 use super::writer::service::NumberedWriter;
+use super::writer::service::TreeProjection as _;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::nodes::types::Node;
@@ -54,8 +56,8 @@ use ryo_language::{
 /// The Oxc syntax adapter.
 #[derive(Debug)]
 pub(crate) struct SyntaxOxcParserAdapter<I> {
-    /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    /// File-level passes sharing the adapter instrument kit.
+    passes: OxcPasses<I>,
 }
 
 /// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
@@ -298,6 +300,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
         let mark = self
+            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -305,8 +308,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
                 stringify!(SyntaxOxcParserAdapter.read)
             )));
         let mut out = NumberedWriter::new(builder, buffers);
-        project(text, dialect, &mut out, scratch);
-        self.instruments.leave(mark, &[]);
+        self.project(text, dialect, &mut out, scratch);
+        self.passes.instruments.leave(mark, &[]);
         Ok(())
     }
 
@@ -318,17 +321,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
-        let allocator = take_allocator(scratch);
-        collect_semantics(
-            text,
-            dialect,
-            tree,
-            &allocator,
-            &mut scratch.sorted_idents,
-            out,
-        );
-        return_allocator(scratch, allocator);
-        clear_and_shrink_sorted_idents(scratch);
+        self.passes
+            .semantic_facts(text, dialect, tree, scratch, out);
     }
 
     fn read_flow(
@@ -339,7 +333,16 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        collect_flow(input, tree, scratch, out, semantics_out);
+        let mark = self
+            .passes
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SyntaxOxcParserAdapter.read_flow)
+            )));
+        self.collect_flow(input, tree, scratch, out, semantics_out);
+        self.passes.instruments.leave(mark, &[]);
     }
 
     fn read_patterns(
@@ -350,7 +353,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
         semantics: Option<&SemanticFacts>,
         out: &mut PatternFacts,
     ) {
-        collect_patterns(ByteSlice::from(text.0), tree, decoded, semantics, out);
+        self.passes
+            .pattern_facts(ByteSlice::from(text.0), tree, decoded, semantics, out);
     }
 
     fn source_words(&self) -> SourceWords {
@@ -634,36 +638,6 @@ fn project_program(
     root
 }
 
-/// Reads TypeScript text into reused `scratch`, drops parser memory before writing `FileTreeWriter`,
-/// and shrinks oversized scratch allocations back to soft caps before returning.
-fn project(
-    text: SyntaxSource<'_>,
-    dialect: Dialect,
-    out: &mut NumberedWriter<'_, '_, '_>,
-    scratch: &mut OxcWalkScratch,
-) {
-    let source = TreesService.readable_text(ByteSlice::from(text.0)).0;
-    let source_str = <&str>::from(source);
-    let source_type = source_type_of(dialect);
-    let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
-    let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
-    let root = {
-        let allocator = take_allocator(scratch);
-        let parsed = Parser::new(&allocator, source_str, source_type)
-            .with_options(parse_options())
-            .with_config(TokensParserConfig)
-            .parse();
-        report_parser_diagnostics(&parsed, readable, length, out);
-        let root = project_program(&parsed, source, source_type, length, out, scratch);
-        drop(parsed);
-        return_allocator(scratch, allocator);
-        root
-    };
-    clear_and_shrink_leaf_scratch(scratch);
-    out.tree(&scratch.arena, root, source);
-    clear_and_shrink_arena_scratch(scratch);
-}
-
 /// Projects `program` into `scratch.arena` with `TrackNodes::Yes` to record semantic `NodeId`s.
 fn project_flow_root(
     program: &oxc_ast::ast::Program<'_>,
@@ -692,78 +666,119 @@ fn project_flow_root(
     projection.root.unwrap_or(NodeIndex(0_u32))
 }
 
-/// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
-fn collect_flow(
-    input: FlowInput<'_>,
-    tree: &FileTree,
-    scratch: &mut OxcWalkScratch,
-    out: &mut FlowFacts,
-    semantics_out: Option<&mut SemanticFacts>,
-) {
-    let readable = TreesService.readable_text(ByteSlice::from(input.text.0)).0;
-    let allocator = take_allocator(scratch);
-    let parsed = Parser::new(
-        &allocator,
-        <&str>::from(readable),
-        source_type_of(input.dialect),
-    )
-    .with_options(parse_options())
-    .parse();
-    let semantic = oxc_semantic::SemanticBuilder::new()
-        .with_check_syntax_error(semantics_out.is_some())
-        .with_build_nodes(true)
-        .with_cfg(true)
-        .build(&parsed.program);
-    match input.scope {
-        FlowScope::GraphOnly => {
-            collect_flow_graph(&semantic.semantic, out);
-            let populated_semantics = if let Some(sem_out) = semantics_out {
-                populate_semantics_from_return(
-                    readable,
-                    &parsed.program,
-                    &semantic,
-                    tree,
-                    &mut scratch.sorted_idents,
-                    sem_out,
-                );
-                true
-            } else {
-                false
-            };
-            drop(semantic);
+impl<I: ryo_language::Instruments> SyntaxOxcParserAdapter<I> {
+    /// Bind all Oxc passes to the kit supplied by the composition root.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self {
+            passes: OxcPasses { instruments },
+        }
+    }
+
+    /// Reads TypeScript text into reused `scratch`, drops parser memory before writing `FileTreeWriter`,
+    /// and shrinks oversized scratch allocations back to soft caps before returning.
+    fn project(
+        &self,
+        text: SyntaxSource<'_>,
+        dialect: Dialect,
+        out: &mut NumberedWriter<'_, '_, '_>,
+        scratch: &mut OxcWalkScratch,
+    ) {
+        let source = TreesService.readable_text(ByteSlice::from(text.0)).0;
+        let source_str = <&str>::from(source);
+        let source_type = source_type_of(dialect);
+        let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        let root = {
+            let allocator = take_allocator(scratch);
+            let parsed = Parser::new(&allocator, source_str, source_type)
+                .with_options(parse_options())
+                .with_config(TokensParserConfig)
+                .parse();
+            report_parser_diagnostics(&parsed, readable, length, out);
+            let root = project_program(&parsed, source, source_type, length, out, scratch);
             drop(parsed);
             return_allocator(scratch, allocator);
-            if populated_semantics {
-                clear_and_shrink_sorted_idents(scratch);
+            root
+        };
+        clear_and_shrink_leaf_scratch(scratch);
+        self.passes.write_tree(out, &scratch.arena, root, source);
+        clear_and_shrink_arena_scratch(scratch);
+    }
+
+    /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
+    fn collect_flow(
+        &self,
+        input: FlowInput<'_>,
+        tree: &FileTree,
+        scratch: &mut OxcWalkScratch,
+        out: &mut FlowFacts,
+        semantics_out: Option<&mut SemanticFacts>,
+    ) {
+        let readable = TreesService.readable_text(ByteSlice::from(input.text.0)).0;
+        let allocator = take_allocator(scratch);
+        let parsed = Parser::new(
+            &allocator,
+            <&str>::from(readable),
+            source_type_of(input.dialect),
+        )
+        .with_options(parse_options())
+        .parse();
+        let semantic = oxc_semantic::SemanticBuilder::new()
+            .with_check_syntax_error(semantics_out.is_some())
+            .with_build_nodes(true)
+            .with_cfg(true)
+            .build(&parsed.program);
+        match input.scope {
+            FlowScope::GraphOnly => {
+                self.passes.project_graph(&semantic.semantic, out);
+                let populated_semantics = if let Some(sem_out) = semantics_out {
+                    populate_semantics_from_return(
+                        readable,
+                        &parsed.program,
+                        &semantic,
+                        tree,
+                        &mut scratch.sorted_idents,
+                        sem_out,
+                    );
+                    true
+                } else {
+                    false
+                };
+                drop(semantic);
+                drop(parsed);
+                return_allocator(scratch, allocator);
+                if populated_semantics {
+                    clear_and_shrink_sorted_idents(scratch);
+                }
+                return;
             }
-            return;
+            FlowScope::Full => self.passes.project_graph(&semantic.semantic, out),
+            FlowScope::NodesOnly => {}
         }
-        FlowScope::Full => collect_flow_graph(&semantic.semantic, out),
-        FlowScope::NodesOnly => {}
+        out.steps.clear();
+        out.members.clear();
+        scratch.flow_draft.cfg_steps.clear();
+        scratch.flow_draft.node_blocks.clear();
+        scratch.flow_draft.references.clear();
+        scratch.flow_draft.redeclarations.clear();
+        let mut semantics_target = semantics_out;
+        if let Some(sem_out) = semantics_target.as_deref_mut() {
+            draft_semantics_from_nodes(readable, &semantic, &mut scratch.flow_draft, sem_out);
+        }
+        draft_flow_nodes(&semantic.semantic, &mut scratch.flow_draft);
+        let node_count = Count::from(semantic.semantic.nodes().len());
+        drop(semantic);
+        let root = project_flow_root(&parsed.program, node_count, scratch);
+        drop(parsed);
+        return_allocator(scratch, allocator);
+        finalize_flow_positions(
+            input,
+            tree,
+            root,
+            node_count,
+            scratch,
+            out,
+            semantics_target,
+        );
     }
-    out.steps.clear();
-    out.members.clear();
-    scratch.flow_draft.cfg_steps.clear();
-    scratch.flow_draft.node_blocks.clear();
-    scratch.flow_draft.references.clear();
-    scratch.flow_draft.redeclarations.clear();
-    let mut semantics_target = semantics_out;
-    if let Some(sem_out) = semantics_target.as_deref_mut() {
-        draft_semantics_from_nodes(readable, &semantic, &mut scratch.flow_draft, sem_out);
-    }
-    draft_flow_nodes(&semantic.semantic, &mut scratch.flow_draft);
-    let node_count = Count::from(semantic.semantic.nodes().len());
-    drop(semantic);
-    let root = project_flow_root(&parsed.program, node_count, scratch);
-    drop(parsed);
-    return_allocator(scratch, allocator);
-    finalize_flow_positions(
-        input,
-        tree,
-        root,
-        node_count,
-        scratch,
-        out,
-        semantics_target,
-    );
 }

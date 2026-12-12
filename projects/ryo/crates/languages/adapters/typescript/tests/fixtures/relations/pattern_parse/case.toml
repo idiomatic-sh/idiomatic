@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "7843c9bdff012bf8f97165fc7e0742d67deb4f07ed8c460c95e6f101201f7623"
 
 [components]
+"oxc.pattern_facts" = "src/outbound/syntax/adapters/oxc_parser/patterns/service.rs"
 "fill.pattern_parse" = "src/domain/relations/collections/relations/pattern_parse/item.rs"
 
 [operations]
+"oxc.pattern_facts" = 1
 "fill.pattern_parse" = 1
 
 [[points]]
@@ -25,4 +27,14 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"oxc.pattern_facts" = ["decoded-rows"]
 "fill.pattern_parse" = ["decoded-rows"]
+
+[entry_clocks]
+"oxc.pattern_facts" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
+
+[[points]]
+operation = "oxc.pattern_facts"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
+calls = 1
+counts = {}
