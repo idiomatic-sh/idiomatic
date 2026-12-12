@@ -116,6 +116,23 @@ fn succeeds() {
         instruments: crate::fixtures::contract::QuietKit,
     });
     run(CASES, Word::Succeeds, subject);
+    let mut tree = FileTree::default();
+    let mut builder = ryo_language::writer(&mut tree, Count::from(64_usize));
+    SyntaxSwcHtmlParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read(
+        SyntaxSource(b"<p>\xc3\xa9\xfftail"),
+        SourcePath::from("bad.html"),
+        &mut builder,
+    )
+    .expect("the valid prefix is parsed");
+    let built = ryo_language::finished(&mut builder);
+    let error = built
+        .diagnostics()
+        .find(|each| <&str>::from(each.message) == super::constants::NOT_UTF8)
+        .expect("invalid source suffix");
+    assert_eq!((u32::from(error.start), u32::from(error.end)), (5, 10));
 }
 
 /// Projects `syntax_tree` and `syntax_child` rows directly from the `FileTree` built by `SyntaxSwcHtmlParserAdapter`.

@@ -177,6 +177,16 @@ fn text_that_is_utf8_is_read_whole() {
 
 #[test]
 fn text_is_read_up_to_its_first_byte_that_is_not_utf8() {
+    for source in [
+        b"".as_slice(),
+        b"\xffabc".as_slice(),
+        b"\xe2\x82".as_slice(),
+    ] {
+        assert_eq!(
+            <&str>::from(TreesService.readable_text(ByteSlice::from(source)).0),
+            ""
+        );
+    }
     let readable = TreesService.readable_text(ByteSlice::from(&b"ab\xffcd"[..]));
     assert_eq!(
         <&str>::from(readable.0),
