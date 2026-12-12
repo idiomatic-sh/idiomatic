@@ -264,6 +264,13 @@ run = ["cargo", "test", "--release", "--locked", "-p", "idiomatic-sh-ryo-python"
 timeout-seconds = 1800
 
 [[tools]]
+id = "port-contracts"
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Check the subject passed to each shared contract in the compiled tests.
+run = ["python3", "../../ci/scripts/checks/port_contracts.py"]
+timeout-seconds = 1800
+
+[[tools]]
 id = "component-replays"
 groups = ["pr", "pr-test", "pr-main", "check"]
 # Every declared replay must reproduce its pinned answer. Components must also prove production entry.

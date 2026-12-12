@@ -141,4 +141,5 @@ where
     };
     run(CASES, Word::Succeeds, subject);
     run(CASES, Word::Refuses, subject);
+    ryo_replay::report::contract_subject(module_path!(), &adapter);
 }

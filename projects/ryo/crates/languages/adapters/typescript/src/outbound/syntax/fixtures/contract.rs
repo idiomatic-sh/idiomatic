@@ -145,4 +145,5 @@ where
         Some(&buffers.semantics),
         &mut buffers.patterns,
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

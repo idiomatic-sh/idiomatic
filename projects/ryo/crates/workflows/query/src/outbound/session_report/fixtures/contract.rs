@@ -26,4 +26,5 @@ pub(crate) fn check(adapter: &impl SessionReportPort) {
     assert_eq!(tally.reasons.len(), 1_usize);
     adapter.round(&RoundTally::default());
     adapter.round(&tally);
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

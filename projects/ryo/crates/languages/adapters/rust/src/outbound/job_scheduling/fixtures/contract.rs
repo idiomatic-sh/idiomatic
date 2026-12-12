@@ -46,4 +46,5 @@ pub(crate) fn check(adapter: &impl JobSchedulingPort) {
         let leaked: &'static [u32] = Box::leak(ran.into_boxed_slice());
         Ok(leaked)
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

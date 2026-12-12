@@ -79,4 +79,5 @@ pub(crate) fn check(adapter: &impl CheckPort) {
         ),
         "unknown-relation query must return CheckError::UnknownRelation, got {error:?}"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

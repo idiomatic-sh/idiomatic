@@ -53,6 +53,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
     run(CASES, Word::Succeeds, |text| {
         Ok(with_table(adapter, text, well_formed))
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.

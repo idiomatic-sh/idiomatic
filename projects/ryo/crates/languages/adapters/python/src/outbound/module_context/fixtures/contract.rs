@@ -168,4 +168,5 @@ pub(crate) fn check(adapter: &impl ModuleContextPort) {
         None,
         "directory_presence must return None when the root is not an existing directory"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

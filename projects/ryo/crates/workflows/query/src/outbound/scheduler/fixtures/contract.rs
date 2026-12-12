@@ -78,4 +78,5 @@ pub(crate) fn check(adapter: &impl SchedulerPort) {
         assert_eq!(usize::try_from(ord).unwrap_or(usize::MAX), idx);
         assert_eq!(active, expected_active);
     }
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

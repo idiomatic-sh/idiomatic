@@ -187,4 +187,5 @@ fn check_metadata_and_observations(adapter: &impl CorpusPort) {
 pub(crate) fn check(adapter: &impl CorpusPort) {
     check_inventory_and_reads(adapter);
     check_metadata_and_observations(adapter);
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

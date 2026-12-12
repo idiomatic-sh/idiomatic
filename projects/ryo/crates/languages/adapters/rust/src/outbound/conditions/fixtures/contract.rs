@@ -55,4 +55,5 @@ pub(crate) fn check(adapter: &impl ConditionsPort) {
         // The answer is leaked: a row compares it with text that lives for the whole run.
         Ok(Box::leak(adapter.show(&Platform(platform.into())).0))
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -66,4 +66,5 @@ pub(crate) fn check(adapter: &impl EmbeddedPort, own: Input) {
         Some(BlockLanguage::TypeScript),
         "a block marked `lang=\"ts\"` is read as typed"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
