@@ -134,11 +134,13 @@ impl Decoded for DecodedService {
 fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let value = f64::from_bits(u64::from(bits)).abs();
     let bytes = <&str>::from(written).as_bytes();
-    if !bytes
-        .iter()
-        .all(|byte| byte.is_ascii_digit() || *byte == b'.')
-    {
-        return Flag::Lowered;
+    let mut decimal_point = false;
+    for byte in bytes {
+        match byte {
+            b'0'..=b'9' => {}
+            b'.' if !decimal_point => decimal_point = true,
+            _ => return Flag::Lowered,
+        }
     }
     let digits = || bytes.iter().filter(|byte| byte.is_ascii_digit());
     let Some(first) = digits().position(|byte| *byte != b'0') else {
@@ -148,7 +150,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
             Flag::Lowered
         };
     };
-    let end = if bytes.contains(&b'.') {
+    let end = if decimal_point {
         digits().count()
     } else {
         digits()
@@ -175,9 +177,10 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         }
         FLOAT_TEXT_CAPACITY.saturating_sub(rest.len())
     };
-    let printed = storage
-        .get(..printed_len)
-        .unwrap_or_default()
+    let Some(formatted) = storage.get(..printed_len) else {
+        return Flag::Lowered;
+    };
+    let printed = formatted
         .iter()
         .take_while(|byte| **byte != b'e')
         .filter(|byte| byte.is_ascii_digit());
@@ -241,7 +244,9 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let zeros = mantissa.trailing_zeros();
     let significant = mantissa >> zeros;
     let significant_bits = significant.bit_width();
-    let exponent = i64::try_from((raw >> MANTISSA_BITS) & EXPONENT_MASK).unwrap_or_default();
+    let Ok(exponent) = i64::try_from((raw >> MANTISSA_BITS) & EXPONENT_MASK) else {
+        return Flag::Lowered;
+    };
     let trailing = exponent - EXPONENT_BIAS - i64::from(MANTISSA_BITS) + i64::from(zeros);
     if length != i64::from(significant_bits) + trailing {
         return Flag::Lowered;
@@ -249,9 +254,9 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
     let mut bit_index = 0_u32;
     let mut started = false;
     for byte in digits {
-        let digit = char::from(*byte)
-            .to_digit(1_u32 << width)
-            .unwrap_or_default();
+        let Some(digit) = char::from(*byte).to_digit(1_u32 << width) else {
+            return Flag::Lowered;
+        };
         if !started && digit == 0_u32 {
             continue;
         }

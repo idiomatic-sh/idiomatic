@@ -15,6 +15,8 @@ pub trait Decoded {
     fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e>;
 
     /// Reports whether `bits` preserves every significant digit written in `written`.
+    /// Providers strip separators, leading zeros and decimal exponents. A zero may
+    /// therefore have only its radix prefix, its decimal point or no remaining bytes.
     fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag;
 
     /// Reads scalar parser `property` recorded for the element at `at`.

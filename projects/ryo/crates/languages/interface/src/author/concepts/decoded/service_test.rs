@@ -297,3 +297,32 @@ fn unnormalized_syntax_spellings_are_rejected_while_normalized_ones_match() {
         );
     }
 }
+
+#[test]
+fn normalized_decimal_significands_cannot_contain_two_points() {
+    assert_all_exactness(
+        &[
+            ("..", "0"),
+            ("0.0.", "0"),
+            ("1..2", "1.2"),
+            ("1.2.3", "1.23"),
+        ],
+        Flag::Lowered,
+    );
+}
+
+#[test]
+fn removing_leading_zeros_preserves_zero_in_each_radix() {
+    // The providers strip leading zeros after splitting off the exponent and radix prefix.
+    let normalized = ["", ".", "0x", "0b", "0o"];
+    for written in normalized {
+        assert_eq!(
+            DecodedService.exact_digits(NameText::from(written), decoded("0")),
+            Flag::Raised
+        );
+        assert_eq!(
+            DecodedService.exact_digits(NameText::from(written), decoded("1")),
+            Flag::Lowered
+        );
+    }
+}
