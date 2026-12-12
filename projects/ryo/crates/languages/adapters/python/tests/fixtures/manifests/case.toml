@@ -1,6 +1,6 @@
 corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
 engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
-producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented."
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented. The supplied inventory has one package initializer at pkg/__init__.py."
 
 [[files]]
 path = "analyzed_source.txt"
@@ -183,7 +183,18 @@ path = "pipenv-invalid.txt"
 roles = ["expected"]
 sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 
+[[files]]
+path = "given-package/pkg/__init__.py.fixture"
+roles = ["input"]
+sha256 = "338fe56acd579f530028c185a67c09822ea0d815e0cd3adeecc84f498bbc86e4"
+
+[[files]]
+path = "given-package.txt"
+roles = ["expected"]
+sha256 = "e0761690b8bd4706fb1ec009489f89c51b14d82d5bd2bbde358dd492483a6b4b"
+
 [components]
+"module_context.given" = "src/domain/module_context/service.rs"
 "project.manifest.valid" = "src/inbound/use_cases/project/service.rs"
 "project.manifest.invalid" = "src/inbound/use_cases/project/service.rs"
 "links.resolve" = "src/domain/links/service.rs"
@@ -210,6 +221,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"module_context.given" = 1
 "project.manifest.valid" = 1
 "project.manifest.invalid" = 1
 "links.resolve" = 1
@@ -236,6 +248,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"module_context.given" = "ryo_python::domain::module_context::service::InventoryResolver.given"
 "project.manifest.valid" = "python.project.manifest"
 "project.manifest.invalid" = "python.project.manifest"
 "links.resolve" = "ryo_python::domain::links::service::LinkResolver.linked"
@@ -382,6 +395,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"module_context.given" = ["project-answer"]
 "project.manifest.valid" = ["project-answer"]
 "project.manifest.invalid" = ["project-answer"]
 "links.resolve" = ["project-answer"]
@@ -430,3 +444,9 @@ operation = "project.manifest.invalid"
 point = "python.project.manifest"
 calls = 1
 counts = { manifests = 3 }
+
+[[points]]
+operation = "module_context.given"
+point = "ryo_python::domain::module_context::service::InventoryResolver.given"
+calls = 1
+counts = {}

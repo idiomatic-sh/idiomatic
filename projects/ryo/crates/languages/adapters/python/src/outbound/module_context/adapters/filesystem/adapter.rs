@@ -6,7 +6,7 @@ use super::constants::{
 };
 use crate::domain::module_context::{
     constants as module_constants,
-    interface::ModuleContext as _,
+    interface::{InventoryContext as _, ModuleContext as _},
     service::ModuleContextService,
     types::{
         Markers, ModuleContexts, ModuleDecision, ModuleIdentity, ModuleName, PackageDirectoryName,
@@ -42,6 +42,8 @@ fn fingerprint_bytes(bytes: ByteSlice<'_>) -> DependencyFingerprint {
 /// Filesystem-backed package context; Given requests use only their inventory.
 #[derive(Debug)]
 pub(crate) struct ModuleContextFilesystemAdapter<I> {
+    /// Resolves a supplied inventory without filesystem probes.
+    pub(crate) inventory: crate::domain::module_context::types::InventoryResolver<I>,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
 }
@@ -235,7 +237,7 @@ impl<I: ryo_language::Instruments> ModuleContextPort for ModuleContextFilesystem
                             completeness,
                             &mut result.consulted,
                         );
-                        ModuleContextService.given(file_path, &inventory, completeness)
+                        self.inventory.given(file_path, &inventory, completeness)
                     };
                     match decision {
                         ModuleDecision::Known(Some(module)) => {

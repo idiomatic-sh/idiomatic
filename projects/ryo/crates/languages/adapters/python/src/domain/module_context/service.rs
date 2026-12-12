@@ -91,34 +91,13 @@ impl ModuleContext for ModuleContextService {
         }
     }
 
-    fn given(
-        &self,
-        file: &Path,
-        files: &BTreeSet<PathBuf>,
-        completeness: ProjectInventoryCompleteness,
-    ) -> ModuleDecision {
-        let Some(mut directory) = file.parent() else {
-            return ModuleDecision::Unknown;
-        };
-        let mut package = None;
-        loop {
-            if !files.contains(&directory.join(constants::INIT_FILE)) {
-                return match completeness {
-                    ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
-                        module_path(file, package)
-                    }
-                    ProjectInventoryCompleteness::Partial => ModuleDecision::Unknown,
-                };
-            }
-            if directory.as_os_str().is_empty() {
-                return ModuleDecision::Unknown;
-            }
-            package = Some(directory);
-            let Some(parent) = directory.parent() else {
-                return ModuleDecision::Unknown;
-            };
-            directory = parent;
-        }
+    type Inventory<I: ryo_language::Instruments> = super::types::InventoryResolver<I>;
+
+    fn inventory<I>(&self, instruments: I) -> Self::Inventory<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::InventoryResolver { instruments }
     }
 
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf> {
@@ -146,5 +125,48 @@ impl ModuleContext for ModuleContextService {
             result.push(part);
         }
         Some(PathBuf::from(result))
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::InventoryContext
+    for super::types::InventoryResolver<I>
+{
+    fn given(
+        &self,
+        file: &Path,
+        files: &BTreeSet<PathBuf>,
+        completeness: ProjectInventoryCompleteness,
+    ) -> ModuleDecision {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(InventoryResolver.given)
+            )),
+            || {
+                let Some(mut directory) = file.parent() else {
+                    return ModuleDecision::Unknown;
+                };
+                let mut package = None;
+                loop {
+                    if !files.contains(&directory.join(constants::INIT_FILE)) {
+                        return match completeness {
+                            ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
+                                module_path(file, package)
+                            }
+                            ProjectInventoryCompleteness::Partial => ModuleDecision::Unknown,
+                        };
+                    }
+                    if directory.as_os_str().is_empty() {
+                        return ModuleDecision::Unknown;
+                    }
+                    package = Some(directory);
+                    let Some(parent) = directory.parent() else {
+                        return ModuleDecision::Unknown;
+                    };
+                    directory = parent;
+                }
+            },
+        )
     }
 }

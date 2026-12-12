@@ -540,6 +540,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-project",
             "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read";
+        ModuleIdentity, "given-package", "given-package",
+            "ryo_python::domain::module_context::service::InventoryResolver.given" as "module_context.given";
         ModuleIdentity, "module_identity", "workspace",
             "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read";
         PackageDependency, "package_dependency", "workspace",

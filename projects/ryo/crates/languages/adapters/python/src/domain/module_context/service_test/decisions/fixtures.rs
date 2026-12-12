@@ -1,6 +1,6 @@
 //! The scenarios of the group: each runs its subject and records what it observed.
 use super::super::super::{
-    interface::ModuleContext as _,
+    interface::{InventoryContext as _, ModuleContext as _},
     service::ModuleContextService,
     types::{Markers, ModuleDecision},
 };
@@ -39,38 +39,28 @@ pub(super) fn standalone_is_complete_empty_and_pyi_is_not_a_marker() -> String {
     let files = BTreeSet::from([PathBuf::from("__init__.pyi"), PathBuf::from("mod.py")]);
     observed.push(format!(
         "{:?}",
-        ModuleContextService.given(
-            Path::new("mod.py"),
-            &files,
-            ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        )
+        ModuleContextService
+            .inventory(crate::fixtures::contract::QuietKit)
+            .given(
+                Path::new("mod.py"),
+                &files,
+                ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+            )
     ));
     observed.join("|")
 }
 
 pub(super) fn given_knows_nested_packages_but_never_an_unnamed_root_package() -> String {
     let mut observed: Vec<String> = Vec::new();
-    let mut files = BTreeSet::from([
-        PathBuf::from("pkg/__init__.py"),
-        PathBuf::from("pkg/mod.py"),
-    ]);
-    observed.push(format!(
-        "{:?}",
-        ModuleContextService.given(
-            Path::new("pkg/mod.py"),
-            &files,
-            ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        )
-    ));
-    let _inserted = files.insert("__init__.py".into());
-    observed.push(format!(
-        "{:?}",
-        ModuleContextService.given(
-            Path::new("pkg/mod.py"),
-            &files,
-            ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        )
-    ));
+    let resolver = ModuleContextService.inventory(crate::fixtures::contract::QuietKit);
+    let source = Path::new("pkg/mod.py");
+    let mut files = BTreeSet::from([source.to_path_buf()]);
+    let complete = ProjectInventoryCompleteness::CompleteWithinDeclaredScope;
+    observed.push(format!("{:?}", resolver.given(source, &files, complete)));
+    let _package = files.insert("pkg/__init__.py".into());
+    observed.push(format!("{:?}", resolver.given(source, &files, complete)));
+    let _root = files.insert("__init__.py".into());
+    observed.push(format!("{:?}", resolver.given(source, &files, complete)));
     observed.join("|")
 }
 
@@ -128,11 +118,13 @@ pub(super) fn dotted_nonpackage_directory_does_not_create_module_context() -> St
     let files = BTreeSet::from([PathBuf::from("no.package/mod.py")]);
     observed.push(format!(
         "{:?}",
-        ModuleContextService.given(
-            Path::new("no.package/mod.py"),
-            &files,
-            ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
-        )
+        ModuleContextService
+            .inventory(crate::fixtures::contract::QuietKit)
+            .given(
+                Path::new("no.package/mod.py"),
+                &files,
+                ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
+            )
     ));
     observed.join("|")
 }
@@ -220,10 +212,12 @@ pub(super) fn given_partial_inventory_returns_unknown_for_unlisted_marker() -> S
     let files = BTreeSet::from([PathBuf::from("pkg/mod.py")]);
     format!(
         "partial:{:?}",
-        ModuleContextService.given(
-            Path::new("pkg/mod.py"),
-            &files,
-            ProjectInventoryCompleteness::Partial,
-        )
+        ModuleContextService
+            .inventory(crate::fixtures::contract::QuietKit)
+            .given(
+                Path::new("pkg/mod.py"),
+                &files,
+                ProjectInventoryCompleteness::Partial,
+            )
     )
 }

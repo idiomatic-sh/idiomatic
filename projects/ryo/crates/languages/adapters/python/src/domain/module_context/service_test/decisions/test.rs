@@ -69,7 +69,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::GivenKnowsNestedPackagesButNeverAnUnnamedRootPackage,
         expect: Expect::Value(
-            "Known(Some(PackageModule { path: ModuleDottedPath(\"pkg.mod\"), package_root_name: PackageRootName(\"pkg\") }))|Unknown",
+            "Known(None)|Known(Some(PackageModule { path: ModuleDottedPath(\"pkg.mod\"), package_root_name: PackageRootName(\"pkg\") }))|Unknown",
         ),
     },
     Case {

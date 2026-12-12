@@ -497,6 +497,11 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
         1,
         "unexpected namespace resolutions for happy project"
     );
+    assert_eq!(
+        log.scope_count("ryo_python::domain::module_context::service::InventoryResolver.given"),
+        2,
+        "each source has one inventory search, independent of ancestor count"
+    );
     log.assert_balanced_and_reset("happy project");
     exercise_project_error_points(language, log);
 }
