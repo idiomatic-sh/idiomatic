@@ -4,7 +4,7 @@ use super::interface::LexicalFacts as _;
 use super::service::LexicalFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::{FileId, FrozenDictionary, Missing, ReportText, Rows, ScopeRow, layer};
+use ryo_language::{FileId, Missing, ReportText, Rows, ScopeRow};
 
 /// Minimal row collector for `ScopeRow`.
 #[derive(Default)]
@@ -45,9 +45,8 @@ fn subject(source: Input) -> usize {
     let mut fixture = ModelFixture::default();
     let mut count = 0_usize;
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
-        let mut words = layer(&FrozenDictionary::default());
         let mut sink = ScopeSink::default();
-        LexicalFactsService.scope_rows(view, &mut words, &mut sink);
+        LexicalFactsService.scope_rows(view, &mut sink);
         count = sink.0.len();
     });
     count
