@@ -231,6 +231,8 @@ struct ExpectedPoints {
     ryoql: PointName,
     /// `validate.validate.judge` point.
     judge: PointName,
+    /// Concrete plan adapter dispatch.
+    plan: PointName,
     /// `validate.validate.locate` point.
     locate: PointName,
     /// `validate.validate.summary` point.
@@ -325,6 +327,8 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Entered(pts.plan),
+        RecordedEvent::Left(pts.plan, Vec::new()),
         RecordedEvent::Left(pts.judge, Vec::new()),
         RecordedEvent::Entered(pts.summary),
         RecordedEvent::Left(pts.summary, Vec::new()),
@@ -417,6 +421,8 @@ fn record_scripted_traces(
         RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Entered(pts.plan),
+        RecordedEvent::Left(pts.plan, Vec::new()),
         RecordedEvent::Left(pts.judge, Vec::new()),
         RecordedEvent::Entered(pts.locate),
         RecordedEvent::Left(pts.locate, Vec::new()),
@@ -448,6 +454,8 @@ fn record_scripted_traces(
         RecordedEvent::Left(pts.ryoql, Vec::new()),
         RecordedEvent::Left(pts.check, Vec::new()),
         RecordedEvent::Entered(pts.judge),
+        RecordedEvent::Entered(pts.plan),
+        RecordedEvent::Left(pts.plan, Vec::new()),
         RecordedEvent::Left(pts.judge, Vec::new()),
         RecordedEvent::Answered(pts.validate, pts.uncompilable),
         RecordedEvent::Left(pts.validate, Vec::new()),
@@ -588,6 +596,7 @@ fn validate_enters_every_point() {
         kinds: instrumentation::point_literal(b"validate.validate.kinds"),
         ryoql: instrumentation::point_literal(b"validate.check.ryoql"),
         check: instrumentation::point_literal(b"validate.validate.check"),
+        plan: instrumentation::point_literal(b"validate.judge.plan"),
         judge: instrumentation::point_literal(b"validate.validate.judge"),
         locate: instrumentation::point_literal(b"validate.validate.locate"),
         summary: instrumentation::point_literal(b"validate.validate.summary"),
@@ -608,6 +617,7 @@ fn validate_enters_every_point() {
         pts.check,
         pts.ryoql,
         pts.judge,
+        pts.plan,
         pts.locate,
         pts.summary,
     ] {

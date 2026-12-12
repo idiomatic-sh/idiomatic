@@ -9,9 +9,11 @@ source = "crates/ruff_python_parser/src/parser/expression.rs"
 workload = "Validate ruff corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
 [components]
+"validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
 
 [operations]
+"validate.judge.plan" = 1
 "validate.check.ryoql" = 1
 "validate.validate" = 3
 "validate.check" = 3
@@ -152,8 +154,27 @@ point = "validate.check.ryoql"
 calls = 3
 counts = {}
 
+[[points]]
+operation = "validate.judge.plan"
+point = "validate.judge.plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "validate.judge"
+point = "validate.judge.plan"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.judge.plan"
+calls = 3
+counts = {}
+
 [expected_outputs]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]
 "validate.judge" = ["judge-steps-and-headings"]
 "validate.check.ryoql" = ["check-summary-and-locate"]
+"validate.judge.plan" = ["judge-steps-and-headings"]

@@ -9,9 +9,11 @@ source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.p
 workload = "Validate dagster corpus rules through ValidateUseCase, CheckPort, and JudgePort."
 
 [components]
+"validate.judge.plan" = "src/outbound/judge/adapters/plan/adapter.rs"
 "validate.check.ryoql" = "src/outbound/check/adapters/ryoql/adapter.rs"
 
 [operations]
+"validate.judge.plan" = 1
 "validate.check.ryoql" = 1
 "validate.validate" = 2
 "validate.check" = 2
@@ -171,8 +173,27 @@ point = "validate.check.ryoql"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "validate.judge.plan"
+point = "validate.judge.plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "validate.judge"
+point = "validate.judge.plan"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "validate.validate"
+point = "validate.judge.plan"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "validate.validate" = ["validate-verdicts"]
 "validate.check" = ["check-summary-and-locate"]
 "validate.judge" = ["judge-steps-and-headings"]
 "validate.check.ryoql" = ["check-summary-and-locate"]
+"validate.judge.plan" = ["judge-steps-and-headings"]

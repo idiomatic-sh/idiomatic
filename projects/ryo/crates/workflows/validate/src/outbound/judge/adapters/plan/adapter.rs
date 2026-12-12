@@ -1,6 +1,7 @@
 //! The `judge` port adapter forwarding to `ryo_plan::Lower::judge`.
 
 use crate::outbound::judge::interface::JudgePort;
+use crate::outbound::judge::types::JudgePoint;
 use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, Lower, PlanError};
 use ryo_relations::KindVocabularies;
@@ -14,15 +15,18 @@ use ryo_ryoql::CheckedQuery;
 pub(crate) struct JudgePlanAdapter<L, I> {
     /// Underlying plan lowering collaborator.
     lower: L,
-    /// Measurement kit accepted at construction for uniform factory wiring.
-    _kit: I,
+    /// Worker measurements for calls into the concrete service.
+    instruments: I,
 }
 
 impl<L, I> JudgePlanAdapter<L, I> {
     /// Wraps a plan `Lower` collaborator and its measurement kit.
     #[must_use = "use the constructed judge adapter as a JudgePort"]
     pub(crate) const fn new(lower: L, kit: I) -> Self {
-        Self { lower, _kit: kit }
+        Self {
+            lower,
+            instruments: kit,
+        }
     }
 }
 
@@ -32,6 +36,7 @@ impl<L: Lower, I: Instruments> JudgePort for JudgePlanAdapter<L, I> {
         checked: &CheckedQuery,
         kinds: &KindVocabularies,
     ) -> Result<JudgedQuery, PlanError> {
-        self.lower.judge(checked, kinds)
+        self.instruments
+            .measure(JudgePoint::Plan.into(), || self.lower.judge(checked, kinds))
     }
 }
