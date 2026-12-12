@@ -101,3 +101,40 @@ def test_surviving_collection_cannot_lose_its_spec(tmp_path):
         placements(tmp_path, [directory], [SPEC], [wildcard])
     (tmp_path / second / "group_min/item.rs").unlink()
     assert placements(tmp_path, [directory], [SPEC], [both]) == {directory: EXPECTED}
+
+
+def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_path):
+    directory = tmp_path / "crates/demo"
+    spec = dict(SPEC, include=["crates/demo/src/output/render/adapters"])
+    root = tmp_path / spec["include"][0]
+    member = root / "text"
+    member.mkdir(parents=True)
+    (member / "adapter.rs").touch()
+    module = "output::render::adapters::text"
+    test = f"{module}::adapter_test::shared"
+    subject = f"demo::{module}::adapter::TextRender<instrumentation::Recorder>"
+    passed = f"test {test} ... ok"
+    expected = placements(tmp_path, [directory], [spec])[directory]
+    assert expected == {test: Contract("cases::exercise", f"{module}::adapter")}
+    evidence = receipt(test=test, subject=subject)
+    verify("demo", expected, passed, evidence)
+    for wrong in (
+        evidence.replace("::text::adapter::", "::other::adapter::"),
+        evidence.replace("::adapter::", "::adapter_test::"),
+        evidence.replace("::Recorder>", "::Recorder>::Other"),
+        evidence.replace("::Recorder>", "::Off>", 1),
+        evidence.replace("::adapter_test::", "::item_test::"),
+    ):
+        with pytest.raises(ValueError):
+            verify("demo", expected, passed, wrong)
+    with pytest.raises(ValueError, match="text/adapter.rs"):
+        placements(tmp_path, [directory], [], [spec])
+    (root / "extra").mkdir()
+    (root / "extra/adapter.rs").touch()
+    with pytest.raises(ValueError, match="extra"):
+        verify(
+            "demo",
+            placements(tmp_path, [directory], [spec])[directory],
+            passed,
+            evidence,
+        )

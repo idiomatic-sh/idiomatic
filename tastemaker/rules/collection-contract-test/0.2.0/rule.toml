@@ -5,9 +5,10 @@ query = '''
 param checker: string;
 param entry: string;
 let files = project(from="filesystem.file", columns=["path"]);
-let items = capture(from=files, path="path", pattern="{*base}/{member}/item.rs", captures=["base","member"]);
-let tests = capture(from=files, path="path", pattern="{*base}/{member}/item_test.rs", captures=["base","member"]);
-let pairs = select i.path as path, t.path as file from items as i join tests as t on i.base = t.base and i.member = t.member;
+let sources = capture(from=files, path="path", pattern="{*base}/{member}/{role}.rs", captures=["base","member","role"]);
+let items = select * from sources where glob_any(role, "{item,adapter}");
+let tests = capture(from=files, path="path", pattern="{*base}/{member}/{role}_test.rs", captures=["base","member","role"]);
+let pairs = select i.path as path, t.path as file from items as i join tests as t on i.base = t.base and i.member = t.member and i.role = t.role;
 let entries = select id from "defines" where name = $entry;
 let marked = select declaration from "decorates" where target = "test";
 let ignored = select declaration from "decorates" where target = "ignore";
@@ -25,11 +26,11 @@ emit missing subject "path" key("path");
 [diagnostic]
 primary = "path"
 message = "collection member {path} lacks its shared contract test"
-help = "Call the collection's qualified checker on this member from the contract test in its sibling item_test.rs."
+help = "Call the collection's qualified checker on this member from the contract test in its sibling item_test.rs or adapter_test.rs."
 
 [params]
 checker = { type = "string", description = "Qualified shared checker path beginning with crate::." }
-entry = { type = "string", description = "The Rust test in each member's item_test module." }
+entry = { type = "string", description = "The Rust test in each member's sibling test module." }
 
 [given]
 include = ["**/*.rs"]
@@ -70,3 +71,17 @@ id = "substitute"
 scenario = "A different checker, missing argument, or unrelated test is insufficient."
 given.files."demo/items/one/item_test.rs" = "#[test] fn unrelated() { crate::cases::check(&One); } #[test] fn item_contract() { crate::cases::other(&One); crate::cases::check(); }"
 then.findings = [{ path = "demo/items/one/item.rs" }]
+
+[[scenarios]]
+id = "adapter"
+scenario = "An adapter's sibling test invokes the configured checker."
+given.files."demo/items/one/item_test.rs" = "#[test] fn item_contract() { crate::cases::check(&One); }"
+given.files."demo/formats/text/adapter.rs" = "pub struct Text;"
+given.files."demo/formats/text/adapter_test.rs" = "#[test] fn item_contract() { crate::cases::check(&Text); }"
+
+[[scenarios]]
+id = "wrong-role"
+scenario = "An item test cannot cover an adapter in the same directory."
+given.files."demo/items/one/item_test.rs" = "#[test] fn item_contract() { crate::cases::check(&One); }"
+given.files."demo/items/one/adapter.rs" = "pub struct Other;"
+then.findings = [{ path = "demo/items/one/adapter.rs" }]

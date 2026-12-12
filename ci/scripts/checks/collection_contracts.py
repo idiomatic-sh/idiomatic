@@ -47,6 +47,12 @@ def contract_specs(specs):
             yield spec
 
 
+def member_files(collection):
+    """Use the same production roles for current coverage and the base scope."""
+    for role in ("item", "adapter"):
+        yield from collection.glob(f"*/{role}.rs")
+
+
 def placements(root, directories, specs, previous=()):
     """Discover the denominator from production paths, independently of Rust tests."""
     owners = {directory / "src": directory for directory in directories}
@@ -69,26 +75,26 @@ def placements(root, directories, specs, previous=()):
                     raise ValueError(
                         f"collection outside a Cargo library: {collection}"
                     )
-                members = list(collection.glob("*/item.rs"))
+                members = list(member_files(collection))
                 if not members:
                     raise ValueError(f"empty collection {collection}")
                 tests = required.setdefault(owners[source], {})
                 covered.update(members)
                 for path in members:
                     module = "::".join(path.parent.relative_to(source).parts)
-                    test = f"{module}::item_test::{entry}"
+                    test = f"{module}::{path.stem}_test::{entry}"
                     if test in tests:
                         raise ValueError(f"duplicate contract for {test}")
                     tests[test] = Contract(
-                        checker.removeprefix("crate::"), f"{module}::item"
+                        checker.removeprefix("crate::"), f"{module}::{path.stem}"
                     )
-    # Apply the old patterns to the current sources. A deleted item owes no test.
+    # Apply the old patterns to the current sources. A deleted member owes no test.
     dropped = {
         path.relative_to(root)
         for spec in contract_specs(previous)
         for pattern in spec["include"]
         for collection in root.glob(pattern)
-        for path in collection.glob("*/item.rs")
+        for path in member_files(collection)
         if path not in covered
     }
     if dropped:
@@ -109,7 +115,16 @@ def verify(library, expected, stdout, stderr):
         if test not in missing or test not in passed:
             raise ValueError(f"expected one receipt from a passing member test: {test}")
         contract = expected[test]
-        module, _, member = subject.rpartition("::")
+        # Render adapters carry the concrete kit selected by their test root.
+        # Parse only a single qualified type argument on the production adapter.
+        # Keep the full subject in the instantiated checker comparison below.
+        outer, separator, argument = subject.partition("<")
+        module, _, member = outer.rpartition("::")
+        if separator and (
+            not contract.module.endswith("::adapter")
+            or not re.fullmatch(r"\w+(?:::\w+)+>", argument)
+        ):
+            raise ValueError(f"{test}: unexpected generic subject {subject}")
         if (
             module != f"{library}::{contract.module}"
             or not re.fullmatch(r"\w+", member)
