@@ -28,10 +28,90 @@ struct SampleRecording {
     recorder: Recorder,
     /// Source of the first instrumented production call after sample preparation.
     first_entry: Option<&'static str>,
+    /// A lending port may bracket just the dispatched production call within a longer visit.
+    boundary: Option<Lent>,
     /// Reference checks explicitly requested by the case before the sample starts.
     audits: ReferenceAudit,
     /// Durations for each stable Ryo point, inclusive of nested observations.
     duration: BTreeMap<RecordedName, PointDuration>,
+}
+
+/// One synchronous component dispatch reached through a lending callback.
+#[derive(Debug, Default)]
+struct Lent {
+    /// Thread currently executing the component.
+    owner: Option<std::thread::ThreadId>,
+    /// Every component dispatch, including unexpected siblings.
+    calls: usize,
+    /// Completed point whose inclusive clocks price the sample.
+    point: Option<PointName>,
+}
+
+/// Recorder for a component reached through a lending callback. Setup and decoding run outside
+/// its measurement. Exactly one production `measure` call must complete per sample.
+#[derive(Clone, Debug)]
+pub struct ComponentKit(RecordingKit);
+
+impl ComponentKit {
+    /// Whether a point belongs to the component executing on the calling thread.
+    fn active(&self) -> bool {
+        let recording = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        recording.boundary.as_ref().and_then(|scope| scope.owner)
+            == Some(std::thread::current().id())
+    }
+}
+
+impl Instruments for ComponentKit {
+    type Start = Option<RecordingStart>;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        if !self.active() {
+            return None;
+        }
+        Some(self.0.enter(point))
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        if let Some(start) = start {
+            self.0.leave(start, counts);
+        }
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        if self.active() {
+            self.0.outcome(point, outcome);
+        }
+    }
+
+    fn measure<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        let previous = {
+            let mut state = self
+                .0
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let scope = state.boundary.get_or_insert_with(Lent::default);
+            scope.calls += 1;
+            scope.owner.replace(std::thread::current().id())
+        };
+        let start = self.0.enter(point);
+        let result = operation();
+        self.0.leave(start, &[]);
+        let mut state = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(scope) = &mut state.boundary {
+            scope.owner = previous;
+            scope.point = Some(point);
+        }
+        result
+    }
 }
 
 /// Preserve reference comparisons only while the suite is preparing a case.
@@ -135,6 +215,8 @@ pub(crate) struct ObservedPoint {
 pub(crate) struct Observations {
     /// Source of the first entry in the measured run.
     pub first_entry: Option<&'static str>,
+    /// Clocks of the sole production operation when its enclosing call lends setup state.
+    pub component_elapsed: Option<collector::Elapsed>,
     /// Counts and timings by point.
     pub points: BTreeMap<RecordedName, ObservedPoint>,
 }
@@ -198,6 +280,34 @@ impl Observations {
         )
     }
 
+    /// A component whose complete inventory is one call can always use the production clocks.
+    /// For a multi-point lending callback the scoped adapter identifies its enclosing call.
+    pub(crate) fn measured_component(
+        &self,
+        capture: &Capture,
+        id: OperationId,
+    ) -> Option<collector::Elapsed> {
+        if let Some(elapsed) = self.component_elapsed {
+            return Some(elapsed);
+        }
+        if !capture
+            .reference()
+            .components
+            .contains_key(<&str>::from(id))
+        {
+            return None;
+        }
+        let mut observed = self.points.values();
+        let point = observed.next()?;
+        if observed.next().is_some() || point.counts.calls.0 != 1 {
+            return None;
+        }
+        Some(collector::Elapsed {
+            wall: point.wall,
+            cpu: point.cpu,
+        })
+    }
+
     /// Verify the captured work and independent production entry of this measured operation.
     pub(crate) fn checks(&self, capture: &Capture, operation: OperationId) -> OracleChecks {
         let mut checks = self.point_checks(capture, operation);
@@ -224,6 +334,18 @@ impl Observations {
 }
 
 impl RecordingKit {
+    /// Inject this adapter when only the production call inside a lending callback is the workload.
+    #[must_use]
+    pub fn component(&self) -> ComponentKit {
+        let _scope = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .boundary
+            .get_or_insert_with(Lent::default);
+        ComponentKit(self.clone())
+    }
+
     /// Capture preparation checks for this suite invocation only.
     pub(crate) fn for_replay() -> Self {
         Self(Arc::new(Mutex::new(SampleRecording {
@@ -246,10 +368,15 @@ impl RecordingKit {
 
     /// Begin a fresh sample after case preparation, retaining the handle used by the prepared state.
     pub(crate) fn begin_sample(&self) {
-        *self
+        let mut state = self
             .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = SampleRecording::default();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let boundary = state.boundary.as_ref().map(|_| Lent::default());
+        *state = SampleRecording {
+            boundary,
+            ..SampleRecording::default()
+        };
     }
     /// Verify a witness against an independent capture before entering the timing interval.
     ///
@@ -306,6 +433,31 @@ impl RecordingKit {
             let total = result.points.entry(point.clone()).or_default();
             total.wall = duration.wall;
             total.cpu = duration.cpu;
+        }
+        if let Some(Lent {
+            owner,
+            calls,
+            point,
+        }) = &recording.boundary
+        {
+            let Some(duration) = point.and_then(|name| {
+                recording
+                    .duration
+                    .get(&RecordedName(<&str>::from(name).into()))
+            }) else {
+                return Err(ReplayError::new(
+                    "lending replay did not complete a component",
+                ));
+            };
+            if owner.is_some() || *calls != 1 {
+                return Err(ReplayError::new(format!(
+                    "lending replay requires exactly one completed component, observed {calls}"
+                )));
+            }
+            result.component_elapsed = Some(collector::Elapsed {
+                wall: duration.wall,
+                cpu: duration.cpu,
+            });
         }
         Ok(result)
     }

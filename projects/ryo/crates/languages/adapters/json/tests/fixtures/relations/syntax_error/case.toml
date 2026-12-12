@@ -1,0 +1,25 @@
+corpus_revision = "e4488232b"
+engine_revision = "e4488232b"
+producer = "The provider conformance suite ships the independently authored typed expected rows alongside this input."
+
+[[files]]
+path = "input.json"
+roles = ["input"]
+sha256 = "8fdf48d22f5ec432eecfde0a57dfe4bbe564e770a215fb20780fdff5a9c7aeb1"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "b0d06e87a3ad6122244ba8fc8003c03d52f7b57153e49de142efca38bdfd68f1"
+
+[components]
+"fill.syntax_error" = "src/domain/relations/collections/relations/syntax_error/item.rs"
+
+[operations]
+"fill.syntax_error" = 1
+
+[[points]]
+operation = "fill.syntax_error"
+point = "ryo_json::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem.fill"
+calls = 1
+counts = {}

@@ -6,6 +6,7 @@ pub(crate) mod contract;
 pub(crate) mod numbered;
 pub(crate) mod points;
 pub(crate) mod relations;
+mod replay;
 pub(crate) mod routes;
 pub(crate) mod table_fill;
 
@@ -30,6 +31,11 @@ pub(crate) fn run(
     manifest_dir: &str,
 ) {
     match suite {
+        "replay" => assert_eq!(
+            replay::run(manifest_dir).map_err(|err| err.to_string()),
+            Ok(()),
+            "provider replay must match its capture"
+        ),
         "conformance" => {
             if let Some(linked) = language {
                 conformance::conformance(linked, manifest_dir);

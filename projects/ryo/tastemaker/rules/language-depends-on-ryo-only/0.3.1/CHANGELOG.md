@@ -1,3 +1,7 @@
+# 0.3.1
+
+Allow the verified replay runner in development dependencies.
+
 # language-depends-on-ryo-only 0.3.0
 
 A language depends on the language contract crate, `ryo_language` (package `idiomatic-sh-ryo-language`), in place of the SDK (`ryo`, package `idiomatic-sh-ryo-sdk`): the 29 Nov contracts move what a language implements and names out of the SDK into `outbound/language` (sheet `outbound/language`, `languages` IMPORTS: language). The key `ryo_language` is the one `ryo_*` key allowed; every other crate of ryo is still refused by key and by package. The scenario that depended on the engine names `idiomatic-sh-ryo-operators`, since the old private `language` crate is now the allowed contract crate. Everything else is as in 0.2.0.

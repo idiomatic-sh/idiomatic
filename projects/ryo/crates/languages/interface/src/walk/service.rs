@@ -33,7 +33,7 @@ macro_rules! fills {
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
                 instruments.measure(
-                    ::core::concat!(::core::module_path!(), "::", ::core::stringify!($item), ".fill").into(),
+                    ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill)).into(),
                     || { $($body)* },
                 )
             }
@@ -85,7 +85,7 @@ macro_rules! fills {
                     if column == $column {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
                         return instruments.measure(
-                            ::core::concat!(::core::module_path!(), "::", ::core::stringify!($item), ".fill_key").into(),
+                            ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
                             || { $($body)* },
                         );
                     }

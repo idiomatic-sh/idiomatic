@@ -246,7 +246,16 @@ impl<W: Write> ReplaySuite<W> {
         if !report.verified() {
             return Ok(());
         }
-        self.measurements(C::OPERATION, corpus, sample, capture, elapsed, &observed)
+        self.measurements(
+            C::OPERATION,
+            corpus,
+            sample,
+            capture,
+            observed
+                .measured_component(capture, C::OPERATION)
+                .unwrap_or(elapsed),
+            &observed,
+        )
     }
 
     /// Publish the legacy pricing rows or buffer BMF metrics only after each requirement in this sample passes.
