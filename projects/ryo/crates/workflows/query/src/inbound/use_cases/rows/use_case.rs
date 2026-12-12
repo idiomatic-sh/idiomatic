@@ -3,11 +3,10 @@
 use super::constants::EMPTY_PIPELINE_RESULT_MESSAGE;
 use super::errors::RowsError;
 use super::interface::RowsUseCase;
-use super::service::{build_query_request, build_run_report, plurality_of};
-use super::types::{RowsCount, RowsOutcome, RowsPoint, RunReport, RunRequest};
+use super::service::{finish_report, plurality_of, prepare_request};
+use super::types::{RowsCount, RowsOutcome, RowsPoint, RowsProjection, RunReport, RunRequest};
 use crate::application::pipeline::service::{PipelineEnv, PipelineParts, PipelineService};
 use crate::application::pipeline::types::{Port, UnclaimedPolicy};
-use crate::domain::decode::types::QueryPlurality;
 use crate::domain::route::types::RequestHosts;
 use crate::outbound::cache::interface::CachePort;
 use crate::outbound::corpus::interface::CorpusPort;
@@ -28,8 +27,7 @@ use instrumentation::{
 use ryo_engine::{CrossFile, ProjectPopulation, RowKeeping, Scan};
 use ryo_language::LanguagePort;
 use ryo_plan::RuleId;
-use ryo_ryoql::RyoQlQuery;
-use ryo_table::{ColumnName, PackTables};
+use ryo_table::PackTables;
 
 /// Static collaborator environment binding every port, engine service, memory probe, headings
 /// checker, and measurement kit for [`RowsUseCaseImpl`].
@@ -125,10 +123,8 @@ pub struct RowsUseCaseImpl<E: RowsEnv> {
     pipeline: PipelineService<RowsPorts<E>>,
     /// Memory budget and resident-bytes guard.
     memory: E::Memory,
-    /// Pre-walk query headings validator.
-    headings: E::Headings,
-    /// Measuring kit.
-    instruments: E::Instruments,
+    /// Shared dependencies of tabular request preparation and report projection.
+    projection: RowsProjection<E::Headings, E::Instruments>,
 }
 
 impl<E: RowsEnv> RowsUseCaseImpl<E> {
@@ -155,50 +151,20 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
         Self {
             pipeline,
             memory: ports.memory,
-            headings: ports.headings,
-            instruments,
+            projection: RowsProjection {
+                headings: ports.headings,
+                instruments,
+            },
         }
-    }
-
-    /// Resolves ordered projection headings for every query before any corpus walk or memory probe.
-    fn resolve_all_headings(
-        &self,
-        queries: &[RyoQlQuery],
-        plurality: QueryPlurality,
-    ) -> Result<Vec<Vec<ColumnName>>, RowsError> {
-        let mut collected = Vec::with_capacity(queries.len());
-        for (idx, query) in queries.iter().enumerate() {
-            let ordinal = idx.saturating_add(1_usize);
-            match self.headings.headings(query) {
-                Ok(headings) => {
-                    collected.push(
-                        headings
-                            .into_iter()
-                            .map(|heading| ColumnName::from(heading.as_ref().to_owned()))
-                            .collect(),
-                    );
-                }
-                Err(err) => {
-                    let reason = match plurality {
-                        QueryPlurality::One => Message::from(err.to_string()),
-                        QueryPlurality::Several => {
-                            Message::from(format!("rule `{ordinal}`: {err}"))
-                        }
-                    };
-                    return Err(RowsError::Query { reason });
-                }
-            }
-        }
-        Ok(collected)
     }
 
     /// Probes resident memory against `budget`, returning [`RowsError::MemoryBudgetExceeded`] if
     /// over budget or [`RowsError::Io`] on a memory probe failure.
     fn check_memory_within(&self, budget: MemoryBytes, plans: &[RuleId]) -> Result<(), RowsError> {
         let mem_point = PointName::from(RowsPoint::Memory);
-        let mem_start = self.instruments.enter(mem_point);
+        let mem_start = self.projection.instruments.enter(mem_point);
         let probe = self.memory.resident_bytes();
-        self.instruments.leave(mem_start, &[]);
+        self.projection.instruments.leave(mem_start, &[]);
         let used = probe.map_err(|err| RowsError::Io {
             what: Port::Memory,
             reason: ReadFailure::from(err.to_string()),
@@ -220,13 +186,12 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
         }
 
         let plurality = plurality_of(&request.queries);
-        let heading_names = self.resolve_all_headings(&request.queries, plurality)?;
-        let planned = build_query_request(&request);
+        let (heading_names, planned) = prepare_request(&self.projection, &request, plurality)?;
 
         let mem_point = PointName::from(RowsPoint::Memory);
-        let mem_start = self.instruments.enter(mem_point);
+        let mem_start = self.projection.instruments.enter(mem_point);
         let budget_res = self.memory.budget();
-        self.instruments.leave(mem_start, &[]);
+        self.projection.instruments.leave(mem_start, &[]);
         let budget = budget_res.map_err(|err| RowsError::Io {
             what: Port::Memory,
             reason: ReadFailure::from(err.to_string()),
@@ -248,7 +213,8 @@ impl<E: RowsEnv> RowsUseCaseImpl<E> {
         let report = first.map_err(|err| RowsError::from_pipeline(err, plurality))?;
         checked.publish_gate?;
 
-        Ok(build_run_report(
+        Ok(finish_report(
+            &self.projection,
             &heading_names,
             report,
             request.limit,
@@ -267,7 +233,7 @@ impl<E: RowsEnv> fmt::Debug for RowsUseCaseImpl<E> {
 impl<E: RowsEnv> RowsUseCase for RowsUseCaseImpl<E> {
     fn rows(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         let point = PointName::from(RowsPoint::Rows);
-        let start = self.instruments.enter(point);
+        let start = self.projection.instruments.enter(point);
         let queries_in = u64::try_from(request.queries.len()).unwrap_or(u64::MAX);
         let result = self.run_rows(request);
         let (outcome, rows_out) = match &result {
@@ -277,7 +243,9 @@ impl<E: RowsEnv> RowsUseCase for RowsUseCaseImpl<E> {
             ),
             Err(_) => (RowsOutcome::Refused, 0_u64),
         };
-        self.instruments.outcome(point, OutcomeName::from(outcome));
+        self.projection
+            .instruments
+            .outcome(point, OutcomeName::from(outcome));
         let counts = [
             MeasurementCount {
                 name: CountName::from(RowsCount::QueriesIn),
@@ -288,7 +256,7 @@ impl<E: RowsEnv> RowsUseCase for RowsUseCaseImpl<E> {
                 value: CountAmount::from(rows_out),
             },
         ];
-        self.instruments.leave(start, &counts);
+        self.projection.instruments.leave(start, &counts);
         result
     }
 }

@@ -6,6 +6,12 @@ pub(super) const POINT_ROWS: &[u8] = b"query.rows";
 /// Measuring point covering memory budget probes before and after execution.
 pub(super) const POINT_ROWS_MEMORY: &[u8] = b"query.rows.memory";
 
+/// Resolve the headings and construct the ordered pipeline request.
+pub(super) const POINT_ROWS_REQUEST: &[u8] = b"query.rows.request";
+
+/// Project a successful result into the table delivered to the caller.
+pub(super) const POINT_ROWS_REPORT: &[u8] = b"query.rows.report";
+
 /// Count name for input queries.
 pub(super) const COUNT_QUERIES_IN: &[u8] = b"queries_in";
 

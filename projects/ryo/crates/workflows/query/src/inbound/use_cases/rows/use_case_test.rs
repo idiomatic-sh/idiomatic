@@ -571,6 +571,7 @@ fn build_rows_with_cache(
     memory: SequenceMemory,
     headings: SequenceHeadings,
     cache: CacheFake,
+    recorder: Recorder,
 ) -> RowsUseCaseImpl<TestRowsEnv> {
     let corpus_files: Vec<CorpusFile> = files
         .into_iter()
@@ -595,7 +596,7 @@ fn build_rows_with_cache(
             memory,
             headings,
         },
-        Recorder::default(),
+        recorder,
     )
 }
 
@@ -606,7 +607,14 @@ fn build_rows(
     memory: SequenceMemory,
     headings: SequenceHeadings,
 ) -> RowsUseCaseImpl<TestRowsEnv> {
-    build_rows_with_cache(rows_per_file, files, memory, headings, CacheFake::new())
+    build_rows_with_cache(
+        rows_per_file,
+        files,
+        memory,
+        headings,
+        CacheFake::new(),
+        Recorder::default(),
+    )
 }
 
 #[test]
@@ -706,7 +714,15 @@ fn refused_second_query_is_numbered_from_one_before_memory_probe() {
             reason: Message::from("bad column"),
         }),
     ]);
-    let uc = build_rows(1_usize, vec!["a.txt"], memory, headings);
+    let recorder = Recorder::default();
+    let uc = build_rows_with_cache(
+        1_usize,
+        vec!["a.txt"],
+        memory,
+        headings,
+        CacheFake::new(),
+        recorder.clone(),
+    );
     let result = uc.rows(RunRequest {
         root: PathBuf::from("/repo"),
         queries: vec![sample_query(), sample_query()],
@@ -724,6 +740,18 @@ fn refused_second_query_is_numbered_from_one_before_memory_probe() {
         0_usize,
         "memory port must not be read when headings refuse a query"
     );
+    let observation = recorder.snapshot().expect("complete rows observations");
+    let points = &observation
+        .threads
+        .get(&std::thread::current().id())
+        .expect("calling thread")
+        .points;
+    let request = points
+        .get("query.rows.request")
+        .expect("request preparation");
+    assert_eq!(request.calls, 1_u64);
+    assert_eq!(request.outcomes.get("Failed"), Some(&1_u64));
+    assert!(!points.contains_key("query.rows.report"));
 }
 
 #[test]
@@ -766,6 +794,7 @@ fn budget_exceeded_before_and_after_run_returns_memory_budget_exceeded() {
         over_after,
         headings_after,
         cache.clone(),
+        Recorder::default(),
     );
     let err_after = uc_after.rows(RunRequest {
         root: PathBuf::from("/repo"),
@@ -805,7 +834,15 @@ fn rows_with_twelve_queries_preserves_exact_input_order() {
             .take(query_count)
             .collect(),
     );
-    let uc = build_rows(1_usize, vec!["a.txt"], memory, headings);
+    let recorder = Recorder::default();
+    let uc = build_rows_with_cache(
+        1_usize,
+        vec!["a.txt"],
+        memory,
+        headings,
+        CacheFake::new(),
+        recorder.clone(),
+    );
     let report = uc
         .rows(RunRequest {
             root: PathBuf::from("/repo"),
@@ -829,6 +866,24 @@ fn rows_with_twelve_queries_preserves_exact_input_order() {
     assert_eq!(
         rule_labels, expected,
         "10+ queries must stay in exact input order rather than lexicographic 1, 10, 11, 2"
+    );
+    let observation = recorder.snapshot().expect("complete rows observations");
+    let points = &observation
+        .threads
+        .get(&std::thread::current().id())
+        .expect("calling thread")
+        .points;
+    let request = points
+        .get("query.rows.request")
+        .expect("request preparation");
+    assert_eq!(request.calls, 1_u64);
+    assert_eq!(request.outcomes.get("Succeeded"), Some(&1_u64));
+    assert_eq!(
+        points
+            .get("query.rows.report")
+            .expect("completed report")
+            .calls,
+        1_u64
     );
 }
 

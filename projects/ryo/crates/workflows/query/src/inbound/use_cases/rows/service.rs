@@ -1,6 +1,7 @@
 //! Private helpers for [`super::use_case::RowsUseCaseImpl`].
 
-use super::types::{PlannedRowsRequest, RunReport, RunRequest};
+use super::errors::RowsError;
+use super::types::{PlannedRowsRequest, RowsPoint, RowsProjection, RunReport, RunRequest};
 use crate::application::pipeline::types::{Corpus, CorpusQueryRequest, NamedQuery, QueryReport};
 use crate::domain::admit::types::{QueryApplicability, SourceLanguage};
 use crate::domain::decode::service::project_rows;
@@ -8,7 +9,9 @@ use crate::domain::decode::types::{QueryPlurality, RowLimit};
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusListing, ProjectAuthorityInputs, RepositorySource,
 };
-use crate::outbound::query_headings::types::Heading;
+use crate::outbound::query_headings::interface::QueryHeadingsPort;
+use crate::outbound::query_headings::types::{Heading, Message};
+use instrumentation::Instruments;
 use ryo_language::{GivenProjectInventory, ProjectSearchScope};
 use ryo_plan::{RuleId, WrittenText};
 use ryo_ryoql::RyoQlQuery;
@@ -24,10 +27,54 @@ pub(super) const fn plurality_of(queries: &[RyoQlQuery]) -> QueryPlurality {
     }
 }
 
+/// Resolves ordered projection headings for every query before any corpus walk or memory probe.
+fn resolve_all_headings(
+    headings: &impl QueryHeadingsPort,
+    queries: &[RyoQlQuery],
+    plurality: QueryPlurality,
+) -> Result<Vec<Vec<ColumnName>>, RowsError> {
+    let mut collected = Vec::with_capacity(queries.len());
+    for (idx, query) in queries.iter().enumerate() {
+        let ordinal = idx.saturating_add(1_usize);
+        match headings.headings(query) {
+            Ok(headings) => {
+                collected.push(
+                    headings
+                        .into_iter()
+                        .map(|heading| ColumnName::from(heading.as_ref().to_owned()))
+                        .collect(),
+                );
+            }
+            Err(err) => {
+                let reason = match plurality {
+                    QueryPlurality::One => Message::from(err.to_string()),
+                    QueryPlurality::Several => Message::from(format!("rule `{ordinal}`: {err}")),
+                };
+                return Err(RowsError::Query { reason });
+            }
+        }
+    }
+    Ok(collected)
+}
+
+/// Resolve headings before planning so a refused query never reaches the pipeline.
+pub(super) fn prepare_request(
+    projection: &RowsProjection<impl QueryHeadingsPort, impl Instruments>,
+    request: &RunRequest,
+    plurality: QueryPlurality,
+) -> Result<(Vec<Vec<ColumnName>>, PlannedRowsRequest), RowsError> {
+    projection
+        .instruments
+        .measure_result(RowsPoint::Request.into(), || {
+            let headings = resolve_all_headings(&projection.headings, &request.queries, plurality)?;
+            Ok((headings, build_query_request(request)))
+        })
+}
+
 /// Numbers queries from 1 as zero-padded [`RuleId`]s so lexicographic `BTreeMap` order matches
 /// exact input order even for 10 or more queries, and constructs the single [`CorpusQueryRequest`]
 /// executed by the pipeline.
-pub(super) fn build_query_request(request: &RunRequest) -> PlannedRowsRequest {
+fn build_query_request(request: &RunRequest) -> PlannedRowsRequest {
     let mut rule_ids = Vec::with_capacity(request.queries.len());
     let mut rules = BTreeMap::new();
     let width = request.queries.len().max(1_usize).to_string().len();
@@ -74,22 +121,27 @@ pub(super) fn build_query_request(request: &RunRequest) -> PlannedRowsRequest {
 }
 
 /// Converts a completed [`QueryReport`] and checked headings into a finished [`RunReport`].
-pub(super) fn build_run_report(
+pub(super) fn finish_report(
+    projection: &RowsProjection<impl QueryHeadingsPort, impl Instruments>,
     heading_names: &[Vec<ColumnName>],
     report: QueryReport,
     limit: RowLimit,
     plurality: QueryPlurality,
 ) -> RunReport {
-    let projected = project_rows(heading_names, &report.rows, limit, plurality);
-    RunReport {
-        columns: projected
-            .columns
-            .into_iter()
-            .map(|col| Heading::from(col.as_ref()))
-            .collect(),
-        rows: projected.rows,
-        unread: report.unread,
-        total: projected.total,
-        shown: projected.shown,
-    }
+    projection
+        .instruments
+        .measure(RowsPoint::Report.into(), || {
+            let projected = project_rows(heading_names, &report.rows, limit, plurality);
+            RunReport {
+                columns: projected
+                    .columns
+                    .into_iter()
+                    .map(|col| Heading::from(col.as_ref()))
+                    .collect(),
+                rows: projected.rows,
+                unread: report.unread,
+                total: projected.total,
+                shown: projected.shown,
+            }
+        })
 }
