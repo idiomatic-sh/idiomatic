@@ -18,6 +18,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWrit
 use std::thread::ThreadId;
 
 impl PoolColumns {
+    /// Number of column buffers currently held by the batch.
+    #[must_use]
+    pub fn width(&self) -> Count {
+        Count::from(self.columns.len())
+    }
+
     /// Reserves only outer capacity for `width` columns.
     #[must_use = "discarding the allocated batch loses its reserved outer capacity"]
     pub fn with_capacity(width: Count) -> Self {
@@ -131,11 +137,11 @@ impl<I: Instruments> ColumnPoolService<I> {
     /// Credits `released_retained` cells back to this thread's pool budget and returns `columns`.
     fn give_inner(&self, released_retained: Count, columns: PoolColumns) {
         let released = usize::from(released_retained);
-        let list = columns.into_vec();
-        if list.is_empty() && released == 0 {
+        let count = usize::from(columns.width());
+        if count == 0 && released == 0 {
             return;
         }
-        let count = list.len();
+        let list = columns.into_vec();
         let start = self.kit.enter(StorePoint::PoolGive.into());
         let mut retained_cells = CellBudget(0_usize);
         let dropped_list = if let Some(slot) = &self.bound_slot {

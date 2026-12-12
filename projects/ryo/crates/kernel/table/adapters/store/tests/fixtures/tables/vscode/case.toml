@@ -21,6 +21,12 @@ path = "capture.bin"
 roles = ["input", "expected"]
 sha256 = "b3b6cb1a6209cce1c23b69201dc61638248e464ce756a142168ebe751eea2375"
 
+# Expected ordinary batch widths, from the original capture's column kind vectors.
+[[files]]
+path = "pool-expected-widths.json"
+roles = ["expected"]
+sha256 = "08a45c60e24390f3bb2d64dc9e55d5937ee81f4d47a160f6942605cfc60ca548"
+
 [components]
 "store.kept_indexes.build" = "src/tables/concepts/kept_indexes/service.rs"
 "store.column_pool.round" = "src/column_pool/service.rs"
