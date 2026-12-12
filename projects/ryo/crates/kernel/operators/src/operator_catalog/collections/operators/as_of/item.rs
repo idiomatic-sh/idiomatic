@@ -2,6 +2,7 @@
 use crate::operator_catalog::concepts::arguments::types::AsOfBound;
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `as-of`: each left row with the nearest right row of its key on the order the bound names.
@@ -48,8 +49,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn write_as_of<T>(
         &self,
         arguments: &AsOfArguments,
-        left: (&T, &Shape),
-        right: (&T, &Shape),
+        left: ShapedInput<'_, T>,
+        right: ShapedInput<'_, T>,
         excluded: Option<&[ryo_table::CellWord]>,
         out: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
     ) -> Result<(), OperatorFault>
@@ -61,14 +62,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 super::super::ordered_match::item::run(
                     &super::super::ordered_match::types::Input {
-                        rows: left.0,
-                        shape: left.1,
+                        rows: left.rows,
+                        shape: left.shape,
                         keys: &arguments.left_on,
                         order: &arguments.left_order,
                     },
                     &super::super::ordered_match::types::Input {
-                        rows: right.0,
-                        shape: right.1,
+                        rows: right.rows,
+                        shape: right.shape,
                         keys: &arguments.right_on,
                         order: &arguments.right_order,
                     },

@@ -2,6 +2,7 @@
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::arguments::types::Side;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `ordered-match`: left and right rows of one key paired in the order of their order columns.
@@ -403,8 +404,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
     fn write_ordered_match<T>(
         &self,
         arguments: &OrderedMatchArguments,
-        left: (&T, &Shape),
-        right: (&T, &Shape),
+        left: ShapedInput<'_, T>,
+        right: ShapedInput<'_, T>,
         dictionary: &Dictionary,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
@@ -416,14 +417,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 run(
                     &Input {
-                        rows: left.0,
-                        shape: left.1,
+                        rows: left.rows,
+                        shape: left.shape,
                         keys: &arguments.left_on,
                         order: &arguments.left_order,
                     },
                     &Input {
-                        rows: right.0,
-                        shape: right.1,
+                        rows: right.rows,
+                        shape: right.shape,
                         keys: &arguments.right_on,
                         order: &arguments.right_order,
                     },

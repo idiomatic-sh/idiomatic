@@ -1,6 +1,7 @@
 //! Static calls on each catalog item and its own typed arguments.
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::Intern;
@@ -469,8 +470,8 @@ pub(crate) trait AsOfKernel {
     fn write_as_of<T>(
         &self,
         arguments: &Self::Arguments,
-        left: (&T, &Shape),
-        right: (&T, &Shape),
+        left: ShapedInput<'_, T>,
+        right: ShapedInput<'_, T>,
         excluded: Option<&[ryo_table::CellWord]>,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>
@@ -486,8 +487,8 @@ pub(crate) trait OrderedMatchKernel {
     fn write_ordered_match<T>(
         &self,
         arguments: &Self::Arguments,
-        left: (&T, &Shape),
-        right: (&T, &Shape),
+        left: ShapedInput<'_, T>,
+        right: ShapedInput<'_, T>,
         dictionary: &ryo_symbols::Dictionary,
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>

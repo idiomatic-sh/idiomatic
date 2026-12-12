@@ -7,6 +7,7 @@ use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
+use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -116,8 +117,14 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
             let outcome = self.write_as_of(
                 arguments,
-                (left, left_shape),
-                (right, right_shape),
+                ShapedInput {
+                    rows: left,
+                    shape: left_shape,
+                },
+                ShapedInput {
+                    rows: right,
+                    shape: right_shape,
+                },
                 run.excluded,
                 &mut out,
             );
@@ -147,8 +154,14 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
             let outcome = self.write_ordered_match(
                 arguments,
-                (left, left_shape),
-                (right, right_shape),
+                ShapedInput {
+                    rows: left,
+                    shape: left_shape,
+                },
+                ShapedInput {
+                    rows: right,
+                    shape: right_shape,
+                },
                 run.resources.symbols(),
                 &mut out,
             );
