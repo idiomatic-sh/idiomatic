@@ -103,9 +103,9 @@ impl<E: BindEnv> BindService<E> {
                     scan.render = NeedState::Needed;
                 }
                 OperatorCall::Base(input) => {
-                    if let BaseScanAction::NeedsCatalog(relation) = scan_non_catalog_base_step(
-                        plan, worker, language, *input, inputs, &mut scan,
-                    )? {
+                    if let BaseScanAction::NeedsCatalog(relation) =
+                        scan_non_catalog_base_step(plan, worker, *input, inputs, &mut scan)?
+                    {
                         let input_index = usize::from(relation_index(*input));
                         let Some(plan_rel) = plan.relations.get(input_index) else {
                             return Err(RuleRefusal::NoEngineSchema);

@@ -741,27 +741,38 @@ where
     }
 }
 
-/// Accumulates one runnable binding's relation, named, and tree demands into `demand`.
-fn accumulate_binding_demand(
+/// Mutable accumulator passed while folding runnable binding demands for one file selection.
+struct DemandAccumulator {
+    /// Deduplication set for catalog relations.
+    seen_relations: FxHashSet<Relation>,
+    /// Named schemas declared by the active language, keyed by relation name.
+    named_by_name: BTreeMap<AnswerText, &'static FileRelation>,
+    /// Named schemas declared only by other registered languages, keyed by relation name.
+    absent_by_name: BTreeMap<AnswerText, &'static FileRelation>,
+    /// Output per-file demand under construction.
+    demand: FileDemand,
+}
+
+/// Accumulates one runnable binding's relation, named, and tree demands into `accum`.
+fn accumulate_binding_demand<H>(
+    shared: &FrozenScan<'_, H>,
     group: &PreparedGroup,
     binding_num: BindingNumber,
     lang_decls: &'static [FileRelation],
-    seen_relations: &mut FxHashSet<Relation>,
-    named_by_name: &mut BTreeMap<AnswerText, &'static FileRelation>,
-    demand: &mut FileDemand,
+    accum: &mut DemandAccumulator,
 ) -> Result<(), BindingRefusal> {
     let reads = ryo_programs::reads(&group.bound, binding_num)
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
-    demand.has_plan = Presence::Present;
+    accum.demand.has_plan = Presence::Present;
     if matches!(
         ryo_programs::bound_cut(&group.bound, binding_num),
         RuleCut::Split(_)
     ) {
-        demand.has_cut = Presence::Present;
+        accum.demand.has_cut = Presence::Present;
     }
     for filled in &reads.filled {
-        if seen_relations.insert(filled.relation) {
-            demand.relations.push(filled.relation);
+        if accum.seen_relations.insert(filled.relation) {
+            accum.demand.relations.push(filled.relation);
         }
     }
     for decl_name in &reads.declared {
@@ -770,8 +781,19 @@ fn accumulate_binding_demand(
             .find(|candidate| <&str>::from(candidate.name) == decl_name.as_ref())
         {
             let key = AnswerText::from(<&str>::from(schema.name).to_owned());
-            let _old = named_by_name.insert(key, schema);
-            demand.needs_native = Presence::Present;
+            let _old = accum.named_by_name.insert(key, schema);
+            accum.demand.needs_native = Presence::Present;
+        } else if let Some(schema) = shared
+            .state()
+            .languages
+            .iter()
+            .flat_map(|lang| lang.connection.walk().named_declarations())
+            .find(|candidate| <&str>::from(candidate.name) == decl_name.as_ref())
+        {
+            let key = AnswerText::from(<&str>::from(schema.name).to_owned());
+            let _old = accum.absent_by_name.insert(key, schema);
+        } else {
+            // Declared relation is unknown to all registered languages; nothing to materialize.
         }
     }
     for &need in reads
@@ -780,9 +802,9 @@ fn accumulate_binding_demand(
         .chain(group.screens.tree_needs(binding_num).iter())
     {
         match need {
-            TreeNeed::Fields => demand.needs_fields = Presence::Present,
-            TreeNeed::Words => demand.needs_words = Presence::Present,
-            TreeNeed::Render => demand.needs_native = Presence::Present,
+            TreeNeed::Fields => accum.demand.needs_fields = Presence::Present,
+            TreeNeed::Words => accum.demand.needs_words = Presence::Present,
+            TreeNeed::Render => accum.demand.needs_native = Presence::Present,
         }
     }
     Ok(())
@@ -844,9 +866,12 @@ pub(crate) fn compute_file_demand<H>(
     language: FileLanguage,
     rules: EnabledRules<'_>,
 ) -> FileDemand {
-    let mut demand = FileDemand::default();
-    let mut seen_relations: FxHashSet<Relation> = FxHashSet::default();
-    let mut named_by_name: BTreeMap<AnswerText, &'static FileRelation> = BTreeMap::new();
+    let mut accum = DemandAccumulator {
+        seen_relations: FxHashSet::default(),
+        named_by_name: BTreeMap::new(),
+        absent_by_name: BTreeMap::new(),
+        demand: FileDemand::default(),
+    };
     let lang_decls: &'static [FileRelation] = match language {
         FileLanguage::Claimed(lang_num) => shared
             .state()
@@ -865,17 +890,16 @@ pub(crate) fn compute_file_demand<H>(
         let resolved = resolve_binding_for_demand(shared, host_refusals, language, enabled.binding)
             .and_then(|found| {
                 accumulate_binding_demand(
+                    shared,
                     found.group,
                     found.binding,
                     lang_decls,
-                    &mut seen_relations,
-                    &mut named_by_name,
-                    &mut demand,
+                    &mut accum,
                 )
                 .map_err(FileRefusal::Unbound)
             });
         if let Err(refusal) = resolved {
-            demand.initial_refusals.push(InitialRefusal {
+            accum.demand.initial_refusals.push(InitialRefusal {
                 rule_index: Count::from(rule_idx),
                 binding: enabled.binding,
                 is_cut,
@@ -883,14 +907,15 @@ pub(crate) fn compute_file_demand<H>(
             });
         }
     }
-    if demand.needs_words == Presence::Present
+    if accum.demand.needs_words == Presence::Present
         && let Some(syntax_tree) = shared.state().catalog.syntax_tree
-        && seen_relations.insert(syntax_tree)
+        && accum.seen_relations.insert(syntax_tree)
     {
-        demand.relations.push(syntax_tree);
+        accum.demand.relations.push(syntax_tree);
     }
-    demand.named = named_by_name.into_values().collect();
-    demand
+    accum.demand.named = accum.named_by_name.into_values().collect();
+    accum.demand.absent_named = accum.absent_by_name.into_values().collect();
+    accum.demand
 }
 
 /// Recursively collects step ordinals referenced by a [`NodeDemand`] tree.

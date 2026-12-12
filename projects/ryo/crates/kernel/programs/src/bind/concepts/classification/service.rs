@@ -133,7 +133,6 @@ pub(crate) fn classify_catalog_base(
 pub(crate) fn scan_non_catalog_base_step(
     plan: &Plan,
     worker: &WorkerRule,
-    language: BindLanguage<'_>,
     input: RelationInput,
     inputs: &mut [InputSource],
     scan: &mut StepScan,
@@ -157,18 +156,6 @@ pub(crate) fn scan_non_catalog_base_step(
     match plan_rel.source {
         RelationSource::Hosted(_) | RelationSource::Observation(_) => Ok(BaseScanAction::Handled),
         RelationSource::Declared => {
-            let declared_by_language = match language {
-                BindLanguage::Unclaimed => false,
-                BindLanguage::Claimed(linked) => linked
-                    .declares
-                    .iter()
-                    .any(|declared| declared.name == plan_rel.name),
-            };
-            if !declared_by_language {
-                return Err(RuleRefusal::UnknownRelation {
-                    name: plan_rel.name.clone(),
-                });
-            }
             if !scan.declared.contains(&plan_rel.name) {
                 scan.declared.push(plan_rel.name.clone());
             }

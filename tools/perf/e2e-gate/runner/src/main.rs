@@ -5,12 +5,14 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use cpu_time::ProcessTime;
 use ryo::query::report::{RoundTally, SessionReportPort};
 use ryo::query::{
-    Cell, ClosedInventory, ColumnName, Corpus, CorpusListing, FilePath, GivenProjectInventory,
-    Glob, GlobSchema, HostColumnName, HostKind, HostRelation, HostRelationName, HostRow, HostText,
-    HostedColumn, InstrumentsOff, LanguageName, LanguageRegistrations, Linter, NamedQuery,
-    ObservationBinding, ObservationName, ProducerSelection, ProjectAuthorityInputs,
-    ProjectSearchScope, QueryApplicability, QueryModuleCatalog, QueryReport, QueryRequest,
-    QueryView, RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, WorkerPool, Workers,
+    CaseSource, Cell, ClosedInventory, ColumnName, Corpus, CorpusListing, ExecutablePermission,
+    FilePath, FlagState, GivenProjectInventory, Glob, GlobSchema, HostColumnName, HostKind,
+    HostRelation, HostRelationName, HostRow, HostText, HostedColumn, InstrumentsOff, LanguageName,
+    LanguageRegistrations, Linter, NamedQuery, ObservationBinding, ObservationName, ParameterCell,
+    ParameterName, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
+    ParameterValue, ProducerSelection, ProjectAuthorityInputs, ProjectSearchScope,
+    QueryApplicability, QueryModuleCatalog, QueryReport, QueryRequest, QueryText, QueryView,
+    RepositorySource, RuleId, RyoQlQuery, Slot, SourceLanguage, SourceText, WorkerPool, Workers,
     WrittenText, cache,
 };
 use ryo_python::settings::parser_settings::value::PythonParserSettings;
@@ -114,6 +116,52 @@ enum ObsProducerJson {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+enum SerializedParam {
+    Flag(bool),
+    Number(i64),
+    Text(String),
+    Numbers(Vec<i64>),
+    Texts(Vec<String>),
+    TextSets(Vec<Vec<String>>),
+    Tables(Vec<Vec<(String, String)>>),
+}
+
+#[derive(Deserialize)]
+struct ExportedRule {
+    id: String,
+    category: String,
+    query: String,
+    parameters: BTreeMap<String, SerializedParam>,
+    include: Vec<String>,
+    exclude: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ExportedPlacedRow {
+    path: String,
+    entry: String,
+    package: String,
+    template: String,
+    version: String,
+    spec: String,
+}
+
+#[derive(Deserialize)]
+struct ExportedBesideFile {
+    path: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ExportedPack {
+    corpus_files: Vec<String>,
+    placed: Vec<ExportedPlacedRow>,
+    beside: Vec<ExportedBesideFile>,
+    rules: Vec<ExportedRule>,
+}
+
 #[derive(Serialize, Ord, PartialOrd, Eq, PartialEq)]
 struct CanonicalFinding {
     rule: String,
@@ -163,6 +211,8 @@ struct Cli {
     request_json: Option<PathBuf>,
     python_pack: Option<PathBuf>,
     rust_pack: Option<PathBuf>,
+    tastemaker_pack: Option<PathBuf>,
+    subset: String,
     workers: usize,
     cache_dir: Option<PathBuf>,
     warm_second_pass: bool,
@@ -182,6 +232,8 @@ fn parse_cli() -> Result<Cli, String> {
     let mut request_json = None;
     let mut python_pack = None;
     let mut rust_pack = None;
+    let mut tastemaker_pack = None;
+    let mut subset = String::from("placed");
     let mut workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let mut cache_dir = None;
     let mut warm_second_pass = false;
@@ -208,6 +260,8 @@ fn parse_cli() -> Result<Cli, String> {
             "--request-json" => request_json = Some(PathBuf::from(next(&mut i)?)),
             "--python-pack" => python_pack = Some(PathBuf::from(next(&mut i)?)),
             "--rust-pack" => rust_pack = Some(PathBuf::from(next(&mut i)?)),
+            "--tastemaker-pack" => tastemaker_pack = Some(PathBuf::from(next(&mut i)?)),
+            "--subset" => subset = next(&mut i)?,
             "--workers" => {
                 let raw = next(&mut i)?;
                 workers = if raw == "auto" {
@@ -236,7 +290,7 @@ fn parse_cli() -> Result<Cli, String> {
         i += 1;
     }
     if mode.is_empty() {
-        return Err("missing --mode (python|rust|mixed-single|mixed-batch)".into());
+        return Err("missing --mode (python|rust|mixed-single|mixed-batch|tastemaker)".into());
     }
     if repo_root.as_os_str().is_empty() {
         return Err("missing --repo-root".into());
@@ -248,6 +302,8 @@ fn parse_cli() -> Result<Cli, String> {
         request_json,
         python_pack,
         rust_pack,
+        tastemaker_pack,
+        subset,
         workers,
         cache_dir,
         warm_second_pass,
@@ -581,12 +637,24 @@ fn build_registrations(py_target: &str) -> Result<LanguageRegistrations<Instrume
         "latest" => PythonTargetVersion::Latest,
         other => return Err(format!("unsupported py-target: {other}")),
     };
-    ryo_rust::register(InstrumentsOff, &mut regs)
-        .map_err(|e| format!("rust register vocab: {e}"))?
-        .map_err(|e| format!("rust register: {e}"))?;
+    macro_rules! reg {
+        ($crate_ident:ident, $name:literal) => {
+            $crate_ident::register(InstrumentsOff, &mut regs)
+                .map_err(|e| format!("{} register vocab: {e}", $name))?
+                .map_err(|e| format!("{} register: {e}", $name))?;
+        };
+    }
+    reg!(ryo_css, "css");
+    reg!(ryo_go, "go");
+    reg!(ryo_html, "html");
+    reg!(ryo_json, "json");
+    reg!(ryo_markdown, "markdown");
     ryo_python::register_with_settings(PythonParserSettings::new(tv), InstrumentsOff, &mut regs)
         .map_err(|e| format!("python register vocab: {e}"))?
         .map_err(|e| format!("python register: {e}"))?;
+    reg!(ryo_rust, "rust");
+    reg!(ryo_toml, "toml");
+    reg!(ryo_typescript, "typescript");
     Ok(regs)
 }
 
@@ -1092,6 +1160,171 @@ fn build_mixed_single_request(cli: &Cli) -> Result<(QueryRequest, usize, usize),
     Ok((request, py_loaded + rs_loaded, files_count))
 }
 
+fn convert_param(p: &SerializedParam) -> ParameterValue {
+    match p {
+        SerializedParam::Flag(true) => ParameterValue::Flag(FlagState::Raised),
+        SerializedParam::Flag(false) => ParameterValue::Flag(FlagState::Lowered),
+        SerializedParam::Number(n) => ParameterValue::Number(ParameterNumber::from(*n)),
+        SerializedParam::Text(t) => ParameterValue::Text(ParameterText::from(t.as_str())),
+        SerializedParam::Numbers(ns) => ParameterValue::Numbers(ParameterNumbers(
+            ns.iter().copied().map(ParameterNumber::from).collect(),
+        )),
+        SerializedParam::Texts(ts) => {
+            ParameterValue::Texts(ts.iter().map(|s| ParameterText::from(s.as_str())).collect())
+        }
+        SerializedParam::TextSets(sets) => ParameterValue::TextSets(
+            sets.iter()
+                .map(|s| s.iter().map(|x| ParameterText::from(x.as_str())).collect())
+                .collect(),
+        ),
+        SerializedParam::Tables(tables) => ParameterValue::Tables(
+            tables
+                .iter()
+                .map(|rows| {
+                    let mut entries = BTreeMap::new();
+                    for (k, v) in rows {
+                        entries.insert(
+                            ColumnName::from(k.clone()),
+                            ParameterCell::Text(ParameterText::from(v.as_str())),
+                        );
+                    }
+                    ParameterTable { entries }
+                })
+                .collect(),
+        ),
+    }
+}
+
+fn build_hosted_placed(rows: &[ExportedPlacedRow]) -> HostRelation {
+    let cols = [
+        ("path", HostKind::File),
+        ("entry", HostKind::Text),
+        ("package", HostKind::Text),
+        ("template", HostKind::Text),
+        ("version", HostKind::Text),
+        ("spec", HostKind::Text),
+    ];
+    HostRelation {
+        name: HostRelationName::from(String::from("tastemaker.placed")),
+        columns: cols
+            .iter()
+            .map(|(name, kind)| HostedColumn {
+                name: HostColumnName::from((*name).to_owned()),
+                kind: *kind,
+            })
+            .collect(),
+        rows: rows
+            .iter()
+            .map(|r| HostRow {
+                cells: vec![
+                    HostCell::File(FilePath::from(r.path.clone())),
+                    HostCell::Text(HostText::from(r.entry.as_str())),
+                    HostCell::Text(HostText::from(r.package.as_str())),
+                    HostCell::Text(HostText::from(r.template.as_str())),
+                    HostCell::Text(HostText::from(r.version.as_str())),
+                    HostCell::Text(HostText::from(r.spec.as_str())),
+                ],
+            })
+            .collect(),
+    }
+}
+
+fn build_tastemaker_request(cli: &Cli) -> Result<(QueryRequest, usize, usize), String> {
+    let pack_path = cli
+        .tastemaker_pack
+        .as_deref()
+        .ok_or("missing --tastemaker-pack")?;
+    let raw = fs::read_to_string(pack_path)
+        .map_err(|e| format!("read {}: {e}", pack_path.display()))?;
+    let pack: ExportedPack =
+        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", pack_path.display()))?;
+
+    let mut glob_cache: BTreeMap<String, Glob> = BTreeMap::new();
+    let mut rules = BTreeMap::new();
+    for r in &pack.rules {
+        let keep_subset = match cli.subset.as_str() {
+            "all" => true,
+            "placed" => r.category == "rule",
+            "placed-and-cond" => r.category == "rule" || r.category == "condition",
+            "no-contracts" => r.category != "builtin_contracts",
+            other => return Err(format!("unknown --subset: {other}")),
+        };
+        if !keep_subset || cli.exclude_rules.contains(&r.id) {
+            continue;
+        }
+        let id = rule_id(&r.id)?;
+        let query = RyoQlQuery::try_from(QueryText::from(r.query.clone()))
+            .map_err(|e| format!("RyoQlQuery `{}`: {e}", r.id))?;
+        let mut parse_globs = |list: &[String]| -> Result<Vec<Glob>, String> {
+            list.iter()
+                .map(|g| {
+                    if let Some(existing) = glob_cache.get(g) {
+                        return Ok(existing.clone());
+                    }
+                    let parsed = glob_of(g)?;
+                    glob_cache.insert(g.clone(), parsed.clone());
+                    Ok(parsed)
+                })
+                .collect()
+        };
+        let include = parse_globs(&r.include)?;
+        let exclude = parse_globs(&r.exclude)?;
+        let parameters = r
+            .parameters
+            .iter()
+            .map(|(k, v)| (ParameterName::from(k.clone()), convert_param(v)))
+            .collect();
+        rules.insert(
+            id,
+            NamedQuery {
+                observations: Vec::new(),
+                query,
+                applicability: QueryApplicability::Always,
+                parameters,
+                include,
+                exclude,
+            },
+        );
+    }
+
+    let rules_loaded = rules.len();
+    let beside: Vec<CaseSource> = if cli.subset == "all" {
+        pack.beside
+            .iter()
+            .map(|b| CaseSource {
+                path: FilePath::from(b.path.clone()),
+                text: SourceText::from(b.text.clone()),
+                executable: ExecutablePermission::Unknown,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let files: Vec<FilePath> = pack
+        .corpus_files
+        .iter()
+        .map(|f| FilePath::from(f.clone()))
+        .collect();
+    let files_count = files.len();
+
+    let request = QueryRequest {
+        project_inputs: ProjectAuthorityInputs {
+            repository: RepositorySource::FromCorpus,
+            inventory: ClosedInventory::FromCorpus,
+        },
+        given_project_inventory: GivenProjectInventory::default(),
+        source_language: SourceLanguage::Recognized,
+        root: cli.repo_root.clone(),
+        project_search_scope: ProjectSearchScope::Undeclared,
+        rules,
+        files: Vec::new(),
+        hosted: vec![build_hosted_placed(&pack.placed)],
+        corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(files))),
+        beside,
+    };
+    Ok((request, rules_loaded, files_count))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = parse_cli().map_err(|e| format!("CLI error: {e}"))?;
     let (requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
@@ -1111,6 +1344,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (py_req, pr, pf, tgt) = build_python_request(&cli, &[])?;
             let (rs_req, rr, rf) = build_rust_request(&cli, &[])?;
             (vec![py_req, rs_req], pr + rr, pf + rf, tgt)
+        }
+        "tastemaker" => {
+            let (req, r, f) = build_tastemaker_request(&cli)?;
+            (vec![req], r, f, cli.py_target.clone())
         }
         other => return Err(format!("unknown mode {other}").into()),
     };

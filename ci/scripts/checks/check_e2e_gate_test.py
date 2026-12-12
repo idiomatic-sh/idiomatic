@@ -16,8 +16,15 @@ def test_runner_direct_path_deps_reads_real_manifest() -> None:
     rel_deps = {dep.relative_to(REPO_ROOT).as_posix() for dep in deps}
     assert rel_deps == {
         "projects/ryo/crates/edges/sdk",
-        "projects/ryo/crates/languages/adapters/rust",
+        "projects/ryo/crates/languages/adapters/css",
+        "projects/ryo/crates/languages/adapters/go",
+        "projects/ryo/crates/languages/adapters/html",
+        "projects/ryo/crates/languages/adapters/json",
+        "projects/ryo/crates/languages/adapters/markdown",
         "projects/ryo/crates/languages/adapters/python",
+        "projects/ryo/crates/languages/adapters/rust",
+        "projects/ryo/crates/languages/adapters/toml",
+        "projects/ryo/crates/languages/adapters/typescript",
         "projects/ryo/crates/kernel/ryoql",
         "projects/ryo/crates/workflows/query",
         "tools/perf/instrumentation/interface",
@@ -77,12 +84,13 @@ def test_rewrite_manifest_resolves_relative_paths_without_touching_source_tree(t
     assert f'path = "{expected_bin}"' in rewritten
 
 
-def test_dry_run_against_real_ryo_workspace_watches_sdk_and_skips_css() -> None:
+def test_dry_run_against_real_ryo_workspace_watches_sdk_and_skips_cli() -> None:
     script = REPO_ROOT / "ci/scripts/checks/check_e2e_gate.py"
     for path in (
         "projects/ryo/crates/edges/sdk/src/lib.rs",
         "projects/ryo/crates/kernel/table/interface/src/lib.rs",
         "projects/ryo/crates/languages/adapters/rust/src/lib.rs",
+        "projects/ryo/crates/languages/adapters/css/src/lib.rs",
         "tools/perf/instrumentation/interface/src/lib.rs",
         "tools/perf/e2e-gate/e2e-gate.py",
     ):
@@ -97,7 +105,7 @@ def test_dry_run_against_real_ryo_workspace_watches_sdk_and_skips_css() -> None:
         assert "; running" in done.stdout, (path, done.stdout)
 
     skipped = subprocess.run(
-        [sys.executable, str(script), "--dry-run", "--files", "projects/ryo/crates/languages/adapters/css/src/lib.rs"],
+        [sys.executable, str(script), "--dry-run", "--files", "projects/ryo/crates/edges/cli/src/main.rs"],
         cwd=REPO_ROOT / "projects/ryo",
         capture_output=True,
         text=True,

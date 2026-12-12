@@ -2,7 +2,7 @@
 
 use super::types::{ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility, WorkScope};
 use crate::cross_file::concepts::joined::types::{
-    BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint};
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
@@ -70,22 +70,39 @@ where
         tracker.scopes.reserve(items.len());
         tracker.usage.reserve(items.len());
 
-        for item in items {
-            let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
-            let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);
-            let scope = WorkScope {
-                binding: item.binding,
-                inventory: inv_id,
-                files: files_id,
-            };
-            tracker.scopes.push(scope);
-            bump_count(&mut tracker.scope_repeats, scope);
+        {
+            let frontiers_guard = joined
+                .frontiers
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let blocks_guard = joined
+                .blocks
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for item in items {
+                let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
+                let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);
+                let scope = WorkScope {
+                    binding: item.binding,
+                    inventory: inv_id,
+                    files: files_id,
+                };
+                tracker.scopes.push(scope);
+                bump_count(&mut tracker.scope_repeats, scope);
 
-            let mut usage = ReaderUsage::default();
-            for &file in item.frontier_files {
-                record_file_frontier(file, item, joined, &mut tracker, &mut usage);
+                let mut usage = ReaderUsage::default();
+                for &file in item.frontier_files {
+                    record_file_frontier(
+                        file,
+                        item,
+                        &frontiers_guard,
+                        &blocks_guard,
+                        &mut tracker,
+                        &mut usage,
+                    );
+                }
+                tracker.usage.push(usage);
             }
-            tracker.usage.push(usage);
         }
 
         let block_count = u64::try_from(tracker.block_refs.len()).unwrap_or(u64::MAX);
@@ -118,21 +135,25 @@ where
         let start = self
             .instruments
             .enter(CrossFilePoint::LastReaderRelease.into());
+        let mut dead_frontiers = Vec::new();
         for &slot_key in &usage.frontiers {
             if let Some(counter) = tracker.frontier_refs.get(&slot_key)
                 && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
             {
-                joined.release_frontier(slot_key);
+                dead_frontiers.push(slot_key);
             }
         }
+        joined.release_frontiers_batch(&dead_frontiers);
+        let mut dead_blocks = Vec::new();
         for &block_key in &usage.blocks {
             if let Some(counter) = tracker.block_refs.get(&block_key)
                 && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
             {
                 let _prev = tracker.live_blocks.fetch_sub(1_usize, Ordering::AcqRel);
-                joined.release_block(block_key);
+                dead_blocks.push(block_key);
             }
         }
+        joined.release_blocks_batch(&dead_blocks);
         self.instruments.leave(start, &[]);
     }
 
@@ -197,21 +218,20 @@ where
 }
 
 /// Records frontier slot and carried block references for one file of a work item.
-fn record_file_frontier<S>(
+fn record_file_frontier<P>(
     file: FileId,
     item: &ReaderItem<'_>,
-    joined: &JoinedHandovers<S>,
+    frontiers: &FxHashMap<FrontierSlotKey, std::sync::Arc<OwnedCutFrontier>>,
+    blocks: &FxHashMap<BlockKey, std::sync::Arc<P>>,
     tracker: &mut ReaderTracker,
     usage: &mut ReaderUsage,
-) where
-    S: Tables,
-{
+) {
     let slot_key = FrontierSlotKey {
         file,
         binding: item.binding,
         request: item.request,
     };
-    let Some(frontier) = joined.get_frontier(&slot_key) else {
+    let Some(frontier) = frontiers.get(&slot_key) else {
         return;
     };
     usage.frontiers.push(slot_key);
@@ -227,7 +247,7 @@ fn record_file_frontier<S>(
             file,
             block: block_id,
         };
-        if joined.contains_block(block_key) == BlockPresence::Present {
+        if blocks.contains_key(&block_key) {
             usage.blocks.push(block_key);
             if bump_atomic(&mut tracker.block_refs, block_key) == CounterInsertion::New {
                 let next = (*tracker.live_blocks.get_mut()).saturating_add(1_usize);

@@ -435,6 +435,24 @@ pub(crate) struct AnswerPages {
     pub evaluations: MatcherEvaluations,
 }
 
+/// Key identifying one dynamically compiled pattern (`glob_any` or `matches`) in a worker's [`AnswerBank`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DynamicPatternKey {
+    /// Predicate function (`Function::GlobAny` or `Function::Matches`).
+    pub function: Function,
+    /// Dictionary symbol ID of the pattern text.
+    pub symbol: ryo_symbols::TextId,
+}
+
+/// Cached dynamically compiled pattern paired with an active-file path verdict.
+#[derive(Debug)]
+pub(crate) struct CachedDynamicPattern {
+    /// Compiled glob set or byte regex for this `(function, symbol)`.
+    pub compiled: BoundComparison,
+    /// Cached verdict for the active file path (`CellKind::File`), cleared on `clear_local`.
+    pub last_file: Option<FileVerdict>,
+}
+
 /// All worker-owned `AnswerPages` for a single worker thread (lock-free, zero `Mutex`).
 #[derive(Debug, Default)]
 pub(crate) struct AnswerBank {
@@ -446,6 +464,15 @@ pub(crate) struct AnswerBank {
     pub matchers: Vec<AnswerPages>,
     /// Matcher slots touched with file-local IDs or file paths during the current file.
     pub dirty_local: Vec<AnswerSlot>,
+    /// Compiled dynamic `glob_any` / `matches` patterns for immutable base IDs (`< base_count`).
+    pub dynamic_base: rustc_hash::FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    /// Compiled dynamic `glob_any` / `matches` patterns for file-local / cross-file IDs (`>= base_count`).
+    pub dynamic_local: rustc_hash::FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    /// Keys in `dynamic_base` whose `last_file` verdict was populated during the active file.
+    pub dirty_dynamic_base: Vec<DynamicPatternKey>,
+    /// Records actual dynamic pattern compilations in unit tests.
+    #[cfg(test)]
+    pub dynamic_compilations: MatcherEvaluations,
 }
 
 /// Number of actual matcher evaluations observed by the worker's regression tests.

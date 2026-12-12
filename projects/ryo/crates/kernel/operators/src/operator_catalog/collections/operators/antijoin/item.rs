@@ -87,18 +87,35 @@ pub(crate) fn run_with_elision(
         .collect();
     if file_domain
         == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
-        && pairs.len() >= 2
-        && pairs.iter().any(|(_, _, kind)| *kind != CellKind::File)
     {
-        pairs.retain(|(_, _, kind)| *kind != CellKind::File);
-    }
-    if let Some((best_idx, _)) = pairs
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, (_, _, kind))| key_priority(*kind))
+        if pairs.len() >= 2 && pairs.iter().any(|(_, _, kind)| *kind != CellKind::File) {
+            pairs.retain(|(_, _, kind)| *kind != CellKind::File);
+        }
+        if let Some((best_idx, _)) = pairs
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, (_, _, kind))| key_priority(*kind))
+            && best_idx != 0
+        {
+            pairs.swap(0, best_idx);
+        }
+    } else if let Some((best_idx, _)) =
+        pairs
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, (_, _, kind))| match kind {
+                CellKind::Node => 5_u8,
+                CellKind::File => 4_u8,
+                CellKind::Span => 3_u8,
+                CellKind::Symbol => 2_u8,
+                CellKind::Number => 1_u8,
+                CellKind::Flag => 0_u8,
+            })
         && best_idx != 0
     {
         pairs.swap(0, best_idx);
+    } else {
+        // Cross-file primary key already prefers Node/File piece-pruning order.
     }
     let (ordered_left, ordered_right): (Vec<_>, Vec<_>) =
         pairs.into_iter().map(|(lo, ro, _)| (lo, ro)).unzip();

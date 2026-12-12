@@ -7,8 +7,7 @@ use crate::bind::service::{BindService, bindings, crossings, cut, emit, node, re
 use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{
     MockLower, MockPrepare, TestEnv, base, bind_with, build_programs, catalog_rel, file_span_shape,
-    load_plan, local_rule, lock, make_plan, ordinary_worker, plan_rel, sample_language,
-    simple_emit,
+    load_plan, local_rule, lock, make_plan, ordinary_worker, sample_language, simple_emit,
 };
 use crate::load::types::RuleRefusal;
 use instrumentation::Off;
@@ -19,8 +18,8 @@ use ryo_operators::{
 };
 use ryo_plan::{
     BaseAlias, BindingNumber, BindingSlice, Crossing, CrossingBound, CrossingKey, Cut, FileSlice,
-    GivenBase, KeyBytes, PlanError, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice,
-    UnplannedRule, WorkerRule,
+    GivenBase, KeyBytes, PlanError, PlannedRule, RuleCut, RuleEmit, RuleSlice, UnplannedRule,
+    WorkerRule,
 };
 use ryo_relations::{CatalogService, Relation};
 use ryo_symbols::{FrozenDictionary, Lookup as _, TextBytes, TextLookup};
@@ -174,7 +173,7 @@ fn a_failed_prepare_refuses_the_binding() {
         make_plan(
             vec![
                 catalog_rel(Relation::Function),
-                plan_rel("unprovided-decl", RelationSource::Declared),
+                catalog_rel(Relation::PackageDependency),
             ],
             vec![
                 local_rule(
@@ -220,7 +219,7 @@ fn a_failed_prepare_refuses_the_binding() {
             .err()
             .map(ToString::to_string)
             .as_deref(),
-        Some("no reader declares file relation unprovided-decl")
+        Some("package-dependency needs closed project facts")
     );
     assert_eq!(
         reads(&bound_err, b_a0)

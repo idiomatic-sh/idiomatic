@@ -49,7 +49,7 @@ use ryo_language::{
 use ryo_operators::{FileBuffers, OperatorCatalog, Run};
 use ryo_relations::{FileId, LanguageName, Relation, RelationName, RowScope};
 use ryo_symbols::Lookup as _;
-use ryo_table::{Count, Tables};
+use ryo_table::{Count, RowCount, TableWrite as _, Tables};
 use ryo_tree::{Locate, Presence, TreeRead as _};
 use std::collections::BTreeMap;
 
@@ -441,65 +441,91 @@ where
     F: FactAccess,
 {
     let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
-    let Some(lent_file) = lent else {
-        return group_named;
-    };
-    if demand.named.is_empty() {
+    if demand.named.is_empty() && demand.absent_named.is_empty() {
         return group_named;
     }
-    let raw_bytes: &[u8] = source_bytes.into();
-    let bounds = ExtentBounds {
-        home: file.file,
-        elements: Count::from(usize::from(lent_file.tree.element_count())),
-        bytes: Count::from(raw_bytes.len()),
-    };
-    let walk = WalkRequest {
-        path: file.path,
-        file: file.file,
-        source: ByteSlice::from(raw_bytes),
-        naming: file.naming,
-        notes: NoteRequest::Unwanted,
-        fields: if demand.needs_fields == Presence::Present {
-            FieldRequest::Wanted
-        } else {
-            FieldRequest::Unwanted
-        },
-    };
-    let named_ctx = NamedReadContext {
-        language: language_name,
-        schemas: &demand.named,
-        tree: lent_file.tree,
-        walk,
-        observe: file.observe,
-        bounds,
-    };
     let matching_keys: Vec<GroupKey> = core
         .groups
         .keys()
         .copied()
         .filter(|key| key.language == file.language)
         .collect();
-    let Some(&first_key) = matching_keys.first() else {
-        return group_named;
-    };
-    let Some(first_group) = core.groups.get_mut(&first_key) else {
-        return group_named;
-    };
-    let mut buffers = NamedReadBuffers {
-        named_words: lent_file.named_words,
-        symbols: lent_file.symbols,
-        run_words: &mut first_group.dictionary,
-        reserved: &first_group.reserved,
-        named_cache: &mut first_group.named_word_cache,
-        buffers: &mut first_group.buffers,
-    };
-    let first_res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
-    let _old = group_named.insert(first_key, first_res);
-
-    if let Some(peer_keys) = matching_keys.get(1_usize..)
-        && !peer_keys.is_empty()
+    if !demand.named.is_empty()
+        && let Some(lent_file) = lent
     {
-        copy_named_results_to_peers(first_key, peer_keys, &demand.named, core, &mut group_named);
+        let raw_bytes: &[u8] = source_bytes.into();
+        let bounds = ExtentBounds {
+            home: file.file,
+            elements: Count::from(usize::from(lent_file.tree.element_count())),
+            bytes: Count::from(raw_bytes.len()),
+        };
+        let walk = WalkRequest {
+            path: file.path,
+            file: file.file,
+            source: ByteSlice::from(raw_bytes),
+            naming: file.naming,
+            notes: NoteRequest::Unwanted,
+            fields: if demand.needs_fields == Presence::Present {
+                FieldRequest::Wanted
+            } else {
+                FieldRequest::Unwanted
+            },
+        };
+        let named_ctx = NamedReadContext {
+            language: language_name,
+            schemas: &demand.named,
+            tree: lent_file.tree,
+            walk,
+            observe: file.observe,
+            bounds,
+        };
+        if let Some(&first_key) = matching_keys.first()
+            && let Some(first_group) = core.groups.get_mut(&first_key)
+        {
+            let mut buffers = NamedReadBuffers {
+                named_words: lent_file.named_words,
+                symbols: lent_file.symbols,
+                run_words: &mut first_group.dictionary,
+                reserved: &first_group.reserved,
+                named_cache: &mut first_group.named_word_cache,
+                buffers: &mut first_group.buffers,
+            };
+            let first_res = read_named_tables(lent_file.facts, &named_ctx, &mut buffers);
+            let _old = group_named.insert(first_key, first_res);
+
+            if let Some(peer_keys) = matching_keys.get(1_usize..)
+                && !peer_keys.is_empty()
+            {
+                copy_named_results_to_peers(
+                    first_key,
+                    peer_keys,
+                    &demand.named,
+                    core,
+                    &mut group_named,
+                );
+            }
+        }
+    }
+    if !demand.absent_named.is_empty() {
+        for &key in &matching_keys {
+            if let Some(group) = core.groups.get_mut(&key) {
+                let entry = group_named.entry(key).or_default();
+                for schema in &demand.absent_named {
+                    let shape = named_shape(schema);
+                    let prepared = ryo_operators::run::service::prepare(&mut group.buffers, &shape);
+                    let empty = ryo_operators::run::service::write(
+                        &mut group.buffers,
+                        &prepared,
+                        RowCount::from(0_usize),
+                    )
+                    .finish();
+                    entry.tables.push(NamedEntry {
+                        relation: RelationName::from(<&str>::from(schema.name).to_owned()),
+                        value: empty,
+                    });
+                }
+            }
+        }
     }
     group_named
 }

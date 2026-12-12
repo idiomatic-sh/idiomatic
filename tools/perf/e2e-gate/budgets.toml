@@ -8,7 +8,7 @@
 [defaults]
 workers = 10
 fast_targets = ["ripgrep", "fastapi"]
-full_targets = ["ripgrep", "fastapi", "django", "pandas", "dagster", "ruff-mixed"]
+full_targets = ["ripgrep", "fastapi", "django", "pandas", "dagster", "ruff-mixed", "tastemaker-on-ryo", "ryo-clippy"]
 
 [targets.ripgrep]
 lang = "Rust (Clippy 70)"
@@ -122,3 +122,39 @@ max_warm_10w_wall_s = 0.60
 max_warm_10w_rss_mb = 190.0
 max_cold_1w_wall_s = 33.90
 max_cold_1w_rss_mb = 870.0
+
+[targets.tastemaker-on-ryo]
+lang = "Tastemaker 9-lang (366)"
+mode = "tastemaker"
+repo_rel = "tastemaker-on-ryo/repo"
+tastemaker_pack_rel = "tastemaker-on-ryo/pack/request.json"
+oracle_rel = "tastemaker-on-ryo/pack/oracle-placed.canonical.jsonl"
+subset = "placed"
+expected_rules = 366
+expected_findings = 121
+require_exact_oracle = true
+max_unknowns = 54
+# Wave-C0 floors: cold 10w = ~11.3s (6.6s no-cache) / 1639 MB, warm 10w = ~0.60s / 156 MB, cold 1w = ~25.2s / 1547 MB
+max_cold_10w_wall_s = 15.00
+max_cold_10w_rss_mb = 2100.0
+max_warm_10w_wall_s = 1.20
+max_warm_10w_rss_mb = 250.0
+max_cold_1w_wall_s = 33.00
+max_cold_1w_rss_mb = 2000.0
+
+[targets.ryo-clippy]
+lang = "Rust (Clippy 70)"
+mode = "rust"
+repo_rel = "tastemaker-on-ryo/repo"
+use_rust_pack = true
+expected_rules = 70
+require_exact_oracle = false
+# 112 intentionally-incomplete syntax test fixture .rs files * 70 rules = 7840 deterministic unknowns
+max_unknowns = 7840
+# Wave-C0 floors: cold 10w = ~1.27s / 310 MB, warm 10w = ~0.14s / 44 MB, cold 1w = ~7.10s / 129 MB
+max_cold_10w_wall_s = 2.00
+max_cold_10w_rss_mb = 450.0
+max_warm_10w_wall_s = 0.35
+max_warm_10w_rss_mb = 80.0
+max_cold_1w_wall_s = 9.50
+max_cold_1w_rss_mb = 200.0

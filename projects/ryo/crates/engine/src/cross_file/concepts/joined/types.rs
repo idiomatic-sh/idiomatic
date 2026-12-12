@@ -68,6 +68,7 @@ pub(crate) struct FrontierSlotKey {
 }
 
 /// Whether a packed carried block is currently retained in [`JoinedHandovers`].
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BlockPresence {
     /// Block is still retained and readable.

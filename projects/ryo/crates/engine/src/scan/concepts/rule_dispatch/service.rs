@@ -46,11 +46,113 @@ use ryo_table::{
 use ryo_tree::{Presence, TreeRead as _};
 use std::collections::BTreeMap;
 
+/// Whether a split-rule crossing was proved absent by screening.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CrossingScreen {
+    /// Screening proved the crossing produces no rows on this file.
+    ScreenedAbsent,
+    /// Crossing must be evaluated or checked for shared carry reuse.
+    Active,
+}
+
+/// Appends `input` into a lazily allocated carried-input list, deferring allocation while every
+/// preceding crossing is [`CarriedInput::Empty`].
+fn push_carried_input(
+    slot: &mut Option<Vec<CarriedInput>>,
+    crossing_idx: Count,
+    crossing_count: Count,
+    input: CarriedInput,
+) {
+    if let Some(vec) = slot.as_mut() {
+        vec.push(input);
+    } else if matches!(input, CarriedInput::Block(_)) {
+        let mut vec = Vec::with_capacity(usize::from(crossing_count));
+        vec.resize(usize::from(crossing_idx), CarriedInput::Empty);
+        vec.push(input);
+        *slot = Some(vec);
+    } else {
+        // Keep frontier allocation deferred until a crossing produces at least one row.
+    }
+}
+
+/// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
+/// was proved absent by screening.
+fn crossing_screened_absent<S, P, O>(
+    target: &RuleTarget<'_, S, P, O>,
+    partials: &[PartialRead],
+    worker_group: &GroupWorkerState<S>,
+    crossing_idx: Count,
+) -> CrossingScreen
+where
+    S: Tables,
+{
+    if partials.is_empty()
+        && matches!(target.verdict, Verdict::Absent | Verdict::DeferredEmpty)
+        && worker_group
+            .screen_scratch
+            .absent(target.binding_num)
+            .get(usize::from(crossing_idx))
+            == Some(&Presence::Absent)
+    {
+        CrossingScreen::ScreenedAbsent
+    } else {
+        CrossingScreen::Active
+    }
+}
+
+/// Stages one gathered crossing result (or records a shared empty) and updates `inputs_carried`.
+fn record_gathered_crossing<S, P, O, Loc>(
+    target: &RuleTarget<'_, S, P, O>,
+    crossing: &Crossing,
+    reg_out: Option<crate::scan::concepts::crossing_origins::types::CrossingOutput>,
+    partials: &[PartialRead],
+    gathered: Option<FilteredCrossing<S::Table>>,
+    muts: &mut RuleMutable<'_, S, Loc>,
+) -> CarriedInput
+where
+    S: Tables,
+{
+    if let Some(FilteredCrossing {
+        table,
+        rows: rc,
+        ownership,
+    }) = gathered
+    {
+        let restriction = if partials.is_empty() {
+            CarryRestriction::Unrestricted
+        } else {
+            CarryRestriction::Restricted
+        };
+        let batch = muts.group_batches.entry(target.key).or_default();
+        batch.stage_entry(
+            StageCarry {
+                output: reg_out,
+                restriction,
+                table,
+                row_count: rc,
+                retained: &crossing.columns.0,
+                ownership,
+            },
+            muts.next_block,
+        )
+    } else {
+        if partials.is_empty()
+            && let Some(out_id) = reg_out
+        {
+            muts.group_batches
+                .entry(target.key)
+                .or_default()
+                .record_shared_empty(out_id);
+        }
+        CarriedInput::Empty
+    }
+}
+
 /// Finalizes counters, queues the cut rule's [`QueuedFrontier`], and returns its local [`RuleAnswer`].
 fn finish_cut_rule_frontier<S, P, O, Loc>(
     target: &RuleTarget<'_, S, P, O>,
     carry_error: Option<FileRefusal>,
-    inputs_carried: Vec<CarriedInput>,
+    inputs_carried: Option<Vec<CarriedInput>>,
     partials: Vec<PartialRead>,
     muts: &mut RuleMutable<'_, S, Loc>,
 ) -> RuleAnswer<S>
@@ -64,19 +166,21 @@ where
             RuleAnswer::Refused(refusal),
         )
     } else {
-        let any_rows = inputs_carried
-            .iter()
-            .any(|input| matches!(input, CarriedInput::Block(_)));
-        let kind = if any_rows {
+        let frontier_partials = if partials.is_empty() {
+            Vec::new()
+        } else {
+            partials.clone()
+        };
+        let kind = if let Some(inputs) = inputs_carried {
             inc_rule(&mut muts.counters.productive);
             QueuedFrontierKind::Rows {
-                inputs: inputs_carried,
-                partial: partials.clone(),
+                inputs,
+                partial: frontier_partials,
             }
         } else {
             inc_rule(&mut muts.counters.empty);
             QueuedFrontierKind::Empty {
-                partial: partials.clone(),
+                partial: frontier_partials,
             }
         };
         (kind, RuleAnswer::Empty { partial: partials })
@@ -576,91 +680,82 @@ where
     {
         let plan = ryo_programs::bound_plan(&target.group.bound);
         let bound_crossings = ryo_programs::crossings(&target.group.bound, target.binding_num);
-        let batch = muts.group_batches.entry(target.key).or_default();
         let carry_start = self.instruments.enter(ScanPoint::RuleCarry.into());
-        let mut inputs_carried = Vec::with_capacity(split_cut.crossing.len());
+        let crossing_count = Count::from(split_cut.crossing.len());
+        let mut inputs_carried: Option<Vec<CarriedInput>> = None;
         let mut carry_error: Option<FileRefusal> = None;
 
-        for (c_idx, crossing) in split_cut.crossing.iter().enumerate() {
-            if partials.is_empty()
-                && matches!(target.verdict, Verdict::Absent | Verdict::DeferredEmpty)
-                && muts
-                    .worker_group
-                    .screen_scratch
-                    .absent(target.binding_num)
-                    .get(c_idx)
-                    == Some(&Presence::Absent)
-            {
-                inputs_carried.push(CarriedInput::Empty);
-                continue;
-            }
-            let reg_out = target.group.crossings.output_of(CrossingSlot {
-                binding: target.binding_num,
-                index: Count::from(c_idx),
+        let all_screened_absent = !split_cut.crossing.is_empty()
+            && (0_usize..usize::from(crossing_count)).all(|idx| {
+                crossing_screened_absent(target, &partials, muts.worker_group, Count::from(idx))
+                    == CrossingScreen::ScreenedAbsent
             });
-            if partials.is_empty()
-                && let Some(out_id) = reg_out
-                && let Some(existing) = batch.shared_input(out_id)
-            {
-                inputs_carried.push(existing);
-                continue;
-            }
-            let bound_keys = bound_crossings
-                .get(c_idx)
-                .map_or(&[][..], |bc| bc.keys.as_ref());
-            let gather_start = self.instruments.enter(ScanPoint::CarryGather.into());
-            let crossing_ctx = CrossingEvalCtx {
-                target,
-                plan,
-                eval_ctx,
-            };
-            let eval_res = self.gather_crossing(
-                &crossing_ctx,
-                crossing,
-                bound_keys,
-                &mut partials,
-                muts.worker_group,
-                lent,
-            );
-            self.instruments.leave(gather_start, &[]);
-            match eval_res {
-                Ok(Some(FilteredCrossing {
-                    table,
-                    rows: rc,
-                    ownership,
-                })) => {
-                    let restriction = if partials.is_empty() {
-                        CarryRestriction::Unrestricted
-                    } else {
-                        CarryRestriction::Restricted
-                    };
-                    let input = batch.stage_entry(
-                        StageCarry {
-                            output: reg_out,
-                            restriction,
-                            table,
-                            row_count: rc,
-                            retained: &crossing.columns.0,
-                            ownership,
-                        },
-                        muts.next_block,
+
+        if !all_screened_absent {
+            for (c_idx, crossing) in split_cut.crossing.iter().enumerate() {
+                let crossing_ord = Count::from(c_idx);
+                if crossing_screened_absent(target, &partials, muts.worker_group, crossing_ord)
+                    == CrossingScreen::ScreenedAbsent
+                {
+                    push_carried_input(
+                        &mut inputs_carried,
+                        crossing_ord,
+                        crossing_count,
+                        CarriedInput::Empty,
                     );
-                    inputs_carried.push(input);
+                    continue;
                 }
-                Ok(None) => {
-                    if partials.is_empty()
-                        && let Some(out_id) = reg_out
-                    {
-                        batch.record_shared_empty(out_id);
+                let reg_out = target.group.crossings.output_of(CrossingSlot {
+                    binding: target.binding_num,
+                    index: crossing_ord,
+                });
+                if partials.is_empty()
+                    && let Some(out_id) = reg_out
+                    && let Some(existing) = muts
+                        .group_batches
+                        .get(&target.key)
+                        .and_then(|batch| batch.shared_input(out_id))
+                {
+                    push_carried_input(&mut inputs_carried, crossing_ord, crossing_count, existing);
+                    continue;
+                }
+                let bound_keys = bound_crossings
+                    .get(c_idx)
+                    .map_or(&[][..], |bc| bc.keys.as_ref());
+                let gather_start = self.instruments.enter(ScanPoint::CarryGather.into());
+                let crossing_ctx = CrossingEvalCtx {
+                    target,
+                    plan,
+                    eval_ctx,
+                };
+                let eval_res = self.gather_crossing(
+                    &crossing_ctx,
+                    crossing,
+                    bound_keys,
+                    &mut partials,
+                    muts.worker_group,
+                    lent,
+                );
+                self.instruments.leave(gather_start, &[]);
+                match eval_res {
+                    Ok(gathered) => {
+                        let input = record_gathered_crossing(
+                            target, crossing, reg_out, &partials, gathered, muts,
+                        );
+                        push_carried_input(
+                            &mut inputs_carried,
+                            crossing_ord,
+                            crossing_count,
+                            input,
+                        );
                     }
-                    inputs_carried.push(CarriedInput::Empty);
-                }
-                Err(refusal) => {
-                    flush_buffer_counts(&muts.worker_group.buffers, muts.counters);
-                    ryo_operators::run::service::ended(&mut muts.worker_group.buffers);
-                    ryo_operators::run::service::request_ended(&mut muts.worker_group.buffers);
-                    carry_error = Some(refusal);
-                    break;
+                    Err(refusal) => {
+                        flush_buffer_counts(&muts.worker_group.buffers, muts.counters);
+                        ryo_operators::run::service::ended(&mut muts.worker_group.buffers);
+                        ryo_operators::run::service::request_ended(&mut muts.worker_group.buffers);
+                        carry_error = Some(refusal);
+                        break;
+                    }
                 }
             }
         }
@@ -690,6 +785,15 @@ where
         F: FactAccess,
     {
         let node = ryo_programs::node(&cx.target.group.bound, cx.target.binding_num, crossing.step);
+        if partials.is_empty()
+            && cx.eval_ctx.syntax_rejected == Presence::Absent
+            && matches!(
+                ryo_operators::run::service::table(&worker_group.buffers, node),
+                ryo_operators::NodeTable::Empty
+            )
+        {
+            return Ok(None);
+        }
         let shape = ryo_operators::prepare::service::shape(cx.plan, node);
         let key_filter = if partials.is_empty() {
             match self.resolve_crossing_bound(

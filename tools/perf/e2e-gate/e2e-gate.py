@@ -186,6 +186,13 @@ def build_base_args(
         args += ["--python-pack", str(py_pack), "--include-ruf100"]
     if cfg.get("use_rust_pack"):
         args += ["--rust-pack", str(rs_pack)]
+    if "tastemaker_pack_rel" in cfg:
+        tm_pack = evidence_root / cfg["tastemaker_pack_rel"]
+        if not tm_pack.is_file():
+            raise FileNotFoundError(f"tastemaker pack missing: {tm_pack}")
+        args += ["--tastemaker-pack", str(tm_pack)]
+    if "subset" in cfg:
+        args += ["--subset", str(cfg["subset"])]
 
     oracle_path: Path | None = None
     if "oracle_rel" in cfg:
@@ -240,11 +247,14 @@ def evaluate_target(
     cold_cpu_s = p_cold["cpu_ms"] / 1000.0
     cold_rss_mb = r_cold["peak_rss_mb"]
 
-    # Health checks: 0 errors, 0 unknowns, 0 unread, expected rule count.
+    # Health checks: 0 errors, bounded unknowns (default 0), 0 unread, expected rule count.
+    max_unknowns = int(cfg.get("max_unknowns", 0))
     if p_cold.get("refused_error") is not None:
         failures.append(f"{name}: refused_error={p_cold['refused_error']!r}")
-    if p_cold.get("unknowns", 0) != 0:
-        failures.append(f"{name}: unknowns={p_cold['unknowns']} (expected 0)")
+    if p_cold.get("unknowns", 0) > max_unknowns:
+        failures.append(
+            f"{name}: unknowns={p_cold['unknowns']} (expected <= {max_unknowns})"
+        )
     if p_cold.get("unread", 0) != 0:
         failures.append(f"{name}: unread={p_cold['unread']} (expected 0)")
     expected_rules = cfg.get("expected_rules")
@@ -332,7 +342,8 @@ def evaluate_target(
     warm_det = (
         p_warm["rows_emitted"] == p_cold["rows_emitted"]
         and p_warm["sha256_all"] == p_cold["sha256_all"]
-        and p_warm.get("unknowns", 0) == 0
+        and p_warm.get("unknowns", 0) == p_cold.get("unknowns", 0)
+        and p_warm.get("unknowns", 0) <= max_unknowns
         and p_warm.get("unread", 0) == 0
         and p_warm.get("refused_error") is None
     )
@@ -397,7 +408,8 @@ def evaluate_target(
         det_1w = (
             p_1w["rows_emitted"] == p_cold["rows_emitted"]
             and p_1w["sha256_all"] == p_cold["sha256_all"]
-            and p_1w.get("unknowns", 0) == 0
+            and p_1w.get("unknowns", 0) == p_cold.get("unknowns", 0)
+            and p_1w.get("unknowns", 0) <= max_unknowns
             and p_1w.get("unread", 0) == 0
             and p_1w.get("refused_error") is None
         )
@@ -443,7 +455,7 @@ def evaluate_target(
 
 def print_table(rows: list[dict], total_wall_s: float) -> None:
     header = (
-        f"{'Target':<11} {'Pass':<9} {'Rules':>5} {'Parity':>11} "
+        f"{'Target':<18} {'Pass':<9} {'Rules':>5} {'Parity':>11} "
         f"{'Wall (s)':>16} {'CPU (s)':>8} {'Peak RSS (MB)':>18} "
         f"{'Det':>9} {'Status':>6}"
     )
@@ -456,7 +468,7 @@ def print_table(rows: list[dict], total_wall_s: float) -> None:
         rss_col = f"{row['rss_mb']:.1f}/{row['rss_budget_mb']:.0f}"
         status = "PASS" if row["ok"] else "FAIL"
         print(
-            f"{row['target']:<11} {row['pass']:<9} {row['rules']:>5} "
+            f"{row['target']:<18} {row['pass']:<9} {row['rules']:>5} "
             f"{row['parity']:>11} {wall_col:>16} {row['cpu_s']:>8.3f} "
             f"{rss_col:>18} {row['det']:>9} {status:>6}"
         )
@@ -571,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {msg}", file=sys.stderr)
         return 1
 
-    print("GATE PASSED: 100% parity, 0 errors/unknowns/unread, 100% warm-cache determinism, all wall/RSS budgets met.")
+    print("GATE PASSED: 100% parity, bounded unknowns, 0 errors/unread, 100% warm-cache determinism, all wall/RSS budgets met.")
     return 0
 
 

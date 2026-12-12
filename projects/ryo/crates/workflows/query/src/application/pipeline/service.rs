@@ -44,7 +44,7 @@ use crate::domain::answer_codec::types::{
 use crate::domain::decode::concepts::batch_decode::service::decode_slot_answers;
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
 use crate::domain::route::concepts::engine_plan::service::{
-    accumulate_scan_counters, build_routed_shards_with_keeping, build_rule_packs,
+    RoutingPolicy, accumulate_scan_counters, build_routed_shards_with_keeping, build_rule_packs,
     build_scan_targets, build_screen_languages, build_slot_plan_with_keeping, file_language_for,
     prepare_languages, slice_candidate_ordinals,
 };
@@ -395,6 +395,28 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     project_tables: &'a [<E::Scan as ScanWorkers>::Project],
 }
 
+/// Canonical sorted file-index set identifying a shared cross-file request group.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CrossFileFileSet(Vec<FileIndex>);
+
+/// One cross-file request group sharing an identical sorted file-index selection.
+struct CrossFileGroup {
+    /// Sorted indices into the admitted slot's effective file list.
+    files: Vec<FileIndex>,
+    /// Closed rules evaluated over `files`.
+    rules: Vec<ryo_engine::ClosedRule>,
+    /// Assigned [`RequestPlace`] connecting scan handovers to this cross-file request.
+    place: RequestPlace,
+}
+
+/// Partitioned cross-file request assignments and deduplicated groups for one slot.
+struct GroupedCrossFileRequests {
+    /// Request assignment per rule ordinal in the slot.
+    rule_requests: Vec<RequestPlace>,
+    /// Deduplicated cross-file request groups.
+    groups: Vec<CrossFileGroup>,
+}
+
 /// Inputs passed into the cross-file evaluation phase.
 struct CrossFileContext<'a, E: PipelineEnv> {
     /// Admitted slot under execution.
@@ -411,6 +433,8 @@ struct CrossFileContext<'a, E: PipelineEnv> {
     project_authority: ProjectAuthority<'a>,
     /// Root check status.
     root_check: ProjectRoot,
+    /// Precomputed cross-file request groups.
+    cf_groups: &'a [CrossFileGroup],
 }
 
 /// Looks up a cached [`CachedProgramGroup`] entry in [`SessionCache`], promoting hits to MRU.
@@ -1910,6 +1934,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         selected_per_rule: &[SelectedRuleFiles],
         programs: &Programs,
         scan_bindings: &[ScanBinding],
+        rule_requests: &[RequestPlace],
     ) -> crate::domain::route::concepts::engine_plan::types::RoutedShards {
         let route_start = self
             .parts
@@ -1932,8 +1957,11 @@ impl<E: PipelineEnv> PipelineService<E> {
             selected_per_rule,
             programs,
             scan_bindings,
-            ShardBudget::from(MAX_SCAN_SHARDS),
-            self.row_keeping,
+            &RoutingPolicy {
+                shard_budget: ShardBudget::from(MAX_SCAN_SHARDS),
+                rows: self.row_keeping,
+                rule_requests,
+            },
         );
         self.parts.instruments.leave(
             route_start,
@@ -2032,11 +2060,20 @@ impl<E: PipelineEnv> PipelineService<E> {
             project_authority,
             root_check.clone(),
         );
+        let GroupedCrossFileRequests {
+            rule_requests,
+            groups: cf_groups,
+        } = group_cross_file_requests(
+            &plan.closed_rules,
+            &selected_per_rule,
+            Count::from(rule_count),
+        );
         let routed = self.route_slot_shards(
             slot,
             &selected_per_rule,
             &loaded.programs,
             plan.scan_bindings.as_slice(),
+            &rule_requests,
         );
         let file_languages: Vec<FileLanguage> = slot
             .files
@@ -2063,7 +2100,7 @@ impl<E: PipelineEnv> PipelineService<E> {
             project_tables: &project_tables,
         };
         let shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
-        let closed_answers_list = if plan.closed_rules.is_empty() {
+        let closed_answers_list = if cf_groups.is_empty() {
             Vec::new()
         } else {
             let cf_ctx = CrossFileContext {
@@ -2074,8 +2111,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 physical_project: &physical_project,
                 project_authority,
                 root_check,
+                cf_groups: &cf_groups,
             };
-            self.run_cross_file_phase(cf_ctx, shard_outputs.handovers)?
+            self.run_cross_file_phase(&cf_ctx, shard_outputs.handovers)?
         };
         self.decode_and_finalize_slot(
             slot,
@@ -2497,7 +2535,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     /// Evaluates cross-file rules across all worker handovers.
     fn run_cross_file_phase(
         &self,
-        ctx: CrossFileContext<'_, E>,
+        ctx: &CrossFileContext<'_, E>,
         handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store>>,
     ) -> Result<Vec<CrossFileAnswer<<E::CrossFile as CrossFile>::Store>>, PipelineError> {
         let cf_start = self
@@ -2505,29 +2543,46 @@ impl<E: PipelineEnv> PipelineService<E> {
             .instruments
             .enter(PointName::from(QueryPoint::CrossFile));
         let req_files = build_request_files(&ctx.slot.files);
-        let cf_requests = [CrossFileRequest {
-            inputs: ProjectInputs {
-                root: &ctx.slot.listed.root,
-                authority: ctx.project_authority,
-                root_check: ctx.root_check,
-                inventory: ctx.sorted_paths,
-                observe: ctx.physical_project,
-                scope: &ctx.slot.listed.request.project_search_scope,
-                given_inventory: &ctx.slot.listed.request.given_project_inventory,
-            },
-            rules: ctx.plan.closed_rules.as_slice(),
-            programs: ctx.programs,
-            request: RequestPlace::from(0_u32),
-            inventory_files: req_files.as_slice(),
-            files: req_files.as_slice(),
-            hosted: &ctx.plan.hosts,
-        }];
+        let group_file_vecs: Vec<Vec<RequestFile<'_>>> = ctx
+            .cf_groups
+            .iter()
+            .map(|group| {
+                group
+                    .files
+                    .iter()
+                    .filter_map(|&idx| req_files.get(usize::from(idx)).cloned())
+                    .collect()
+            })
+            .collect();
+        let cf_requests: Vec<CrossFileRequest<'_, _, _>> = ctx
+            .cf_groups
+            .iter()
+            .zip(group_file_vecs.iter())
+            .map(|(group, files_vec)| CrossFileRequest {
+                inputs: ProjectInputs {
+                    root: &ctx.slot.listed.root,
+                    authority: ctx.project_authority,
+                    root_check: ctx.root_check.clone(),
+                    inventory: ctx.sorted_paths,
+                    observe: ctx.physical_project,
+                    scope: &ctx.slot.listed.request.project_search_scope,
+                    given_inventory: &ctx.slot.listed.request.given_project_inventory,
+                },
+                rules: group.rules.as_slice(),
+                programs: ctx.programs,
+                request: group.place,
+                inventory_files: req_files.as_slice(),
+                files: files_vec.as_slice(),
+                hosted: &ctx.plan.hosts,
+            })
+            .collect();
+        let total_rules: usize = ctx.cf_groups.iter().map(|group| group.rules.len()).sum();
         let mut retained_populations = ClosedPopulations::new();
         let cf_res = self.parts.cross_file.cross_file(
             CrossFileRun {
-                requests: &cf_requests,
+                requests: cf_requests.as_slice(),
                 bindings: ctx.plan.scan_bindings.as_slice(),
-                registered_work: Count::from(ctx.plan.closed_rules.len()),
+                registered_work: Count::from(total_rules),
             },
             Handovers(handovers),
             &mut retained_populations,
@@ -2543,5 +2598,52 @@ impl<E: PipelineEnv> PipelineService<E> {
                 reason: Message::from(CROSS_FILE_FAILED_MESSAGE),
             }),
         }
+    }
+}
+
+/// Groups cross-file `closed_rules` by their sorted selected file-index set, assigning each
+/// distinct non-empty file set a deterministic [`RequestPlace`].
+fn group_cross_file_requests(
+    closed_rules: &[ryo_engine::ClosedRule],
+    selected_per_rule: &[SelectedRuleFiles],
+    rule_count: Count,
+) -> GroupedCrossFileRequests {
+    let mut rule_requests = vec![RequestPlace::from(0_u32); usize::from(rule_count)];
+    let mut cf_group_map: BTreeMap<CrossFileFileSet, usize> = BTreeMap::new();
+    let mut cf_groups: Vec<CrossFileGroup> = Vec::new();
+    for closed in closed_rules {
+        let rule_idx = usize::from(closed.binding.0);
+        let mut indices: Vec<FileIndex> = selected_per_rule
+            .get(rule_idx)
+            .map(|sel| sel.files.iter().copied().collect())
+            .unwrap_or_default();
+        indices.sort_unstable();
+        if indices.is_empty() {
+            continue;
+        }
+        let key = CrossFileFileSet(indices);
+        let group_idx = if let Some(&existing) = cf_group_map.get(&key) {
+            existing
+        } else {
+            let next = cf_groups.len();
+            let place = RequestPlace::from(u32::try_from(next).unwrap_or(u32::MAX));
+            let _prev = cf_group_map.insert(key.clone(), next);
+            cf_groups.push(CrossFileGroup {
+                files: key.0,
+                rules: Vec::new(),
+                place,
+            });
+            next
+        };
+        if let Some(group) = cf_groups.get_mut(group_idx) {
+            group.rules.push(*closed);
+            if let Some(req_slot) = rule_requests.get_mut(rule_idx) {
+                *req_slot = group.place;
+            }
+        }
+    }
+    GroupedCrossFileRequests {
+        rule_requests,
+        groups: cf_groups,
     }
 }
