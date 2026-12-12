@@ -40,7 +40,11 @@ pub(crate) fn operations_observed() {
         }
         if matches!(
             kind,
-            ops::OperatorName::GroupCount
+            ops::OperatorName::GroupMin
+                | ops::OperatorName::GroupMax
+                | ops::OperatorName::Difference
+                | ops::OperatorName::Intersection
+                | ops::OperatorName::GroupCount
                 | ops::OperatorName::GroupDigest
                 | ops::OperatorName::GroupOrdinal
                 | ops::OperatorName::Prefixes

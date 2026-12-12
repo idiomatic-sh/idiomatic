@@ -13,6 +13,7 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::{finish_lazy, lazy_writer, writer};
 use crate::run::service::{publish, publish_optional};
+use operators::interface::{DifferenceKernel as _, IntersectionKernel as _};
 use ryo_table::{TableRead, TableWrite as _, Tables};
 
 /// Pair rows at their nearest eligible positions.
@@ -131,29 +132,6 @@ where
     Ok(())
 }
 
-/// Test left rows for whole-row membership on the right.
-pub(crate) fn membership<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    step: &StepRecipe,
-    left: &S::Reader<'_>,
-    right: &S::Reader<'_>,
-    expected: ryo_table::RowHit,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let BoundOperation::Columns(order) = &step.data else {
-        return Err(OperatorFault::Unbound);
-    };
-    let result = {
-        let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-        let outcome = operators::difference::item::run(left, right, order, expected, &mut out);
-        finish_lazy(out, outcome)?
-    };
-    publish_optional(run, result);
-    Ok(())
-}
-
 /// Publish a base node result, promoting a freshly materialized temporary or lending an existing table.
 pub(crate) fn finish_base<D, S, P, R>(
     run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -181,6 +159,33 @@ where
 }
 
 impl<Owner: OperationInstruments> SetKernels for Owner {
+    /// Test left rows for whole-row membership on the right.
+    fn membership<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        step: &StepRecipe,
+        left: &S::Reader<'_>,
+        right: &S::Reader<'_>,
+        expected: ryo_table::RowHit,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let BoundOperation::Columns(order) = &step.data else {
+            return Err(OperatorFault::Unbound);
+        };
+        let result = {
+            let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
+            let outcome = match expected {
+                ryo_table::RowHit::Miss => self.difference(left, right, order, &mut out),
+                ryo_table::RowHit::Hit => self.intersection(left, right, order, &mut out),
+            };
+            finish_lazy(out, outcome)?
+        };
+        publish_optional(run, result);
+        Ok(())
+    }
+
     /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
     fn union_many<D, S, P, R>(
         &self,

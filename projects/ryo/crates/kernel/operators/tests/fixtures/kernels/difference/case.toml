@@ -1,0 +1,28 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "difference"
+producer = "Frozen output of the #193 native operator worker on the six-row workload with the right operand reduced to its first three rows from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "2db506efaaf0b6f0219196e99da20cdcd5fadd11f6e2563be53da115ba62535c"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "a107107aa6b7d24b5ead441d473308a676212640b7636d0b51d7c6c59a336202"
+
+[components]
+"item.difference" = "src/operator_catalog/collections/operators/difference/item.rs"
+
+[operations]
+"item.difference" = 1
+
+[[points]]
+operation = "item.difference"
+point = "ryo_operators::operator_catalog::collections::operators::difference::item::run"
+calls = 1
+counts = {}

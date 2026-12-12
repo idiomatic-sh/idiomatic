@@ -32,4 +32,15 @@ pub(crate) trait SetKernels {
     where
         S: Tables,
         P: crate::run::interface::PlanInputs<S>;
+    /// Test left rows for whole-row membership on the right.
+    fn membership<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        step: &StepRecipe,
+        left: &S::Reader<'_>,
+        right: &S::Reader<'_>,
+        expected: ryo_table::RowHit,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables;
 }

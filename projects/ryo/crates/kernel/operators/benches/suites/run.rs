@@ -368,5 +368,19 @@ pub(crate) fn historical_worker_replays(
         "item.fits-rendered",
         "fits-rendered"
     );
+    worker_case!(GroupMinReplay, GroupMin, "item.group-min", "group-min");
+    worker_case!(GroupMaxReplay, GroupMax, "item.group-max", "group-max");
+    worker_case!(
+        DifferenceReplay,
+        Difference,
+        "item.difference",
+        "difference"
+    );
+    worker_case!(
+        IntersectionReplay,
+        Intersection,
+        "item.intersection",
+        "intersection"
+    );
     Ok(())
 }

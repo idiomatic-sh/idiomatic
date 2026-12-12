@@ -17,3 +17,28 @@ pub(crate) fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape
 
 use crate::operator_catalog::collections::operators::difference::item::bind_recipe;
 item!(Intersection, SetArguments, bind_recipe);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::IntersectionKernel for Owner
+{
+    /// Keep distinct left rows found in the right input.
+    fn intersection(
+        &self,
+        left: &impl ryo_table::TableColumns,
+        right: &impl ryo_table::TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                super::super::difference::item::members(
+                    left,
+                    right,
+                    order,
+                    ryo_table::RowHit::Hit,
+                    writer,
+                )
+            })
+    }
+}

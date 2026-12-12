@@ -29,7 +29,7 @@ pub(crate) fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape,
 }
 
 /// Retain all rows tied for the group's extreme signed order value, in encounter order.
-pub(crate) fn run(
+pub(in crate::operator_catalog::collections::operators) fn extreme(
     source: &impl ryo_table::TableColumns,
     shape: &Shape,
     arguments: &GroupOrderArguments,
@@ -95,3 +95,31 @@ pub(crate) fn run(
 }
 
 item!(GroupMin, GroupOrderArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::GroupMinKernel for Owner
+{
+    type Arguments = GroupOrderArguments;
+    /// Retain every row tied for the minimum signed order in its group.
+    fn group_min(
+        &self,
+        source: &impl ryo_table::TableColumns,
+        shape: &Shape,
+        arguments: &GroupOrderArguments,
+        file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                extreme(
+                    source,
+                    shape,
+                    arguments,
+                    SortDirection::Ascending,
+                    file_domain,
+                    writer,
+                )
+            })
+    }
+}
