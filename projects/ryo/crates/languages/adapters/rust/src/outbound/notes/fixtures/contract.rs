@@ -91,4 +91,5 @@ fn answer(adapter: &impl NotesPort, probe: Probe) -> Result<Value, NotesError> {
 pub(crate) fn check(adapter: &impl NotesPort) {
     run(CASES, Word::Succeeds, |probe| answer(adapter, probe));
     run(CASES, Word::Refuses, |probe| answer(adapter, probe));
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

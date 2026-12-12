@@ -691,7 +691,7 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
         expected_main_tools = ["test-main"]
         if product == "ryo":
-            for tool_id in ("component-replays", "component-timings"):
+            for tool_id in ("port-contracts", "component-replays", "component-timings"):
                 tool = product_tools[tool_id]
                 assert {"pr-main", "pr-test"} <= set(tool["groups"])
                 assert "target" not in tool

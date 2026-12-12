@@ -72,4 +72,5 @@ pub(crate) fn check(adapter: &impl PatternMatchingPort) {
         matches!(invalid_batch, Err(PatternMatchingError::Invalid { .. })),
         "match_batch must refuse invalid patterns"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -74,4 +74,5 @@ pub(crate) fn check(adapter: &impl ManifestReadingPort) {
         PackagesService.directory(RepositoryPath(manifest.path.as_ref())),
         "the facts of a manifest are about a package manifest in its own directory"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

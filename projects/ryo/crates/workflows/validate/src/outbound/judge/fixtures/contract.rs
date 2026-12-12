@@ -75,4 +75,5 @@ pub(crate) fn check(adapter: &impl JudgePort) {
         ),
         "missing emit target must return PlanError::MissingEmit or PlanError::Unplanned, got {uncompilable:?}"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

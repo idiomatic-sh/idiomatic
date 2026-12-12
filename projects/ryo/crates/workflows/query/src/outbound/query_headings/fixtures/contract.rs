@@ -20,4 +20,5 @@ pub(crate) fn check(adapter: &impl QueryHeadingsPort) {
         first, second,
         "QueryHeadingsPort::headings must answer deterministically for identical queries"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -25,4 +25,5 @@ pub(crate) fn check(adapter: &impl MemoryPort) {
         u64::from(resident) > 0_u64,
         "live resident byte reading must be strictly positive"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

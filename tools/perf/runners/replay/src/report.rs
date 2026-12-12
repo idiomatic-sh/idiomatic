@@ -540,3 +540,9 @@ impl BmfCollector {
         writeln!(output)
     }
 }
+
+/// Identify the shared checker and its concrete subject in the Rust test's captured output.
+/// The test runner verifies both module paths against the production placements.
+pub fn contract_subject<T: ?Sized>(checker: &str, _subject: &T) {
+    println!("CONTRACT\t{checker}\t{}", std::any::type_name::<T>());
+}

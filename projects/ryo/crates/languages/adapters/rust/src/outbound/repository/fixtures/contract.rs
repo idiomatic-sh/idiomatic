@@ -144,4 +144,5 @@ pub(crate) fn check(adapter: &impl RepositoryPort) {
     run(CASES, Word::Succeeds, |scenario| {
         Ok(shown(adapter, scenario))
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

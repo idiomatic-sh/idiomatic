@@ -304,6 +304,7 @@ where
             Told::Called => OpaqueMacros(&CALLED),
         };
         let adapter = make(opaque);
+        ryo_replay::report::contract_subject(module_path!(), &adapter);
         let built = made_by(&adapter, source);
         let _words: ryo_language::SourceWords = adapter.source_words();
         Ok(&*Box::leak(built.into_boxed_slice()))

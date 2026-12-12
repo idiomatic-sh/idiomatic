@@ -84,4 +84,5 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
         };
         Ok(ok)
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

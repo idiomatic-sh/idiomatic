@@ -60,4 +60,5 @@ pub(crate) fn check(adapter: &impl PathGlobsPort) {
         vec![GlobPathOrdinal::from(1_u32)],
         "intersection of multiple includes must keep only paths matching all includes"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

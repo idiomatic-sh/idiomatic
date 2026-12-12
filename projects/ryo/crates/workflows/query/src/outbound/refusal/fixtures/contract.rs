@@ -16,4 +16,5 @@ pub(crate) fn check(adapter: &impl RefusalPort) {
         first, second,
         "RefusalPort::refusal must answer deterministically for identical inputs"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

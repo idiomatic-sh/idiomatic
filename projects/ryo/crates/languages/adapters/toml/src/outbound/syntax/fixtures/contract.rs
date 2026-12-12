@@ -87,6 +87,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
     run(CASES, Word::Succeeds, |text| {
         Ok(well_formed(&tree_of(adapter, text.as_bytes())))
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// Every element of the tree the adapter reads `source` into, in preorder: its kind and the text it spans.

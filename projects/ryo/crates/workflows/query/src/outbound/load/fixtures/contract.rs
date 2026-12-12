@@ -54,4 +54,5 @@ pub(crate) fn check(adapter: &impl LoadPort) {
         groups.len(),
         "LoadPort must return one LoadedRules per input LoadGroup in order"
     );
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }

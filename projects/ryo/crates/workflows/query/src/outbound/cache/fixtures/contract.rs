@@ -40,6 +40,7 @@ pub(crate) fn check(adapter: &impl CachePort) {
     adapter
         .keep(&Kept::default())
         .expect("empty update keep succeeds");
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// Verifies retention, update-order replacement, and 8-scope eviction for retaining stores.

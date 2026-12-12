@@ -147,4 +147,5 @@ pub(crate) fn check(adapter: &impl ManifestPort) {
             .configuration(&FileText(text.into()))
             .map(|config| configured(&config))
     });
+    ryo_replay::report::contract_subject(module_path!(), adapter);
 }
