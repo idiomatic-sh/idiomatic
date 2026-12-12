@@ -241,3 +241,61 @@ impl ReplayCase<RecordingKit> for ReceiveReplay {
         );
     }
 }
+
+/// Probe a known captured key on a fresh worker, replacing a stale caller buffer.
+pub(crate) struct MatchReplay;
+impl ReplayCase<RecordingKit> for MatchReplay {
+    const OPERATION: OperationId = OperationId::new("store.reader.matching");
+    type Prepared = (MeasuredStore, MeasuredTable, CellWord, Vec<RowNumber>);
+    type Expected = Vec<RowNumber>;
+    type Output<'a> = &'a [RowNumber];
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let source = captured_table(
+            capture,
+            Self::OPERATION,
+            kit.at_point("store.reader.matching"),
+        )?;
+        let key = *source
+            .expected
+            .first()
+            .ok_or_else(|| ReplayError::new("expected populated source table"))?;
+        let expected = source
+            .expected
+            .iter()
+            .zip(0_u32..)
+            .filter_map(|(&value, row)| (value == key).then_some(RowNumber::from(row)))
+            .collect();
+        let (store, table) = source.prepared;
+        Ok(Preparation {
+            prepared: (
+                store,
+                table,
+                CellWord::from(key),
+                vec![RowNumber::from(u32::MAX)],
+            ),
+            expected,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_table::TableRead as _;
+        state
+            .0
+            .read(&state.1)
+            .matching(ColumnNumber::from(1), state.2, &mut state.3);
+        &state.3
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "matched-row-ordinals",
+            (actual == expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("incorrect file-relative row ordinals")),
+        );
+    }
+}

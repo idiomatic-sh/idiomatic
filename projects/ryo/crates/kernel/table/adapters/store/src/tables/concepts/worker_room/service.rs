@@ -172,6 +172,20 @@ impl<I: Instruments> RoomService<I> {
         self.instruments.enter(point.into())
     }
 
+    /// Report matched row count without charging a full input scan for an indexed lookup.
+    #[inline]
+    pub(crate) fn leave_matches(&self, start: I::Start, matches: RowCount) {
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: StoreCount::RowsOut.into(),
+                value: u64::try_from(usize::from(matches))
+                    .unwrap_or(u64::MAX)
+                    .into(),
+            }],
+        );
+    }
+
     /// Emits standard `rows_in` / `rows_out` counts on leaving an instrumentation point.
     #[inline]
     pub(crate) fn leave_rows(&self, start: I::Start, rows_in: RowCount, rows_out: RowCount) {
