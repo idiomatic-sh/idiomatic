@@ -5,9 +5,11 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::interface::RustFill;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
+use crate::domain::model::interface::{Model as _, ReadLines as _};
+use crate::domain::model::service::ModelService;
 use ryo_language::{
-    ByteSlice, ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _,
-    ElementReadsService, Integer, Offset, RelationsItem, Rows, SourceLocation,
+    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService,
+    Integer, Offset, RelationsItem, Rows, SourceLocation,
 };
 
 /// Fills the `source-location` rows of one Rust file from its elements.
@@ -20,24 +22,6 @@ struct LineColumn {
     line: Integer,
     /// Zero-based byte offset from the start of `line`.
     column: Integer,
-}
-
-/// Fills `starts` with the byte offset where each line of `source` begins, reusing its capacity.
-fn fill_line_starts(source: ByteSlice<'_>, starts: &mut Vec<Offset>) {
-    starts.clear();
-    let bytes: &[u8] = source.into();
-    starts.push(Offset::from(0_u32));
-    let mut at = 0_usize;
-    while let Some(byte) = bytes.get(at) {
-        let newline = matches!(*byte, b'\r' | b'\n');
-        if *byte == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
-            at += 1;
-        }
-        at += 1;
-        if newline {
-            starts.push(Offset::from(u32::try_from(at).unwrap_or(u32::MAX)));
-        }
-    }
 }
 
 /// The line, from one, and the column of the offset.
@@ -60,7 +44,7 @@ impl RustFill for SourceLocationItem {
     type Relation = SourceLocation;
 
     ryo_language::fills! {
-        method SourceLocationItem;
+        method SourceLocationItem, kit;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             _words: &mut Dictionary,
@@ -73,10 +57,7 @@ impl RustFill for SourceLocationItem {
             } = FileViewService.split(file);
             let tree = &owned;
             let source_bytes: &[u8] = tree.source.into();
-            if model.line_starts.is_empty() {
-                fill_line_starts(tree.source, &mut model.line_starts);
-            }
-            let starts = &model.line_starts;
+            let starts = ModelService.lines(kit).line_starts(tree.source, model);
             for position in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
                 let start = ElementReadsService.start_at(tree.elements, position);
                 let end = ElementReadsService.end_at(tree.elements, position);

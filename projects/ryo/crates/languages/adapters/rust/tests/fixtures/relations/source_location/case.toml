@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "e285a55ab7b0bf41d7f4240a343280e211d70942d5095a3b6a3ff3d87f74f23a"
 
 [components]
+"model.line_starts" = "src/domain/model/service.rs"
 "fill.source_location" = "src/inbound/use_cases/walk/readers/source_location/composition.rs"
 
 [operations]
+"model.line_starts" = 1
 "fill.source_location" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"model.line_starts" = ["decoded-rows"]
 "fill.source_location" = ["decoded-rows"]
+
+[entry_clocks]
+"model.line_starts" = "ryo_rust::domain::model::service::RustLineIndex.line_starts"
+
+[[points]]
+operation = "model.line_starts"
+point = "ryo_rust::domain::model::service::RustLineIndex.line_starts"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "ryo_rust::domain::model::service::RustLineIndex.line_starts"
+calls = 1
+counts = {}

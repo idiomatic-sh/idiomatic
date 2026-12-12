@@ -245,6 +245,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         Assigns at "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows" => ("rows.assigns", "assigns", "input.rs"),
         Defines at "ryo_rust::domain::declarations::service::DeclarationWriter.defines_rows" => ("rows.defines", "defines", "input.rs"),
         Inherits at "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows" => ("rows.inherits", "inherits", "input.rs"),
+        SourceLocation at "ryo_rust::domain::model::service::RustLineIndex.line_starts" => ("model.line_starts", "source_location", "input.rs"),
     );
     Ok(())
 }

@@ -143,6 +143,7 @@ where
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_relation_writers()?;
+    check_line_index_lifetime()?;
     let log = PointLog::default();
     let linked =
         ryo_rust::linked(log.clone()).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
@@ -495,4 +496,77 @@ fn check_relation_writers() -> Result<(), String> {
     check_binding_batches()?;
     check_definition_batches()?;
     check_reference_batches()
+}
+
+/// One worker reuses its buffers across files but builds the line index only on the first request.
+fn check_line_index_lifetime() -> Result<(), String> {
+    use super::contract::all_columns;
+    use super::tables_fake::ColumnSink;
+    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
+    const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
+    const ITEM: &str = "ryo_rust::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill";
+    let log = PointLog::default();
+    let linked = ryo_rust::linked(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let mut expected = Vec::new();
+    for (id, source, relation) in [
+        (1_u32, "fn unused() {}", Relation::Function),
+        (2, "fn f() {}\r\n", Relation::SourceLocation),
+        (3, "", Relation::SourceLocation),
+    ] {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("src/lib.rs"),
+                file: FileId::from(id),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        reader
+            .visit(request, &mut tree, &mut symbols, &mut |file, _| {
+                let demand = all_columns(CatalogService.kinds(relation).len());
+                let mut first = ColumnSink::default();
+                let mut repeated = ColumnSink::default();
+                for sink in [&mut first, &mut repeated] {
+                    let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
+                    assert_eq!(
+                        answer,
+                        FactAnswer::Answered(FillExtent::Asked),
+                        "{relation:?}"
+                    );
+                }
+                assert!(
+                    first.columns.first().is_some_and(|rows| !rows.is_empty()),
+                    "empty {relation:?}"
+                );
+                assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
+            })
+            .map_err(|err| format!("line index walk: {err:?}"))?;
+        if relation == Relation::SourceLocation {
+            expected.extend([
+                (ITEM, true),
+                (INDEX, true),
+                (INDEX, false),
+                (ITEM, false),
+                (ITEM, true),
+                (ITEM, false),
+            ]);
+        }
+        let actual: Vec<_> = log
+            .snapshot()?
+            .iter()
+            .map(|event| match event {
+                Event::Enter(name) => (*name, true),
+                Event::Leave(name, _) => (*name, false),
+            })
+            .filter(|(name, _)| matches!(*name, ITEM | INDEX))
+            .collect();
+        assert_eq!(actual, expected, "file {id}");
+    }
+    Ok(())
 }
