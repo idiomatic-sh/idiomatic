@@ -1,7 +1,8 @@
-//! The `tokens` service: free functions named by verb over the domain's types, with no IO and no ports. It gives an opening token's
-//! mirror, the token that closes the block it opens.
+//! CSS token pairing and decoding of plain and functional URL tokens.
 
 use super::types::Token;
+use super::types::UrlBatch;
+use ryo_language::{Instruments, NameText, PointName, Position};
 
 /// The mirror of an opening token (§5.3): the `)-token` of a `(-token` or a `function-token`, the `]-token` of a `[-token`, the
 /// `}-token` of a `{-token`; nothing for any other token.
@@ -33,4 +34,37 @@ pub(crate) const fn mirror(token: Token) -> Option<Token> {
         | Token::RightParenthesis
         | Token::RightCurly => None,
     }
+}
+
+/// Emit decoded URL rows for both token forms in one file batch.
+/// The measurement includes the emission callback for every decoded candidate.
+pub(crate) fn emit_url_rows<'a>(
+    batch: &UrlBatch<'_, impl Instruments>,
+    child: impl Fn(Position, Token) -> Option<Position>,
+    decoded: impl Fn(Position) -> Option<NameText<'a>>,
+    mut emit: impl FnMut(Position, NameText<'a>),
+) {
+    let UrlBatch {
+        instruments,
+        plain,
+        functions,
+    } = *batch;
+    let mark = instruments.enter(PointName::from(concat!(
+        module_path!(),
+        stringify!(::),
+        stringify!(emit_url_rows)
+    )));
+    for &at in plain {
+        if let Some(target) = decoded(at) {
+            emit(at, target);
+        }
+    }
+    for &at in functions {
+        if let Some(token) = child(at, Token::Function)
+            && let Some(target) = decoded(token)
+        {
+            emit(at, target);
+        }
+    }
+    instruments.leave(mark, &[]);
 }

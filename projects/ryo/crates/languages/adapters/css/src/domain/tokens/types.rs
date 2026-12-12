@@ -92,3 +92,14 @@ pub(crate) enum Token {
     #[strum(serialize = "}-token")]
     RightCurly,
 }
+
+/// Emit decoded URL rows for both token forms in one file batch.
+#[derive(Debug)]
+pub(crate) struct UrlBatch<'i, I> {
+    /// Worker instruments borrowed from the enclosing row writer.
+    pub(crate) instruments: &'i I,
+    /// Syntax positions of the bare URL tokens.
+    pub(crate) plain: &'i [ryo_language::Position],
+    /// Syntax positions of the candidate functions.
+    pub(crate) functions: &'i [ryo_language::Position],
+}

@@ -7,7 +7,6 @@ use crate::domain::file_view::types::{CssScratch, Syntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -83,7 +82,7 @@ fn subject(scenario: Input) -> Value {
             has_import && has_specifier
         }
         Scenario::NamespaceVsReference => {
-            let source = b"@namespace url(http://example.com);\na { background: url(bg.png); }";
+            let source = b"@namespace url(http://example.com);\na { background: url(bg.png), url(\"overlay.png\"); }";
             let mut sink = writer(&mut tree, Count::from(64_usize));
             adapter.read(
                 SyntaxSource(source),
@@ -98,15 +97,15 @@ fn subject(scenario: Input) -> Value {
                 file: FileId::from(0_u32),
                 decodings: &scratch.decodings,
             };
-            let refs = built
-                .ids_of_kind(kind_bits(Kind::Token(Token::Url)))
-                .iter()
-                .filter(|&&at| {
-                    WalkedTargetsService.url_token(&syntax, at).is_some()
-                        && WalkedTargetsService.reference(&syntax, at).is_some()
-                })
-                .count();
-            refs == 1
+            let mut refs = Vec::new();
+            WalkedTargetsService
+                .writer(&crate::fixtures::contract::QuietKit)
+                .urls(&syntax, |at, target| {
+                    if WalkedTargetsService.reference(&syntax, at).is_some() {
+                        refs.push(<&str>::from(target));
+                    }
+                });
+            refs == ["bg.png", "overlay.png"]
         }
     }
 }

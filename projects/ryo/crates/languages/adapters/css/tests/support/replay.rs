@@ -75,6 +75,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         StringLiteral at "ryo_css::domain::nodes::service::emit_owned_string_rows" => ("nodes.owned_string_rows", "string_literal", "input.css"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Reference at "ryo_css::domain::tokens::service::emit_url_rows" => ("tokens.url_rows", "reference", "input.css"),
+    );
     suite.finish()
 }
 

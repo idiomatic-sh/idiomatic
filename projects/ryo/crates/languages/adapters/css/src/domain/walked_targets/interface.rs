@@ -12,9 +12,6 @@ pub(crate) trait WalkedTargets {
     where
         I: ryo_language::Instruments;
 
-    /// Returns the token carrying what the `url()` or url-token at `at` points at, if decoded.
-    fn url_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
-
     /// Returns the token carrying what the `@import` at `at` imports, if decoded.
     fn import_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position>;
 
@@ -37,6 +34,8 @@ pub(crate) trait WalkedTargets {
 
 /// Stream the targets of one requested CSS relation.
 pub(crate) trait WriteTargets {
+    /// Emit decoded URL rows for both token forms in one file batch.
+    fn urls<'a>(&self, syntax: &Syntax<'a>, visit: impl FnMut(Position, NameText<'a>));
     /// Emit decoded strings with their enclosing owners in one file batch.
     fn string_owners<'a>(
         &self,

@@ -162,6 +162,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 fn check_writer_rounds() -> Result<(), String> {
     use super::{contract::all_columns, tables_fake::ColumnSink};
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
+    const URLS: &str = "ryo_css::domain::tokens::service::emit_url_rows";
     const OWNERS: &str = "ryo_css::domain::nodes::service::emit_owned_string_rows";
     let writers = [
         (
@@ -233,24 +234,16 @@ fn check_writer_rounds() -> Result<(), String> {
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
         assert_lifo_and_points_paired(&events, 1);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|ev| matches!(ev, Event::Enter(OWNERS)))
-                .count(),
-            2,
-            "one owner pass per string request on {source}"
-        );
+        let [(_, import), (_, reference), (_, literal)] = writers;
+        let ordered = [
+            import, import, reference, URLS, reference, URLS, literal, OWNERS, literal, OWNERS,
+        ];
         let actual: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                Event::Enter(name) if writers.iter().any(|(_, point)| point == name) => Some(*name),
+                Event::Enter(name) if ordered.contains(name) => Some(*name),
                 Event::Enter(_) | Event::Leave(..) => None,
             })
-            .collect();
-        let ordered: Vec<_> = writers
-            .into_iter()
-            .flat_map(|(_, point)| [point, point])
             .collect();
         assert_eq!(actual, ordered, "one writer per request for {source}");
     }

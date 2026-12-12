@@ -10,7 +10,7 @@ use crate::domain::nodes::service as nodes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
+use crate::domain::tokens::{service::emit_url_rows, types::Token};
 use ryo_language::{
     Flag, NameText, Position, SourcePath, TargetReach, Targets as _, TargetsService, TreeRead as _,
     WrittenTarget,
@@ -79,20 +79,6 @@ impl WalkedTargets for WalkedTargetsService {
         I: ryo_language::Instruments,
     {
         TargetWriter { instruments }
-    }
-
-    fn url_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
-        let found = FileViewService.kind(syntax, at);
-        let token = if found == Kind::Token(Token::Url) {
-            at
-        } else if found == Kind::Node(Node::Function) {
-            FileViewService.children(syntax, at).find(|child| {
-                FileViewService.kind(syntax, *child) == Kind::Token(Token::Function)
-            })?
-        } else {
-            return None;
-        };
-        FileViewService.decoded(syntax, token).map(|_| token)
     }
 
     fn import_token(&self, syntax: &Syntax<'_>, at: Position) -> Option<Position> {
@@ -186,6 +172,25 @@ impl WalkedTargets for WalkedTargetsService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWriter<'_, I> {
+    fn urls<'a>(&self, syntax: &Syntax<'a>, visit: impl FnMut(Position, NameText<'a>)) {
+        emit_url_rows(
+            &crate::domain::tokens::types::UrlBatch {
+                instruments: self.instruments,
+                plain: syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::Url))),
+                functions: syntax
+                    .table
+                    .ids_of_kind(kind_bits(Kind::Node(Node::Function))),
+            },
+            |at, token| {
+                FileViewService
+                    .children(syntax, at)
+                    .find(|child| FileViewService.kind(syntax, *child) == Kind::Token(token))
+            },
+            |at| FileViewService.decoded(syntax, at),
+            visit,
+        );
+    }
+
     fn string_owners<'a>(
         &self,
         syntax: &Syntax<'a>,
@@ -218,17 +223,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
                 stringify!(::),
                 stringify!(TargetWriter.reference_rows)
             )));
-        for element in [Kind::Token(Token::Url), Kind::Node(Node::Function)] {
-            for &at in syntax.table.ids_of_kind(kind_bits(element)) {
-                let Some(token) = WalkedTargetsService.url_token(&syntax, at) else {
-                    continue;
-                };
-                let Some(url) = WalkedTargetsService.reference(&syntax, at) else {
-                    continue;
-                };
-                let Some(target) = FileViewService.decoded(&syntax, token) else {
-                    continue;
-                };
+        self.urls(&syntax, |at, target| {
+            if let Some(url) = WalkedTargetsService.reference(&syntax, at) {
                 rows.write(ReferenceRow {
                     occurrence: FileViewService.node_cell(&syntax, url),
                     owner: FileViewService.node_cell(&syntax, owner(&syntax, url)),
@@ -237,7 +233,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteTargets for TargetWrit
                     span: FileViewService.span_at(&syntax, url),
                 });
             }
-        }
+        });
         self.instruments.leave(start, &[]);
     }
     fn static_import_rows(
