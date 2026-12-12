@@ -6,13 +6,12 @@ use crate::compare::types::{BoundComparison, BoundPredicate};
 pub(crate) struct GlobAnyItem;
 impl FunctionsItem for GlobAnyItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::GlobAny;
-    scalar_operation!(Predicate(|right| {
+    scalar_operation!(Predicate(|functions, right| {
+        use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
         Ok(BoundComparison::from(BoundPredicate::Globs(
-            crate::compare::concepts::glob_matching::service::bind([
-                crate::compare::concepts::glob_pattern::types::GlobText(&String::from_utf8_lossy(
-                    right.into(),
-                )),
-            ]),
+            functions.compile_globs([crate::compare::concepts::glob_pattern::types::GlobText(
+                &String::from_utf8_lossy(right.into()),
+            )]),
         )))
     }));
     const POINT: crate::run::types::OperatorsPoint = crate::compare::constants::GLOB_ANY;

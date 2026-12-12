@@ -98,26 +98,46 @@ fn required_literal(pattern: GlobText<'_>) -> std::ops::Range<GlobIndex> {
     GlobIndex(longest.start)..GlobIndex(longest.end)
 }
 
-/// Compile the byte-regex subset and keep the historical interpreter for the other spellings.
-pub(crate) fn bind<'a>(patterns: impl IntoIterator<Item = GlobText<'a>>) -> TextGlobProgram {
-    let mut interpreted = Vec::new();
-    let mut expressions = Vec::new();
-    let mut candidates = Vec::new();
-    for pattern in patterns {
-        if let Some(regex) = translate(pattern) {
-            candidates.push(pattern);
-            expressions.push(regex.0);
-        } else {
-            interpreted.push(owned(pattern));
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::GlobBinding for Owner
+{
+    fn compile_globs<'a>(
+        &self,
+        patterns: impl IntoIterator<Item = GlobText<'a>>,
+    ) -> TextGlobProgram {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::compile_globs)).into();
+        let start = kit.enter(point);
+
+        let mut interpreted = Vec::new();
+        let mut expressions = Vec::new();
+        let mut candidates = Vec::new();
+        for pattern in patterns {
+            if let Some(regex) = translate(pattern) {
+                candidates.push(pattern);
+                expressions.push(regex.0);
+            } else {
+                interpreted.push(owned(pattern));
+            }
         }
-    }
-    let compiled = regex::bytes::RegexSet::new(expressions).unwrap_or_else(|_| {
-        interpreted.extend(candidates.into_iter().map(owned));
-        regex::bytes::RegexSet::empty()
-    });
-    TextGlobProgram {
-        compiled,
-        interpreted: interpreted.into(),
+        let compiled = regex::bytes::RegexSet::new(expressions).unwrap_or_else(|_| {
+            interpreted.extend(candidates.into_iter().map(owned));
+            regex::bytes::RegexSet::empty()
+        });
+        let program = TextGlobProgram {
+            compiled,
+            interpreted: interpreted.into(),
+        };
+        let strategy = match (program.compiled.is_empty(), program.interpreted.is_empty()) {
+            (true, true) => stringify!(Empty),
+            (true, false) => stringify!(Interpreted),
+            (false, true) => stringify!(Compiled),
+            (false, false) => stringify!(Mixed),
+        };
+        kit.outcome(point, strategy.into());
+        kit.leave(start, &[]);
+        program
     }
 }
 /// Retain the mandatory literal to cheaply reject misses in the interpreter.

@@ -153,6 +153,17 @@ trait ScalarCase {
     const FUNCTION: Function;
     /// Independent replay selector.
     const OPERATION: OperationId;
+    /// A nested production service selected independently from its scalar operation.
+    const POINT: Option<&'static str> = None;
+}
+
+/// Price compiled brace alternatives against independent historical verdicts.
+struct GlobCompiler;
+impl ScalarCase for GlobCompiler {
+    const FUNCTION: Function = Function::GlobAny;
+    const OPERATION: OperationId = OperationId::new("compare.compile-globs");
+    const POINT: Option<&'static str> =
+        Some("ryo_operators::compare::concepts::glob_matching::service::compile_globs");
 }
 
 /// One binding and the subjects on which its result must be correct.
@@ -185,7 +196,12 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
             ));
         }
         Ok(Preparation {
-            prepared: (CompareService::new(kit.component()), input),
+            prepared: (
+                CompareService::new(
+                    T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
+                ),
+                input,
+            ),
             expected,
         })
     }
@@ -340,6 +356,7 @@ macro_rules! scalar_cases {
             const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
         })+
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+            suite.run::<PredicateReplay<GlobCompiler>>(Capture::manifest(&root.join("glob_compiled")))?;
             $(suite.run::<$case<$variant>>(Capture::manifest(&root.join(stringify!($directory))))?;)+
             Ok(())
         }

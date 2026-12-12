@@ -1,0 +1,28 @@
+corpus_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+workload = "Bind the historical brace alternatives once, then evaluate the captured matching and nonmatching expression names."
+source = "src/compare/collections/functions/glob_any/item_test.rs"
+producer = "Historical glob_any item tests braces_are_alternatives and a_name_outside_the_braces_is_no_match."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "fdcb1a65f1e0e295dc93d1ff371809de0d208057fc12546208cbedc43988ce29"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "846c10e65648eee2f1fc4a5d51cf2022603e56b6a30654981c047d51a71aebf6"
+
+[components]
+"compare.compile-globs" = "src/compare/concepts/glob_matching/service.rs"
+
+[operations]
+"compare.compile-globs" = 1
+
+[[points]]
+operation = "compare.compile-globs"
+point = "ryo_operators::compare::concepts::glob_matching::service::compile_globs"
+calls = 1
+counts = {}
+outcomes = { Compiled = 1 }

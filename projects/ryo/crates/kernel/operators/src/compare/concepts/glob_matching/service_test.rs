@@ -1,5 +1,6 @@
 //! Check the compiled selection and interpreter on every historical globbing input.
-use super::service::{bind, holds};
+use super::interface::GlobBinding as _;
+use super::service::holds;
 use crate::PredicateOutcome;
 use crate::compare::concepts::glob_pattern::service::matches;
 use crate::compare::concepts::glob_pattern::types::{GlobMatch, GlobText, Subject};
@@ -176,8 +177,9 @@ const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
 ];
 #[test]
 fn domain_globbing_service_test_rows() {
+    let functions = crate::compare::service::ScalarFunctions::new(instrumentation::Off);
     for &(label, left, right, expected) in CASES {
-        let bound = bind([GlobText(right)]);
+        let bound = functions.compile_globs([GlobText(right)]);
         let interpreted = matches(GlobText(right), Subject(left)) == GlobMatch::Matches;
         let actual = holds(&bound, left.as_bytes().into()) == PredicateOutcome::Holds;
         assert_eq!(interpreted, actual, "{label}");
@@ -196,15 +198,46 @@ fn domain_globbing_service_test_rows() {
 }
 #[test]
 fn deep_braces_and_empty_sets_preserve_fallbacks() {
+    let functions = crate::compare::service::ScalarFunctions::new(instrumentation::Off);
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
-    let compiled = bind([GlobText(nested.as_str())]);
+    let compiled = functions.compile_globs([GlobText(nested.as_str())]);
     assert!(!compiled.interpreted.is_empty());
     assert_eq!(
         holds(&compiled, b"a".as_slice().into()),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        holds(&bind([]), b"a".as_slice().into()),
+        holds(&functions.compile_globs([]), b"a".as_slice().into()),
         PredicateOutcome::Fails
     );
+}
+
+#[test]
+fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
+    use crate::Compare as _;
+    use crate::compare::service::{CompareService, holds as evaluate};
+    use crate::compare::types::LiteralText;
+    let kit = instrumentation::recording::Recorder::default();
+    let compare = CompareService::new(kit.clone());
+    for (alternatives, expected) in [
+        (vec![], [false, false, false]),
+        (vec!["{if-expr,match-expr}"], [true, false, false]),
+        (vec!["a?c"], [false, true, false]),
+        (vec!["a?c", "{if-expr,match-expr}"], [true, true, false]),
+    ] {
+        let patterns = alternatives
+            .into_iter()
+            .map(|text| LiteralText::from(text.to_owned()))
+            .collect::<Vec<_>>();
+        let bound = compare.bind_globs(&patterns).expect("glob set binds");
+        let actual = ["if-expr", "aéc", "aééc"]
+            .map(|subject| evaluate(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds);
+        assert_eq!(actual, expected);
+    }
+    let snapshot = kit.snapshot().expect("all four compilation paths closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::compare::concepts::glob_matching::service::compile_globs"];
+    assert_eq!(point.calls, 4);
+    for outcome in ["Empty", "Compiled", "Interpreted", "Mixed"] {
+        assert_eq!(point.outcomes[outcome], 1);
+    }
 }
