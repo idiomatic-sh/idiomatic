@@ -1152,11 +1152,14 @@ pub(crate) fn conformance(language: &ryo_language::LanguageConnection, manifest_
     );
 }
 
-/// Retain all columns of each project row, including fields outside the conformance projections.
-#[derive(Default)]
-struct ManifestAnswers {
-    /// Complete catalog words by relation.
-    rows: BTreeMap<Relation, Vec<Vec<ryo_language::CellWord>>>,
+/// Decode complete rows only after the project has finished interning symbols.
+struct ManifestAnswers<'a> {
+    /// Paths indexed by the file identifiers in the answer.
+    files: &'a [FilePath],
+    /// Completed project dictionary.
+    symbols: &'a Symbols,
+    /// Decoded rows by relation.
+    rows: BTreeMap<Relation, Vec<String>>,
     /// Partial reports from this project read.
     partials: Vec<String>,
 }
@@ -1165,10 +1168,11 @@ struct ManifestAnswers {
 macro_rules! manifest_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<ryo_language::$row> for ManifestAnswers {
+            impl Rows<ryo_language::$row> for ManifestAnswers<'_> {
                 fn write(&mut self, row: ryo_language::$row) {
                     let words = <ryo_language::$variant as ryo_language::RelationsItem>::words(row);
-                    self.rows.entry(Relation::$variant).or_default().push(words.as_ref().to_vec());
+                    let answer = manifest_row(Relation::$variant, words.as_ref(), self.files, self.symbols);
+                    self.rows.entry(Relation::$variant).or_default().push(answer);
                 }
                 fn partial(&mut self, cause: ReportText<'_>, missing: Missing) {
                     self.partials.push(format!("{} {missing:?}", <&str>::from(cause)));
@@ -1184,44 +1188,29 @@ macro_rules! manifest_answers {
 ryo_language::each_relation!(manifest_answers);
 
 /// Replace local file and symbol identifiers with their provider-visible meaning.
-fn manifest_answer(
-    out: &ManifestAnswers,
+fn manifest_row(
     relation: Relation,
+    row: &[ryo_language::CellWord],
     files: &[FilePath],
     symbols: &Symbols,
-) -> Result<String, String> {
+) -> String {
     use ryo_language::{Cells as _, CellsService, Value};
-    let raw = out
-        .rows
-        .get(&relation)
-        .ok_or_else(|| format!("no rows for {relation:?}"))?;
     let kinds = CatalogService.kinds(relation);
-    let mut answer = Vec::new();
-    for row in raw {
-        if row.len() != kinds.len() {
-            return Err(format!("invalid row width for {relation:?}"));
-        }
-        let mut cells = Vec::new();
-        for (kind, word) in kinds.iter().zip(row) {
-            let value = match CellsService.decode(*kind, *word) {
-                Value::File(file) => format!("File({:?})", file_text(files, file)),
-                Value::Symbol(symbol) => format!("Name({:?})", sym_text(symbols, symbol)),
-                other @ (Value::Node(_)
-                | Value::Name(_)
-                | Value::Span(_)
-                | Value::Number(_)
-                | Value::Flag(_)) => format!("{other:?}"),
-            };
-            cells.push(value);
-        }
-        answer.push(format!("[{}]", cells.join(", ")));
+    assert_eq!(kinds.len(), row.len(), "catalog width for {relation:?}");
+    let mut cells = Vec::new();
+    for (kind, word) in kinds.iter().zip(row) {
+        let value = match CellsService.decode(*kind, *word) {
+            Value::File(file) => format!("File({:?})", file_text(files, file)),
+            Value::Symbol(symbol) => format!("Name({:?})", sym_text(symbols, symbol)),
+            other @ (Value::Node(_)
+            | Value::Name(_)
+            | Value::Span(_)
+            | Value::Number(_)
+            | Value::Flag(_)) => format!("{other:?}"),
+        };
+        cells.push(value);
     }
-    answer.sort();
-    Ok(format!(
-        "{}\npartials {:?}\n",
-        answer.join("\n"),
-        out.partials
-    ))
+    format!("[{}]", cells.join(", "))
 }
 
 /// Run one requested relation through the public project port and decode every emitted cell.
@@ -1267,13 +1256,29 @@ pub(super) fn replay_manifest(
     };
     request.observed_entries = &observed;
     let mut symbols = Symbols::default();
-    let mut out = ManifestAnswers::default();
+    let mut rows = ryo_language::ProjectFileRows::new();
     let _resolved = language
         .project()
-        .project(&request, &mut symbols, &mut out)
+        .project(&request, &mut symbols, &mut rows)
         .map_err(|error| error.to_string())?;
+    let mut out = ManifestAnswers {
+        files: &loaded.files,
+        symbols: &symbols,
+        rows: BTreeMap::new(),
+        partials: Vec::new(),
+    };
+    rows.drain_into(&mut out);
     if out.rows.len() != 1 {
         return Err(format!("expected only the requested {relation:?} relation"));
     }
-    manifest_answer(&out, relation, &loaded.files, &symbols)
+    let mut answer = out
+        .rows
+        .remove(&relation)
+        .ok_or_else(|| format!("no rows for {relation:?}"))?;
+    answer.sort();
+    Ok(format!(
+        "{}\npartials {:?}\n",
+        answer.join("\n"),
+        out.partials
+    ))
 }
