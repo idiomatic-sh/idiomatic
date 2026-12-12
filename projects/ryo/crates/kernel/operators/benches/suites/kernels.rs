@@ -375,6 +375,92 @@ impl<I: Instruments> ReplayCase<I> for SelectReplay {
     }
 }
 
+/// Decode the same multi-equality join for both binding and execution replays.
+pub(crate) fn band_invocation(
+    capture: &Capture,
+    operation: OperationId,
+) -> Result<crate::suites::Invocation, ReplayError> {
+    if capture.operation_count(operation)? != 1 {
+        return Err(crate::suites::err("expected one original band invocation"));
+    }
+    let input: BandCaptureInput =
+        serde_json::from_slice(capture.file("input.capture")?).map_err(crate::suites::err)?;
+    let expected = crate::suites::validate_oracle(
+        serde_json::from_slice(capture.file("expected.capture")?).map_err(crate::suites::err)?,
+    )?;
+    let (left_shape, left_table) = input.left.to_table()?;
+    let (right_shape, right_table) = input.right.to_table()?;
+    let alias_a = op::SourceAlias::Written("a".to_owned().into());
+    let alias_b = op::SourceAlias::Written("b".to_owned().into());
+    let eq_pred = and_expr(
+        cmp_expr(
+            op::Comparator::Equal,
+            col_expr(alias_a.clone(), "grp"),
+            col_expr(alias_b.clone(), "grp"),
+        ),
+        cmp_expr(
+            op::Comparator::Equal,
+            col_expr(alias_a.clone(), "scope"),
+            col_expr(alias_b.clone(), "scope"),
+        ),
+    );
+    let range_pred = and_expr(
+        cmp_expr(
+            op::Comparator::GreaterOrEqual,
+            col_expr(alias_b.clone(), "pos"),
+            col_expr(alias_a.clone(), "lo"),
+        ),
+        cmp_expr(
+            op::Comparator::LessOrEqual,
+            col_expr(alias_b.clone(), "pos"),
+            col_expr(alias_a.clone(), "hi"),
+        ),
+    );
+    let tag_pred = and_expr(
+        cmp_expr(
+            op::Comparator::Greater,
+            col_expr(alias_a.clone(), "tag"),
+            whole_expr(0),
+        ),
+        cmp_expr(
+            op::Comparator::Greater,
+            col_expr(alias_b.clone(), "tag"),
+            whole_expr(0),
+        ),
+    );
+    let call = op::OperatorCall::Select(op::SelectArguments {
+        sources: vec![
+            op::SelectSource {
+                step: 0.into(),
+                alias: alias_a.clone(),
+            },
+            op::SelectSource {
+                step: 1.into(),
+                alias: alias_b,
+            },
+        ],
+        columns: op::SelectedColumns::Items(op::SharedItems::from(vec![
+            select_item(alias_a.clone(), "grp", "grp"),
+            select_item(alias_a.clone(), "scope", "scope"),
+            select_item(alias_a.clone(), "lo", "lo"),
+            select_item(alias_a, "hi", "hi"),
+        ])),
+        condition: op::RowCondition::Tested(op::SharedExpression::from(and_expr(
+            and_expr(eq_pred, range_pred),
+            tag_pred,
+        ))),
+        probe: op::ProbeMark::Probed(1.into()),
+        count: op::CountMark::Unmarked,
+    });
+
+    Ok(crate::suites::Invocation {
+        call,
+        shapes: vec![left_shape, right_shape],
+        tables: vec![left_table, right_table],
+        oracle: expected,
+    })
+}
+
 /// Run a captured multi-equality band join exercising `operators.kernel.select.band`.
 pub(crate) struct BandReplay;
 impl<I: Instruments> ReplayCase<I> for BandReplay {
@@ -389,87 +475,20 @@ impl<I: Instruments> ReplayCase<I> for BandReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        if capture.operation_count(<Self as ReplayCase<I>>::OPERATION)? != 1 {
-            return Err(crate::suites::err("expected one original band invocation"));
-        }
-        let input: BandCaptureInput =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::suites::err)?;
-        let expected = crate::suites::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?)
-                .map_err(crate::suites::err)?,
-        )?;
-        let (left_shape, left_table) = input.left.to_table()?;
-        let (right_shape, right_table) = input.right.to_table()?;
-        let alias_a = op::SourceAlias::Written("a".to_owned().into());
-        let alias_b = op::SourceAlias::Written("b".to_owned().into());
-        let eq_pred = and_expr(
-            cmp_expr(
-                op::Comparator::Equal,
-                col_expr(alias_a.clone(), "grp"),
-                col_expr(alias_b.clone(), "grp"),
-            ),
-            cmp_expr(
-                op::Comparator::Equal,
-                col_expr(alias_a.clone(), "scope"),
-                col_expr(alias_b.clone(), "scope"),
-            ),
-        );
-        let range_pred = and_expr(
-            cmp_expr(
-                op::Comparator::GreaterOrEqual,
-                col_expr(alias_b.clone(), "pos"),
-                col_expr(alias_a.clone(), "lo"),
-            ),
-            cmp_expr(
-                op::Comparator::LessOrEqual,
-                col_expr(alias_b.clone(), "pos"),
-                col_expr(alias_a.clone(), "hi"),
-            ),
-        );
-        let tag_pred = and_expr(
-            cmp_expr(
-                op::Comparator::Greater,
-                col_expr(alias_a.clone(), "tag"),
-                whole_expr(0),
-            ),
-            cmp_expr(
-                op::Comparator::Greater,
-                col_expr(alias_b.clone(), "tag"),
-                whole_expr(0),
-            ),
-        );
-        let call = op::OperatorCall::Select(op::SelectArguments {
-            sources: vec![
-                op::SelectSource {
-                    step: 0.into(),
-                    alias: alias_a.clone(),
-                },
-                op::SelectSource {
-                    step: 1.into(),
-                    alias: alias_b,
-                },
-            ],
-            columns: op::SelectedColumns::Items(op::SharedItems::from(vec![
-                select_item(alias_a.clone(), "grp", "grp"),
-                select_item(alias_a.clone(), "scope", "scope"),
-                select_item(alias_a.clone(), "lo", "lo"),
-                select_item(alias_a, "hi", "hi"),
-            ])),
-            condition: op::RowCondition::Tested(op::SharedExpression::from(and_expr(
-                and_expr(eq_pred, range_pred),
-                tag_pred,
-            ))),
-            probe: op::ProbeMark::Probed(1.into()),
-            count: op::CountMark::Unmarked,
-        });
+        let crate::suites::Invocation {
+            call,
+            shapes,
+            tables,
+            oracle: expected,
+        } = band_invocation(capture, <Self as ReplayCase<I>>::OPERATION)?;
         let prepared = builder::restore(
             &call,
             [
                 op::PlanInput::Supplied(0.into()),
                 op::PlanInput::Supplied(1.into()),
             ],
-            &[left_shape, right_shape],
-            vec![left_table, right_table],
+            &shapes,
+            tables,
             kit,
         )
         .map_err(crate::suites::err)?;

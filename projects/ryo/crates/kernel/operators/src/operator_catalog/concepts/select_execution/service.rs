@@ -1518,6 +1518,27 @@ pub(crate) fn single_source_candidate(
     }
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::CandidatePlanning for Owner
+{
+    fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
+        let start = kit.enter(point);
+        let answer = candidates(condition, sources);
+        let outcome = match &answer {
+            Candidates::All => stringify!(All),
+            Candidates::Literal { .. } => stringify!(Literal),
+            Candidates::Member { .. } => stringify!(Member),
+            Candidates::Pair { .. } => stringify!(Pair),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
+    }
+}
+
 /// Choose the highest-selectivity row source across ALL top-level `Scalar::And` conjuncts.
 pub(crate) fn candidates(condition: &Scalar, sources: Count) -> Candidates {
     let mut conjuncts = Vec::new();

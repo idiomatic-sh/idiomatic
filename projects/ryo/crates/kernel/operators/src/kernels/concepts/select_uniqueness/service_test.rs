@@ -1,5 +1,5 @@
 //! Verify witness-dropping vs key-preserving multiplicity decisions for `Select`.
-use super::service::select_multiplicity;
+use super::interface::MultiplicityPlanning as _;
 use crate::OperatorName;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
@@ -21,6 +21,8 @@ fn shape_of(cols: &[(&str, CellKind)]) -> Shape {
 #[test]
 fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_when_blind() {
     let mut work = workload(OperatorName::Select, 3, Off).expect("select workload");
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
     let enrich_left = shape_of(&[("node", CellKind::Node), ("kind", CellKind::Symbol)]);
     let syntax_right = shape_of(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
     let condition = Scalar::Compare(
@@ -57,7 +59,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         ];
     }
     assert_eq!(
-        select_multiplicity(
+        kernels.select_multiplicity(
             &work.plan,
             work.node,
             &[&enrich_left, &syntax_right],
@@ -68,7 +70,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         "enrichment join keeping all Node columns and equijoin witness must stay Multiplicity::All"
     );
     assert_eq!(
-        select_multiplicity(
+        kernels.select_multiplicity(
             &work.plan,
             work.node,
             &[&parent_left, &syntax_right],
@@ -79,7 +81,7 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         "dropping a non-equijoined Node column (parent_rows pattern) must deduplicate"
     );
     assert_eq!(
-        select_multiplicity(
+        kernels.select_multiplicity(
             &work.plan,
             work.node,
             &[&parent_left, &syntax_right],
@@ -89,6 +91,11 @@ fn witness_keeping_enrichment_stays_all_while_node_or_witness_drop_is_distinct_w
         Multiplicity::Distinct,
         "dropping the non-File equijoin witness under Blind multiplicity must deduplicate"
     );
+    let snapshot = kit.snapshot().expect("three multiplicity decisions");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes["All"], 1);
+    assert_eq!(point.outcomes["Distinct"], 2);
 }
 
 fn work_from_prepared(

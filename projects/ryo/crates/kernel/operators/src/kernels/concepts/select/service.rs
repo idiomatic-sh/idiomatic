@@ -322,27 +322,42 @@ pub(crate) fn all_selected_columns(
     Ok(fields)
 }
 
-/// Assemble a bound `Selection` from its bound condition, values, and deferred pattern fault.
-pub(crate) fn build_selection(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    shapes: &[&Shape],
-    condition: crate::compare::types::Scalar,
-    values: Vec<crate::compare::types::Scalar>,
-    admission: Option<Box<OperatorFault>>,
-) -> Selection {
-    let multiplicity = crate::kernels::concepts::select_uniqueness::service::select_multiplicity(
-        program, node, shapes, &condition, &values,
-    );
-    Selection {
-        admission,
-        candidates: crate::operator_catalog::concepts::select_execution::service::candidates(
-            &condition,
-            shapes.len().into(),
-        ),
-        values,
-        condition,
-        multiplicity,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::SelectionPlanning for Owner
+{
+    fn build_selection(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        shapes: &[&Shape],
+        condition: crate::compare::types::Scalar,
+        values: Vec<crate::compare::types::Scalar>,
+        admission: Option<Box<OperatorFault>>,
+    ) -> Selection {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::build_selection)).into();
+        let start = kit.enter(point);
+        let answer = {
+            use crate::kernels::concepts::select_uniqueness::interface::MultiplicityPlanning as _;
+            use crate::operator_catalog::concepts::select_execution::interface::CandidatePlanning as _;
+            let multiplicity = self.select_multiplicity(program, node, shapes, &condition, &values);
+            Selection {
+                admission,
+                candidates: self.plan_candidates(&condition, shapes.len().into()),
+                values,
+                condition,
+                multiplicity,
+            }
+        };
+        let outcome = if answer.admission.is_some() {
+            stringify!(Deferred)
+        } else {
+            stringify!(Admitted)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
     }
 }
 

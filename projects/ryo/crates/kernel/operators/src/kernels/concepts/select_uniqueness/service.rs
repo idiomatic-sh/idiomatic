@@ -571,43 +571,61 @@ fn drops_join_witness(
     KeyUniqueness::Unique
 }
 
-/// Choose `Multiplicity::Distinct` or `Multiplicity::All` for a bound `Select`.
-pub(crate) fn select_multiplicity(
-    program: &PreparedProgram,
-    node: PlanNodeId,
-    shapes: &[&Shape],
-    condition: &Scalar,
-    values: &[Scalar],
-) -> Multiplicity {
-    let all_direct_cols = values
-        .iter()
-        .all(|value| matches!(value, Scalar::Column(..)));
-    let single_distinct = matches!(shapes, [source] if values.len() < ryo_table::table::service::columns(source).len())
-        && all_direct_cols
-        && preserves_unique_key(program, node, values) == KeyUniqueness::NonUnique;
-    let multi_distinct = shapes.len() > 1
-        && !values.is_empty()
-        && all_direct_cols
-        && program
-            .as_ref()
-            .nodes
-            .get(plan_index(node).0)
-            .is_some_and(|bound| {
-                bound.lifetime == StepScope::PerFile
-                    && bound.profile.multiplicity_blind == MultiplicityBlindness::Blind
-            })
-        && values.len()
-            < shapes
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::MultiplicityPlanning for Owner
+{
+    fn select_multiplicity(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        shapes: &[&Shape],
+        condition: &Scalar,
+        values: &[Scalar],
+    ) -> Multiplicity {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::select_multiplicity)).into();
+        let start = kit.enter(point);
+        let answer = {
+            let all_direct_cols = values
                 .iter()
-                .map(|shape| ryo_table::table::service::columns(shape).len())
-                .sum::<usize>()
-        && drops_join_witness(program, node, shapes, condition, values) == KeyUniqueness::NonUnique
-        && !(shapes.len() == 2
-            && preserves_pair_unique_key(program, node, condition, values)
-                == KeyUniqueness::Unique);
-    if single_distinct || multi_distinct {
-        Multiplicity::Distinct
-    } else {
-        Multiplicity::All
+                .all(|value| matches!(value, Scalar::Column(..)));
+            let single_distinct = matches!(shapes, [source] if values.len() < ryo_table::table::service::columns(source).len())
+                && all_direct_cols
+                && preserves_unique_key(program, node, values) == KeyUniqueness::NonUnique;
+            let multi_distinct = shapes.len() > 1
+                && !values.is_empty()
+                && all_direct_cols
+                && program
+                    .as_ref()
+                    .nodes
+                    .get(plan_index(node).0)
+                    .is_some_and(|bound| {
+                        bound.lifetime == StepScope::PerFile
+                            && bound.profile.multiplicity_blind == MultiplicityBlindness::Blind
+                    })
+                && values.len()
+                    < shapes
+                        .iter()
+                        .map(|shape| ryo_table::table::service::columns(shape).len())
+                        .sum::<usize>()
+                && drops_join_witness(program, node, shapes, condition, values)
+                    == KeyUniqueness::NonUnique
+                && !(shapes.len() == 2
+                    && preserves_pair_unique_key(program, node, condition, values)
+                        == KeyUniqueness::Unique);
+            if single_distinct || multi_distinct {
+                Multiplicity::Distinct
+            } else {
+                Multiplicity::All
+            }
+        };
+        let outcome = match answer {
+            Multiplicity::All => stringify!(All),
+            Multiplicity::Distinct => stringify!(Distinct),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
     }
 }

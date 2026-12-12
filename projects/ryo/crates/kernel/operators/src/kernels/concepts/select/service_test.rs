@@ -110,3 +110,44 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     assert_eq!(multiplicity_of(2), Multiplicity::All);
     assert_eq!(multiplicity_of(3), Multiplicity::Distinct);
 }
+
+#[test]
+fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
+    use super::interface::SelectionPlanning as _;
+    use crate::compare::types::Scalar;
+    use crate::operator_catalog::collections::operators::select::types::Candidates;
+    use ryo_table::CellKind;
+    let work = workload(OperatorName::Select, 1, Off).unwrap();
+    let bound = crate::prepare::service::bound_node(&work.plan, work.node);
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = crate::test_worker::kernels(kit.clone());
+    for fault in [None, Some(Box::new(crate::OperatorFault::SourceNotText))] {
+        let result = kernels.build_selection(
+            &work.plan,
+            work.node,
+            &[&bound.source_shapes[0]],
+            Scalar::Value(CellKind::Flag, 1.into()),
+            vec![Scalar::Column(0.into(), 0.into(), CellKind::Node)],
+            fault.clone(),
+        );
+        assert_eq!(result.admission, fault);
+        assert!(matches!(result.candidates, Candidates::All));
+        assert!(matches!(
+            result.values.as_slice(),
+            [Scalar::Column(_, _, CellKind::Node)]
+        ));
+    }
+    let snapshot = kit.snapshot().expect("planner spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 3);
+    let build = &points["ryo_operators::kernels::concepts::select::service::build_selection"];
+    assert_eq!(build.calls, 2);
+    assert_eq!(build.outcomes["Admitted"], 1);
+    assert_eq!(build.outcomes["Deferred"], 1);
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity"]
+            .calls,
+        2
+    );
+    assert_eq!(points["ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"].calls,2);
+}

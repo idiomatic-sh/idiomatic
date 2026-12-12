@@ -175,14 +175,71 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
     }
 }
 
+/// Captured call and production point selected for binding.
+pub(crate) trait BindingTarget {
+    /// Independently selectable operation.
+    const OPERATION: OperationId;
+    /// Entry recorded by the owning planner.
+    const POINT: &'static str;
+    /// Reconstruct the logical call and its historical table answer.
+    fn invocation(capture: &Capture) -> Result<crate::suites::Invocation, ReplayError>;
+}
+/// Decode the captured project invocation and its independent row answer.
+fn projection(
+    capture: &Capture,
+    operation: OperationId,
+) -> Result<crate::suites::Invocation, ReplayError> {
+    crate::suites::invocation(capture, true, operation)
+}
+/// Give each preparation entry its own operation, source point and invocation decoder.
+macro_rules! target {
+    ($case:ident,$op:literal,$point:literal,$restore:path) => {
+        #[doc=concat!("Binding target for ",$op,".")]
+        pub(crate) struct $case;
+        impl BindingTarget for $case {
+            const OPERATION: OperationId = OperationId::new($op);
+            const POINT: &'static str = $point;
+            fn invocation(capture: &Capture) -> Result<crate::suites::Invocation, ReplayError> {
+                $restore(capture, Self::OPERATION)
+            }
+        }
+    };
+}
+target!(
+    Graph,
+    "prepare.graph",
+    "ryo_operators::prepare::concepts::binding::service::build_graph",
+    projection
+);
+target!(
+    Project,
+    "kernel.bind-project",
+    "operators.prepare.project",
+    projection
+);
+target!(
+    Selection,
+    "kernel.plan-select",
+    "ryo_operators::kernels::concepts::select::service::build_selection",
+    crate::kernels::band_invocation
+);
+target!(
+    Multiplicity,
+    "kernel.multiplicity",
+    "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
+    crate::kernels::band_invocation
+);
+target!(
+    Candidates,
+    "kernel.plan-candidates",
+    "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
+    crate::kernels::band_invocation
+);
+
 /// Measure one preparation service and execute the resulting graph to check the recipe.
-pub(crate) struct BindingReplay<const GRAPH: bool>;
-impl<const GRAPH: bool> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<GRAPH> {
-    const OPERATION: OperationId = OperationId::new(if GRAPH {
-        "prepare.graph"
-    } else {
-        "kernel.bind-project"
-    });
+pub(crate) struct BindingReplay<T>(std::marker::PhantomData<T>);
+impl<T: BindingTarget> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
         ops::OperatorCall,
         Vec<ryo_table::Shape>,
@@ -195,12 +252,8 @@ impl<const GRAPH: bool> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<G
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = crate::suites::invocation(capture, true, Self::OPERATION)?;
-        let observer = kit.at_point(if GRAPH {
-            "ryo_operators::prepare::concepts::binding::service::build_graph"
-        } else {
-            "operators.prepare.project"
-        });
+        let data = T::invocation(capture)?;
+        let observer = kit.at_point(T::POINT);
         Ok(Preparation {
             prepared: (data.call, data.shapes, data.tables, observer),
             expected: data.oracle,
