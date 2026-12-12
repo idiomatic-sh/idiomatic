@@ -36,7 +36,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     let subject_dir = suites::subject_dir();
     let mut suite = ryo_replay::Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<suites::load::LoadReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::bind::BindReplay<ryo_replay::RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::FullBind>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::load::SnapshotReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::ParsePacks>>(
         &subject_dir,
@@ -44,6 +44,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite
         .run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::Assemble>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::load::LoadStageReplay<suites::load::AdmitCandidates>>(
+        &subject_dir,
+    )?;
+    suite.run_corpus_matrix::<suites::bind::BindReplay<suites::bind::PublishBindings>>(
         &subject_dir,
     )?;
     suite.finish()

@@ -15,8 +15,8 @@ use crate::bind::concepts::classification::types::{
     BindAccum, BindStepReach, CatalogFacts, PreparedAttempt, TailTreeSplit,
 };
 use crate::bind::concepts::merge::service::{
-    PublishedEntry, bindings_eligible_for_slice_plan, build_slice_workers, effective_cut,
-    intern_crossings, lookup_slice_cache, publish_entries, record_slice_cache, relation_index,
+    BindingPublisher, PublishedEntry, bindings_eligible_for_slice_plan, build_slice_workers,
+    effective_cut, intern_crossings, lookup_slice_cache, record_slice_cache, relation_index,
     remap_slice_plan, slice_plan_fingerprint, step_phase, try_reuse_shared_plan, words_match_seed,
 };
 use crate::bind::concepts::merge::types::{
@@ -30,7 +30,7 @@ use crate::load::types::{
     CompactCatalog, CompactPlannedRule, Programs, ProgramsCount, ProgramsOutcome, ProgramsPoint,
     RuleRefusal, SharedLoadedPlan,
 };
-use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use instrumentation::Instruments;
 use ryo_operators::{
     OperatorCall, PlanNodeId, Prepare, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
@@ -65,6 +65,8 @@ pub struct BindService<E: BindEnv> {
     prepare: E::Prepare,
     /// Relations catalog collaborator.
     catalog: E::Catalog,
+    /// Publishes the outcomes of merged preparation.
+    publisher: BindingPublisher<E::Instruments>,
     /// Measuring adapter.
     instruments: E::Instruments,
     /// Weak cache of active loads' `FileSlice` prepared graphs shared across sibling language groups.
@@ -84,6 +86,7 @@ impl<E: BindEnv> BindService<E> {
             lower,
             prepare,
             catalog,
+            publisher: BindingPublisher::new(instruments.clone()),
             instruments,
             slice_cache: Mutex::new(Vec::new()),
         }
@@ -428,20 +431,6 @@ impl<E: BindEnv> BindService<E> {
     }
 }
 
-/// Build `rows_in` and `rows_out` measurement counts.
-fn row_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
-    [
-        MeasurementCount {
-            name: ProgramsCount::RowsIn.into(),
-            value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
-        },
-        MeasurementCount {
-            name: ProgramsCount::RowsOut.into(),
-            value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
-        },
-    ]
-}
-
 impl<E: BindEnv> Bind for BindService<E> {
     fn bind(
         &self,
@@ -515,13 +504,7 @@ impl<E: BindEnv> Bind for BindService<E> {
             }
         };
 
-        let published = publish_entries(
-            slots,
-            attempts,
-            &build.prepared,
-            &build.nodes,
-            build.dense_ordinals.as_deref(),
-        );
+        let published = self.publisher.publish_entries(slots, attempts, &build);
         for item in &published {
             let outcome = if item.entry.result.is_ok() {
                 ProgramsOutcome::Accepted.into()
@@ -545,7 +528,7 @@ impl<E: BindEnv> Bind for BindService<E> {
         let bound = bound_programs_shared(final_plan, build.nodes, accum.inputs, published);
         self.instruments.leave(
             bind_start,
-            &row_counts(Count::from(request.bindings.len()), accepted_count),
+            &ProgramsCount::rows(Count::from(request.bindings.len()), accepted_count),
         );
         bound
     }

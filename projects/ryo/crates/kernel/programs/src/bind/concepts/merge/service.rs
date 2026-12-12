@@ -291,76 +291,96 @@ fn publish_one_attempt(
     }
 }
 
-/// Build the final ordered [`PublishedEntry`] list after merging and preparing attempted bindings.
-pub(crate) fn publish_entries(
-    slots: Vec<BindingSlot>,
-    attempts: Vec<PreparedAttempt>,
-    merged: &Result<Arc<PreparedProgram>, OperatorFault>,
-    nodes: &StepNodes,
-    dense_ordinals: Option<&[RuleOrdinal]>,
-) -> Vec<PublishedEntry> {
-    let mut partial_faults: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
-    if let Ok(program) = merged {
-        for fault in ryo_operators::prepare::service::refused(program) {
-            let _entry = partial_faults
-                .entry(fault.rule)
-                .or_insert_with(|| fault.fault.clone());
-        }
+/// Reconcile worker attempts with the shared graph, preserving input order.
+#[derive(Debug)]
+pub(crate) struct BindingPublisher<I> {
+    /// Recorder shared with the binding owner.
+    instruments: I,
+}
+impl<I: instrumentation::Instruments> BindingPublisher<I> {
+    /// Construct the publisher once per binding service.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 
-    let mut attempt_results: Vec<Option<PublishedEntry>> = attempts
-        .into_iter()
-        .enumerate()
-        .map(|(dense_index, attempt)| {
-            let dense_ordinal = dense_ordinals
-                .and_then(|ordinals| ordinals.get(dense_index).copied())
-                .unwrap_or_else(|| {
-                    RuleOrdinal::from(u32::try_from(dense_index).unwrap_or(u32::MAX))
-                });
-            Some(publish_one_attempt(
-                attempt,
-                dense_ordinal,
-                merged,
-                &partial_faults,
-                nodes,
-            ))
-        })
-        .collect();
+    /// Publish successful attempts, early refusals, and partial preparation faults.
+    pub(crate) fn publish_entries(
+        &self,
+        slots: Vec<BindingSlot>,
+        attempts: Vec<PreparedAttempt>,
+        build: &MergedBuild,
+    ) -> Vec<PublishedEntry> {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::publish_entries)).into(),
+            || {
+                let merged = &build.prepared;
+                let nodes = &build.nodes;
+                let dense_ordinals = build.dense_ordinals.as_deref();
+                let mut partial_faults: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
+                if let Ok(program) = merged {
+                    for fault in ryo_operators::prepare::service::refused(program) {
+                        let _entry = partial_faults
+                            .entry(fault.rule)
+                            .or_insert_with(|| fault.fault.clone());
+                    }
+                }
 
-    let mut published = Vec::with_capacity(slots.len());
-    for slot in slots {
-        let item = match slot {
-            BindingSlot::Refused {
-                rule,
-                binding,
-                refusal,
-            } => PublishedEntry {
-                entry: BindEntry {
-                    rule,
-                    binding,
-                    result: Err(refusal),
-                },
-                tail_split: None,
+                let mut attempt_results: Vec<Option<PublishedEntry>> = attempts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(dense_index, attempt)| {
+                        let dense_ordinal = dense_ordinals
+                            .and_then(|ordinals| ordinals.get(dense_index).copied())
+                            .unwrap_or_else(|| {
+                                RuleOrdinal::from(u32::try_from(dense_index).unwrap_or(u32::MAX))
+                            });
+                        Some(publish_one_attempt(
+                            attempt,
+                            dense_ordinal,
+                            merged,
+                            &partial_faults,
+                            nodes,
+                        ))
+                    })
+                    .collect();
+
+                let mut published = Vec::with_capacity(slots.len());
+                for slot in slots {
+                    let item = match slot {
+                        BindingSlot::Refused {
+                            rule,
+                            binding,
+                            refusal,
+                        } => PublishedEntry {
+                            entry: BindEntry {
+                                rule,
+                                binding,
+                                result: Err(refusal),
+                            },
+                            tail_split: None,
+                        },
+                        BindingSlot::Attempted {
+                            dense,
+                            rule,
+                            binding,
+                        } => attempt_results
+                            .get_mut(usize::from(dense))
+                            .and_then(Option::take)
+                            .unwrap_or(PublishedEntry {
+                                entry: BindEntry {
+                                    rule,
+                                    binding,
+                                    result: Err(RuleRefusal::NoEngineSchema),
+                                },
+                                tail_split: None,
+                            }),
+                    };
+                    published.push(item);
+                }
+                published
             },
-            BindingSlot::Attempted {
-                dense,
-                rule,
-                binding,
-            } => attempt_results
-                .get_mut(usize::from(dense))
-                .and_then(Option::take)
-                .unwrap_or(PublishedEntry {
-                    entry: BindEntry {
-                        rule,
-                        binding,
-                        result: Err(RuleRefusal::NoEngineSchema),
-                    },
-                    tail_split: None,
-                }),
-        };
-        published.push(item);
+        )
     }
-    published
 }
 
 impl FingerprintHasher {

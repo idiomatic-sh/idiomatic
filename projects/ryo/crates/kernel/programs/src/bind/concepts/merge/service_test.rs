@@ -371,3 +371,46 @@ fn bound_plan_shares_equal_steps() {
         BaseAlias::from(7_u32)
     );
 }
+
+#[test]
+fn publish_entries_keeps_refusals_and_declines_an_unresolved_attempt() {
+    use super::types::{BindingSlot, MergedBuild};
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = super::service::BindingPublisher::new(kit.clone());
+    let rule = RuleOrdinal::from(9_u32);
+    let binding = BindingNumber(0.into());
+    let slots = vec![
+        BindingSlot::Refused {
+            rule,
+            binding,
+            refusal: RuleRefusal::Plan(PlanError::MissingEmit),
+        },
+        BindingSlot::Attempted {
+            rule,
+            binding: BindingNumber(1.into()),
+            dense: 0.into(),
+        },
+    ];
+    let build = MergedBuild {
+        prepared: Err(OperatorFault::MissingInput),
+        nodes: ryo_plan::lower::service::step_nodes(std::collections::BTreeMap::new()),
+        dense_ordinals: None,
+        slice_plan: None,
+    };
+    let published = owner.publish_entries(slots, Vec::new(), &build);
+    assert_eq!(published.len(), 2);
+    assert!(matches!(
+        published[0].entry.result,
+        Err(RuleRefusal::Plan(PlanError::MissingEmit))
+    ));
+    assert!(matches!(
+        published[1].entry.result,
+        Err(RuleRefusal::NoEngineSchema)
+    ));
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_programs::bind::concepts::merge::service::publish_entries"].calls,
+        1
+    );
+}
