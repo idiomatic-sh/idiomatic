@@ -670,6 +670,22 @@ fn prefix_work(
     })
 }
 
+/// Decode one captured file and its independently recorded node IDs.
+fn prefix_fixture(
+    capture: &Capture,
+    operation: OperationId,
+) -> Result<(PrefixInput, crate::suites::Oracle), ReplayError> {
+    use crate::suites::err;
+    if capture.operation_count(operation)? != 1 {
+        return Err(err("expected a single prefix program"));
+    }
+    let input = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+    let expected = crate::suites::validate_oracle(
+        serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
+    )?;
+    Ok((input, expected))
+}
+
 /// Price compilation while verifying all resulting prefix hits.
 pub(crate) struct PrefixReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for PrefixReplay {
@@ -681,14 +697,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for PrefixReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use crate::suites::err;
-        if capture.operation_count(Self::OPERATION)? != 1 {
-            return Err(err("expected a single prefix program"));
-        }
-        let input = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
-        let expected = crate::suites::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
-        )?;
+        let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
         Ok(Preparation {
             prepared: (
                 input,
@@ -699,6 +708,38 @@ impl ReplayCase<ryo_replay::RecordingKit> for PrefixReplay {
     }
     fn run((input, kit): &mut Self::Prepared) -> Self::Output<'_> {
         crate::builder::execute(&mut prefix_work(input, kit.clone())?)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}
+
+/// Time hit materialization after compiling and activating the prefix.
+pub(crate) struct HitReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for HitReplay {
+    const OPERATION: OperationId = OperationId::new("run.write-prefix-hits");
+    type Prepared = crate::builder::Work<ryo_replay::ComponentKit>;
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
+        let prepared = prefix_work(
+            &input,
+            kit.at_point(
+                "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples",
+            ),
+        )
+        .map_err(crate::suites::err)?;
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        crate::builder::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
