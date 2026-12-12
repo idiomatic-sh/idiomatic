@@ -1,4 +1,4 @@
-"""The repository's workflows are a thin edge over Asymptote 0.2.2: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
+"""The repository's workflows are a thin edge over Asymptote 0.2.3: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
 
 from __future__ import annotations
 

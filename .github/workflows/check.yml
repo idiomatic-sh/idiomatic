@@ -1,4 +1,4 @@
-# Fast, product-scoped, affected-crate PR gate on GitHub Actions (thin edge over Asymptote 0.2.2).
+# Fast, product-scoped, affected-crate PR gate on GitHub Actions (thin edge over Asymptote 0.2.3).
 # `ci/changes/command.py` selects ONLY the products touched by a PR (plus `SHARED` fan-out); inside each changed product,
 # one `asymptote check --format github --root projects/<product> --groups pr --diff "origin/${BASE_REF:-main}"` call runs untargeted lint,
 # PR clippy (skipping heavy Criterion/dhat benches unless benches change), `affected_nextest.py` (exact cargo-metadata
