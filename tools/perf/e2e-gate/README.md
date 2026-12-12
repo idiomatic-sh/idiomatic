@@ -45,6 +45,14 @@ selection and with the full selection. It applies the difference in findings
 archived and expanded counts are pinned. A mismatch fails the gate, including
 when all worker counts produce the same incorrect findings.
 
+## Native workload comparison
+
+Pass `--print-workload` to `e2e-shootout` with its normal corpus and pack
+arguments to print the resolved file paths and rule IDs before execution.
+The JSON array contains one object per query request, including both requests
+in mixed-batch mode. Use this inventory to check the selected file and rule
+identities when comparing with a native linter.
+
 ## Timing boundaries
 
 The table and BMF report both the lint call and the whole runner process.
