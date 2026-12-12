@@ -20,6 +20,7 @@ query.corpus.ignore	root_ok=true	files=3	bytes=350	stats=3	exec=0	present=3	obse
 query.corpus.memory	root_usable=true	files=3	bytes=350	stats=3	exec=0	present=3	observed=0	missing_nonempty=true
 query.scheduler.rayon_over	owner_jobs=3	outputs=3	values=175,130,45
 query.scheduler.sequential	owner_jobs=3	outputs=3	values=175,130,45
-query.session_report.check_session_line	lines=2	has_live=true
+query.session_report.check_session_line	ADMISSION_EPOCH reused_binding_entries=0
+query.session_report.check_session_line	CHECK_SESSION live calls=1 requests=2 failed_calls=0 programs=0 bindings=0 sources=0 reads=0 parses=3 distinct_pairs=0 skipped=0 evaluated=0 productive=0 empty=0 refused=0 prep=0.000000 read_parse=0.000000 first=0.000000 second=0.000000 project=0.000000 assembly=0.000000 admission=0.000000 bound_proofs=0 literal_positions=0 certified_pairs=0 requirement_programs=0 requirement_bindings=0 visit_projects=0
 query.session_report.node_counters_event	INFO	ryo::node_counters	message="run"	nodes=670	runs=670
 query.session_report.off	events=0

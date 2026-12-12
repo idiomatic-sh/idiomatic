@@ -90,22 +90,21 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         .write(&mut out)
         .expect("write via connection succeeds");
     let text = String::from_utf8(out).expect("valid UTF-8 report");
-    assert!(
-        text.contains("UNANSWERED\t1\tearly line break error\n"),
-        "early evicted round reason must persist in cumulative totals with newlines/tabs sanitized: {text}"
+    let expected = format!(
+        "UNANSWERED\t1\tearly line break error\n\
+         UNANSWERED\t2\tpermission denied\n\
+         ADMISSION_EPOCH reused_binding_entries=16\n\
+         TM_ROUND_COUNTS epochs={total_rounds} bulk_screen_files=17\n\
+         CHECK_SESSION live calls={} requests={} failed_calls={} programs=4 bindings=5 sources=6 \
+         reads=7 parses=8 distinct_pairs=12 skipped=1 evaluated=9 productive=2 empty=4 refused=1 \
+         prep=0.000000 read_parse=0.000000 first=0.000000 second=0.000000 project=0.000000 \
+         assembly=0.000000 admission=0.000000 bound_proofs=7 literal_positions=11 \
+         certified_pairs=3 requirement_programs=13 requirement_bindings=14 visit_projects=15\n",
+        total_rounds * 2,
+        total_rounds * 3,
+        total_rounds * 2,
     );
-    assert!(text.contains("UNANSWERED\t2\tpermission denied\n"));
-    assert!(text.contains("ADMISSION_EPOCH reused_binding_entries=16\n"));
-    assert!(text.contains(&format!(
-        "TM_ROUND_COUNTS epochs={total_rounds} bulk_screen_files=17\n"
-    )));
-    assert!(text.contains(&format!(
-        "CHECK_SESSION live calls={}",
-        total_rounds * 2_usize
-    )));
-    assert!(text.contains("prep=0.000000"));
-    assert!(text.contains("bound_proofs=7 "));
-    assert!(text.contains("visit_projects=15"));
+    assert_eq!(text, expected, "all cumulative totals and last-round fields");
 
     let mut via_adapter = Vec::new();
     adapter
