@@ -161,7 +161,7 @@ pub struct ProgramsSnapshot {
     pub shared_build: OptionalSharedPlan,
 }
 
-/// Why [`crate::load::service::snapshot_programs`] refused to snapshot a [`crate::Programs`].
+/// Why [`crate::ProgramSnapshots::snapshot_programs`] refused to snapshot a [`crate::Programs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgramsSnapshotFault {
     /// Only refusal-free loads may be snapshotted and cached.

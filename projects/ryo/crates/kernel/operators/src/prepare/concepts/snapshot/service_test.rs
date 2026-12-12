@@ -1,5 +1,6 @@
 //! Round-trip parity and fail-closed validation tests for [`PreparedSnapshot`].
 
+use super::service::PreparedSnapshots;
 use super::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
     CandidatesSnapshot, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot, FloatBitPattern,
@@ -34,7 +35,7 @@ use crate::prepare::concepts::prefix_snapshot::types::{
 };
 use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{
-    PrepareService, emit, input, logical_program, node, restore_prepared, snapshot_prepared,
+    PrepareService, emit, input, logical_program, node, restore_prepared,
 };
 use crate::prepare::types::{
     Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram, RelationInput, RowFailure,
@@ -183,10 +184,10 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
     let prepared = prepare
         .prepare(&logical, &kind_words, &mut dict)
         .expect("prepare succeeds");
-    let snap = snapshot_prepared(&prepared);
+    let snap = PreparedSnapshots::new(Off).snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
     let restored = restore_prepared(snap.clone()).expect("restore succeeds");
-    let resnap = snapshot_prepared(&restored);
+    let resnap = PreparedSnapshots::new(Off).snapshot_prepared(&restored);
 
     assert_eq!(resnap.nodes.len(), snap.nodes.len());
     assert_eq!(resnap.regexes, snap.regexes);
@@ -275,7 +276,7 @@ fn sample_six_reg_tree_pattern() -> PrefixMatcherSnapshot {
 
 #[test]
 fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
-    let base_snap = snapshot_prepared(&PreparedProgram::default());
+    let base_snap = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     let mut snap = PreparedSnapshot {
         regexes: vec![PatternString("^test_.*$".to_owned())],
         globs: vec![GlobPoolEntry {
@@ -370,7 +371,7 @@ fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
         0xDEAD_BEEF_CAFE_BABE_u64,
         "restore_prefix recomputes fingerprint rather than trusting persisted value"
     );
-    let round_tripped = snapshot_prepared(&restored);
+    let round_tripped = PreparedSnapshots::new(Off).snapshot_prepared(&restored);
     snap.prefix.prefix_fingerprint = PrefixFingerprintValue(restored.as_ref().prefix.fingerprint.0);
     assert_eq!(round_tripped.prefix, snap.prefix);
     assert_eq!(ExistsMark::Unmarked, ExistsMark::Unmarked);
@@ -433,21 +434,22 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 
 #[test]
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
-    let mut bad_regex_pool = snapshot_prepared(&PreparedProgram::default());
+    let mut bad_regex_pool =
+        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     bad_regex_pool.prefix.byte_predicates = vec![BytePredicateSnapshot::Regex(RegexPoolId(9_u32))];
     assert_eq!(
         restore_prepared(bad_regex_pool).unwrap_err(),
         PreparedRestoreFault::InvalidPoolIndex
     );
 
-    let mut bad_regex = snapshot_prepared(&PreparedProgram::default());
+    let mut bad_regex = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     bad_regex.regexes = vec![PatternString("[unclosed".to_owned())];
     assert_eq!(
         restore_prepared(bad_regex).unwrap_err(),
         PreparedRestoreFault::InvalidPatternCompilation
     );
 
-    let mut bad_glob = snapshot_prepared(&PreparedProgram::default());
+    let mut bad_glob = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     bad_glob.globs = vec![GlobPoolEntry {
         compiled_patterns: Vec::new(),
         interpreted: vec![InterpretedGlobSnapshot {
@@ -461,7 +463,7 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
         PreparedRestoreFault::InvalidGlobBounds
     );
 
-    let mut bad_finite = snapshot_prepared(&PreparedProgram::default());
+    let mut bad_finite = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     bad_finite.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     bad_finite.shapes = vec![Shape::from(Vec::new())];
     bad_finite.nodes = vec![nan_finite_bound_node()];
@@ -470,7 +472,8 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
         PreparedRestoreFault::InvalidFiniteNumber
     );
 
-    let mut cyclic_union = snapshot_prepared(&PreparedProgram::default());
+    let mut cyclic_union =
+        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     cyclic_union.prefix.matchers = vec![PrefixMatcherSnapshot {
         tree_relation: RelationInput::from(0_u32),
         edges_input: OptionalEdges::Absent,
@@ -485,7 +488,8 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
         PreparedRestoreFault::InvalidPrefixIndex
     );
 
-    let mut bad_const_text = snapshot_prepared(&PreparedProgram::default());
+    let mut bad_const_text =
+        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     bad_const_text.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     bad_const_text.shapes = vec![Shape::from(Vec::new())];
     bad_const_text.prefix.matchers = vec![PrefixMatcherSnapshot {
@@ -517,7 +521,7 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     use super::types::{ProducerSnapshot, RuleDemandSnapshot};
     use crate::prepare::types::{BoundSource, PlanNodeId};
 
-    let mut self_cycle = snapshot_prepared(&PreparedProgram::default());
+    let mut self_cycle = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     self_cycle.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     self_cycle.shapes = vec![Shape::from(Vec::new())];
     let mut node = nan_finite_bound_node();
@@ -532,7 +536,7 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
         PreparedRestoreFault::InvalidNodeIndex
     );
 
-    let mut bad_arity = snapshot_prepared(&PreparedProgram::default());
+    let mut bad_arity = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     bad_arity.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     bad_arity.shapes = vec![Shape::from(Vec::new())];
     let mut arity_node = nan_finite_bound_node();
@@ -548,7 +552,8 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
         PreparedRestoreFault::InvalidNodeIndex
     );
 
-    let mut dup_demands = snapshot_prepared(&PreparedProgram::default());
+    let mut dup_demands =
+        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
     dup_demands.rule_demands = vec![
         RuleDemandSnapshot {
             rule: RuleOrdinal::from(1_u32),

@@ -13,8 +13,8 @@ use ryo_plan::passes::service::PassesService;
 use ryo_plan::{PlanError, PlanLoweringError, RuleCut, RuleId, RuleRole, WrittenText};
 use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_programs::{
-    LoadedRules, ProgramsSnapshotFault, RuleRefusal, bases, program_cut, program_emit,
-    snapshot_programs,
+    LoadedRules, ProgramSnapshots, ProgramsSnapshotFault, RuleRefusal, bases, program_cut,
+    program_emit,
 };
 use ryo_query::outbound::load::factory::programs as programs_load;
 use ryo_query::outbound::load::interface::LoadPort as _;
@@ -115,7 +115,7 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match snapshot_programs(&group.programs) {
+    match ProgramSnapshots::new(InnerOff).snapshot_programs(&group.programs) {
         Ok(snapshot)
             if group.refused.is_empty()
                 && snapshot

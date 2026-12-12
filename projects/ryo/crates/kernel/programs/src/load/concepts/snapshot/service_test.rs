@@ -1,5 +1,6 @@
 //! Round-trip parity, shared-plan reuse, and fail-closed restore tests for [`ProgramsSnapshot`].
 
+use super::service::ProgramSnapshots;
 use super::types::{PlanLocationSnapshot, PlanPoolId, ProgramsRestoreFault, ProgramsSnapshotFault};
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService};
@@ -8,7 +9,7 @@ use crate::cases::{TestEnv, rule_id, sample_language};
 use crate::load::interface::Load as _;
 use crate::load::service::{
     LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan,
-    restore_programs, snapshot_programs, symbols,
+    restore_programs, symbols,
 };
 use crate::load::types::{LoadRequest, PackSource, RuleSource};
 use instrumentation::Off;
@@ -137,7 +138,9 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     let language = sample_language();
     let original = load_two_sample_rules(&loader, &language);
 
-    let snap = snapshot_programs(&original).expect("snapshot succeeds");
+    let snap = ProgramSnapshots::new(Off)
+        .snapshot_programs(&original)
+        .expect("snapshot succeeds");
     assert_eq!(
         snap.plans.len(),
         1_usize,
@@ -235,7 +238,9 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     });
     assert!(!refused_load.refused.is_empty());
     assert_eq!(
-        snapshot_programs(&refused_load.programs).unwrap_err(),
+        ProgramSnapshots::new(Off)
+            .snapshot_programs(&refused_load.programs)
+            .unwrap_err(),
         ProgramsSnapshotFault::HasRefusals
     );
 
@@ -262,7 +267,9 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         hosted: &[],
         languages: &languages,
     });
-    let valid = snapshot_programs(&ok_load.programs).expect("valid snapshot");
+    let valid = ProgramSnapshots::new(Off)
+        .snapshot_programs(&ok_load.programs)
+        .expect("valid snapshot");
 
     let mut bad_absent = valid.clone();
     bad_absent.absent = ryo_symbols::TextId::from(u32::MAX);

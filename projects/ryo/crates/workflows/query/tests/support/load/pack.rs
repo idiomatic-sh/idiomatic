@@ -9,8 +9,8 @@ use ryo_operators::{
 };
 use ryo_plan::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{
-    LinkedLanguage, Load, LoadRequest, LoadedRules, RelationSupply, Supply, bases, program_emit,
-    snapshot_programs,
+    LinkedLanguage, Load, LoadRequest, LoadedRules, ProgramSnapshots, RelationSupply, Supply,
+    bases, program_emit,
 };
 use ryo_query::outbound::load::factory::programs_with_cache;
 use ryo_query::outbound::load::interface::LoadPort as _;
@@ -270,8 +270,9 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     let [group] = groups else {
         return Err(ReplayError::new("expected one pack group"));
     };
-    let snapshot =
-        snapshot_programs(&group.programs).map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    let snapshot = ProgramSnapshots::new(instrumentation::Off)
+        .snapshot_programs(&group.programs)
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let ordinal = RuleOrdinal::from(0_u32);
     if !group.refused.is_empty()
         || !matches!(snapshot.admitted_index.as_slice(), [entry] if entry.rule==ordinal && usize::from(entry.index)==0)

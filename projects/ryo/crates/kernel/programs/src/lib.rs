@@ -27,11 +27,11 @@ pub use crate::load::concepts::snapshot::types::{
 pub use crate::load::interface::Load;
 pub use crate::load::service::{
     LoadEnv, LoadService, absent_word, admission, bases, coverage, cut as program_cut,
-    emit as program_emit, hosted, plan as program_plan, programs, restore_programs,
-    snapshot_programs, symbols,
+    emit as program_emit, hosted, plan as program_plan, programs, restore_programs, symbols,
 };
 pub use crate::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LinkedLanguage,
     LoadEntry, LoadRequest, LoadedRules, PackSource, Parameter, ProgramBase, Programs, RefusedRule,
     RelationSupply, RuleCoverage, RuleRefusal, RuleSource, Supply,
 };
+pub use load::concepts::snapshot::service::ProgramSnapshots;
