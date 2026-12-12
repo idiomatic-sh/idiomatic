@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "63b080764c766e76708dbf0017ec4cc6df2a6cd65ac26d9401a167cfa9ed1370"
 
 [components]
+project = "src/run/concepts/evaluate/service.rs"
 "item.project" = "src/operator_catalog/collections/operators/project/item.rs"
 "item.union" = "src/operator_catalog/collections/operators/union/item.rs"
 catalog-project-shape = "src/operator_catalog/service.rs"
