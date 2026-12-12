@@ -9,8 +9,8 @@ use super::constants::{
 use super::interface::Modules;
 use super::types::{
     Cause, Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
-    Manifestness, ModuleMapping, Part, Relative, Replacement, Replacing, RequiredLine, Verb, Wired,
-    Wiring, WorkspaceMembership,
+    ManifestRefusal, Manifestness, ModuleAssembler, ModuleMapping, Part, Relative, Replacement,
+    Replacing, RequiredLine, Verb, Wired, Wiring, WorkspaceMembership,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
@@ -126,9 +126,13 @@ impl Modules for ModulesService {
             .map(|place| FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
     }
 
-    fn sorted(&self, mut manifests: Vec<Manifest>) -> Vec<Manifest> {
-        manifests.sort_by(|left, right| left.manifest.cmp(&right.manifest));
-        manifests
+    type Assembler<I: ryo_language::Instruments> = ModuleAssembler<I>;
+
+    fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ModuleAssembler { instruments }
     }
 
     fn diagnoses_in(&self, files: &[FilePath], modules: &GoModules) -> Vec<Diagnosed> {
@@ -334,5 +338,26 @@ impl Modules for ModulesService {
         } else {
             None
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::AssembleModules for ModuleAssembler<I> {
+    fn assemble(
+        &self,
+        mut manifests: Vec<Manifest>,
+        mut refused: Vec<ManifestRefusal>,
+    ) -> GoModules {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModuleAssembler.assemble)
+            )));
+        refused.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        manifests.sort_by(|left, right| left.manifest.cmp(&right.manifest));
+        let modules = GoModules { manifests, refused };
+        self.instruments.leave(start, &[]);
+        modules
     }
 }

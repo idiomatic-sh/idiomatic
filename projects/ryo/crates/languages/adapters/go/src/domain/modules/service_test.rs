@@ -3,17 +3,19 @@
 
 use ryo_language::FilePath;
 
-use super::interface::Modules as _;
+use super::interface::{AssembleModules as _, Modules as _};
 use super::service::ModulesService;
 use super::types::{
-    Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, Member, ModulePath,
-    ModuleReplacementTarget, ModuleVersion, Relative, Replacement, Requirement,
+    Declared, Directory, GoModules, Indirectness, Manifest, ManifestPath, ManifestRefusal, Member,
+    ModulePath, ModuleReplacementTarget, ModuleVersion, Reason, Relative, Replacement, Requirement,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
 enum Question {
+    /// Repository order for accepted and refused paths.
+    Assembly,
     /// Which manifest a path is.
     Manifest(&'static str),
     /// The directory a relative one is from the directory of a manifest.
@@ -33,6 +35,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("accepted_and_refused_manifests_are_ordered_independently"),
+        word: Word::Succeeds,
+        input: || Question::Assembly,
+        expect: Expect::Value("a/go.mod z/go.mod b/go.mod y/go.mod"),
+    },
     Case {
         name: CaseName("a_go_mod_is_known_by_the_last_part_of_its_path"),
         word: Word::Succeeds,
@@ -116,6 +124,33 @@ fn files(paths: &[&str]) -> Vec<FilePath> {
         .collect()
 }
 
+fn assembly() -> String {
+    let assembler = ModulesService.assembler(crate::fixtures::contract::QuietKit);
+    let refused = ["y/go.mod", "b/go.mod"]
+        .into_iter()
+        .map(|path| ManifestRefusal {
+            manifest: ManifestPath(path.into()),
+            reason: Reason("malformed".into()),
+        })
+        .collect();
+    let modules = assembler.assemble(
+        vec![manifest("z/go.mod", None), manifest("a/go.mod", None)],
+        refused,
+    );
+    modules
+        .manifests
+        .iter()
+        .map(|entry| entry.manifest.0.as_ref())
+        .chain(
+            modules
+                .refused
+                .iter()
+                .map(|entry| entry.manifest.0.as_ref()),
+        )
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn answer(question: Input) -> String {
     match question {
         Question::Manifest(path) => {
@@ -127,6 +162,7 @@ fn answer(question: Input) -> String {
         Question::Resolve(from, relative) => ModulesService
             .resolve(Directory(from), Relative(relative))
             .map_or_else(|| "none".to_owned(), |located| located.0),
+        Question::Assembly => assembly(),
         Question::Placement => {
             let modules = GoModules {
                 manifests: vec![

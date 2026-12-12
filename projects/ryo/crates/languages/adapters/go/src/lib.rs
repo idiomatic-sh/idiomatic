@@ -24,6 +24,7 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::factory::tree_sitter_go;
 use crate::outbound::syntax::interface::SyntaxPort;
 use domain::links::{interface::Links as _, service::LinksService};
+use domain::modules::{interface::Modules as _, service::ModulesService};
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Production project environment wiring Go's manifest reader and notes codec.
@@ -81,6 +82,7 @@ where
     ProjectContract::new(
         instruments.clone(),
         LinksService.resolver(instruments.clone()),
+        ModulesService.assembler(instruments.clone()),
         GoProjectPorts {
             manifest: gomod(instruments.clone()),
             notes: postcard(instruments),
