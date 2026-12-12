@@ -726,9 +726,13 @@ impl<const INDEX: bool> ReplayCase<ryo_replay::RecordingKit> for PrefixReplay<IN
 }
 
 /// Time hit materialization after compiling and activating the prefix.
-pub(crate) struct HitReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for HitReplay {
-    const OPERATION: OperationId = OperationId::new("run.write-prefix-hits");
+pub(crate) struct HitReplay<const DISPATCH: bool>;
+impl<const DISPATCH: bool> ReplayCase<ryo_replay::RecordingKit> for HitReplay<DISPATCH> {
+    const OPERATION: OperationId = OperationId::new(if DISPATCH {
+        "run.materialize-prefix"
+    } else {
+        "run.write-prefix-hits"
+    });
     type Prepared = crate::builder::Work<ryo_replay::ComponentKit>;
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
@@ -739,9 +743,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for HitReplay {
         let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
         let prepared = prefix_work(
             &input,
-            kit.at_point(
-                "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples",
-            ),
+            kit.at_point(if DISPATCH {
+                "ryo_operators::run::concepts::prefix::service::try_materialize"
+            } else {
+                "ryo_operators::run::concepts::prefix_materialize::service::write_hit_tuples"
+            }),
         )
         .map_err(crate::suites::err)?;
         Ok(Preparation { prepared, expected })

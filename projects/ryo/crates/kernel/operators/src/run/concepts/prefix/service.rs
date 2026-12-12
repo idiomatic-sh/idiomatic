@@ -441,67 +441,87 @@ impl<Owner: OperationInstruments> PrefixExecution for Owner {
     where
         S: Tables,
     {
-        if let crate::run::types::RunPhase::File(file) = inputs.phase()
-            && buffers
-                .as_ref()
-                .prefix_ref()
-                .is_some_and(|scratch| scratch.suspended_depth.0 == 0)
+        use instrumentation::Instruments as _;
+        let crate::run::types::RunPhase::File(file) = inputs.phase() else {
+            return Ok(None);
+        };
+        if buffers
+            .as_ref()
+            .prefix_ref()
+            .is_none_or(|scratch| scratch.suspended_depth.0 != 0)
         {
-            let prefix = &program.as_ref().prefix;
-            if let Some(binding) = prefix
-                .node_to_binding
-                .get(plan_index(node).0)
-                .and_then(Option::as_ref)
+            return Ok(None);
+        }
+        let prefix = &program.as_ref().prefix;
+        let Some(binding) = prefix
+            .node_to_binding
+            .get(plan_index(node).0)
+            .and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::try_materialize)).into();
+        let start = kit.enter(point);
+        let answer = (|| {
+            let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
+            if let Some(matcher) = prefix.matchers.get(mid)
+                && let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
+                    &matcher.plan
             {
-                let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
-                if let Some(matcher) = prefix.matchers.get(mid)
-                    && let crate::prepare::concepts::prefix::types::MatcherPlan::Union(branches) =
-                        &matcher.plan
+                let Some(scratch) = buffers.as_ref().prefix_ref() else {
+                    return Ok(None);
+                };
+                let Some(&entry) = scratch.states.get(mid) else {
+                    return Ok(None);
+                };
+                if entry.epoch != scratch.file_epoch
+                    || scratch.evaluated_fingerprint != prefix.fingerprint
                 {
-                    let Some(scratch) = buffers.as_ref().prefix_ref() else {
-                        return Ok(None);
-                    };
-                    let Some(&entry) = scratch.states.get(mid) else {
-                        return Ok(None);
-                    };
-                    if entry.epoch != scratch.file_epoch
-                        || scratch.evaluated_fingerprint != prefix.fingerprint
-                    {
-                        return Ok(None);
-                    }
-                    let Some(extent) =
-                        crate::run::concepts::prefix_union::service::resolve_matcher_extent(
-                            prefix,
-                            matcher,
-                            &mut |rel| inputs.native_extent(rel),
-                        )
-                    else {
-                        return Ok(None);
-                    };
-                    if matches!(
-                        (entry.status, extent),
-                        (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-                    ) {
-                        return Ok(Some(NodeTable::Empty));
-                    }
-                    if entry.status == MatcherEvalStatus::Fallback
+                    return Ok(None);
+                }
+                let Some(extent) =
+                    crate::run::concepts::prefix_union::service::resolve_matcher_extent(
+                        prefix,
+                        matcher,
+                        &mut |rel| inputs.native_extent(rel),
+                    )
+                else {
+                    return Ok(None);
+                };
+                if matches!(
+                    (entry.status, extent),
+                    (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+                ) {
+                    return Ok(Some(NodeTable::Empty));
+                }
+                if entry.status == MatcherEvalStatus::Fallback
                     || binding.mode
                         != crate::prepare::concepts::prefix::types::PrefixMaterializeMode::Direct
                 {
                     return Ok(None);
                 }
-                    let ctx = crate::run::concepts::prefix_union::types::UnionMaterialize {
-                        program,
-                        node,
-                        branches,
-                        extent,
-                        file,
-                    };
-                    return self.materialize_union(&ctx, buffers, inputs, resources);
-                }
+                let ctx = crate::run::concepts::prefix_union::types::UnionMaterialize {
+                    program,
+                    node,
+                    branches,
+                    extent,
+                    file,
+                };
+                return self.materialize_union(&ctx, buffers, inputs, resources);
             }
-        }
-        self.materialize_prefix(program, node, buffers, inputs, resources)
+            self.materialize_prefix(program, node, buffers, inputs, resources)
+        })();
+        let outcome = match &answer {
+            Ok(None) => stringify!(Fallback),
+            Ok(Some(NodeTable::Empty)) => stringify!(Empty),
+            Ok(Some(NodeTable::Materialized(_))) => stringify!(Materialized),
+            Ok(Some(NodeTable::Absent)) => stringify!(Absent),
+            Err(_fault) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        answer
     }
 }
