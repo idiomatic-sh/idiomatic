@@ -51,7 +51,14 @@ path = "base-words.capture"
 roles = ["expected"]
 sha256 = "1284d430ec0493e713d0607e2a11b64db08df374b2c8635d058685e17cfdb299"
 
+# Last file's diagnostic ID, file, span and resolved message, phase, impact and code.
+[[files]]
+path = "diagnostics.capture"
+roles = ["expected"]
+sha256 = "eab3ac6118214b605a47c63ed52650d0703396d2ce07e3ad5c7344bb09eb3917"
+
 [components]
+"language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
 "language.project.candidates" = "src/author/concepts/project_context/service.rs"
 "language.vocabulary.freeze" = "src/author/service.rs"
 "language.token_words" = "src/author/concepts/symbol_table/service.rs"
@@ -63,6 +70,7 @@ sha256 = "1284d430ec0493e713d0607e2a11b64db08df374b2c8635d058685e17cfdb299"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.diagnostics.rows" = 1
 "language.project.candidates" = 1
 "language.vocabulary.freeze" = 1
 "language.token_words" = 1
@@ -302,7 +310,14 @@ point = "language.linked_vocabularies"
 calls = 1
 counts = { languages = 1 }
 
+[[points]]
+operation = "language.diagnostics.rows"
+point = "language.diagnostics.rows"
+calls = 1
+counts = { rows = 1 }
+
 [expected_outputs]
+"language.diagnostics.rows" = ["diagnostic-rows", "complete-batch"]
 "language.project.candidates" = ["distinct-sorted-paths"]
 "language.vocabulary.freeze" = ["fact-slots", "named-slots", "private-file-spelling"]
 "language.token_words" = ["visit-completed", "path-notes", "numbered-elements"]

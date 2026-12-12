@@ -2,10 +2,7 @@
 
 use super::concepts::filler_writer::types::FillResult;
 use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
-use super::constants::{
-    IMPACT_INCOMPLETE, IMPACT_LEXICALLY_COMPLETE, IMPACT_PRESERVED, PHASE_PARSE, PHASE_VALIDATION,
-    UNRENDERED_LANGUAGE_REASON,
-};
+use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
     Connection, FactSource, FillItem, Fillers, KeyedFillItem, NoSyntaxRenderer, SyntaxRenderer,
@@ -21,12 +18,12 @@ use instrumentation::{
 use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
 use ryo_relations::syntax_error::SyntaxErrorRow;
 use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogMembership, CatalogService, Cells as _, CellsService,
-    FileId, Relation, RelationsItem, Rows, Symbol,
+    AbsenceCause, Catalog as _, CatalogMembership, CatalogService, FileId, Relation, RelationsItem,
+    Rows,
 };
-use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
-use ryo_table::{ByteSpan, TableFill};
-use ryo_tree::{ChildOrdinal, DiagnosticPhase, FileTree, TreeImpact, TreeText as _};
+use ryo_symbols::{Dictionary, TextId};
+use ryo_table::TableFill;
+use ryo_tree::FileTree;
 
 /// Unit service implementing `Connection` for language crates and macro expansions.
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,31 +40,6 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
         Ok(RenderOutcome::Unsupported(RenderReason::from(
             UNRENDERED_LANGUAGE_REASON,
         )))
-    }
-}
-
-/// Interns `text` into the per-file `Dictionary` and converts the resulting `TextId` to `Symbol`.
-#[inline]
-fn intern_symbol(words: &mut Dictionary, text: TextBytes<'_>) -> Symbol {
-    Symbol::from(u32::from(words.intern(text)))
-}
-
-/// Stable query vocabulary spelling for a diagnostic phase.
-#[inline]
-fn phase_text(phase: DiagnosticPhase) -> TextBytes<'static> {
-    match phase {
-        DiagnosticPhase::Parse => TextBytes::from(PHASE_PARSE),
-        DiagnosticPhase::Validation => TextBytes::from(PHASE_VALIDATION),
-    }
-}
-
-/// Stable query vocabulary spelling for a diagnostic tree impact.
-#[inline]
-fn impact_text(impact: TreeImpact) -> TextBytes<'static> {
-    match impact {
-        TreeImpact::Preserved => TextBytes::from(IMPACT_PRESERVED),
-        TreeImpact::LexicallyComplete => TextBytes::from(IMPACT_LEXICALLY_COMPLETE),
-        TreeImpact::Incomplete => TextBytes::from(IMPACT_INCOMPLETE),
     }
 }
 
@@ -102,27 +74,7 @@ impl Connection for ConnectionService {
         words: &mut Dictionary,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) {
-        for (number, diagnostic) in tree.diagnostics().enumerate() {
-            let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
-            rows.write(SyntaxErrorRow {
-                id: CellsService.diagnostic_id(file, ordinal),
-                message: intern_symbol(
-                    words,
-                    TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
-                ),
-                phase: intern_symbol(words, phase_text(diagnostic.metadata.phase)),
-                impact: intern_symbol(words, impact_text(diagnostic.metadata.impact)),
-                code: intern_symbol(
-                    words,
-                    TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
-                ),
-                file,
-                span: ByteSpan {
-                    start: diagnostic.start,
-                    end: diagnostic.end,
-                },
-            });
-        }
+        crate::author::concepts::diagnostics::service::write_rows(tree, file, words, rows);
     }
 
     fn filled<I>(

@@ -709,3 +709,74 @@ pub(crate) fn build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         let _observed = black_box((classed, distinct, resolved_len));
     });
 }
+
+use crate::connection_fake::{DiagnosticBatch, build_diagnostic_tree};
+use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, FileId, FileTree};
+use ryo_replay::{ComponentKit, RecordingKit};
+use ryo_symbols::{Dictionary, FrozenDictionary};
+
+/// Project the captured parser diagnostic of the last file in each corpus.
+pub(crate) struct DiagnosticsReplay;
+impl ReplayCase<RecordingKit> for DiagnosticsReplay {
+    const OPERATION: OperationId = OperationId::new("language.diagnostics.rows");
+    type Prepared = (FileTree, FileId, Dictionary, DiagnosticBatch, ComponentKit);
+    type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary);
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let fixture = decode_capture(capture)?;
+        let (index, file) = fixture
+            .files
+            .iter()
+            .enumerate()
+            .next_back()
+            .ok_or_else(|| ReplayError::new("missing diagnostic file"))?;
+        let tree = build_diagnostic_tree(&file.events, fixture.vocab_kinds);
+        let id = FileId::from(
+            u32::try_from(index).map_err(|error| ReplayError::new(error.to_string()))?,
+        );
+        let expected = str::from_utf8(capture.file("diagnostics.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        Ok(Preparation {
+            prepared: (
+                tree,
+                id,
+                words,
+                DiagnosticBatch::default(),
+                kit.at_point("language.diagnostics.rows"),
+            ),
+            expected,
+        })
+    }
+    fn run((tree, file, words, rows, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        DiagnosticRowsService::new(kit).write_diagnostics(tree, *file, words, rows);
+        (rows, words)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let (rows, words) = actual;
+        checks.check(
+            "diagnostic-rows",
+            rows.decoded(words).and_then(|decoded| {
+                (decoded == *expected)
+                    .then_some(())
+                    .ok_or_else(|| ReplayError::new("diagnostic IDs, spans or spellings differ"))
+            }),
+        );
+        checks.check(
+            "complete-batch",
+            (!rows.incomplete)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("unexpected partial report")),
+        );
+    }
+}

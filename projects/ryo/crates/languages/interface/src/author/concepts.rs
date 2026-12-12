@@ -4,7 +4,7 @@ pub mod builders;
 #[cfg(test)]
 pub(crate) mod completion;
 pub mod decoded;
-pub(crate) mod diagnostics;
+pub mod diagnostics;
 pub mod element_reads;
 pub mod expansion_marks;
 pub mod files;

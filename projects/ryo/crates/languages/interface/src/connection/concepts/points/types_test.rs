@@ -62,6 +62,10 @@ fn language_points_map_to_stable_names() {
             LanguagePoint::LinkedVocabularies,
             point_literal(b"language.linked_vocabularies"),
         ),
+        (
+            LanguagePoint::DiagnosticRows,
+            point_literal(b"language.diagnostics.rows"),
+        ),
         (LanguagePoint::Notes, point_literal(b"language.notes")),
         (
             LanguagePoint::Fill(Relation::SyntaxError),

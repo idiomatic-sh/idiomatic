@@ -55,6 +55,8 @@ pub(crate) enum LanguagePoint {
     TokenWords,
     /// Submitting one written set of relation columns to a table sink.
     SubmitColumns,
+    /// Writing a nonempty tree diagnostic batch to the language relation sink.
+    DiagnosticRows,
     /// Writing per-file project notes.
     Notes,
     /// Filling one catalog relation for a file.
@@ -137,6 +139,9 @@ impl From<LanguagePoint> for PointName {
             #[cfg(test)]
             LanguagePoint::WalkFinished => const { point_literal(constants::POINT_WALK_FINISHED) },
             LanguagePoint::Consume => const { point_literal(constants::POINT_CONSUME) },
+            LanguagePoint::DiagnosticRows => {
+                const { point_literal(constants::POINT_DIAGNOSTIC_ROWS) }
+            }
             LanguagePoint::SubmitColumns => {
                 const { point_literal(constants::POINT_SUBMIT_COLUMNS) }
             }

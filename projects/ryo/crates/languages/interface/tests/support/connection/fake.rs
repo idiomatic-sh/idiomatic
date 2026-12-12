@@ -389,3 +389,54 @@ pub(crate) fn build_diagnostic_tree(events: &[FixtureEvent], vocab_kinds: u16) -
     let _finished = tree_write::service::finished(&mut writer);
     tree
 }
+
+/// Retain exact diagnostic rows and detect unexpected partial reports.
+#[derive(Default)]
+pub(crate) struct DiagnosticBatch {
+    /// Ordered parser rows.
+    pub(crate) rows: Vec<SyntaxErrorRow>,
+    /// A partial report was emitted.
+    pub(crate) incomplete: bool,
+}
+
+impl Rows<SyntaxErrorRow> for DiagnosticBatch {
+    fn write(&mut self, row: SyntaxErrorRow) {
+        self.rows.push(row);
+    }
+    fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
+        self.incomplete = true;
+    }
+    fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
+        self.incomplete = true;
+    }
+}
+
+impl DiagnosticBatch {
+    /// Decode all referenced symbol IDs before comparing the complete ordered row sequence.
+    pub(crate) fn decoded(
+        &self,
+        words: &Dictionary,
+    ) -> Result<Vec<String>, ryo_replay::ReplayError> {
+        use ryo_symbols::{Lookup as _, TextId};
+        let text = |id: Symbol| {
+            let bytes = <&[u8]>::from(words.text(TextId::from(u32::from(id))));
+            str::from_utf8(bytes).map_err(|error| ryo_replay::ReplayError::new(error.to_string()))
+        };
+        self.rows
+            .iter()
+            .map(|row| {
+                Ok(format!(
+                    "{} {} {} {} {:?} {:?} {:?} {:?}",
+                    u64::from(row.id),
+                    u32::from(row.file),
+                    u32::from(row.span.start),
+                    u32::from(row.span.end),
+                    text(row.message)?,
+                    text(row.phase)?,
+                    text(row.impact)?,
+                    text(row.code)?
+                ))
+            })
+            .collect()
+    }
+}

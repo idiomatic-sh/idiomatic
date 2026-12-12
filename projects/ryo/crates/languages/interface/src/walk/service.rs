@@ -9,7 +9,8 @@ impl super::interface::WalkScratch for () {
 ///
 /// An optional instrument parameter on the item, as in `Item<I> => Relation, walk(Walk<I>)`,
 /// lets the walk lend a typed, construction-bound reader to its fillers through the file view.
-/// This parameter is omitted from the measured item name.
+/// This parameter is omitted from the measured item name. An optional fourth binding after
+/// `rows` lends the same worker kit to services called by this filler.
 ///
 /// Expands to an implementation of `FillItem`, and when one or more `key(...)` clauses are
 /// present, an implementation of `KeyedFillItem` whose key columns are verified at compile time
@@ -33,7 +34,7 @@ macro_rules! fills {
     };
     (
         $item:ident $(<$kit:ident>)? => $relation:ty, walk ($walk:ty)
-        |$file:ident, $words:ident, $rows:ident|
+        |$file:ident, $words:ident, $rows:ident $(, $worker:ident)?|
         { $($body:tt)* }
         $(
             key ($column:expr)
@@ -51,7 +52,10 @@ macro_rules! fills {
                 $words: &mut $crate::Dictionary,
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-                $crate::fills!(@measure instruments, $item.fill, { $($body)* })
+                $crate::fills!(@measure instruments, $item.fill, {
+                    $(let $worker = instruments;)?
+                    $($body)*
+                })
             }
         }
 

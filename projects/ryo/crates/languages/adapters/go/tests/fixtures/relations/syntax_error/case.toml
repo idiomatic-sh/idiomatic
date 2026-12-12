@@ -24,5 +24,11 @@ point = "ryo_go::domain::relations::collections::relations::syntax_error::item::
 calls = 1
 counts = {}
 
+[[points]]
+operation = "fill.syntax_error"
+point = "language.diagnostics.rows"
+calls = 1
+counts = { rows = 1 }
+
 [expected_outputs]
 "fill.syntax_error" = ["decoded-rows"]

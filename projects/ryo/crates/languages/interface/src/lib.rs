@@ -12,6 +12,8 @@ pub use author::concepts::decoded::constants::{FLOAT_TEXT_BYTES, WRITTEN_DIGITS_
 pub use author::concepts::decoded::interface::Decoded;
 pub use author::concepts::decoded::service::DecodedService;
 pub use author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
+pub use author::concepts::diagnostics::interface::DiagnosticRows;
+pub use author::concepts::diagnostics::service::DiagnosticRowsService;
 pub use author::concepts::diagnostics::types::SyntaxCompleteness;
 pub use author::concepts::element_reads::interface::ElementReads;
 pub use author::concepts::element_reads::service::ElementReadsService;

@@ -2,13 +2,13 @@
 //! as a document, so the one error is bytes that are not UTF-8 text.
 
 use crate::domain::file_view::types::MarkdownWalk;
-use ryo_language::{Connection as _, ConnectionService, SyntaxError};
+use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 
 /// The item the engine's fill of the relation is registered on.
 pub(crate) struct SyntaxErrorItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxErrorItem<I> => SyntaxError, walk(MarkdownWalk<(), I>) |file, words, rows| {
-        ConnectionService.syntax_error_rows(file.syntax.table, file.syntax.file, words, rows);
+    SyntaxErrorItem<I> => SyntaxError, walk(MarkdownWalk<(), I>) |file, words, rows, kit| {
+        DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
     }
 }

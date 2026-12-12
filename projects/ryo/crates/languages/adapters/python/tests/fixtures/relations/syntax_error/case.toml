@@ -28,6 +28,12 @@ point = "ryo_python::domain::relations::collections::relations::syntax_error::it
 calls = 1
 counts = {}
 
+[[points]]
+operation = "fill.syntax_error"
+point = "language.diagnostics.rows"
+calls = 1
+counts = { rows = 2 }
+
 [expected_outputs]
 "ruff.lexical" = ["decoded-rows"]
 "ruff.parse_module" = ["decoded-rows"]

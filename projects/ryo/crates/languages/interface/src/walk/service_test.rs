@@ -416,3 +416,67 @@ fn link_macro_and_unavailable_capability_constant() {
         "UNAVAILABLE_CAPABILITY non-empty"
     );
 }
+
+struct CountingDiagnostics;
+
+crate::fills! {
+    CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk) |file,words,rows,kit| {
+        use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
+        crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
+            .write_diagnostics(file.tree,file.file,words,rows);
+    }
+}
+
+#[derive(Clone, Default)]
+struct NestedFillProbe(Arc<AtomicUsize>);
+
+impl Instruments for NestedFillProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        let event = self.0.fetch_add(1, Ordering::SeqCst);
+        if point == instrumentation::point_literal(b"language.diagnostics.rows") {
+            assert_eq!(event, 1, "diagnostics must enter inside the provider item");
+        } else {
+            assert_eq!(event, 0, "the item must enter first");
+        }
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        let event = self.0.fetch_add(1, Ordering::SeqCst);
+        if start == instrumentation::point_literal(b"language.diagnostics.rows") {
+            assert_eq!(event, 2);
+            let [count] = counts else {
+                panic!("one diagnostic row count")
+            };
+            assert_eq!(u64::from(count.value), 1);
+        } else {
+            assert_eq!(event, 3, "the provider item must leave last");
+        }
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
+    let kit = NestedFillProbe::default();
+    let mut tree = FileTree::default();
+    let mut writer = tree_write::service::writer(&mut tree, Count::from(2));
+    writer.enter_node(KindBits::from(1), NO_FIELD, Offset::from(0));
+    writer.diagnose(Offset::from(0), Offset::from(1), NameText::from("bad"));
+    writer.leave_node(Offset::from(1));
+    let mut file = CountingState {
+        tree: tree_write::service::finished(&mut writer),
+        file: FileId::from(3),
+    };
+    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
+    let answer = ConnectionService.filled::<CountingDiagnostics>(
+        &kit,
+        &mut file,
+        &mut words,
+        &Demand::Exists,
+        &mut rows,
+    );
+    assert_eq!(answer, Fill::Written(FillExtent::Asked));
+    assert_eq!(kit.0.load(Ordering::SeqCst), 4, "exactly one nested batch");
+}

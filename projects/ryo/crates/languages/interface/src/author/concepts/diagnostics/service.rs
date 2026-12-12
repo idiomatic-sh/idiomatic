@@ -1,13 +1,20 @@
 //! Operations over retained parser diagnostics and tree diagnostic streams.
 
 use super::constants::UNSPECIFIED_CODE;
-#[cfg(test)]
 use super::constants::{
     INCOMPLETE_IMPACT, LEXICALLY_COMPLETE_IMPACT, PARSE_PHASE, PRESERVED_IMPACT, VALIDATION_PHASE,
 };
+use super::interface::DiagnosticRows;
 use super::types::{Diagnostics, SyntaxCompleteness};
-use ryo_relations::ReportText;
+use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use ryo_relations::{
+    Cells as _, CellsService, FileId, ReportText, Rows, Symbol, syntax_error::SyntaxErrorRow,
+};
+use ryo_symbols::{Dictionary, Intern as _, TextBytes};
+use ryo_table::ByteSpan;
 use ryo_table::{Count, NameText, Offset};
+use ryo_tree::{ChildOrdinal, FileTree, TreeText as _};
 use ryo_tree::{Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
 /// Maximum diagnostic entry capacity retained between files.
@@ -130,7 +137,6 @@ pub(crate) fn count(found: &Diagnostics) -> Count {
 }
 
 /// Stable query vocabulary name for a diagnostic phase.
-#[cfg(test)]
 #[must_use = "discarding the phase name drops the query vocabulary label"]
 pub(crate) fn phase_name(phase: DiagnosticPhase) -> NameText<'static> {
     NameText::from(match phase {
@@ -140,7 +146,6 @@ pub(crate) fn phase_name(phase: DiagnosticPhase) -> NameText<'static> {
 }
 
 /// Stable query vocabulary name for a diagnostic tree impact.
-#[cfg(test)]
 #[must_use = "discarding the impact name drops the query vocabulary label"]
 pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
     NameText::from(match impact {
@@ -148,4 +153,86 @@ pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
         TreeImpact::LexicallyComplete => LEXICALLY_COMPLETE_IMPACT,
         TreeImpact::Incomplete => INCOMPLETE_IMPACT,
     })
+}
+
+/// Writes diagnostic batches with the observing kit bound by the relation filler.
+#[derive(Debug)]
+pub struct DiagnosticRowsService<'i, I: Instruments> {
+    /// Observes this worker's nonempty batches.
+    instruments: &'i I,
+}
+
+impl<'i, I: Instruments> DiagnosticRowsService<'i, I> {
+    /// Bind the source worker's kit for this relation request.
+    #[must_use = "use the bound service to write diagnostic rows"]
+    pub fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
+    fn write_diagnostics(
+        &self,
+        tree: &FileTree,
+        file: FileId,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<SyntaxErrorRow>,
+    ) {
+        let count = usize::from(tree.syntax_error_count());
+        if count == 0 {
+            return;
+        }
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::DiagnosticRows));
+        write_rows(tree, file, words, rows);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Rows),
+                value: CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX)),
+            }],
+        );
+    }
+}
+
+/// Intern one diagnostic spelling in the caller's file dictionary.
+fn intern_symbol(words: &mut Dictionary, text: TextBytes<'_>) -> Symbol {
+    Symbol::from(u32::from(words.intern(text)))
+}
+
+/// Shared row projection for the connection API and the worker-bound relation filler.
+pub(crate) fn write_rows(
+    tree: &FileTree,
+    file: FileId,
+    words: &mut Dictionary,
+    rows: &mut impl Rows<SyntaxErrorRow>,
+) {
+    for (number, diagnostic) in tree.diagnostics().enumerate() {
+        let ordinal = ChildOrdinal::from(u32::try_from(number).unwrap_or(u32::MAX));
+        rows.write(SyntaxErrorRow {
+            id: CellsService.diagnostic_id(file, ordinal),
+            message: intern_symbol(
+                words,
+                TextBytes::from(<&str>::from(diagnostic.message).as_bytes()),
+            ),
+            phase: intern_symbol(
+                words,
+                TextBytes::from(<&str>::from(phase_name(diagnostic.metadata.phase)).as_bytes()),
+            ),
+            impact: intern_symbol(
+                words,
+                TextBytes::from(<&str>::from(impact_name(diagnostic.metadata.impact)).as_bytes()),
+            ),
+            code: intern_symbol(
+                words,
+                TextBytes::from(<&str>::from(diagnostic.metadata.code).as_bytes()),
+            ),
+            file,
+            span: ByteSpan {
+                start: diagnostic.start,
+                end: diagnostic.end,
+            },
+        });
+    }
 }

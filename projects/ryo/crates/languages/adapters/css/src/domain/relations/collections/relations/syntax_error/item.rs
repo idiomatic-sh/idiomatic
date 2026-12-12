@@ -2,13 +2,13 @@
 //! read, kept beside the recovered tree.
 
 use crate::domain::file_view::types::CssWalk;
-use ryo_language::{Connection as _, ConnectionService, SyntaxError};
+use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
 
 /// The item the engine's fill of the relation is registered on.
 pub(crate) struct SyntaxErrorItem;
 
 ryo_language::fills! {
-    SyntaxErrorItem => SyntaxError, walk(CssWalk) |file, words, rows| {
-        ConnectionService.syntax_error_rows(file.syntax.table, file.syntax.file, words, rows);
+    SyntaxErrorItem => SyntaxError, walk(CssWalk) |file, words, rows, kit| {
+        DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
     }
 }
