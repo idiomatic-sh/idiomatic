@@ -2,11 +2,13 @@
 
 use super::types::{PackService, Store};
 use crate::column_pool::interface::ColumnPool;
+use crate::tables::concepts::answer_rows::service::AnswerService;
 use crate::tables::concepts::distinct::service::DistinctService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::service::PopulationService;
+use crate::tables::concepts::prepared_shape::service::ShapeService;
 use crate::tables::concepts::worker_column::service::translate_node;
 use crate::tables::concepts::worker_reader::types::WorkerReader;
 use crate::tables::concepts::worker_room::service::RoomService;
@@ -50,6 +52,8 @@ impl<P: ColumnPool, I> Store<P, I> {
         let writers = WriterService::new(Rc::clone(&context));
         let packs = PackService::new(Rc::clone(&context.rooms), Rc::clone(&context.population));
         Self {
+            shapes: ShapeService::new(context.instruments.clone()),
+            answers: AnswerService::new(Rc::clone(&context.rooms)),
             context,
             distinct,
             writers,
@@ -58,6 +62,16 @@ impl<P: ColumnPool, I> Store<P, I> {
             _share: share,
             _not_send: PhantomData,
         }
+    }
+
+    /// Prepare worker-local handles retaining the supplied schema.
+    pub(crate) const fn shapes(&self) -> &ShapeService<I> {
+        &self.shapes
+    }
+
+    /// Open the worker’s answer writer with space for located rows.
+    pub(crate) const fn answers(&self) -> &AnswerService<I> {
+        &self.answers
     }
 
     /// Borrows the measuring adapter.

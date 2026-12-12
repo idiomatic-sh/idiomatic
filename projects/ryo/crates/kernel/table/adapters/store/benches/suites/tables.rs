@@ -492,6 +492,7 @@ macro_rules! write_case {
         }
     };
 }
+write_case!(PrepareReplay, "store.tables.prepare");
 write_case!(WorkerReplay, "store.factory.worker");
 write_case!(FinishReplay, "store.writer.finish");
 

@@ -1,5 +1,7 @@
 //! Preparing worker-local shape handles sharing `Shape` by reference count.
 
+use crate::tables::types::StorePoint;
+
 use super::types::PreparedShape;
 use ryo_table::Shape;
 use std::marker::PhantomData;
@@ -19,8 +21,27 @@ impl PreparedShape {
     }
 }
 
-/// Creates a worker-local `PreparedShape` sharing the caller's `Shape` by reference count.
-#[must_use = "discarding the prepared shape loses its schema handle"]
-pub(crate) fn prepare(shape: &Shape) -> PreparedShape {
-    PreparedShape::from_shape(shape.clone())
+/// Prepare worker-local handles retaining the supplied schema.
+#[derive(Debug)]
+pub(crate) struct ShapeService<I> {
+    /// Recorder retained for worker-local schema preparation.
+    instruments: I,
+}
+
+impl<I> ShapeService<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the recorder when the worker opens.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Prepare worker-local handles retaining the supplied schema.
+    pub(crate) fn open(&self, shape: &Shape) -> PreparedShape {
+        self.instruments
+            .measure(StorePoint::TablesPrepare.into(), || {
+                PreparedShape::from_shape(shape.clone())
+            })
+    }
 }

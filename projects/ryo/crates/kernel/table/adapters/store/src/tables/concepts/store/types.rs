@@ -1,8 +1,10 @@
 //! Worker-local store holding its pool share guard and constructed sub-concept services.
 
 use crate::column_pool::interface::ColumnPool;
+use crate::tables::concepts::answer_rows::service::AnswerService;
 use crate::tables::concepts::distinct::service::DistinctService;
 use crate::tables::concepts::population::service::PopulationService;
+use crate::tables::concepts::prepared_shape::service::ShapeService;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::concepts::worker_table::types::WorkerContext;
@@ -35,6 +37,10 @@ pub struct Store<P: ColumnPool, I> {
     pub(super) tables: TableService<P, I>,
     /// Table packing service converting worker tables into sendable `PackedTable`s.
     pub(super) packs: PackService<I>,
+    /// Prepare worker-local handles retaining the supplied schema.
+    pub(super) shapes: ShapeService<I>,
+    /// Open the worker’s answer writer with space for located rows.
+    pub(super) answers: AnswerService<I>,
     /// Active pool share guard restored when this store drops.
     pub(super) _share: P::Share,
     /// Marker preventing `Store` from crossing threads.

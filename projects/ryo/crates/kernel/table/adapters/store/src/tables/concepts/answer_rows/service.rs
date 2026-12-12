@@ -1,12 +1,15 @@
 //! `AnswerWrite` and `StoredRead` implementations for packed answer rows.
 
 use super::types::{AnswerRows, AnswerRowsWriter, LocatedAnswer};
+use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::constants::NULL_WORD;
+use crate::tables::types::StorePoint;
 use ryo_table::table::service::columns;
 use ryo_table::{
     AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber,
     Shape, StoredRead,
 };
+use std::rc::Rc;
 
 /// Number of trailing location columns (`line`, `column`) appended to answer shapes.
 const LOCATION_COLUMNS: usize = 2;
@@ -46,12 +49,6 @@ impl AnswerRowsWriter {
     pub(crate) fn into_rows(self) -> AnswerRows {
         AnswerRows::from_parts(self.shape, self.rows.into_boxed_slice())
     }
-}
-
-/// Opens a new answer writer for `shape` with reserved room for `room` rows.
-#[must_use = "discarding the writer drops its reserved answer buffer"]
-pub(crate) fn writer(shape: Shape, room: RowCount) -> AnswerRowsWriter {
-    AnswerRowsWriter::with_room(shape, room)
 }
 
 impl AnswerWrite for AnswerRowsWriter {
@@ -100,5 +97,30 @@ impl StoredRead for AnswerRows {
         } else {
             NULL_WORD
         }
+    }
+}
+
+/// Open the worker’s answer writer with space for located rows.
+#[derive(Debug)]
+pub(crate) struct AnswerService<I> {
+    /// Worker-local resources and measurements.
+    rooms: Rc<RoomService<I>>,
+}
+
+impl<I> AnswerService<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the worker's shared room once when the store opens.
+    pub(crate) const fn new(rooms: Rc<RoomService<I>>) -> Self {
+        Self { rooms }
+    }
+
+    /// Open the worker’s answer writer with space for located rows.
+    pub(crate) fn open(&self, shape: &Shape, room: RowCount) -> AnswerRowsWriter {
+        let start = self.rooms.enter(StorePoint::TablesAnswers);
+        let output = AnswerRowsWriter::with_room(shape.clone(), room);
+        self.rooms.leave_rows(start, room, room);
+        output
     }
 }

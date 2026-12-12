@@ -113,3 +113,74 @@ impl ReplayCase<RecordingKit> for TranslateReplay {
         }
     }
 }
+
+/// Exercise the allocated answer writer by publishing the captured key and its one-based row.
+pub(crate) struct AnswersReplay;
+impl ReplayCase<RecordingKit> for AnswersReplay {
+    const OPERATION: OperationId = OperationId::new("store.tables.answers");
+    type Prepared = (MeasuredStore, ryo_store::PreparedShape, Vec<u64>);
+    type Expected = Vec<u64>;
+    type Output<'a> = ryo_store::AnswerRows;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (factory, keys) = source_rows(
+            capture,
+            Self::OPERATION,
+            kit.at_point("store.tables.answers"),
+        )?;
+        let mut store = factory.worker(WorkerShare(Count::from(1)));
+        let step = store.prepare(&super::file_word_shape());
+        Ok(Preparation {
+            expected: keys.clone(),
+            prepared: (store, step, keys),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_table::{AnswerLocation, AnswerWrite as _, Half, RowCount};
+        let mut writer = state
+            .0
+            .write_answers(&state.1, RowCount::from(state.2.len()));
+        for (line, &key) in (1_u32..).zip(&state.2) {
+            writer.answer(
+                Box::new([CellWord::from(1_u64), CellWord::from(key)]),
+                AnswerLocation {
+                    line: Half::from(line),
+                    column: Half::from(2_u32),
+                },
+            );
+        }
+        writer.finish()
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "answer-shape",
+            (actual.width() == Count::from(4)
+                && [0_u32, 1, 2, 3].map(|column| actual.kind(ColumnNumber::from(column)))
+                    == [
+                        CellKind::File,
+                        CellKind::Number,
+                        CellKind::Number,
+                        CellKind::Number,
+                    ])
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("answer columns differ")),
+        );
+        let matches = usize::from(actual.rows()) == expected.len()
+            && expected.iter().zip(0_u32..).all(|(&key, row)| {
+                [0_u32, 1, 2, 3].map(|column| {
+                    u64::from(actual.cell(RowNumber::from(row), ColumnNumber::from(column)))
+                }) == [1, key, u64::from(row) + 1, 2]
+            });
+        checks.check(
+            "located-rows",
+            matches
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("located answer contents differ")),
+        );
+    }
+}

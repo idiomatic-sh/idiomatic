@@ -1,17 +1,20 @@
 //! Unit tests for `AnswerRowsWriter` and `AnswerRows` allocation adoption and location columns.
 
-use super::service::writer;
+use super::service::AnswerService;
+use crate::tables::concepts::worker_room::{service::RoomService, types::WorkerRoom};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, CellKind, CellWord, ColumnNumber, Count, Half, RowCount,
     RowNumber, StoredRead as _,
 };
+use std::rc::Rc;
 
 #[test]
 fn answer_rows_read_back_the_located_cells_and_places() {
     let shape = test_shape(&[("node", CellKind::Node), ("sym", CellKind::Symbol)]);
-    let mut answer_writer = writer(shape, RowCount::from(3));
+    let room = RoomService::new(Rc::new(WorkerRoom::default()), instrumentation::Off);
+    let mut answer_writer = AnswerService::new(Rc::new(room)).open(&shape, RowCount::from(3));
 
     let first_words: Box<[CellWord]> = vec![CellWord::from(11_u64), CellWord::from(22_u64)].into();
     let first_ptr = first_words.as_ptr();

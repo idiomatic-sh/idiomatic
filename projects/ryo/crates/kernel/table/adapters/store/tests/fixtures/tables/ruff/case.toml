@@ -40,6 +40,8 @@ sha256 = "15ddb1507f10c2c42a69253626aab44a03dc743628017ccf839de907ace0c3d5"
 "store.population.postings" = "src/tables/concepts/worker_room/service.rs"
 "store.tables.distinct" = "src/tables/concepts/distinct/service.rs"
 "store.reader.translate" = "src/tables/concepts/worker_column/service.rs"
+"store.tables.prepare" = "src/tables/concepts/prepared_shape/service.rs"
+"store.tables.answers" = "src/tables/concepts/answer_rows/service.rs"
 
 [operations]
 "store.kept_indexes.build" = 5
@@ -55,6 +57,8 @@ sha256 = "15ddb1507f10c2c42a69253626aab44a03dc743628017ccf839de907ace0c3d5"
 "store.population.postings" = 1
 "store.tables.distinct" = 1
 "store.reader.translate" = 1
+"store.tables.prepare" = 1
+"store.tables.answers" = 1
 
 [[points]]
 operation = "store.column_pool.round"
@@ -292,6 +296,19 @@ calls = 1
 rows_in = 5
 rows_out = 5
 
+[[points]]
+operation = "store.tables.prepare"
+point = "store.tables.prepare"
+calls = 1
+counts = {  }
+
+[[points]]
+operation = "store.tables.answers"
+point = "store.tables.answers"
+calls = 1
+rows_in = 5
+rows_out = 5
+
 [expected_outputs]
 "store.kept_indexes.build" = ["recorded-postings"]
 "store.column_pool.retained" = ["retained-cell-charges"]
@@ -306,3 +323,5 @@ rows_out = 5
 "store.population.postings" = ["file-key-shape", "ordered-file-keys", "ordered-postings"]
 "store.tables.distinct" = ["file-key-shape", "ordered-file-keys"]
 "store.reader.translate" = ["initial-ordinals", "cached-ordinals"]
+"store.tables.prepare" = ["file-key-shape", "ordered-file-keys"]
+"store.tables.answers" = ["answer-shape", "located-rows"]
