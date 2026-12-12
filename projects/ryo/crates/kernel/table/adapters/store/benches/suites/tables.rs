@@ -7,8 +7,8 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 use ryo_store::{ColumnPoolService, Stores};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
-    Shape, ShapeColumn, StoreFactory as _, StoredRead as _, TableRead as _, TableWrite as _,
-    Tables as _, WorkerShare,
+    Shape, ShapeColumn, StoreFactory as _, TableRead as _, TableWrite as _, Tables as _,
+    WorkerShare,
 };
 use std::hint::black_box;
 
@@ -223,9 +223,9 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
 /// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
 pub(crate) struct IndexPrepared<I: Instruments> {
     /// Owns the pooled buffers and the injected measuring adapter.
-    store: ryo_store::Store<ColumnPoolService<I>, I>,
+    store: Store<ColumnPoolService<I>, I>,
     /// Owned table populated with the captured keys during preparation.
-    table: ryo_store::WorkerTable<ColumnPoolService<I>, I>,
+    table: WorkerTable<ColumnPoolService<I>, I>,
     /// Probe keys in reference order.
     probes: Vec<CellWord>,
 }
@@ -383,4 +383,141 @@ pub(crate) fn write_and_release(bencher: Bencher<'_, '_>, count: u32) {
         let _observed = black_box(store.read(&table).rows());
         store.release(table);
     });
+}
+
+use ryo_replay::{ComponentKit, RecordingKit};
+use ryo_store::{PackedTable, Store, WorkerTable};
+use ryo_table::{StoredRead, TableError};
+
+/// One worker and its measured production collaborators.
+type MeasuredStore = Store<ColumnPoolService<ComponentKit>, ComponentKit>;
+/// Worker-owned handle to captured rows.
+type MeasuredTable = WorkerTable<ColumnPoolService<ComponentKit>, ComponentKit>;
+
+/// Prepare a fresh worker with the captured row sequence outside the selected operation.
+fn captured_table(
+    capture: &Capture,
+    operation: OperationId,
+    kit: ComponentKit,
+) -> Result<Preparation<(MeasuredStore, MeasuredTable), Vec<u64>>, ReplayError> {
+    check_operation_count(capture, operation, 1)?;
+    let fixture: TablesFixture = decode_capture(capture)?;
+    let keys = fixture.index.keys;
+    if keys.is_empty() {
+        return Err(ReplayError::new("empty captured key column"));
+    }
+    let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit);
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let step = store.prepare(&file_word_shape());
+    let mut writer = store.write(&step, RowCount::from(keys.len()));
+    for &key in &keys {
+        writer.row(&[CellWord::from(1_u64), CellWord::from(key)]);
+    }
+    Ok(Preparation {
+        prepared: (store, writer.finish()),
+        expected: keys,
+    })
+}
+
+/// Check every row of both columns against the capture, independently of its selected probes.
+fn verify_file_rows<R>(file: u64, expected: &[u64], actual: Option<&R>, checks: &mut OracleChecks)
+where
+    R: StoredRead,
+{
+    checks.check(
+        "file-key-shape",
+        actual
+            .filter(|table| {
+                table.width() == Count::from(2)
+                    && table.kind(ColumnNumber::from(0)) == CellKind::File
+                    && table.kind(ColumnNumber::from(1)) == CellKind::Number
+            })
+            .map(|_| ())
+            .ok_or_else(|| ReplayError::new("file and key columns required")),
+    );
+    checks.check(
+        "ordered-file-keys",
+        actual
+            .filter(|table| {
+                usize::from(table.rows()) == expected.len()
+                    && expected.iter().zip(0_u32..).all(|(&key, row)| {
+                        let row = RowNumber::from(row);
+                        table.cell(row, ColumnNumber::from(0)) == CellWord::from(file)
+                            && table.cell(row, ColumnNumber::from(1)) == CellWord::from(key)
+                    })
+            })
+            .map(|_| ())
+            .ok_or_else(|| ReplayError::new("captured rows missing, changed or reordered")),
+    );
+}
+
+/// Pack one real worker table and read the resulting block without assembling a population.
+pub(crate) struct PackReplay;
+impl ReplayCase<RecordingKit> for PackReplay {
+    const OPERATION: OperationId = OperationId::new("store.tables.pack");
+    type Prepared = (MeasuredStore, MeasuredTable);
+    type Expected = Vec<u64>;
+    type Output<'a> = Result<PackedTable, TableError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        captured_table(capture, Self::OPERATION, kit.at_point("store.tables.pack"))
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state.0.pack(
+            &state.1,
+            CellWord::from(1_u64),
+            [
+                PackedColumn::Constant(CellWord::from(3_u64)),
+                PackedColumn::Original,
+            ],
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_file_rows(3_u64, expected, actual.as_ref().ok(), checks);
+    }
+}
+
+/// Omit the second descriptor on a populated two-column table.
+pub(crate) struct ShortPackReplay;
+impl ReplayCase<RecordingKit> for ShortPackReplay {
+    const OPERATION: OperationId = OperationId::new("store.tables.pack_short");
+    type Prepared = (MeasuredStore, MeasuredTable);
+    type Expected = TableError;
+    type Output<'a> = Result<PackedTable, TableError>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let table = captured_table(capture, Self::OPERATION, kit.at_point("store.tables.pack"))?;
+        Ok(Preparation {
+            prepared: table.prepared,
+            expected: TableError::WrongColumnCount {
+                filled: Count::from(1),
+                shape: Count::from(2),
+            },
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .0
+            .pack(&state.1, CellWord::from(1_u64), [PackedColumn::Original])
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "descriptor-width-refusal",
+            (actual.as_ref().err() == Some(expected))
+                .then_some(())
+                .ok_or_else(|| {
+                    ReplayError::new("missing descriptor must report actual and declared widths")
+                }),
+        );
+    }
 }
