@@ -31,46 +31,74 @@ impl ProjectUseCase for EmptyProjectUseCase {
     fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
         Ok(Resolved::default())
     }
-    fn package_dependency(
+    fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::package_dependency::PackageDependency, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::package_dependency::PackageDependency, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn workspace_member(
+    fn workspace_member<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::workspace_member::WorkspaceMember, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::workspace_member::WorkspaceMember, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn source_dependency(
+    fn source_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::source_dependency::SourceDependency, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::source_dependency::SourceDependency, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn analyzed_source(
+    fn analyzed_source<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::analyzed_source::AnalyzedSource, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::analyzed_source::AnalyzedSource, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn file_package(
+    fn file_package<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::file_package::FilePackage, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::file_package::FilePackage, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn module_identity(
+    fn module_identity<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::module_identity::ModuleIdentity, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::module_identity::ModuleIdentity, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
     ) -> Support<
-        ManifestReader<ryo_relations::project_namespace_membership::ProjectNamespaceMembership, ()>,
-    > {
+        ManifestReader<
+            ryo_relations::project_namespace_membership::ProjectNamespaceMembership,
+            (),
+            Worker,
+        >,
+    >
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
-    fn manifest_diagnostic(
+    fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_relations::manifest_diagnostic::ManifestDiagnostic, ()>> {
+    ) -> Support<ManifestReader<ryo_relations::manifest_diagnostic::ManifestDiagnostic, (), Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
         absent(AbsenceCause::NoManifests)
     }
 }

@@ -134,21 +134,21 @@ impl ProjectUseCase for {{ part | pascal }}Contract {
         })
     }
 
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, ()>> {
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::Instruments {
         ryo_language::absent(AbsenceCause::NotYetRead)
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, ()>> {
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::Instruments {
         ryo_language::absent(AbsenceCause::NotYetRead)
     }
 
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, ()>> {
+    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::Instruments {
         ryo_language::absent(AbsenceCause::NotYetRead)
     }
 {% for relation in ["package_dependency", "workspace_member", "source_dependency", "file_package", "analyzed_source"] %}
-    fn {{ relation }}(&self) -> Support<ManifestReader<ryo_language::{{ relation | pascal }}, ()>> {
+    fn {{ relation }}<Worker>(&self) -> Support<ManifestReader<ryo_language::{{ relation | pascal }}, (), Worker>> where Worker: ryo_language::Instruments {
         ryo_language::absent(AbsenceCause::NoManifests)
     }
 {% endfor -%}
@@ -448,14 +448,14 @@ impl ProjectUseCase for ProjectContract {
             derived: (),
         })
     }
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, ()>> { ryo_language::absent(AbsenceCause::NotYetRead) }
-    fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, ()>> { ryo_language::absent(AbsenceCause::NotYetRead) }
-    fn project_namespace_membership(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, ()>> { ryo_language::absent(AbsenceCause::NotYetRead) }
-    fn package_dependency(&self) -> Support<ManifestReader<ryo_language::PackageDependency, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn project_namespace_membership<Worker>(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
 }
 '''
 
@@ -499,14 +499,14 @@ impl<E> ProjectUseCase for ProjectContract<E> {
             derived: (),
         })
     }
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, ()>> { ryo_language::absent(AbsenceCause::NotYetRead) }
-    fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, ()>> { ryo_language::absent(AbsenceCause::NotYetRead) }
-    fn project_namespace_membership(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, ()>> { ryo_language::absent(AbsenceCause::NotYetRead) }
-    fn package_dependency(&self) -> Support<ManifestReader<ryo_language::PackageDependency, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
-    fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, ()>> { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn project_namespace_membership<Worker>(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::Instruments { ryo_language::absent(AbsenceCause::NoManifests) }
 }
 '''
 

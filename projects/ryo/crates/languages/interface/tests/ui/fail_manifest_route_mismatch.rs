@@ -10,8 +10,8 @@ ryo_language::reads! {
  }
 }
 
-fn relation<T: ManifestRoute<Entry, PackageDependency, Vec<FileId>>>() {}
-fn derived<T: ManifestRoute<Entry, WorkspaceMember, ()>>() {}
+fn relation<T: ManifestRoute<Entry, PackageDependency, Vec<FileId>, instrumentation::Off>>() {}
+fn derived<T: ManifestRoute<Entry, WorkspaceMember, (), instrumentation::Off>>() {}
 
 fn main() {
     relation::<ManifestDispatcher<instrumentation::Off>>();

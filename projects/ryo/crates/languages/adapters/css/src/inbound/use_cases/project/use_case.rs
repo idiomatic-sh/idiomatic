@@ -63,42 +63,68 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
         })
     }
 
-    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency>> {
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<PackageDependency, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest; it names no package, so no dependency of one.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember>> {
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest; it has no workspace of packages, so no member of one.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn source_dependency(&self) -> Support<ManifestReader<SourceDependency>> {
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest; it names no package manager, so no dependency on a source of one.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic>> {
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity>> {
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn project_namespace_membership(&self) -> Support<ManifestReader<ProjectNamespaceMembership>> {
+    fn project_namespace_membership<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn file_package(&self) -> Support<ManifestReader<FilePackage>> {
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest; it has no package a file belongs to.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource>> {
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: the CSS Syntax Module Level 3, §3 Tokenizing and Parsing CSS: a stylesheet is parsed from its text alone and the standard defines no manifest; it has no manifest that lists the sources of a package.
         absent(AbsenceCause::NoManifests)
     }

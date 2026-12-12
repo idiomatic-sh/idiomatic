@@ -6,7 +6,7 @@ use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath, ToolMessage,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine as _;
+use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
@@ -30,8 +30,11 @@ struct MemberPair {
 struct MembersReader;
 
 crate::reads! {
-    MembersReader => WorkspaceMember, manifests(Vec<MemberPair>) |input, _symbols|
-    model pairs: &[MemberPair] = (Some(input.derived.as_slice())) {
+    MembersReader => WorkspaceMember, manifests(Vec<MemberPair>) |input, _symbols, worker|
+    model pairs: &[MemberPair] = (worker.measure(
+        instrumentation::point_literal(b"test.members.model"),
+        || Some(input.derived.as_slice())
+    )) {
         each (pairs.iter().copied()) as pair {
             row {
                 workspace: value(pair.workspace),
@@ -95,7 +98,7 @@ impl PerFileProject for PerFileMockProjectUseCase {
 
 macro_rules! absent_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
-        $(fn $method(&self) -> Support<ManifestReader<$relation, Self::Derived>> {
+        $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
             absent(AbsenceCause::NoManifests)
         })*
     };
@@ -147,8 +150,13 @@ impl ProjectUseCase for MockProjectUseCase {
         }
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
-        reads_manifests::<MembersReader>()
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
+        reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
         package_dependency => ryo_relations::package_dependency::PackageDependency,
@@ -191,8 +199,13 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         })
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
-        reads_manifests::<MembersReader>()
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    where
+        Worker: instrumentation::Instruments,
+    {
+        reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
         package_dependency => ryo_relations::package_dependency::PackageDependency,
@@ -536,12 +549,18 @@ impl crate::ManifestPlan<MockProjectUseCase> for MemberPlan {
 }
 
 #[derive(Default, Clone)]
-struct MemberProbe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct MemberProbe(
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+);
 
 impl instrumentation::Instruments for MemberProbe {
     type Start = ();
 
     fn enter(&self, point: instrumentation::PointName) {
+        if point == instrumentation::point_literal(b"test.members.model") {
+            let _prior = self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if point
             == instrumentation::PointName::from(concat!(module_path!(), "::MembersReader.read"))
         {
@@ -596,6 +615,31 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
 }
 
 #[test]
+fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
+    fn run(engine: &impl ProjectEngine) {
+        let _result = engine
+            .project(
+                &sample_request().as_request(),
+                &mut Symbols::default(),
+                &mut Sink::default(),
+            )
+            .expect("empty manifest");
+    }
+    let typed = MemberProbe::default();
+    let registered = MemberProbe::default();
+    let project = || MockProjectUseCase {
+        mode: ProjectMode::Resolve(Vec::new(), Vec::new()),
+    };
+    let first = LinkedProject::<_, _, MemberPlan>::with_manifests(project(), typed.clone());
+    let second = LinkedProject::new(project(), registered.clone());
+    let calls = |probe: &MemberProbe| probe.1.load(std::sync::atomic::Ordering::Relaxed);
+    run(&first);
+    assert_eq!([calls(&typed), calls(&registered)], [1, 0]);
+    run(&second);
+    assert_eq!([calls(&typed), calls(&registered)], [1, 1]);
+}
+
+#[test]
 fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
     assert_eq!(
         size_of::<LinkedProject<MockProjectUseCase, MemberProbe, MemberPlan>>(),
@@ -614,7 +658,7 @@ fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
         size_of::<MockProjectUseCase>()
     );
     assert_eq!(
-        size_of::<ManifestReader<WorkspaceMember, Vec<MemberPair>>>(),
+        size_of::<ManifestReader<WorkspaceMember, Vec<MemberPair>, Off>>(),
         size_of::<usize>()
     );
 }

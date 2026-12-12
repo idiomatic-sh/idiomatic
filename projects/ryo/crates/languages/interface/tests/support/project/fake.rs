@@ -63,7 +63,7 @@ macro_rules! project_skip_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
+        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
             absent(AbsenceCause::NoManifests)
         }
     };
@@ -281,8 +281,13 @@ impl ProjectUseCase for FixtureProject {
         })
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
-        reads_manifests::<FixtureMembers>()
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<FixtureMembers, _>()
     }
 
     ryo_language::each_relation!(project_skip_workspace_member);

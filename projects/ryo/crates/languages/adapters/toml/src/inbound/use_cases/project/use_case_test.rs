@@ -51,14 +51,46 @@ fn subject((): Input) -> Result<Value, Failure> {
         notes: &[],
         wanted: &[],
     })?;
-    let reasons_ok = format!("{:?}", contract.module_identity()).contains("NotYetRead")
-        && format!("{:?}", contract.package_dependency()).contains("NoManifests")
-        && format!("{:?}", contract.workspace_member()).contains("NoManifests")
-        && format!("{:?}", contract.source_dependency()).contains("NoManifests")
-        && format!("{:?}", contract.manifest_diagnostic()).contains("NoManifests")
-        && format!("{:?}", contract.project_namespace_membership()).contains("NoManifests")
-        && format!("{:?}", contract.file_package()).contains("NoManifests")
-        && format!("{:?}", contract.analyzed_source()).contains("NoManifests")
+    let reasons_ok = format!(
+        "{:?}",
+        contract.module_identity::<crate::fixtures::contract::QuietKit>()
+    )
+    .contains("NotYetRead")
+        && format!(
+            "{:?}",
+            contract.package_dependency::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
+        && format!(
+            "{:?}",
+            contract.workspace_member::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
+        && format!(
+            "{:?}",
+            contract.source_dependency::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
+        && format!(
+            "{:?}",
+            contract.manifest_diagnostic::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
+        && format!(
+            "{:?}",
+            contract.project_namespace_membership::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
+        && format!(
+            "{:?}",
+            contract.file_package::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
+        && format!(
+            "{:?}",
+            contract.analyzed_source::<crate::fixtures::contract::QuietKit>()
+        )
+        .contains("NoManifests")
         && resolved.observed_entries == observed
         && resolved.consulted.is_empty()
         && resolved.unlisted.is_empty();

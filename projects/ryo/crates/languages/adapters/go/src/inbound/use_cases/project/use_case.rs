@@ -182,38 +182,67 @@ where
         })
     }
 
-    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, Linked>> {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency>()
-    }
-
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Linked>> {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>()
-    }
-
-    fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, Linked>> {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>()
-    }
-
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, Linked>> {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic>()
-    }
-
-    fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, Linked>> {
-        absent(AbsenceCause::NotYetRead)
-    }
-
-    fn project_namespace_membership(
+    fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked>> {
+    ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency, _>()
+    }
+
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
+    }
+
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::SourceDependency, _>()
+    }
+
+    fn manifest_diagnostic<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic, _>(
+        )
+    }
+
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         absent(AbsenceCause::NotYetRead)
     }
 
-    fn file_package(&self) -> Support<ManifestReader<FilePackage, Linked>> {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
+    fn project_namespace_membership<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        absent(AbsenceCause::NotYetRead)
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, Linked>> {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>()
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
+    }
+
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
+        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource, _>()
     }
 }
 

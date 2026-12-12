@@ -11,7 +11,13 @@ use core::marker::PhantomData;
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{AbsenceCause, Rows};
 
-fn noop_read(_: &ManifestInput<'_, ()>, _: &mut Symbols, _: &mut dyn Rows<WorkspaceMemberRow>) {}
+fn noop_read<Kit>(
+    _: &Kit,
+    _: &ManifestInput<'_, ()>,
+    _: &mut Symbols,
+    _: &mut dyn Rows<WorkspaceMemberRow>,
+) {
+}
 
 #[test]
 fn manifest_types_round_trip_and_format() {
@@ -49,7 +55,7 @@ fn manifest_types_round_trip_and_format() {
         "ManifestInput implements Debug"
     );
 
-    let reader = ManifestReader::<WorkspaceMember> {
+    let reader = ManifestReader::<WorkspaceMember, (), instrumentation::Off> {
         read: noop_read,
         relation: PhantomData,
     };

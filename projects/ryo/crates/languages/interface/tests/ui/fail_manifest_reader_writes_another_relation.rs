@@ -6,13 +6,14 @@ use ryo_language::{
 };
 
 fn read(
+    _: &instrumentation::Off,
     _input: &ManifestInput<'_, ()>,
     _symbols: &mut Symbols,
     _out: &mut dyn Rows<WorkspaceMemberRow>,
 ) {
 }
 
-const READER: ManifestReader<PackageDependency, ()> = ManifestReader {
+const READER: ManifestReader<PackageDependency, (), instrumentation::Off> = ManifestReader {
     read,
     relation: PhantomData,
 };

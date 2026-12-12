@@ -397,57 +397,99 @@ where
         })
     }
 
-    fn package_dependency(
+    fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked>> {
+    ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::PackageDependency,
+            _,
         >()
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked>> {
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember,
+            _,
         >()
     }
 
-    fn source_dependency(&self) -> Support<ManifestReader<ryo_language::SourceDependency, Linked>> {
+    fn source_dependency<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::SourceDependency, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::SourceDependency,
+            _,
         >()
     }
 
-    fn file_package(&self) -> Support<ManifestReader<ryo_language::FilePackage, Linked>> {
+    fn file_package<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::FilePackage, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::FilePackage,
+            _,
         >()
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked>> {
+    fn analyzed_source<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource,
+            _,
         >()
     }
 
-    fn manifest_diagnostic(
+    fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked>> {
+    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic,
+            _,
         >()
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked>> {
+    fn module_identity<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::ModuleIdentity,
+            _,
         >()
     }
 
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked>> {
+    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked, Worker>>
+    where
+        Worker: Instruments,
+    {
         ryo_language::reads_manifests::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::ProjectNamespaceMembership,
+            _,
         >()
     }
 }

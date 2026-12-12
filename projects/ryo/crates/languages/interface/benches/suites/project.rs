@@ -162,11 +162,11 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
             derived: &resolved.derived,
         };
         let mut counter = ProjectRowCounter::default();
-        ManifestRoute::<WorkspaceMembersReader, _, _>::emit(
+        ManifestRoute::<WorkspaceMembersReader, _, _, _>::emit(
             &ManifestDispatcher::new(Off),
             &WorkspaceMembersReader::READER,
             |item| {
-                (item.read)(&input, &mut Symbols::default(), &mut counter);
+                (item.read)(&Off, &input, &mut Symbols::default(), &mut counter);
             },
         );
         if counter.workspace_rows != workspace_rows {

@@ -89,30 +89,42 @@ pub const fn absent<T>(cause: AbsenceCause) -> Support<T> {
 
 /// Constructs a supported manifest reader verdict from a `reads!` item `I`.
 #[must_use = "discarding the support value drops the manifest reader"]
-pub const fn reads_manifests<I>() -> Support<ManifestReader<I::Relation, I::Derived>>
+pub const fn reads_manifests<I, Worker>() -> Support<ManifestReader<I::Relation, I::Derived, Worker>>
 where
-    I: ManifestItem,
+    I: ManifestItem<Worker>,
     CatalogMembership: From<[I::Relation; 0]>,
 {
     Support::reads(I::READER)
 }
 
 /// Declares how a language reads a manifest relation from its derived project model.
+/// An optional third binding in `|input, symbols, worker|` borrows the instruments
+/// supplied by the linked project, including while evaluating the model expression.
 #[macro_export]
 macro_rules! reads {
     (
         $item:ident => $relation:ty, manifests ($derived:ty)
-        |$input:ident, $symbols:ident|
+        |$input:ident, $symbols:ident| $($tail:tt)*
+    ) => {
+        $crate::reads! {
+            $item => $relation, manifests ($derived)
+            |$input, $symbols, _| $($tail)*
+        }
+    };
+    (
+        $item:ident => $relation:ty, manifests ($derived:ty)
+        |$input:ident, $symbols:ident, $worker:tt|
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
         impl $item {
             /// Invokes the declared manifest reader body when `$source` yields a derived model.
-            fn __read(
+            fn __read<Worker>(
+                $worker: &Worker,
                 $input: &$crate::ManifestInput<'_, $derived>,
                 $symbols: &mut $crate::Symbols,
                 out: &mut dyn $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
-            ) {
+            ) where Worker: $crate::Instruments {
                 if let ::core::option::Option::Some(model) = $source {
                     let $model: &$model_type = &model;
                     let mut scope = || -> ::core::option::Option<()> {
@@ -124,29 +136,29 @@ macro_rules! reads {
             }
         }
 
-        impl<Kit: $crate::Instruments> $crate::ManifestRoute<$item, $relation, $derived>
+        impl<Kit: $crate::Instruments> $crate::ManifestRoute<$item, $relation, $derived, Kit>
             for $crate::ManifestDispatcher<Kit>
         {
             #[inline]
             fn emit<Emit>(
                 &self,
-                _registered: &$crate::ManifestReader<$relation, $derived>,
+                _registered: &$crate::ManifestReader<$relation, $derived, Kit>,
                 emit: Emit,
-            ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived>),
+            ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, Kit>),
             {
                 self.measure($crate::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
-                )), || emit(&<$item as $crate::ManifestItem>::READER));
+                )), || emit(&<$item as $crate::ManifestItem<Kit>>::READER));
             }
         }
 
         impl $crate::declared::Manifest for $item {}
 
-        impl $crate::ManifestItem for $item {
+        impl<Kit> $crate::ManifestItem<Kit> for $item where Kit: $crate::Instruments {
             type Relation = $relation;
             type Derived = $derived;
 
-            const READER: $crate::ManifestReader<$relation, $derived> =
+            const READER: $crate::ManifestReader<$relation, $derived, Kit> =
                 $crate::ManifestReader {
                     read: Self::__read,
                     relation: ::core::marker::PhantomData,

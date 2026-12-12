@@ -206,7 +206,7 @@ pub(crate) fn read<Item>(
     files: &[(&str, &str)],
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<Derived = Linked>,
+    Item: ManifestItem<QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     read_requested::<Item>(
@@ -221,7 +221,7 @@ pub(crate) fn read_requested<Item>(
     wanted: Vec<Relation>,
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<Derived = Linked>,
+    Item: ManifestItem<QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let owned = request(files, wanted);
@@ -237,6 +237,7 @@ where
         };
         let mut symbols = Symbols::default();
         (Item::READER.read)(
+            &QuietKit,
             &ManifestInput {
                 request,
                 derived: &resolved.derived,

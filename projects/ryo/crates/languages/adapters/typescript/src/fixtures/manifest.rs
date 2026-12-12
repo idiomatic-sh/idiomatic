@@ -100,7 +100,7 @@ pub(crate) fn check<Item>(
     broken: &[&str],
     reports: &[(Option<u32>, &str)],
 ) where
-    Item: ManifestItem<Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
     CatalogMembership: From<[Item::Relation; 0]>,
     <Item::Relation as RelationsItem>::Row: Describe,
 {

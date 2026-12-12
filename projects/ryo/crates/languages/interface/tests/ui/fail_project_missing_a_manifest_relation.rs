@@ -16,9 +16,9 @@ macro_rules! all_but_package_dependency {
     };
     (@one package_dependency PackageDependency) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module(
+        fn $module<Worker>(
             &self,
-        ) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
+        ) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
             absent(AbsenceCause::NoManifests)
         }
     };

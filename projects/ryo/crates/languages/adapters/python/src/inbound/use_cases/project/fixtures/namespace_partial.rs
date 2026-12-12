@@ -94,7 +94,7 @@ fn run_namespace_case(
         request: &request,
         derived: &derived,
     };
-    (crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem::READER.read)(&input, &mut symbols, &mut output);
+    (crate::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem::READER.read)(&crate::fixtures::contract::QuietKit, &input, &mut symbols, &mut output);
     seen.push(format!("{:?}", output.rows == expected.len()));
     seen.push(format!(
         "{:?}",

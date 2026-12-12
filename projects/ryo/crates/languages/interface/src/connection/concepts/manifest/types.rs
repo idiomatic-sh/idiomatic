@@ -125,19 +125,19 @@ impl<D> fmt::Debug for ManifestInput<'_, D> {
 }
 
 /// Function pointer reader for one manifest relation `R` with derived state `D`.
-pub struct ManifestReader<R, D = ()>
+pub struct ManifestReader<R, D, I>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
 {
     /// Emits rows of relation `R` and interns names into `Symbols`.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    pub read: fn(&ManifestInput<'_, D>, &mut Symbols, &mut dyn Rows<<R as RelationsItem>::Row>),
+    pub read: fn(&I, &ManifestInput<'_, D>, &mut Symbols, &mut dyn Rows<<R as RelationsItem>::Row>),
     /// Phantom marker tying this reader to catalog relation `R`.
     pub relation: PhantomData<fn() -> R>,
 }
 
-impl<R, D> Clone for ManifestReader<R, D>
+impl<R, D, I> Clone for ManifestReader<R, D, I>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
@@ -147,14 +147,14 @@ where
     }
 }
 
-impl<R, D> Copy for ManifestReader<R, D>
+impl<R, D, I> Copy for ManifestReader<R, D, I>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
 {
 }
 
-impl<R, D> fmt::Debug for ManifestReader<R, D>
+impl<R, D, I> fmt::Debug for ManifestReader<R, D, I>
 where
     R: RelationsItem,
     CatalogMembership: From<[R; 0]>,
@@ -179,7 +179,7 @@ pub(crate) enum SupportAnswer<T> {
 pub struct Support<T>(pub(super) SupportAnswer<T>);
 
 /// Collection-member item implemented by `reads!` for a manifest relation.
-pub trait ManifestItem: Manifest
+pub trait ManifestItem<Worker>: Manifest
 where
     CatalogMembership: From<[Self::Relation; 0]>,
 {
@@ -189,6 +189,6 @@ where
     /// Derived project state produced by `ProjectUseCase::resolve`.
     type Derived: Send + Sync + 'static;
 
-    /// Static reader binding `Self::Derived` to `Self::Relation`.
-    const READER: ManifestReader<Self::Relation, Self::Derived>;
+    /// Bind the manifest body to the worker type selected by the composition root.
+    const READER: ManifestReader<Self::Relation, Self::Derived, Worker>;
 }

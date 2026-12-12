@@ -236,7 +236,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
 pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
@@ -250,7 +250,7 @@ pub(crate) fn read_requested<Item>(
 ) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();
@@ -305,6 +305,7 @@ where
         causes: Vec::new(),
     };
     (Item::READER.read)(
+        &crate::fixtures::contract::QuietKit,
         &ManifestInput {
             request: &request,
             derived: &resolved.derived,

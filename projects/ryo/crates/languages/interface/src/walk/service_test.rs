@@ -175,7 +175,7 @@ struct StubProjectUseCase;
 
 macro_rules! absent_unit_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
-        $(fn $method(&self) -> Support<ManifestReader<$relation, ()>> {
+        $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, (), Worker>> where Worker: instrumentation::Instruments {
             absent(AbsenceCause::NoManifests)
         })*
     };

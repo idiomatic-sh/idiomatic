@@ -50,7 +50,7 @@ macro_rules! all_but_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
+        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
             absent(AbsenceCause::NoManifests)
         }
     };
@@ -80,8 +80,8 @@ impl ProjectUseCase for DeclaredProject {
         Ok(Resolved::default())
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
-        reads_manifests::<Members>()
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
+        reads_manifests::<Members, _>()
     }
 
     ryo_language::each_relation!(all_but_workspace_member);
@@ -89,5 +89,5 @@ impl ProjectUseCase for DeclaredProject {
 
 fn main() {
     let project = DeclaredProject;
-    let _support = project.workspace_member();
+    let _support = project.workspace_member::<instrumentation::Off>();
 }

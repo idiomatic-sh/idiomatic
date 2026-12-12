@@ -53,7 +53,7 @@ impl Rows<WorkspaceMemberRow> for KeptMembers {
 
 #[test]
 fn reads_macro_filters_rows_and_emits_partials() {
-    let support = reads_manifests::<FilteredMembers>();
+    let support = reads_manifests::<FilteredMembers, _>();
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
@@ -90,7 +90,7 @@ fn reads_macro_filters_rows_and_emits_partials() {
     };
     let mut symbols = Symbols::default();
     let mut kept = KeptMembers::default();
-    (reader.read)(&input, &mut symbols, &mut kept);
+    (reader.read)(&instrumentation::Off, &input, &mut symbols, &mut kept);
 
     assert_eq!(
         kept.rows,
@@ -170,7 +170,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
     assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
 
-    let support = reads_manifests::<SymbolModelItem>();
+    let support = reads_manifests::<SymbolModelItem, _>();
     let SupportAnswer::Reads(reader) = support.as_answer() else {
         panic!("reads_manifests must produce Reads");
     };
@@ -196,7 +196,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     };
     let mut symbols = Symbols::default();
     let mut kept = KeptMembers::default();
-    (reader.read)(&input, &mut symbols, &mut kept);
+    (reader.read)(&instrumentation::Off, &input, &mut symbols, &mut kept);
     assert_eq!(
         kept.rows,
         vec![WorkspaceMemberRow {

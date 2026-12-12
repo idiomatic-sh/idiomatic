@@ -7,18 +7,19 @@ use ryo_language::{
 
 struct ByHand;
 
-fn read(
+fn read<Kit: instrumentation::Instruments>(
+    _: &Kit,
     _input: &ManifestInput<'_, ()>,
     _symbols: &mut Symbols,
     _out: &mut dyn Rows<WorkspaceMemberRow>,
 ) {
 }
 
-impl ManifestItem for ByHand {
+impl<Kit: instrumentation::Instruments> ManifestItem<Kit> for ByHand {
     type Relation = WorkspaceMember;
     type Derived = ();
 
-    const READER: ManifestReader<WorkspaceMember, ()> = ManifestReader {
+    const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader {
         read,
         relation: PhantomData,
     };

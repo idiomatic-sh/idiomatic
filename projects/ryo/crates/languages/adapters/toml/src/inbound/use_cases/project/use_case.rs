@@ -68,43 +68,79 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
         })
     }
 
-    fn package_dependency(&self) -> Support<ManifestReader<PackageDependency, Self::Derived>> {
+    fn package_dependency<Worker>(
+        &self,
+    ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn workspace_member(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived>> {
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn source_dependency(&self) -> Support<ManifestReader<SourceDependency, Self::Derived>> {
+    fn source_dependency<Worker>(
+        &self,
+    ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn manifest_diagnostic(&self) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived>> {
+    fn manifest_diagnostic<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn module_identity(&self) -> Support<ManifestReader<ModuleIdentity, Self::Derived>> {
+    fn module_identity<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         absent(AbsenceCause::NotYetRead)
     }
 
-    fn project_namespace_membership(
+    fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived>> {
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn file_package(&self) -> Support<ManifestReader<FilePackage, Self::Derived>> {
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }
 
-    fn analyzed_source(&self) -> Support<ManifestReader<AnalyzedSource, Self::Derived>> {
+    fn analyzed_source<Worker>(
+        &self,
+    ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::Instruments,
+    {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
         absent(AbsenceCause::NoManifests)
     }

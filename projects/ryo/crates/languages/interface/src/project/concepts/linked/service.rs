@@ -39,13 +39,13 @@ macro_rules! manifest_readings {
             P: ProjectUseCase,
             I: Instruments,
             D: ManifestPlan<P>,
-            ManifestDispatcher<I>: ManifestRoutes<P, D>,
+            ManifestDispatcher<I>: ManifestRoutes<P, D, I>,
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
                     if let SupportAnswer::Reads(reader) = language.project.$module().as_answer() {
-                        ManifestRoute::<D::$variant, _, _>::emit(&language.dispatcher, reader, |item| {
-                            (item.read)(input, symbols, out);
+                        ManifestRoute::<D::$variant, _, _, I>::emit(&language.dispatcher, reader, |item| {
+                            (item.read)(&language.dispatcher.instruments, input, symbols, out);
                         });
                     }
                 }
@@ -53,12 +53,13 @@ macro_rules! manifest_readings {
         }
 
         /// Returns static project coverage for `relation`.
-        fn manifest_coverage<P>(language: &P, relation: Relation) -> Coverage
+        fn manifest_coverage<P, I>(language: &P, relation: Relation) -> Coverage
         where
-            P: ProjectUseCase + ?Sized,
+            I: Instruments,
+    P: ProjectUseCase + ?Sized,
         {
             match relation {
-                $( Relation::$variant => match language.$module().as_answer() {
+                $( Relation::$variant => match language.$module::<I>().as_answer() {
                     SupportAnswer::Reads(_) => Coverage::Answers,
                     SupportAnswer::NotInThisLanguage(cause) => Coverage::Absent(*cause),
                 }, )*
@@ -89,21 +90,6 @@ where
         && wanted
             .iter()
             .any(|relation| P::PerFile::RELATIONS.contains(relation))
-    {
-        WantedMatch::Matched
-    } else {
-        WantedMatch::Unmatched
-    }
-}
-
-/// Reports whether `wanted` intersects the manifest relations declared as supported by `language`.
-fn wants_any_supported<P>(language: &P, wanted: &[Relation]) -> WantedMatch
-where
-    P: ProjectUseCase + ?Sized,
-{
-    if wanted
-        .iter()
-        .any(|&relation| manifest_coverage(language, relation) == Coverage::Answers)
     {
         WantedMatch::Matched
     } else {
@@ -156,15 +142,15 @@ impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
     ryo_relations::each_relation!(registered_readers);
 }
 
-impl<R, D, I> ManifestRoute<RegisteredManifest, R, D> for ManifestDispatcher<I>
+impl<R, D, I> ManifestRoute<RegisteredManifest, R, D, I> for ManifestDispatcher<I>
 where
     R: ryo_relations::RelationsItem,
     ryo_relations::CatalogMembership: From<[R; 0]>,
 {
     #[inline]
-    fn emit<F>(&self, registered: &ManifestReader<R, D>, emit: F)
+    fn emit<F>(&self, registered: &ManifestReader<R, D, I>, emit: F)
     where
-        F: FnOnce(&ManifestReader<R, D>),
+        F: FnOnce(&ManifestReader<R, D, I>),
     {
         emit(registered);
     }
@@ -175,8 +161,20 @@ where
     P: ProjectUseCase,
     I: Instruments,
     D: ManifestPlan<P>,
-    ManifestDispatcher<I>: ManifestRoutes<P, D>,
+    ManifestDispatcher<I>: ManifestRoutes<P, D, I>,
 {
+    /// Skip manifest resolution when no requested relation is supported by this project.
+    fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
+        if wanted
+            .iter()
+            .any(|&relation| self.coverage(relation) == Coverage::Answers)
+        {
+            WantedMatch::Matched
+        } else {
+            WantedMatch::Unmatched
+        }
+    }
+
     /// Bind the concrete project and its chosen manifest plan to the root kit.
     #[must_use = "discarding the linked project drops its manifest dispatch plan"]
     pub fn with_manifests(project: P, instruments: I) -> Self {
@@ -191,12 +189,12 @@ where
 impl<P, I, D> ProjectEngine for LinkedProject<P, I, D>
 where
     D: ManifestPlan<P>,
-    ManifestDispatcher<I>: ManifestRoutes<P, D>,
+    ManifestDispatcher<I>: ManifestRoutes<P, D, I>,
     P: ProjectUseCase,
     I: Instruments,
 {
     fn coverage(&self, relation: Relation) -> Coverage {
-        manifest_coverage(&self.project, relation)
+        manifest_coverage::<_, I>(&self.project, relation)
     }
 
     fn per_file_support(&self) -> PerFileSupport {
@@ -293,7 +291,7 @@ where
         let instruments = &self.dispatcher.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
-        if wants_any_supported(&self.project, request.wanted) == WantedMatch::Unmatched {
+        if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {
             instruments.outcome(point, OutcomeName::from(LanguageOutcome::Resolved));
             instruments.leave(
                 start,
@@ -349,7 +347,7 @@ where
     }
 
     fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
-        if wants_any_supported(&self.project, request.wanted) == WantedMatch::Unmatched {
+        if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {
             return;
         }
         crate::project::service::ProjectEntryService::new(&self.dispatcher.instruments).collect(

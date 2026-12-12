@@ -209,9 +209,9 @@ macro_rules! absent_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module(
+            fn $module<Worker>(
                 &self,
-            ) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived>> {
+            ) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
                 absent(AbsenceCause::NoSuchConstruct)
             }
         )*

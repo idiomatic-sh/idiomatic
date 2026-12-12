@@ -32,7 +32,7 @@ macro_rules! no_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived>> {
+            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
                 absent(AbsenceCause::NoManifests)
             }
         )*
