@@ -79,8 +79,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_by(|_| ManifestReadingPep621Adapter, files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    declared_by(
+        |_| ManifestReadingPep621Adapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 /// Which of the file's cases a row runs.

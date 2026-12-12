@@ -29,7 +29,7 @@ impl ReaderFactory for PepReaders {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let adapter = pep621();
+        let adapter = pep621(QuietKit);
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;

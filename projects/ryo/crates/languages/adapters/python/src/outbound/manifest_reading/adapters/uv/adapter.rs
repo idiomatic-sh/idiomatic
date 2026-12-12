@@ -14,9 +14,12 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `uv` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingUvAdapter;
+pub(crate) struct ManifestReadingUvAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}
 
-impl ManifestReadingPort for ManifestReadingUvAdapter {
+impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingUvAdapter<I> {
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -35,20 +38,29 @@ impl ManifestReadingPort for ManifestReadingUvAdapter {
     }
 
     fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead {
-        if demand == MetadataDemand::Diagnostics {
-            return ManifestRead {
-                declaration: None,
-                validation: None,
-                consulted: Vec::new(),
-            };
-        }
-        ManifestRead {
-            declaration: Some(declared(
-                &ManifestPath(manifest.path.as_ref().into()),
-                ryo_language::NameText::from(manifest.text.as_ref()),
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ManifestReadingUvAdapter.read)
             )),
-            validation: None,
-            consulted: Vec::new(),
-        }
+            || {
+                if demand == MetadataDemand::Diagnostics {
+                    return ManifestRead {
+                        declaration: None,
+                        validation: None,
+                        consulted: Vec::new(),
+                    };
+                }
+                ManifestRead {
+                    declaration: Some(declared(
+                        &ManifestPath(manifest.path.as_ref().into()),
+                        ryo_language::NameText::from(manifest.text.as_ref()),
+                    )),
+                    validation: None,
+                    consulted: Vec::new(),
+                }
+            },
+        )
     }
 }

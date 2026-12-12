@@ -1,0 +1,2 @@
+[File("Pipfile"), File(""), Name("requests"), Name("requests"), Name("normal"), Name(""), Flag(Lowered), Name("registry"), Name("==2.30"), Flag(Raised), Name(""), Name(""), Name(""), Name(""), Name(""), Name("")]
+partials []

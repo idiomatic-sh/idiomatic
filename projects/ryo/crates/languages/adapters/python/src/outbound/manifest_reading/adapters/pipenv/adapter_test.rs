@@ -31,13 +31,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingPipenvAdapter.claims(&FilePath::from(String::from(path)))
+    ManifestReadingPipenvAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |_| ManifestReadingPipenvAdapter,
+        |_| ManifestReadingPipenvAdapter {
+            instruments: crate::fixtures::contract::QuietKit,
+        },
         Sample {
             path: "app/Pipfile",
             readable: "[packages]\nrequests = \"*\"\n",

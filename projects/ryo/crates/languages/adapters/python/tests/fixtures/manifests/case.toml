@@ -1,6 +1,6 @@
 corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
 engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
-producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented."
 
 [[files]]
 path = "analyzed_source.txt"
@@ -92,7 +92,108 @@ path = "workspace_member.txt"
 roles = ["expected"]
 sha256 = "cd7bf492ca56aa70354bf2a9ddd1e9f47555be5077c3226ffda6cac6ec701be0"
 
+[[files]]
+path = "pep621-valid/pyproject.toml"
+roles = ["input"]
+sha256 = "61641c3d47a77349a99e2bcd61a6460db6231420d25c1f857624850007f665af"
+
+[[files]]
+path = "poetry-valid/pyproject.toml"
+roles = ["input"]
+sha256 = "cf5dfb56ee95313f35a1705d46a380b23f99ac81401a400ed23e387b1d691784"
+
+[[files]]
+path = "poetry-invalid/pyproject.toml"
+roles = ["input"]
+sha256 = "63e0cdac22fc9141cb5d8e081061b33f0a0b606cf909b7bbd9478ecc5d610ad7"
+
+[[files]]
+path = "uv-valid/pyproject.toml"
+roles = ["input"]
+sha256 = "9711a69dfceb7379a01b705d978e396b5aa5b31facf8cd329d7ae05a81f68e80"
+
+[[files]]
+path = "uv-invalid/pyproject.toml"
+roles = ["input"]
+sha256 = "38680357d901ed305aed65b3ffe7790c952a1f161cf7ce91984f288256df2d38"
+
+[[files]]
+path = "pip-valid/requirements.txt"
+roles = ["input"]
+sha256 = "da383f152caa6f4e01ce843a19746994fc5475122fdb846374d868ce91236dab"
+
+[[files]]
+path = "pip-invalid/requirements.txt"
+roles = ["input"]
+sha256 = "f8cb3baf12c313579bcd24d3a2863c658927bf696068f16129d53775d6d2c9c4"
+
+[[files]]
+path = "pipenv-valid/Pipfile"
+roles = ["input"]
+sha256 = "27348c51f0abe51c6211cecbd421bd8b259e19d76373d80654fb9e8ee4b3157e"
+
+[[files]]
+path = "pipenv-invalid/Pipfile"
+roles = ["input"]
+sha256 = "b305875e6d7eb1eb954c0cd5a5e4161bac9e83a856865a8f6c7bef1112f95af8"
+
+# Parser cases recorded at ad635e6a3a1b285981c1425ad146f10053a3fc63 before adapter instrumentation.
+[[files]]
+path = "pep621-valid.txt"
+roles = ["expected"]
+sha256 = "c2e87432322e5bf93f133283e91dbddce07761f984be9bd5fd4e95afd8b24161"
+
+[[files]]
+path = "poetry-valid.txt"
+roles = ["expected"]
+sha256 = "2057b6f3988b43ebbc10061b3cfcaa6c6a82964d07e313a87b9fe2e19cd7836c"
+
+[[files]]
+path = "poetry-invalid.txt"
+roles = ["expected"]
+sha256 = "8bbdf0f0ed01e7a4eeea0e56f1810ff70fa4c97044da8d5c95cebf244a5d58c6"
+
+[[files]]
+path = "uv-valid.txt"
+roles = ["expected"]
+sha256 = "7f204bdef54296f500e10814b56c60826be71569695f01922fcdf2f383065c8f"
+
+[[files]]
+path = "uv-invalid.txt"
+roles = ["expected"]
+sha256 = "70ef2f12ed5310ae3f9e8b61b9468c95a0a1fa10b495ed2b138c8b774cc792ec"
+
+[[files]]
+path = "pip-valid.txt"
+roles = ["expected"]
+sha256 = "c666389a308b5d8d45d46ebf3e64fe11481e2cf9cb0b61c3304fa38b8a9a05d0"
+
+[[files]]
+path = "pip-invalid.txt"
+roles = ["expected"]
+sha256 = "821f36d4d55875849b99364917e69216818a40cebdbf1cb8a96d89822fddffeb"
+
+[[files]]
+path = "pipenv-valid.txt"
+roles = ["expected"]
+sha256 = "344855d472ca6220e89acccbf1a5db248d9a58137eacc5b2a07e7d52f419d3a0"
+
+[[files]]
+path = "pipenv-invalid.txt"
+roles = ["expected"]
+sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
+
 [components]
+"parser.pep621.valid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
+"parser.pep621.invalid" = "src/outbound/manifest_reading/adapters/pep621/adapter.rs"
+"parser.poetry.valid" = "src/outbound/manifest_reading/adapters/poetry/adapter.rs"
+"parser.poetry.invalid" = "src/outbound/manifest_reading/adapters/poetry/adapter.rs"
+"parser.uv.valid" = "src/outbound/manifest_reading/adapters/uv/adapter.rs"
+"parser.uv.invalid" = "src/outbound/manifest_reading/adapters/uv/adapter.rs"
+"parser.pip.valid" = "src/outbound/manifest_reading/adapters/pip/adapter.rs"
+"parser.pip.invalid" = "src/outbound/manifest_reading/adapters/pip/adapter.rs"
+"parser.pipenv.valid" = "src/outbound/manifest_reading/adapters/pipenv/adapter.rs"
+"parser.pipenv.invalid" = "src/outbound/manifest_reading/adapters/pipenv/adapter.rs"
 "manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
 "manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
 "manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
@@ -103,6 +204,16 @@ sha256 = "cd7bf492ca56aa70354bf2a9ddd1e9f47555be5077c3226ffda6cac6ec701be0"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"parser.pep621.valid" = 1
+"parser.pep621.invalid" = 1
+"parser.poetry.valid" = 1
+"parser.poetry.invalid" = 1
+"parser.uv.valid" = 1
+"parser.uv.invalid" = 1
+"parser.pip.valid" = 1
+"parser.pip.invalid" = 1
+"parser.pipenv.valid" = 1
+"parser.pipenv.invalid" = 1
 "manifest.analyzed_source" = 1
 "manifest.file_package" = 1
 "manifest.manifest_diagnostic" = 1
@@ -113,6 +224,16 @@ sha256 = "cd7bf492ca56aa70354bf2a9ddd1e9f47555be5077c3226ffda6cac6ec701be0"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"parser.pep621.valid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+"parser.pep621.invalid" = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+"parser.poetry.valid" = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+"parser.poetry.invalid" = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+"parser.uv.valid" = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+"parser.uv.invalid" = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+"parser.pip.valid" = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+"parser.pip.invalid" = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+"parser.pipenv.valid" = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
+"parser.pipenv.invalid" = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
 "manifest.analyzed_source" = "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 "manifest.file_package" = "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
 "manifest.manifest_diagnostic" = "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
@@ -167,5 +288,65 @@ counts = {}
 [[points]]
 operation = "manifest.workspace_member"
 point = "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pep621.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pep621.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.poetry.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.poetry.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.uv.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.uv.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pip.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pip.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pipenv.valid"
+point = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "parser.pipenv.invalid"
+point = "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read"
 calls = 1
 counts = {}

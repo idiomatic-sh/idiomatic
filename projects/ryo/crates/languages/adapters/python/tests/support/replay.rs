@@ -442,6 +442,26 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
         WorkspaceMember, "workspace_member", "workspace",
             "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read";
+        PackageDependency, "pep621-valid", "pep621-valid",
+            "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read" as "parser.pep621.valid";
+        ManifestDiagnostic, "manifest_diagnostic", "invalid-project",
+            "ryo_python::outbound::manifest_reading::adapters::pep621::adapter::ManifestReadingPep621Adapter.read" as "parser.pep621.invalid";
+        PackageDependency, "poetry-valid", "poetry-valid",
+            "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read" as "parser.poetry.valid";
+        PackageDependency, "poetry-invalid", "poetry-invalid",
+            "ryo_python::outbound::manifest_reading::adapters::poetry::adapter::ManifestReadingPoetryAdapter.read" as "parser.poetry.invalid";
+        PackageDependency, "uv-valid", "uv-valid",
+            "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read" as "parser.uv.valid";
+        PackageDependency, "uv-invalid", "uv-invalid",
+            "ryo_python::outbound::manifest_reading::adapters::uv::adapter::ManifestReadingUvAdapter.read" as "parser.uv.invalid";
+        PackageDependency, "pip-valid", "pip-valid",
+            "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read" as "parser.pip.valid";
+        ManifestDiagnostic, "pip-invalid", "pip-invalid",
+            "ryo_python::outbound::manifest_reading::adapters::pip::adapter::ManifestReadingPipAdapter.read" as "parser.pip.invalid";
+        PackageDependency, "pipenv-valid", "pipenv-valid",
+            "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read" as "parser.pipenv.valid";
+        PackageDependency, "pipenv-invalid", "pipenv-invalid",
+            "ryo_python::outbound::manifest_reading::adapters::pipenv::adapter::ManifestReadingPipenvAdapter.read" as "parser.pipenv.invalid";
     );
     Ok(())
 }

@@ -40,11 +40,11 @@ impl ReaderFactory for AllReaders {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let pep621_reader = pep621();
-        let uv_reader = uv();
-        let poetry_reader = poetry();
-        let pip_reader = pip(AvailableManifests(available.to_vec()));
-        let pipenv_reader = pipenv();
+        let pep621_reader = pep621(QuietKit);
+        let uv_reader = uv(QuietKit);
+        let poetry_reader = poetry(QuietKit);
+        let pip_reader = pip(QuietKit, AvailableManifests(available.to_vec()));
+        let pipenv_reader = pipenv(QuietKit);
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
