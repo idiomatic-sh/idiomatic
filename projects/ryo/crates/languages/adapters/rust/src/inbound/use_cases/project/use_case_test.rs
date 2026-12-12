@@ -42,6 +42,8 @@ enum Given {
     InvalidWorkspaceGlob,
     /// An unparsable `.cargo/config.toml` on disk is surfaced in `resolved.refused`.
     UnparsableCargoConfig,
+    /// Legacy config in the parent sets the output directory and shadows malformed modern config.
+    ParentTargetDirectory,
 }
 
 /// What a row of the cases is given.
@@ -183,6 +185,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         ]),
     },
     Case {
+        name: CaseName("a_parent_cargo_config_places_outputs_relative_to_its_own_directory"),
+        word: Word::Succeeds,
+        input: || Given::ParentTargetDirectory,
+        expect: Expect::Value(&[Wrote {
+            relation: ryo_language::Relation::FilePackage,
+            reading: Reading {
+                rows: &[
+                    &[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")],
+                    &[want_file("a/src/lib.rs"), want_file("a/Cargo.toml")],
+                ],
+                causes: &[],
+            },
+        }]),
+    },
+    Case {
         name: CaseName("an_unparsable_cargo_config_is_surfaced_as_refused"),
         word: Word::Succeeds,
         input: || Given::UnparsableCargoConfig,
@@ -314,6 +331,19 @@ fn prepare_case(given: Given) -> PreparedCase {
             )
         }
         Given::Nothing | Given::TwoRoots | Given::UnparsableCargoConfig => (Vec::new(), Vec::new()),
+        Given::ParentTargetDirectory => {
+            wanted = vec![ryo_language::Relation::FilePackage];
+            files = ["a/Cargo.toml", "a/out/generated.rs", "a/src/lib.rs"]
+                .map(|path| ryo_language::FilePath::from(path.to_owned()))
+                .to_vec();
+            (
+                vec![
+                    (".cargo/config", "[build]\ntarget-dir = \"a/out\"\n"),
+                    (".cargo/config.toml", "[build\nbroken"),
+                ],
+                vec![manifest("a/Cargo.toml", "[package]\nname = \"a\"\n")],
+            )
+        }
         Given::InvalidWorkspaceGlob => {
             let bad_glob = vec![
                 ("Cargo.toml", "[workspace]\nmembers = [\"crates/[x\"]\n"),
