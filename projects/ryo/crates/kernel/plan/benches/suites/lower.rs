@@ -509,10 +509,24 @@ impl<T: RuleTarget> ReplayCase<ryo_replay::RecordingKit> for PrimaryRuleReplay<T
 }
 
 /// Cut a corpus query whose emitted rows feed a project dependency join.
-pub(crate) struct CrossingReplay;
-
-impl ReplayCase<ryo_replay::RecordingKit> for CrossingReplay {
+pub(crate) struct DependencyCut;
+impl RuleTarget for DependencyCut {
     const OPERATION: OperationId = OperationId::new("plan.dependency-cut");
+    const POINT: &'static str = RuleCut::POINT;
+}
+
+/// Collect just the columns and key predicates that cross the cut.
+pub(crate) struct ProjectCrossing;
+impl RuleTarget for ProjectCrossing {
+    const OPERATION: OperationId = OperationId::new("plan.project-crossing");
+    const POINT: &'static str = "ryo_plan::partition::concepts::filters::service::project_crossing";
+}
+
+/// Verify the crossing produced for a project dependency join.
+pub(crate) struct CrossingReplay<T>(PhantomData<T>);
+
+impl<T: RuleTarget> ReplayCase<ryo_replay::RecordingKit> for CrossingReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
     type Prepared = LowerInput<ryo_replay::ComponentKit>;
     type Expected = Vec<String>;
     type Output<'a> = Plan;
@@ -534,7 +548,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for CrossingReplay {
         }
         Ok(Preparation {
             prepared: LowerInput {
-                service: service(kit.at_point(RuleCut::POINT)),
+                service: service(kit.at_point(T::POINT)),
                 inputs,
             },
             expected: expected_lines(capture, "CROSSING\t")?,

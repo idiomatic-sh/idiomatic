@@ -80,7 +80,12 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::lower::PrimaryRuleReplay<suites::lower::RuleCut>>(
         &subject_dir,
     )?;
-    suite.run_corpus_matrix::<suites::lower::CrossingReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::lower::CrossingReplay<suites::lower::DependencyCut>>(
+        &subject_dir,
+    )?;
+    suite.run_corpus_matrix::<suites::lower::CrossingReplay<suites::lower::ProjectCrossing>>(
+        &subject_dir,
+    )?;
     suite.finish()
 }
 

@@ -1,9 +1,9 @@
 //! Unit tests for crossing column projection and literal-key filter extraction.
 
-use crate::cases::single_pack;
+use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
-use crate::partition::concepts::filters::service::{crossing_columns, crossing_keys};
+use crate::partition::concepts::filters::service::CrossingFilters;
 use instrumentation::Off;
 use ryo_operators::{OperatorCatalogService, RuleOrdinal, StepNumber};
 use ryo_relations::CatalogService;
@@ -24,8 +24,18 @@ fn crossing_filters_extract_read_columns_and_symbol_keys() {
     });
     let last = StepNumber::from(calls(&expanded.steps).len() - 1);
     let src = StepNumber::from(1_usize);
-    let cols = crossing_columns(&expanded.steps, RuleOrdinal::from(0_u32), src, &[last]);
-    assert!(!cols.0.is_empty());
-    let keys = crossing_keys(&expanded.steps, RuleOrdinal::from(0_u32), src, &[last]);
-    assert_eq!(keys.len(), 1);
+    let log = TestEventLog::default();
+    let owner = CrossingFilters::new(log.clone());
+    let result = owner.project_crossing(&expanded.steps, RuleOrdinal::from(0_u32), src, &[last]);
+    let kept: Vec<_> = result.columns.0.iter().copied().map(u32::from).collect();
+    assert_eq!(kept, vec![0, 1, 2, 3]);
+    let [key] = result.keys.as_slice() else {
+        panic!("expected one literal key")
+    };
+    assert_eq!(u32::from(key.column), 1);
+    let text: &[u8] = crate::partition::service::bytes(&key.text).into();
+    assert_eq!(text, b"target");
+    let point = "ryo_plan::partition::concepts::filters::service::project_crossing";
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
 }
