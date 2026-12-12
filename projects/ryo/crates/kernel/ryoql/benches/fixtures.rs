@@ -192,3 +192,17 @@ pub(crate) fn documents(capture: &Capture) -> Result<Vec<QueryRequest>, ReplayEr
 pub(crate) fn fixtures() -> Result<Vec<QueryRequest>, ReplayError> {
     documents(&Capture::load(&manifest())?)
 }
+
+/// Restore the one-call control used to isolate work repeated by the full rule pack.
+pub(crate) fn invocation(capture: &Capture) -> Result<QueryRequest, ReplayError> {
+    let catalog = catalog_from(capture, "controls/module.list")?;
+    let source = text(capture, "controls/invoke.ryoql")?;
+    let text = with_modules("invoke".into(), source.into(), &catalog)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    Ok(QueryRequest {
+        text,
+        named: Vec::new(),
+        observations: Vec::new(),
+        hosted: Vec::new(),
+    })
+}

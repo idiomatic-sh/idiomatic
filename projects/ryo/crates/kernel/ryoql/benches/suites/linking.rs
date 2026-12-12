@@ -44,3 +44,49 @@ impl<I: Instruments> ReplayCase<I> for LinkingReplay<I> {
         );
     }
 }
+
+/// Check the original import and invocation byte ranges on the expanded result.
+pub(crate) struct CallLinkReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for CallLinkReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.call-link");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::check::invocation(
+            capture,
+            kit.at_point("ryo_ryoql::linking::service::link_call"),
+            "invocation",
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        super::check::compare(
+            expected,
+            actual,
+            checks,
+            "import-and-call-sites",
+            |query, rows| {
+                for origin in query.linked.step_origins.values() {
+                    for site in ryo_ryoql::syntax::service::sites(&origin.trace) {
+                        rows.push(format!(
+                            "invocation\t{}\t{}\t{}\t{}",
+                            site.source_id,
+                            site.target_id,
+                            usize::from(site.span.start),
+                            usize::from(site.span.end)
+                        ));
+                    }
+                }
+            },
+        );
+    }
+}

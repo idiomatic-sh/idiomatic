@@ -12,6 +12,7 @@ request_sha256 = "357df7c74b7f416261c186f9d71d57a133b8a94ebe00a6069db5bb9e1e9cc5
 findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d447e6"
 
 [components]
+"ryoql.call-link" = "src/linking/service.rs"
 "ryoql.first-use" = "src/operation_shapes/service.rs"
 "ryoql.missing-emit" = "src/validation/service.rs"
 "ryoql.root-link" = "src/expanding/service.rs"
@@ -24,6 +25,7 @@ findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d44
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.call-link" = 1
 "ryoql.first-use" = 1
 "ryoql.missing-emit" = 1
 "ryoql.root-link" = 1
@@ -52,6 +54,21 @@ findings_sha256 = "4f4838cd18ff06f66c6decf542be9c3ea3ff7cf38e99604ad265383f17d44
 "ryoql.check" = 2
 "ryoql.parse.modules" = 2
 "ryoql.syntax.root" = 2
+
+[[files]]
+path = "controls/module.list"
+roles = ["input"]
+sha256 = "46a08c59cd2c96a717d0356185cd2b2abbf1c58a0d802fbf012e62dfd5dfffec"
+
+[[files]]
+path = "controls/keep.ryoql"
+roles = ["input"]
+sha256 = "b16046defcbd0ebcb3394b8e495dfa05993db6b7848625a249d96e5ebb1cb412"
+
+[[files]]
+path = "controls/invoke.ryoql"
+roles = ["input"]
+sha256 = "e5a244998bc77bf659dc5839a9bc19ca8a92388a5a0809d1af4342b22a489391"
 
 [[files]]
 path = "controls/locate.word"
@@ -151,7 +168,7 @@ sha256 = "2982e2b72a352abc04c244b65ca1aab6cf7a12775ca6afd0b94ce875e56d5ddb"
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "d9c24094f8a05512912bfdcfda7a7f8aa15ce70101e32efc99e5ef362ba8b1cc"
+sha256 = "dde484c436aa0896beb4a81c0f2dacbb559d699767a4efdecb8760b6fd28fe20"
 
 [[files]]
 path = "named-schema.capture"
@@ -1343,7 +1360,92 @@ point = "ryo_ryoql::operation_shapes::service::operators_used"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "ryoql.call-link"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 20
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::linking::service::link_call"
+calls = 17
+counts = {}
+
 [expected_outputs]
+"ryoql.call-link" = ["import-and-call-sites"]
 "ryoql.first-use" = ["first-use-operator-roles"]
 "ryoql.missing-emit" = ["missing-emit-location"]
 "ryoql.root-link" = ["ordered-expanded-step-names", "linked-origin-and-trace-depth"]

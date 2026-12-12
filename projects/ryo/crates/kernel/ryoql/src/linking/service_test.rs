@@ -68,3 +68,35 @@ fn a_located_refusal_keeps_its_source_span_and_message() {
         matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(crate::syntax::service::query_source_id_text(&origin.source_id)) == "root" && crate::program::service::spelling(message) == "refused")
     );
 }
+
+#[test]
+fn nested_calls_append_both_sites_and_balance_failed_resolution() {
+    let kit = instrumentation::recording::Recorder::default();
+    let links = super::service::CallLinks::new(&kit);
+    let root = QuerySourceId::from(crate::QueryView::from("root"));
+    let parent = links
+        .link_call(&root, &import("parent"), crate::cases::span(15, 20), &[])
+        .expect("root import");
+    let child = links
+        .link_call(
+            &parent.target,
+            &import("child"),
+            crate::cases::span(24, 27),
+            &parent.trace,
+        )
+        .expect("child import");
+    assert_eq!(child.trace.len(), 4);
+    assert_eq!(&child.trace[..2], parent.trace.as_ref());
+    assert_eq!(child.trace[2].span, fixture_span());
+    assert_eq!(child.trace[3].span, crate::cases::span(24, 27));
+    assert_eq!(child.trace[3].source_id, parent.target);
+    assert_eq!(child.trace[3].target_id, child.target);
+    assert!(matches!(
+        links.link_call(&root, &import(" "), fixture_span(), &[]),
+        Err(LinkingError::Located { .. })
+    ));
+    let snapshot = kit.snapshot().expect("balanced imported calls");
+    let thread = &snapshot.threads[&std::thread::current().id()];
+    let point = &thread.points["ryo_ryoql::linking::service::link_call"];
+    assert_eq!(point.calls, 3);
+}

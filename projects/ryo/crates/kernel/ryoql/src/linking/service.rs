@@ -1,4 +1,4 @@
-//! The `linking` service: free functions named by verb over the located refusals of linking and the source ids it reads.
+//! Resolve imported calls and retain their source trace in linked programs and diagnostics.
 
 use super::errors::LinkingError;
 use crate::program::service::shared_trace;
@@ -7,6 +7,8 @@ use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
+use instrumentation::Instruments;
+use std::sync::Arc;
 
 /// Resolves the target module identifier written by an import.
 pub(crate) fn source_id(
@@ -53,5 +55,48 @@ pub(crate) fn located(
             trace: shared_trace(trace.into()),
         },
         message: message.to_string().into(),
+    }
+}
+
+/// Target and complete trace for a call crossing a module boundary.
+pub(crate) struct LinkedCall {
+    /// Resolved module identity.
+    pub target: QuerySourceId,
+    /// Import and invocation sites from the root through this call.
+    pub trace: Arc<[QueryTraceSite]>,
+}
+
+/// Resolve imports for root and nested fragment invocations.
+pub(crate) struct CallLinks<'a, I> {
+    /// Instruments bound to the caller.
+    instruments: &'a I,
+}
+impl<'a, I: Instruments> CallLinks<'a, I> {
+    /// Borrow the checker instruments for call resolution.
+    pub(crate) const fn new(instruments: &'a I) -> Self {
+        Self { instruments }
+    }
+    /// Resolve the target once and append the import and call in traversal order.
+    pub(crate) fn link_call(
+        &self,
+        source: &QuerySourceId,
+        import: &ImportDeclaration,
+        span: QuerySpan,
+        parents: &[QueryTraceSite],
+    ) -> Result<LinkedCall, LinkingError> {
+        let point = concat!(module_path!(), stringify!(::link_call)).into();
+        self.instruments.measure(point, || {
+            let target = source_id(source, import)?;
+            let sites = [
+                trace_site(source, &target, import.span),
+                trace_site(source, &target, span),
+            ];
+            let trace: Arc<[QueryTraceSite]> = if parents.is_empty() {
+                Arc::new(sites)
+            } else {
+                parents.iter().cloned().chain(sites).collect()
+            };
+            Ok(LinkedCall { target, trace })
+        })
     }
 }

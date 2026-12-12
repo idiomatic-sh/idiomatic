@@ -858,3 +858,5 @@ validation	eslint.no-debugger	no relation named `unregistered-capture-source` (f
 program_text	eslint.no-debugger	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 62
 locate	typescript/oxlint/regexp-without-global	2206	2222
 input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
+invocation	invoke	shared/filter	0	33
+invocation	invoke	shared/filter	45	97

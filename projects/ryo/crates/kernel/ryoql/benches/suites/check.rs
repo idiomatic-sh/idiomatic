@@ -196,16 +196,7 @@ pub(crate) fn restore<I>(
 where
     I: Instruments,
 {
-    let expected = text(capture, "front.capture")?
-        .lines()
-        .filter(|line| line.split_once('\t').is_some_and(|(name, _)| name == label))
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    if expected.is_empty() {
-        return Err(ReplayError::new(format!(
-            "missing original observation for {label}"
-        )));
-    }
+    let expected = phase_rows(capture, label)?;
     Ok(Preparation {
         prepared: Input {
             checker: checker(kit),
@@ -441,4 +432,35 @@ pub(crate) fn primary(
         return Err(ReplayError::new(format!("missing {label} rows for {id}")));
     }
     Ok(data)
+}
+
+/// Prepare exactly one fragment invocation with recorded answers for the selected phase.
+pub(crate) fn invocation(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+    label: &str,
+) -> Result<Preparation<Input<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    let expected = phase_rows(capture, label)?;
+    Ok(Preparation {
+        prepared: Input {
+            checker: checker(kit),
+            requests: vec![crate::fixtures::invocation(capture)?],
+        },
+        expected,
+    })
+}
+
+/// Read nonempty phase observations from the original capture.
+fn phase_rows(capture: &Capture, label: &str) -> Result<Vec<String>, ReplayError> {
+    let expected = text(capture, "front.capture")?
+        .lines()
+        .filter(|line| line.split_once('\t').is_some_and(|(name, _)| name == label))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if expected.is_empty() {
+        return Err(ReplayError::new(format!(
+            "missing original observation for {label}"
+        )));
+    }
+    Ok(expected)
 }

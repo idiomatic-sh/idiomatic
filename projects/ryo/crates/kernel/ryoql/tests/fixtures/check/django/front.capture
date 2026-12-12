@@ -808,3 +808,5 @@ validation	E902	no relation named `unregistered-capture-source` (from `E902` at 
 program_text	E902	expected an `import`, `param`, `let`, `observe` or `emit` line at byte 0
 locate	python/ruff/noqa-line-map	118	140
 input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
+invocation	invoke	shared/filter	0	33
+invocation	invoke	shared/filter	45	87

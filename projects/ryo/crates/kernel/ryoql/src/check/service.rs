@@ -17,7 +17,7 @@ use crate::expanding::service::{
     identities,
 };
 use crate::linking::errors::LinkingError;
-use crate::linking::service::{located, source_id, trace_site};
+use crate::linking::service::{CallLinks, LinkedCall, located, source_id};
 use crate::observation_inputs::errors::ObservationInputsError;
 use crate::observation_inputs::service::LocalInputs;
 use crate::operation_shapes::service::{OperatorUses, is_input, record_unique_relation, shape_for};
@@ -328,11 +328,12 @@ impl<E: CheckEnv> CheckService<E> {
             if let Expression::Call(call) = &original.expression
                 && let Some(import) = root_imports.0.get(spelling(&call.name))
             {
-                let target = source_id(&root_id, import)?;
-                let trace: Arc<[QueryTraceSite]> = Arc::new([
-                    trace_site(&root_id, &target, import.span),
-                    trace_site(&root_id, &target, call.span),
-                ]);
+                let LinkedCall { target, trace } = CallLinks::new(&self.instruments).link_call(
+                    &root_id,
+                    import,
+                    call.span,
+                    &[],
+                )?;
                 let expanded = self.expand_fragment(
                     &mut expansion,
                     &FragmentInvocation {
@@ -435,15 +436,11 @@ impl<E: CheckEnv> CheckService<E> {
                     .get(source)
                     .and_then(|found| found.0.get(spelling(&inner.name)))
             {
-                let target = source_id(source, import)?;
-                let step_trace: Arc<[QueryTraceSite]> = trace
-                    .iter()
-                    .cloned()
-                    .chain([
-                        trace_site(source, &target, import.span),
-                        trace_site(source, &target, inner.span),
-                    ])
-                    .collect();
+                let LinkedCall {
+                    target,
+                    trace: step_trace,
+                } = CallLinks::new(&self.instruments)
+                    .link_call(source, import, inner.span, trace)?;
                 expanded.extend(self.expand_fragment(
                     state,
                     &FragmentInvocation {
