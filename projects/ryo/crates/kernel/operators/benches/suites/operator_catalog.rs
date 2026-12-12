@@ -160,6 +160,15 @@ pub(crate) enum SyntaxQuery {
         /// Token spelling.
         text: String,
     },
+    /// Keep syntax edges joining identifiers outside a named field.
+    Edge {
+        /// Syntax kind required on the child.
+        child: String,
+        /// Field spelling to exclude.
+        exclude: String,
+        /// Grammar fields in dictionary order.
+        fields: [String; 5],
+    },
     /// Project a kind from each branch and combine distinct rows.
     Union {
         /// Kind spellings per branch.
@@ -202,6 +211,47 @@ fn prefix_call(kind: &str, text: Option<&str>) -> ops::OperatorCall {
     })
 }
 
+/// Select identifiers on edges that do not carry the excluded field.
+fn edge_call(exclude: &str) -> ops::OperatorCall {
+    use crate::suites::{and_expr, cmp_expr, col_expr, select_item};
+    let edge = ops::SourceAlias::Written("e".to_owned().into());
+    let item = ops::SourceAlias::Written("i".to_owned().into());
+    let condition = and_expr(
+        cmp_expr(
+            ops::Comparator::Equal,
+            col_expr(edge.clone(), "child"),
+            col_expr(item.clone(), "id"),
+        ),
+        cmp_expr(
+            ops::Comparator::NotEqual,
+            col_expr(edge.clone(), "field"),
+            ops::PlanExpression::Literal(ops::PlanConstant::Text(exclude.to_owned().into())),
+        ),
+    );
+    ops::OperatorCall::Select(ops::SelectArguments {
+        sources: vec![
+            ops::SelectSource {
+                step: 0.into(),
+                alias: edge.clone(),
+            },
+            ops::SelectSource {
+                step: 1.into(),
+                alias: item.clone(),
+            },
+        ],
+        columns: ops::SelectedColumns::Items(
+            vec![
+                select_item(item, "id", "id"),
+                select_item(edge, "field", "field"),
+            ]
+            .into(),
+        ),
+        condition: ops::RowCondition::Tested(condition.into()),
+        count: ops::CountMark::Unmarked,
+        probe: ops::ProbeMark::Unmarked,
+    })
+}
+
 /// Recreate the captured graph in original node order.
 pub(crate) fn prefix_steps<'a>(
     query: &SyntaxQuery,
@@ -213,6 +263,11 @@ pub(crate) fn prefix_steps<'a>(
     match query {
         SyntaxQuery::Single { kind, text } => {
             steps.push((prefix_call(kind, Some(text)), vec![Node(0.into())]));
+        }
+        SyntaxQuery::Edge { child, exclude, .. } => {
+            steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
+            steps.push((prefix_call(child, None), vec![Node(0.into())]));
+            steps.push((edge_call(exclude), vec![Node(1.into()), Node(2.into())]));
         }
         SyntaxQuery::Union { branches, .. } => {
             steps.push((ops::OperatorCall::Base(1.into()), vec![edges]));
@@ -240,6 +295,33 @@ pub(crate) fn prefix_steps<'a>(
 }
 
 impl PrefixInput {
+    /// Restore grammar IDs and reserve the missing field spelling when the edge query needs it.
+    pub(crate) fn grammar(
+        &self,
+    ) -> (
+        ryo_symbols::Dictionary,
+        crate::tables::TestTable,
+        crate::tables::TestTable,
+    ) {
+        use crate::tables::TestTable;
+        use ryo_symbols::Intern as _;
+        let mut dictionary =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let mut intern =
+            |name: &String| u64::from(u32::from(dictionary.intern(name.as_bytes().into()))).into();
+        let grammar_kinds = TestTable::vocabulary(self.kinds.iter().map(&mut intern));
+        let grammar_fields = match &self.query {
+            SyntaxQuery::Single { .. } => TestTable::vocabulary([]),
+            SyntaxQuery::Union { fields, .. } | SyntaxQuery::Edge { fields, .. } => {
+                TestTable::vocabulary(fields.iter().map(intern))
+            }
+        };
+        if matches!(self.query, SyntaxQuery::Edge { .. }) {
+            let _empty = dictionary.intern([].as_slice().into());
+        }
+        (dictionary, grammar_kinds, grammar_fields)
+    }
+
     /// Rebuild the original root and optional nested call with its argument fields.
     pub(crate) fn tree(&self) -> ryo_tree::FileTree {
         use ryo_tree::TreeWrite as _;
@@ -253,6 +335,13 @@ impl PrefixInput {
                         writer.token(kind.into(), 0.into(), start.into(), end.into());
                     }
                     writer.leave_node(4.into());
+                }
+                SyntaxQuery::Edge { .. } => {
+                    writer.enter_node(1.into(), u16::MAX.into(), 0.into());
+                    for (&(kind, start, end), field) in self.tokens.iter().zip([u16::MAX, 0]) {
+                        writer.token(kind.into(), field.into(), start.into(), end.into());
+                    }
+                    writer.leave_node(2.into());
                 }
                 SyntaxQuery::Union { .. } => {
                     writer.enter_node(0.into(), u16::MAX.into(), 0.into());
@@ -270,6 +359,9 @@ impl PrefixInput {
     }
     /// Grammar codes with source-carried text.
     pub(crate) fn text_policy(&self) -> Vec<ops::TextCarriage> {
+        if matches!(self.query, SyntaxQuery::Edge { .. }) {
+            return vec![ops::TextCarriage::Omitted; self.kinds.len()];
+        }
         self.kinds
             .iter()
             .map(|kind| match kind.as_str() {

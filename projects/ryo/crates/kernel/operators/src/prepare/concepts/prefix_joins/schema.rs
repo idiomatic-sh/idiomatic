@@ -1,0 +1,21 @@
+//! Inputs to two-source syntax planning.
+use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
+use crate::prepare::concepts::prefix::schema::ChainState;
+use crate::prepare::types::{BoundGraph, BoundNode, RelationInput};
+use ryo_table::{ColumnNumber, Shape};
+
+/// Source and projection metadata shared by pair compilation and structural joins.
+pub(crate) struct PairSelectCtx<'a> {
+    /// Owning prepared graph for resolving `Base(Tree)` inputs.
+    pub graph: &'a BoundGraph,
+    /// Bound 2-source `Select` node.
+    pub bound: &'a BoundNode,
+    /// Compiled selection recipe.
+    pub selection: &'a Selection,
+    /// Select operator arguments.
+    pub args: &'a SelectArguments,
+    /// Previously compiled chains indexed by `plan_index`.
+    pub chains: &'a [Option<ChainState>],
+    /// Direct `Elements` chain constructor.
+    pub tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
+}

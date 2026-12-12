@@ -1,9 +1,8 @@
 //! Multi-hop 2-source `Select` compilation (register unification, sibling joins, and probed semijoins).
 
+use super::schema::PairSelectCtx;
 use crate::compare::types::{Comparator, Scalar};
-use crate::operator_catalog::collections::operators::select::types::{
-    Multiplicity, SelectArguments, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
@@ -26,26 +25,10 @@ use crate::prepare::concepts::prefix_predicates::service::{and_expr, resolve_col
 use crate::prepare::concepts::prefix_semijoins::service::{
     ProbedJoinSpec, compile_probed_semijoin, refresh_unfiltered_text,
 };
-use crate::prepare::types::{BoundGraph, BoundNode, RelationInput};
+use crate::prepare::types::RelationInput;
 use ryo_symbols::Lookup;
-use ryo_table::{ColumnNumber, Count, Shape};
+use ryo_table::Count;
 use ryo_tree::Presence;
-
-/// Bundled context passed to [`compile_select_pair`] without exceeding parameter limits.
-pub(crate) struct PairSelectCtx<'a> {
-    /// Owning prepared graph for resolving `Base(Tree)` inputs.
-    pub graph: &'a BoundGraph,
-    /// Bound 2-source `Select` node.
-    pub bound: &'a BoundNode,
-    /// Compiled selection recipe.
-    pub selection: &'a Selection,
-    /// Select operator arguments.
-    pub args: &'a SelectArguments,
-    /// Previously compiled chains indexed by `plan_index`.
-    pub chains: &'a [Option<ChainState>],
-    /// Direct `Elements` chain constructor.
-    pub tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
-}
 
 /// Raw register slot ordinal spanning `left` (`0..left_regs`) followed by `right`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -614,8 +597,33 @@ fn compile_inner_join_pair(
     Some(merged)
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PairCompilation for Owner
+{
+    fn compile_select_pair(
+        &self,
+        ctx: &PairSelectCtx<'_>,
+        symbols: &impl Lookup,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::compile_select_pair)).into();
+        let start = kit.enter(point);
+        let result = compile_pair(ctx, symbols, compiler);
+        let outcome = if result.is_some() {
+            stringify!(Bound)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
+    }
+}
+
 /// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).
-pub(crate) fn compile_select_pair(
+fn compile_pair(
     ctx: &PairSelectCtx<'_>,
     symbols: &impl Lookup,
     compiler: &mut PrefixCompiler,

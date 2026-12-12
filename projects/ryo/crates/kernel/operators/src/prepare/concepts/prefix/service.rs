@@ -10,9 +10,7 @@ use super::types::{
 };
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::collections::operators::select::types::{
-    Multiplicity, SelectArguments, Selection,
-};
+use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
@@ -23,7 +21,7 @@ use crate::prepare::concepts::prefix_expand::service::{
     compile_antijoin_union, compile_unary_step, compile_union, compile_union_select_with,
 };
 use crate::prepare::concepts::prefix_fields::service::{field_always, field_is_always};
-use crate::prepare::concepts::prefix_joins::service::compile_select_pair;
+use crate::prepare::concepts::prefix_joins::{interface::PairCompilation, schema::PairSelectCtx};
 use crate::prepare::concepts::prefix_patterns::service::{
     compile_multi_reg_select, edges_source_chain,
 };
@@ -342,17 +340,16 @@ fn single_step(chain: ChainState) -> StepResult {
 
 /// Compile a `Select` bound node (single-source, union-backed, or two-source pair).
 fn compile_select_step(
-    graph: &BoundGraph,
-    bound: &BoundNode,
-    args: &SelectArguments,
-    chains: &[Option<ChainState>],
+    owner: &impl PairCompilation,
+    context: &PairSelectCtx<'_>,
     unions: &[Option<Vec<ChainState>>],
     symbols: &impl Lookup,
     compiler: &mut PrefixCompiler,
 ) -> Option<StepResult> {
-    let BoundOperation::Select(selection) = &bound.binding.as_ref()?.as_ref().as_ref().data else {
-        return None;
-    };
+    let bound = context.bound;
+    let args = context.args;
+    let selection = context.selection;
+    let chains = context.chains;
     if bound.profile.subgraph_may_fault != FaultRisk::Clean {
         let trivial_distinct = selection.multiplicity == Multiplicity::Distinct
             && selection.admission.is_none()
@@ -387,19 +384,9 @@ fn compile_select_step(
         }
         compile_select_bound(bound, selection, chains, symbols, compiler).map(single_step)
     } else if args.sources.len() == 2 && bound.producers.len() == 2 {
-        compile_select_pair(
-            &crate::prepare::concepts::prefix_joins::service::PairSelectCtx {
-                graph,
-                bound,
-                selection,
-                args,
-                chains,
-                tree_source_fn: tree_source_chain,
-            },
-            symbols,
-            compiler,
-        )
-        .map(single_step)
+        owner
+            .compile_select_pair(context, symbols, compiler)
+            .map(single_step)
     } else {
         None
     }
@@ -407,6 +394,7 @@ fn compile_select_step(
 
 /// Attempt to advance a prefix [`ChainState`] or fused `Union` across `bound`.
 fn compile_bound_step(
+    owner: &impl PairCompilation,
     graph: &BoundGraph,
     bound: &BoundNode,
     chains: &[Option<ChainState>],
@@ -421,7 +409,24 @@ fn compile_bound_step(
     match &bound.call {
         OperatorCall::Base(_) if clean => compile_base_step(bound).map(single_step),
         OperatorCall::Select(args) if args.count == CountMark::Unmarked => {
-            compile_select_step(graph, bound, args, chains, unions, symbols, compiler)
+            let BoundOperation::Select(selection) = &bound.binding.as_ref()?.as_ref().as_ref().data
+            else {
+                return None;
+            };
+            compile_select_step(
+                owner,
+                &PairSelectCtx {
+                    graph,
+                    bound,
+                    selection,
+                    args,
+                    chains,
+                    tree_source_fn: tree_source_chain,
+                },
+                unions,
+                symbols,
+                compiler,
+            )
         }
         OperatorCall::Antijoin(args) if clean && bound.producers.len() == 2 => {
             if let Some(Producer::Node(rhs_id)) = bound.producers.get(1)
@@ -639,7 +644,7 @@ fn register_chain_matcher(
 
 /// Compile all eligible per-file single-node, multi-hop, and union syntax prefix DAGs in `graph`.
 fn build_program(
-    owner: &(impl PrefixDispatch + UnionRegistration + KindBinding),
+    owner: &(impl PrefixDispatch + UnionRegistration + KindBinding + PairCompilation),
     graph: &BoundGraph,
     kind_words: &[CellWord],
     symbols: &impl Lookup,
@@ -666,8 +671,15 @@ fn build_program(
     let mut compiler = PrefixCompiler::default();
 
     for (idx, bound) in graph.nodes.iter().enumerate() {
-        let Some(step) = compile_bound_step(graph, bound, &chains, &unions, symbols, &mut compiler)
-        else {
+        let Some(step) = compile_bound_step(
+            owner,
+            graph,
+            bound,
+            &chains,
+            &unions,
+            symbols,
+            &mut compiler,
+        ) else {
             continue;
         };
         match step {

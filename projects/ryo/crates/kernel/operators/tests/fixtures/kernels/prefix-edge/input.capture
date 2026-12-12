@@ -1,0 +1,1 @@
+{"kinds":["root","block","call","ident","literal","wrapper","ident"],"source":"ab","tokens":[[3,0,1],[3,1,2]],"fields":["func","arg","name","body","op"],"child":"ident","exclude":"func"}
