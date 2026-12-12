@@ -687,3 +687,33 @@ fn bmf_env_format_respects_list_and_rejects_unknown() {
             .expect_err("invalid format must fail");
     assert!(bad.to_string().contains("unknown RYO_REPLAY_FORMAT"));
 }
+
+/// Exercise the actual stderr protocol without changing the parent process environment.
+#[test]
+fn contract_receipt_identifies_the_test_checker_and_concrete_adapter() {
+    struct DemoAdapter;
+    if std::env::var_os("RYO_RECEIPT_CHILD").is_some() {
+        crate::report::contract_subject("demo::fixtures::contract", &DemoAdapter);
+        return;
+    }
+    let current = std::thread::current();
+    let test = current.name().expect("named library test");
+    let adapter = std::any::type_name::<DemoAdapter>();
+    let expected = format!("CONTRACT\t{test}\tdemo::fixtures::contract\t{adapter}\n");
+    for enabled in [false, true] {
+        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        let _: &mut std::process::Command = child
+            .args(["--exact", test])
+            .env("RYO_RECEIPT_CHILD", "1")
+            .env_remove("RYO_CONTRACT_RECEIPTS");
+        if enabled {
+            let _: &mut std::process::Command = child.env("RYO_CONTRACT_RECEIPTS", "1");
+        }
+        let output = child.output().expect("receipt child");
+        assert!(output.status.success());
+        assert_eq!(
+            output.stderr,
+            if enabled { expected.as_bytes() } else { &[] }
+        );
+    }
+}
