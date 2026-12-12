@@ -13,7 +13,9 @@ use crate::author::concepts::element_reads::service::{
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::keys::interface::Keys as _;
 use crate::author::concepts::keys::service::{KeysService, key_class_at};
-use crate::author::concepts::keys::types::{KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
+use crate::author::concepts::keys::types::{
+    InternedKey, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord,
+};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_table::{Count, Position};
@@ -262,7 +264,10 @@ fn build_classes(
             (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
                 key_class_at(held, inner)
             }
-            (ShapeStep::Built, KeyGrowth::Whole) => Some(KeysService.intern_key(held, at)),
+            (ShapeStep::Built, KeyGrowth::Whole) => match KeysService.intern_key(held, at) {
+                InternedKey::Representative(class) => Some(class),
+                InternedKey::Refused => None,
+            },
         };
         if let Some(slot) = held.classes.get_mut(raw) {
             *slot = class;

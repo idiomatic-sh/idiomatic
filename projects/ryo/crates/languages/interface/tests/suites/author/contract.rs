@@ -65,6 +65,10 @@ fn verify_retained_keys() {
     let second_repeat = KeysService.intern_key(&mut second_index, Position::from(25_u32));
 
     assert_eq!(
+        first_class,
+        ryo_language::InternedKey::Representative(Position::from(10_u32))
+    );
+    assert_eq!(
         first_class, first_repeat,
         "re-interning equal pushed words resolves to the first representative",
     );
@@ -79,6 +83,10 @@ fn verify_retained_keys() {
 
     push_shape_words(&mut first_index, &distinct_words, "distinct word in first");
     let distinct_first = KeysService.intern_key(&mut first_index, Position::from(30_u32));
+    assert_eq!(
+        distinct_first,
+        ryo_language::InternedKey::Representative(Position::from(30_u32))
+    );
     assert_ne!(
         distinct_first, first_class,
         "distinct ShapeWords intern to a distinct class after scratch reset",

@@ -2,7 +2,7 @@
 
 use super::interface::Keys as _;
 use super::service::{KeysService, key_class_at};
-use super::types::{KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
+use super::types::{InternedKey, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
 use ryo_relations::Symbol;
 use ryo_table::Position;
 
@@ -33,9 +33,9 @@ fn equal_keys_share_the_first_occurrence() {
     assert_eq!(
         observed,
         vec![
-            Position::from(2_u32),
-            Position::from(6_u32),
-            Position::from(2_u32),
+            InternedKey::Representative(Position::from(2_u32)),
+            InternedKey::Representative(Position::from(6_u32)),
+            InternedKey::Representative(Position::from(2_u32)),
         ],
         "equal keys resolve to the first representative"
     );
@@ -61,9 +61,9 @@ fn colliding_digests_stay_distinct_classes() {
     assert_eq!(
         observed,
         vec![
-            Position::from(2_u32),
-            Position::from(5_u32),
-            Position::from(2_u32),
+            InternedKey::Representative(Position::from(2_u32)),
+            InternedKey::Representative(Position::from(5_u32)),
+            InternedKey::Representative(Position::from(2_u32)),
         ],
         "collision chains compare full words"
     );
@@ -130,7 +130,7 @@ fn intern_key_clears_scratch_between_public_trait_calls() {
     );
     assert_eq!(
         KeysService.intern_key(&mut index, Position::from(0_u32)),
-        Position::from(0_u32),
+        InternedKey::Representative(Position::from(0_u32)),
         "first key interns to position 0"
     );
 
@@ -141,7 +141,7 @@ fn intern_key_clears_scratch_between_public_trait_calls() {
     );
     assert_eq!(
         KeysService.intern_key(&mut index, Position::from(1_u32)),
-        Position::from(1_u32),
+        InternedKey::Representative(Position::from(1_u32)),
         "second distinct key interns to position 1"
     );
 
@@ -152,7 +152,7 @@ fn intern_key_clears_scratch_between_public_trait_calls() {
     );
     assert_eq!(
         KeysService.intern_key(&mut index, Position::from(2_u32)),
-        Position::from(0_u32),
+        InternedKey::Representative(Position::from(0_u32)),
         "repeated word A matches position 0 without manual scratch clearing"
     );
 
@@ -160,12 +160,49 @@ fn intern_key_clears_scratch_between_public_trait_calls() {
     let empty_second = KeysService.intern_key(&mut index, Position::from(4_u32));
     assert_eq!(
         empty_first,
-        Position::from(3_u32),
+        InternedKey::Representative(Position::from(3_u32)),
         "empty key interns to its first position"
     );
     assert_eq!(
         empty_second,
-        Position::from(3_u32),
+        InternedKey::Representative(Position::from(3_u32)),
         "subsequent empty key resolves to first empty representative"
+    );
+}
+
+#[test]
+fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
+    let mut index = RetainedKeyIndex::<Position, u32>::default();
+    let at = Position::from(47_u32);
+    index.scratch.push(9);
+    let representative = super::service::retain_distinct(
+        &mut index,
+        at,
+        super::types::KeyDigest(5),
+        ryo_table::Count::from(usize::MAX),
+    );
+    assert_eq!(index.state, KeyState::Partial);
+    assert_eq!(index.records.len(), 0);
+    assert_eq!(index.words.len(), 0);
+    assert_eq!(index.buckets.len(), 0);
+    assert_eq!(index.scratch.len(), 0);
+    assert_eq!(
+        representative,
+        InternedKey::Refused,
+        "a failed insertion did not retain a representative"
+    );
+    assert_eq!(
+        KeysService.push_key_word(&mut index, 9),
+        KeyWordPush::IndexPartial
+    );
+    assert_eq!(KeysService.intern_key(&mut index, at), InternedKey::Refused);
+    KeysService.clear_keys(&mut index);
+    assert_eq!(
+        KeysService.push_key_word(&mut index, 9),
+        KeyWordPush::Pushed
+    );
+    assert_eq!(
+        KeysService.intern_key(&mut index, at),
+        InternedKey::Representative(at)
     );
 }

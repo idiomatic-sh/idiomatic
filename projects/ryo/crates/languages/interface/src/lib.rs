@@ -32,7 +32,7 @@ pub use author::concepts::flow::types::{
 };
 pub use author::concepts::keys::interface::Keys;
 pub use author::concepts::keys::service::KeysService;
-pub use author::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
+pub use author::concepts::keys::types::{InternedKey, KeyWordPush, RetainedKeyIndex, ShapeWord};
 pub use author::concepts::names::interface::Names;
 pub use author::concepts::names::service::NamesService;
 pub use author::concepts::names::types::NameStart;

@@ -279,7 +279,12 @@ impl<I: ryo_language::Instruments> KeyFacts for KeyFactsService<I> {
                 }
             }
             let at = Position::from(u32::try_from(id).unwrap_or(u32::MAX));
-            let representative = KeysService.intern_key(&mut build.index.index, at);
+            let ryo_language::InternedKey::Representative(representative) =
+                KeysService.intern_key(&mut build.index.index, at)
+            else {
+                ModelService.refuse_key_table(build.index);
+                break;
+            };
             if all_pushed && let Some(slot) = build.index.classes.get_mut(id) {
                 *slot = Some(KeyClass {
                     representative,

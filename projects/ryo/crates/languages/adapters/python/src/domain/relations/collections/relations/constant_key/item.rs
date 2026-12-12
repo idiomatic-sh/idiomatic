@@ -1,7 +1,9 @@
 //! Read supported constant-expression equivalence classes.
 
+use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
+use crate::domain::model::types::KeyTableState;
 use crate::domain::model_view::types::PythonWalk;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
@@ -72,6 +74,10 @@ pub(crate) fn keyed_constants(
 ryo_language::fills! {
     ConstantKeyItem<I> => ryo_language::ConstantKey, walk(PythonWalk<I>) |file, words, rows| {
         keyed_constants(file, words);
+        if file.buffers.keys.state == KeyTableState::Partial {
+            rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+            return;
+        }
         let classes = file.buffers.keys.classes.iter();
         for (place, class) in classes.enumerate() {
             if let Some(class) = class {
@@ -83,6 +89,10 @@ ryo_language::fills! {
     }
     key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
         keyed_constants(file, words);
+        if file.buffers.keys.state == KeyTableState::Partial {
+            rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+            return;
+        }
         let found = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key)
             .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?)));
         if let Some((place, class)) = found {

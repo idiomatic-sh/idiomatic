@@ -1,4 +1,6 @@
 //! Read lazily interned structural classes; never emit unknown classes that could compare equal.
+use crate::domain::expression_shapes::constants::STORAGE_REFUSED;
+use crate::domain::model::types::KeyTableState;
 use crate::domain::model_view::types::PartState;
 
 use crate::domain::model_view::types::PythonWalk;
@@ -75,6 +77,10 @@ ryo_language::fills! {
             return;
         }
         shaped(file, words);
+        if file.buffers.shapes.state == KeyTableState::Partial {
+            rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+            return;
+        }
         let classes = file.buffers.shapes.classes.iter();
         for (place, class) in classes.enumerate() {
             let id = NodeService.table_id(file.syntax.tree.segments, ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX)));
@@ -88,6 +94,10 @@ ryo_language::fills! {
             return;
         }
         shaped(file, words);
+        if file.buffers.shapes.state == KeyTableState::Partial {
+            rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
+            return;
+        }
         let found = NodeService.keyed_id(file.syntax.file, key).and_then(|id| {
             let place = NodeService.place_of_id(file.syntax.tree, id)?;
             let class = file.buffers.shapes.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?;

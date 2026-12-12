@@ -147,7 +147,7 @@ fn index_shapes_and_keys(
         let text_word = u32::from(reads.text_at(elements, pos));
         let _push_text = key_svc.push_key_word(keys, text_word);
         let rep = key_svc.intern_key(keys, pos);
-        if rep == pos {
+        if rep == ryo_language::InternedKey::Representative(pos) {
             distinct = distinct.saturating_add(1_u64);
         }
     }

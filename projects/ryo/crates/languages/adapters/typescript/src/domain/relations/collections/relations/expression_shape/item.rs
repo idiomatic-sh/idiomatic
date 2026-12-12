@@ -63,7 +63,10 @@ ryo_language::fills! {
                 whole = false;
                 continue;
             }
-            let class = KeysService.intern_key(&mut shapes.index, at);
+            let ryo_language::InternedKey::Representative(class) = KeysService.intern_key(&mut shapes.index, at) else {
+                whole = false;
+                break;
+            };
             if let Some(slot) = shapes.classes.get_mut(raw) {
                 *slot = Some(class);
             }

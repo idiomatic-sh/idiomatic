@@ -97,9 +97,21 @@ pub(crate) struct BindingSchedule {
 
 use ryo_language::RetainedKeyIndex;
 
+/// Whether the entire current table is safe to publish.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum KeyTableState {
+    /// No storage refusal occurred.
+    #[default]
+    Whole,
+    /// At least one required buffer could not grow.
+    Partial,
+}
+
 /// Per-file key index pairing `RetainedKeyIndex` with element classes and a scratch word buffer.
 #[derive(Clone, Debug)]
 pub(crate) struct KeyTable<Class, Word> {
+    /// Remains partial until this table is cleared for a new file.
+    pub(crate) state: KeyTableState,
     /// Interned structural keys retained across files.
     pub(crate) index: RetainedKeyIndex<Class, Word>,
     /// Assigned equivalence class per node position.
@@ -111,6 +123,7 @@ pub(crate) struct KeyTable<Class, Word> {
 impl<Class, Word> Default for KeyTable<Class, Word> {
     fn default() -> Self {
         Self {
+            state: KeyTableState::Whole,
             index: RetainedKeyIndex::default(),
             classes: Vec::new(),
             pending: Vec::new(),

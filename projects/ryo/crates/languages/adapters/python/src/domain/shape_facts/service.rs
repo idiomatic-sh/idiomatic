@@ -10,6 +10,8 @@ use crate::domain::expression_shapes::interface::ExpressionShapes as _;
 use crate::domain::expression_shapes::service::ExpressionShapesService;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
@@ -323,7 +325,7 @@ impl<I: ryo_language::Instruments> ShapeFacts for ShapeFactsService<I> {
                 stringify!(ShapeFactsService.shapes)
             )));
         KeysService.clear_keys(&mut build.index.index);
-        build.index.classes.clear();
+        ModelService.clear_key_table(build.index);
         build.index.classes.resize(file.tree.nodes.len(), None);
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
             let at = NodeService.table_id(
@@ -346,7 +348,12 @@ impl<I: ryo_language::Instruments> ShapeFacts for ShapeFactsService<I> {
             if valued(build, *node) == ShapeReading::ByChildren {
                 children(file, build, at, kind);
             }
-            let class = KeysService.intern_key(&mut build.index.index, at);
+            let ryo_language::InternedKey::Representative(class) =
+                KeysService.intern_key(&mut build.index.index, at)
+            else {
+                ModelService.refuse_key_table(build.index);
+                break;
+            };
             if let Some(slot) = build.index.classes.get_mut(id) {
                 *slot = Some(class);
             }

@@ -2,8 +2,8 @@
 
 use super::interface::Keys;
 use super::types::{
-    KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex, KeyWordPush,
-    RetainedKeyIndex, WordRange,
+    InternedKey, KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex,
+    KeyWordPush, RetainedKeyIndex, WordRange,
 };
 use rustc_hash::FxHasher;
 use ryo_table::{Count, Position};
@@ -57,10 +57,14 @@ impl Keys for KeysService {
         &self,
         index: &mut RetainedKeyIndex<Class, Word>,
         at: Position,
-    ) -> Position
+    ) -> InternedKey
     where
         Word: Hash + Eq + Clone,
     {
+        if index.state == KeyState::Partial {
+            index.scratch.clear();
+            return InternedKey::Refused;
+        }
         let mut hasher = FxHasher::default();
         index.scratch.hash(&mut hasher);
         let digest = KeyDigest(hasher.finish());
@@ -73,40 +77,15 @@ impl Keys for KeysService {
                 == Some(index.scratch.as_slice())
             {
                 index.scratch.clear();
-                return record.representative;
+                return InternedKey::Representative(record.representative);
             }
             candidate = match record.previous {
                 KeyBucketLink::Previous(previous) => Some(previous),
                 KeyBucketLink::First => None,
             };
         }
-        if index.words.try_reserve(index.scratch.len()).is_err()
-            || index.records.try_reserve(1_usize).is_err()
-            || index.buckets.try_reserve(1_usize).is_err()
-        {
-            index.state = KeyState::Partial;
-            index.scratch.clear();
-            return at;
-        }
-        let start = index.words.len();
-        index.words.extend_from_slice(&index.scratch);
-        index.scratch.clear();
-        let place = KeyRecordIndex(index.records.len());
-        let previous = index
-            .buckets
-            .get(&digest)
-            .copied()
-            .map_or(KeyBucketLink::First, KeyBucketLink::Previous);
-        index.records.push(KeyRecord {
-            words: WordRange {
-                start: KeyWordIndex(start),
-                end: KeyWordIndex(index.words.len()),
-            },
-            representative: at,
-            previous,
-        });
-        let _previous_head = index.buckets.insert(digest, place);
-        at
+        let words = Count::from(index.scratch.len());
+        retain_distinct(index, at, digest, words)
     }
 
     fn push_key_word<Class, Word>(
@@ -114,13 +93,55 @@ impl Keys for KeysService {
         index: &mut RetainedKeyIndex<Class, Word>,
         word: Word,
     ) -> KeyWordPush {
-        if index.scratch.try_reserve(1_usize).is_err() {
+        if index.state == KeyState::Partial || index.scratch.try_reserve(1_usize).is_err() {
             index.state = KeyState::Partial;
             return KeyWordPush::IndexPartial;
         }
         index.scratch.push(word);
         KeyWordPush::Pushed
     }
+}
+
+/// Reserve all three storage areas before publishing a new representative.
+pub(super) fn retain_distinct<Class, Word>(
+    index: &mut RetainedKeyIndex<Class, Word>,
+    at: Position,
+    digest: KeyDigest,
+    words: Count,
+) -> InternedKey
+where
+    Word: Clone,
+{
+    if index
+        .words
+        .try_reserve(usize::from(words).max(index.scratch.len()))
+        .is_err()
+        || index.records.try_reserve(1_usize).is_err()
+        || index.buckets.try_reserve(1_usize).is_err()
+    {
+        index.state = KeyState::Partial;
+        index.scratch.clear();
+        return InternedKey::Refused;
+    }
+    let start = index.words.len();
+    index.words.extend_from_slice(&index.scratch);
+    index.scratch.clear();
+    let place = KeyRecordIndex(index.records.len());
+    let previous = index
+        .buckets
+        .get(&digest)
+        .copied()
+        .map_or(KeyBucketLink::First, KeyBucketLink::Previous);
+    index.records.push(KeyRecord {
+        words: WordRange {
+            start: KeyWordIndex(start),
+            end: KeyWordIndex(index.words.len()),
+        },
+        representative: at,
+        previous,
+    });
+    let _previous_head = index.buckets.insert(digest, place);
+    InternedKey::Representative(at)
 }
 
 /// Reads the equivalence class recorded at `at`, if any.

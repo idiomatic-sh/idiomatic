@@ -5,6 +5,15 @@ use ryo_relations::Symbol;
 use ryo_table::Position;
 use ryo_tree::{FieldCode, KindBits, PropertyId};
 
+/// Result of attempting to intern a complete structural key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InternedKey {
+    /// First position with the same complete word sequence.
+    Representative(Position),
+    /// Storage failed and no classes from this file may be published.
+    Refused,
+}
+
 /// Outcome of pushing one word into a `RetainedKeyIndex`'s scratch key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyWordPush {

@@ -2,29 +2,49 @@
 
 use super::interface::Model as _;
 use super::service::ModelService;
-use super::types::{KeyTable, KeyWord, LiteralKind};
+use super::types::{KeyTable, KeyTableState, KeyWord, LiteralKind};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
-type Input = ();
+#[derive(Clone, Copy)]
+enum Scenario {
+    Reuse,
+    Refusal,
+}
+type Input = Scenario;
 type Value = usize;
 type Failure = ();
 
 /// Case rows checking `ModelService::clear_key_table`.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("clearing_key_table_empties_classes_and_pending"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(0_usize),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("refused_key_table_discards_classes_and_pending_until_reset"),
+        word: Word::Succeeds,
+        input: || Scenario::Refusal,
+        expect: Expect::Value(0_usize),
+    },
+    Case {
+        name: CaseName("clearing_key_table_empties_classes_and_pending"),
+        word: Word::Succeeds,
+        input: || Scenario::Reuse,
+        expect: Expect::Value(0_usize),
+    },
+];
 
 /// Populates a key table, clears it via `ModelService`, and returns the combined remaining length.
-fn subject(_input: Input) -> usize {
+fn subject(input: Input) -> usize {
     let mut table: KeyTable<u32, KeyWord> = KeyTable::default();
     table.classes.push(Some(1_u32));
     table
         .pending
         .push(KeyWord::Literal(LiteralKind::Null, None));
+    if matches!(input, Scenario::Refusal) {
+        ModelService.refuse_key_table(&mut table);
+        assert_eq!(table.state, KeyTableState::Partial);
+        assert_eq!(table.classes.len(), 0);
+        assert_eq!(table.pending.len(), 0);
+    }
     ModelService.clear_key_table(&mut table);
+    assert_eq!(table.state, KeyTableState::Whole);
     table.classes.len().saturating_add(table.pending.len())
 }
 
