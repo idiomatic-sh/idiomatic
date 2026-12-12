@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "ea25919aa7300a39ff163061206a9474ae0d23e04353d5a04e08feb01ab68a8e"
 
 [components]
+"stop.exclude-kinds" = "src/stops/concepts/sets/service.rs"
 "run.select-bucket" = "src/run/concepts/native_keyed/service.rs"
 
 [operations]
+"stop.exclude-kinds" = 1
 "run.select-bucket" = 1
 
 [[points]]
@@ -27,3 +29,10 @@ point = "ryo_operators::run::concepts::native_keyed::service::select_bucket"
 calls = 1
 counts = {}
 outcomes = { Matched = 1 }
+
+[[points]]
+operation = "stop.exclude-kinds"
+point = "ryo_operators::stops::concepts::sets::service::excludes_kinds"
+calls = 1
+counts = {}
+outcomes = { Proceed = 1 }

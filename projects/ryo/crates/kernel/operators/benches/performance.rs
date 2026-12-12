@@ -28,9 +28,9 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let scalar_manifest =
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
-    suite.run::<run::KindReplay>(&ryo_replay::Capture::manifest(
-        &kernels_dir.join("native-kind"),
-    ))?;
+    let native_kind = ryo_replay::Capture::manifest(&kernels_dir.join("native-kind"));
+    suite.run::<run::KindReplay<false>>(&native_kind)?;
+    suite.run::<run::KindReplay<true>>(&native_kind)?;
     suite.run::<run::PlacesReplay>(&ryo_replay::Capture::manifest(
         &kernels_dir.join("native-places"),
     ))?;

@@ -53,3 +53,72 @@ fn physical_column_maps_projected_and_identity_columns() {
     );
     assert_eq!(physical_column(&projected, ColumnNumber::from(2_u32)), None);
 }
+
+#[test]
+fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
+    use super::interface::KindExclusion as _;
+    use crate::compare::types::Scalar;
+    use crate::test_tables::TestTable;
+    use crate::{
+        Comparator, NativeExtent, OperatorCall, PlanInput, StopAnswer, TreeForm, TreeInput,
+    };
+    use ryo_table::CellKind;
+    use ryo_tree::TreeWrite as _;
+    let source = PlanInput::Tree(TreeInput {
+        catalog: ryo_relations::Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        relation: 0.into(),
+        slot: 0.into(),
+        columns: &[],
+    });
+    let mut work = crate::test_worker::restore_graph(
+        &[(&OperatorCall::Base(0.into()), &[source])],
+        &[crate::test_dispatch::numeric_shape(2)],
+        Vec::new(),
+        instrumentation::Off,
+    )
+    .unwrap();
+    {
+        let mut tree = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
+        tree.enter_node(0.into(), 0.into(), 0.into());
+        tree.leave_node(1.into());
+        let _root = ryo_tree::tree_write::service::finished(&mut tree);
+    }
+    work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
+    work.input.extent = NativeExtent::Whole;
+    let kit = instrumentation::recording::Recorder::default();
+    let stops = crate::StopsService::new(kit.clone());
+    let node = crate::prepare::service::bound_node(&work.plan, work.node);
+    let kind = |word: u64| {
+        Box::new(Scalar::Compare(
+            Comparator::Equal,
+            Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Symbol)),
+            Box::new(Scalar::Value(CellKind::Symbol, word.into())),
+        ))
+    };
+    let evaluate = |test: &Scalar, inputs: &crate::test_worker::Inputs| {
+        stops.excludes_kinds(&work.plan, &work.worker, node, inputs, test)
+    };
+    assert_eq!(
+        evaluate(&Scalar::Or(kind(8), kind(7)), &work.input),
+        StopAnswer::Proceed
+    );
+    assert_eq!(
+        evaluate(&Scalar::And(kind(7), kind(8)), &work.input),
+        StopAnswer::Empty
+    );
+    assert_eq!(
+        evaluate(&Scalar::Or(kind(8), kind(9)), &work.input),
+        StopAnswer::Empty
+    );
+    work.input.grammar_kinds = TestTable::vocabulary([]);
+    assert_eq!(evaluate(&kind(8), &work.input), StopAnswer::Proceed);
+    work.input.extent = NativeExtent::Filled;
+    work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
+    assert_eq!(evaluate(&kind(8), &work.input), StopAnswer::Proceed);
+    let snapshot = kit.snapshot().expect("each decision closes");
+    let measured = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::stops::concepts::sets::service::excludes_kinds"];
+    assert_eq!(measured.calls, 5);
+    assert_eq!(measured.outcomes["Proceed"], 3);
+    assert_eq!(measured.outcomes["Empty"], 2);
+}

@@ -579,9 +579,13 @@ struct KindInput {
 }
 
 /// Restore the indexed kind selection in the original physical worker.
-pub(crate) struct KindReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for KindReplay {
-    const OPERATION: OperationId = OperationId::new("run.select-bucket");
+pub(crate) struct KindReplay<const STOP: bool>;
+impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP> {
+    const OPERATION: OperationId = OperationId::new(if STOP {
+        "stop.exclude-kinds"
+    } else {
+        "run.select-bucket"
+    });
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
@@ -650,7 +654,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for KindReplay {
             &[(&call, &[source])],
             &[shape],
             Vec::new(),
-            kit.at_point("ryo_operators::run::concepts::native_keyed::service::select_bucket"),
+            kit.at_point(if STOP {
+                "ryo_operators::stops::concepts::sets::service::excludes_kinds"
+            } else {
+                "ryo_operators::run::concepts::native_keyed::service::select_bucket"
+            }),
             dictionary,
         )
         .map_err(err)?;
