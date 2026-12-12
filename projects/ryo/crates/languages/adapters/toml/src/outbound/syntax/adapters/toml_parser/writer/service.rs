@@ -7,7 +7,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, HeldSpace};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::DecodeRequest;
 use ryo_language::{Count, Offset};
 use std::fmt::{Debug, Display, Formatter, Write as _};
 use toml_parser::decoder::{Encoding, ScalarKind};
@@ -56,8 +55,6 @@ pub(in super::super) fn end_of(span: Span) -> Offset {
 
 /// The receiver of the parser's events: it writes them into the file tree as nodes and tokens.
 pub(in super::super) struct EventWriter<'s, 'b, T: TreeSink> {
-    /// Whether the admitted relations read decoded scalar values.
-    pub(in super::super) values: DecodeRequest,
     /// The tree, and where its last token ends.
     pub(in super::super) tree: T,
     /// The text parsed, which an unquoted scalar's bytes are read from to decode it.
@@ -298,7 +295,7 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
         said: DecodeOutcome,
     ) {
         let kind = scalar_kind(classified);
-        if self.values != DecodeRequest::ScalarsAndKeys || said != DecodeOutcome::Clean {
+        if said != DecodeOutcome::Clean {
             self.token(kind, span);
             return;
         }

@@ -2,64 +2,53 @@
 
 use super::interface::Patterns as _;
 use super::service::PatternsService;
+use super::types::PatternRole;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
-use crate::domain::model::types::ReadIndexes;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::{Kind, PatternNode};
-use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTree, Flag, Offset, Position, TreeWrite as _,
-    finished, writer,
-};
-use strum::EnumCount as _;
+use crate::domain::file_view::types::{PatternElementFact, PatternNesting, PatternParentKind};
+use crate::domain::syntax::types::PatternNode;
+use ryo_language::{ByteSpan, ChildOrdinal, Integer, Offset, Position};
 
-type Input = ();
-type Value = Flag;
+type Input = (PatternParentKind, ChildOrdinal);
+type Value = PatternRole;
 type Failure = ();
 
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("pattern_root_under_literal_is_not_nested"),
-    word: Word::Succeeds,
-    input: || (),
-    expect: Expect::Value(Flag::Lowered),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("non_range_parent_uses_body_role"),
+        word: Word::Succeeds,
+        input: || (PatternParentKind::Other, ChildOrdinal::from(0_u32)),
+        expect: Expect::Value(PatternRole::Body),
+    },
+    Case {
+        name: CaseName("range_first_child_uses_min_role"),
+        word: Word::Succeeds,
+        input: || (PatternParentKind::Range, ChildOrdinal::from(0_u32)),
+        expect: Expect::Value(PatternRole::Min),
+    },
+    Case {
+        name: CaseName("range_second_child_uses_max_role"),
+        word: Word::Succeeds,
+        input: || (PatternParentKind::Range, ChildOrdinal::from(1_u32)),
+        expect: Expect::Value(PatternRole::Max),
+    },
+];
 
-fn subject((): ()) -> Flag {
-    let mut tree = FileTree::default();
-    let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
-    let mut builder = writer(&mut tree, kind_count);
-    builder.enter_node(
-        kind_bits(Kind::Node(Node::Literal)),
-        FieldCode::from(0_u16),
-        Offset::from(0_u32),
-    );
-    builder.enter_node(
-        kind_bits(Kind::Pattern(PatternNode::Pattern)),
-        FieldCode::from(0_u16),
-        Offset::from(1_u32),
-    );
-    builder.leave_node(Offset::from(2_u32));
-    builder.leave_node(Offset::from(3_u32));
-    let table = finished(&mut builder);
-    let mut model = ReadIndexes::default();
-    let decoded = TokenSpellings::default();
-    let file = TypeScriptFile {
-        table,
-        source: ByteSlice::from(&b"/a/"[..]),
-        file: FileId::from(0_u32),
-        model: &mut model,
-        flow: None,
-        patterns: &[],
-        decoded: &decoded,
+fn subject((parent_kind, ordinal): (PatternParentKind, ChildOrdinal)) -> PatternRole {
+    let element = PatternElementFact {
+        id: Position::from(10_u32),
+        carrier: Position::from(0_u32),
+        parent: Position::from(9_u32),
+        kind: PatternNode::Character,
+        span: ByteSpan {
+            start: Offset::from(1_u32),
+            end: Offset::from(2_u32),
+        },
+        value: Integer::from(97_i64),
+        ordinal,
+        nesting: PatternNesting::Nested,
+        parent_kind,
     };
-    assert_eq!(
-        PatternsService.carrier(&file, Position::from(1_u32)),
-        Position::from(0_u32)
-    );
-    PatternsService.nested(&file, Position::from(1_u32))
+    PatternsService.role(&element)
 }
 
 #[test]

@@ -23,7 +23,7 @@ use ryo_language::{
     LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NamedRequest, NumberedWalk,
     ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, Resolved, Rows,
+    ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest, Resolved, Rows,
     SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TableFill, TextBytes,
     TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
     WalkVocabulary,
@@ -224,7 +224,6 @@ impl WalkUseCase for AllocDemoWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,

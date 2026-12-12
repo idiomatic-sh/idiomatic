@@ -9,6 +9,7 @@ mod flow;
 mod patterns;
 mod projection;
 mod schemas;
+mod semantics;
 pub(crate) mod types;
 mod writer;
 

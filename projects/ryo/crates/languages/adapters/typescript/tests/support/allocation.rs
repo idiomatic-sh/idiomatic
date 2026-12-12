@@ -1,20 +1,19 @@
 //! DHAT heap allocation, paired parser-only comparison, leak-freedom, linear scaling,
 //! column-crossing, and non-vacuous zero-allocation reuse proofs for `idiomatic-sh-ryo-typescript`.
 
-use super::contract::{EmptyProject, QuietKit, all_columns};
+use super::contract::{QuietKit, all_columns};
 use super::growth::generated_module;
 use super::tables_fake::ColumnSink;
 use oxc_allocator::Allocator;
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::config::TokensParserConfig;
 use oxc_parser::{ParseOptions, Parser};
-use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,
-    ParseMemoryMultiplier, ParseMemorySample, Relation, RelationNeeds, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkRequest, check_parse_memory_multiplier,
+    ParseMemoryMultiplier, ParseMemorySample, Relation, SourcePath, Symbols, TableFill,
+    VisitRequest, WalkRequest, WordRequest, check_parse_memory_multiplier,
 };
 use std::path::{Path, PathBuf};
 
@@ -118,7 +117,6 @@ fn walk_and_fill<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
@@ -128,9 +126,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(answered),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     let mut rows_written = 0_usize;
@@ -178,8 +174,51 @@ struct ProbeFile<'a> {
     measure: bool,
 }
 
-/// Walks one distinct file and fills `rel`, optionally measuring fill-only DHAT stats and column
-/// buffer pointer+capacity reuse.
+/// Returns whether `rel` triggers a lazy `oxc_semantic`, CFG, or regex-pattern pass on first fill.
+const fn uses_lazy_pass(rel: Relation) -> bool {
+    matches!(
+        rel,
+        Relation::BindingRead
+            | Relation::BindingUse
+            | Relation::Resolves
+            | Relation::SyntaxError
+            | Relation::FlowBlock
+            | Relation::FlowEdge
+            | Relation::FlowMember
+            | Relation::FlowStep
+            | Relation::PatternSyntax
+            | Relation::PatternChild
+            | Relation::PatternParse
+            | Relation::SourceLocation
+    )
+}
+
+/// Snapshots the top `width` recycled spare column buffers' `(ptr, capacity)`.
+fn pooled_column_ptrs(sink: &ColumnSink, width: usize) -> Vec<(*const CellWord, usize)> {
+    sink.pool
+        .iter()
+        .rev()
+        .take(width)
+        .map(|buf| (buf.as_ptr(), buf.capacity()))
+        .collect()
+}
+
+/// Checks whether `sink.columns` reused the exact `pooled` `(ptr, capacity)` buffers.
+fn columns_matched_pool(
+    sink: &ColumnSink,
+    pooled: &[(*const CellWord, usize)],
+    width: usize,
+) -> bool {
+    let emitted: Vec<(*const CellWord, usize)> = sink
+        .columns
+        .iter()
+        .map(|buf| (buf.as_ptr(), buf.capacity()))
+        .collect();
+    pooled.len() == width && emitted == pooled
+}
+
+/// Walks one distinct file and fills `rel`, measuring both cold first fill and (for lazy-pass
+/// relations) warm second fill on the same file, plus column buffer pointer+capacity reuse.
 fn fill_one_relation<R>(
     reader: &mut R,
     bufs: &mut ReuseBuffers,
@@ -189,10 +228,8 @@ fn fill_one_relation<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let width = CatalogService.kinds(rel).len();
     let demand = all_columns(width);
-    let needs = [rel];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(probe.path),
@@ -202,9 +239,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     let mut rows = 0_usize;
@@ -219,14 +254,7 @@ where
             &mut |file, _syms| {
                 called = true;
                 bufs.sink.recycle();
-                let pooled_ptrs: Vec<(*const CellWord, usize)> = bufs
-                    .sink
-                    .pool
-                    .iter()
-                    .rev()
-                    .take(width)
-                    .map(|buf| (buf.as_ptr(), buf.capacity()))
-                    .collect();
+                let pooled = pooled_column_ptrs(&bufs.sink, width);
                 let before = dhat::HeapStats::get();
                 let answer = file
                     .facts
@@ -236,18 +264,36 @@ where
                     matches!(answer, FactAnswer::Answered(_)),
                     "column reuse fill did not answer {rel:?}: {answer:?}"
                 );
-                let emitted_ptrs: Vec<(*const CellWord, usize)> = bufs
-                    .sink
-                    .columns
-                    .iter()
-                    .map(|buf| (buf.as_ptr(), buf.capacity()))
-                    .collect();
-                columns_reused = pooled_ptrs.len() == width && emitted_ptrs == pooled_ptrs;
-                if probe.measure {
-                    fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
-                    fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
-                }
+                let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
                 rows = bufs.sink.columns.first().map_or(0, Vec::len);
+                if probe.measure && uses_lazy_pass(rel) {
+                    // Lazy-pass relations run oxc_semantic/CFG/regex on cold first fill; assert
+                    // column buffers were still reused and that a warm second fill on the same
+                    // file allocates 0 blocks and retains 0 bytes.
+                    bufs.sink.recycle();
+                    let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
+                    let before_warm = dhat::HeapStats::get();
+                    let warm_answer =
+                        file.facts
+                            .fill(rel, &demand, file.fact_words, &mut bufs.sink);
+                    let after_warm = dhat::HeapStats::get();
+                    assert!(
+                        matches!(warm_answer, FactAnswer::Answered(_)),
+                        "warm reuse fill did not answer {rel:?}: {warm_answer:?}"
+                    );
+                    columns_reused =
+                        cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
+                    fill_blocks = after_warm
+                        .total_blocks
+                        .saturating_sub(before_warm.total_blocks);
+                    fill_retained = after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
+                } else {
+                    columns_reused = cold_reused;
+                    if probe.measure {
+                        fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
+                        fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
+                    }
+                }
             },
         )
         .map_err(|err| format!("reuse visit failed for {rel:?} ({}): {err:?}", probe.path))?;
@@ -265,9 +311,7 @@ fn check_non_reusing_negative_control<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let demand = all_columns(CatalogService.kinds(Relation::Function).len());
-    let needs = [Relation::Function];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("control.ts"),
@@ -277,9 +321,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut control_called = false;
     let mut control_blocks = 0_u64;
@@ -414,12 +456,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 ) -> Result<(), String> {
     let source = generated_module(40);
     let walk = linked.walk();
-    let needs = [Relation::Function];
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
     let expected_cols = CatalogService.kinds(Relation::Function).len();
     let demand = all_columns(expected_cols);
     let visit = VisitRequest {
@@ -431,9 +471,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     reader
@@ -472,7 +510,6 @@ fn paired_allocation_comparison(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
 
     for (name, bytes) in samples {
         let text = std::str::from_utf8(bytes)
@@ -486,9 +523,7 @@ fn paired_allocation_comparison(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
 
         let mut run_walk = || -> Result<(), String> {
@@ -512,13 +547,8 @@ fn paired_allocation_comparison(
                 })
                 .with_config(TokensParserConfig)
                 .parse();
-            let semantic = SemanticBuilder::new()
-                .with_check_syntax_error(true)
-                .with_build_nodes(true)
-                .build(&parsed.program);
             let mut discard = DiscardVisitor::default();
             walk::walk_program(&mut discard, &parsed.program);
-            let _scoping = std::hint::black_box(semantic.semantic.into_scoping());
             assert!(
                 discard.elements > 0,
                 "parser reference traversal visited 0 elements for {name}"
@@ -565,12 +595,12 @@ fn paired_allocation_comparison(
             parser_blocks > 0,
             "parser reference must allocate non-zero blocks on {name}"
         );
-        // Walk parses with Oxc + SemanticBuilder and projects ESTree pieces inside the same
-        // `oxc_allocator::Allocator` arena before flattening into reused `FileTree` buffers;
-        // verify tightly bounded overhead relative to the parser-only baseline with zero retained bytes/blocks.
+        // Walk parses with Oxc into reused `OxcWalkScratch` and `FileTree` buffers; per-run
+        // overhead beyond the single-slab Oxc parser is solely `FileTreeWriter`'s staging vectors
+        // (~12 blocks/run on `types.ts`) with zero retained bytes/blocks and zero adapter heap
+        // allocations after warmup.
         let max_allowed = parser_blocks
-            .saturating_mul(2)
-            .saturating_add(u64::try_from(WINDOW_RUNS).unwrap_or(20) * 4);
+            .saturating_add(u64::try_from(WINDOW_RUNS).unwrap_or(20).saturating_mul(14));
         assert!(
             walk_blocks <= max_allowed,
             "paired allocation regression on {name}: walk allocated {walk_blocks} blocks vs parser's {parser_blocks} blocks over {WINDOW_RUNS} runs (limit {max_allowed})"

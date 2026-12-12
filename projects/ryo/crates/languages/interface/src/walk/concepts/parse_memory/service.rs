@@ -5,18 +5,15 @@ use super::errors::ParseMemoryError;
 use super::types::{HeapBytes, ParseMemoryReport, ParseMemorySample};
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope};
-use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::types::{
-    FieldRequest, FillCompleteness, LanguageNaming, NoteRequest, RelationNeeds, VisitRequest,
-    WalkRequest,
+    FieldRequest, FillCompleteness, LanguageNaming, NoteRequest, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use core::hint::black_box;
 use ryo_relations::FileId;
 use ryo_table::Count;
 use ryo_tree::{FileTree, TreeRead as _};
-use std::path::Path;
 
 impl ParseMemoryReport {
     /// Returns the hard peak-heap byte budget (`source_bytes * max_multiplier`).
@@ -40,28 +37,7 @@ impl ParseMemoryReport {
     }
 }
 
-/// Empty `FileProject` double used for standalone syntax-only parse-memory checks.
-#[derive(Default)]
-struct StandaloneProject {
-    /// Undeclared search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for StandaloneProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
-
-/// Runs a syntax-only walk (`needs = []`, `named = []`, `notes = Unwanted`, `fields = Unwanted`)
+/// Runs a syntax-only walk (`words = Unwanted`, `notes = Unwanted`, `fields = Unwanted`)
 /// over a realistic ~200-300 KB source file and enforces `peak_heap_bytes <= max_multiplier * source_bytes`.
 ///
 /// The caller supplies `peak_heap_bytes` (typically `|| HeapBytes::from(dhat::HeapStats::get().max_bytes)`
@@ -89,7 +65,6 @@ where
         });
     }
 
-    let project = StandaloneProject::default();
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
@@ -102,9 +77,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
 
     let mut syntax = SyntaxCompleteness::Complete;

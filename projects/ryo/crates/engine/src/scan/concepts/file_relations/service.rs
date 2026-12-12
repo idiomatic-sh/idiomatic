@@ -73,7 +73,6 @@ impl CatalogSnapshot {
         Cat: Catalog,
     {
         let all = catalog.all();
-        let mut syntax_tree = None;
         let mut by_relation = FxHashMap::default();
         for &rel in all {
             let number = catalog.number_of(rel);
@@ -83,12 +82,6 @@ impl CatalogSnapshot {
             let fact_form = catalog.fact_form(rel);
             let scope = catalog.scope_of(rel);
             let tree_reading = catalog.tree_reading(rel);
-            if syntax_tree.is_none()
-                && tree_reading == TreeReading::Nodes
-                && fact_form == FactForm::NodeTable(NodeExtent::Own)
-            {
-                syntax_tree = Some(rel);
-            }
             let column_names: Box<[NameRef<'static>]> =
                 cols.iter().map(|&col| catalog.column_name(col)).collect();
             let shape_cols: Vec<ShapeColumn> = cols
@@ -123,11 +116,7 @@ impl CatalogSnapshot {
                 },
             );
         }
-        Self {
-            all,
-            syntax_tree,
-            by_relation,
-        }
+        Self { all, by_relation }
     }
 
     /// Looks up captured static metadata for `relation`.

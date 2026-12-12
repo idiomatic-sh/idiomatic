@@ -5,7 +5,7 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FileCompleteness,
     FileRelation, FileRows, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
     LanguageNaming, NamedRequest, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    RelationNeeds, RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
+    RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
     SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
     WalkVocabulary,
 };
@@ -99,7 +99,6 @@ impl WalkUseCase for MissingCapabilities {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
         _: &mut FileTreeWriter<'_>,
         _: &mut Self::Scratch,
         _: &mut impl FileVisit,

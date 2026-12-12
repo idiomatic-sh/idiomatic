@@ -3,16 +3,16 @@
 //! token words, and language metadata against `tests/frozen/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, load_unreachable_kinds,
-    offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
+    record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::tables_fake::ColumnSink;
 use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer, FieldRequest,
-    FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText,
-    NoteRequest, Position, Recognition, Relation, RelationNeeds, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
+    ByteSlice, Catalog as _, CatalogService, Cells as _, CellsService, Coverage, Expansions,
+    FactAnswer, FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming,
+    Lookup as _, NO_SYMBOL, NameText, NodeId, NoteRequest, Position, Recognition, Relation,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextId,
+    TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -81,6 +81,28 @@ fn render_row(row: &[Cell]) -> String {
     format!("{wants:?}")
 }
 
+/// Returns the `(start, end, kind)` key of `position` in `tree` or synthetic `pattern_keys`.
+fn node_key_with_patterns(
+    tree: &FileTree,
+    pattern_keys: &HashMap<u32, (u32, u32, u16)>,
+    pos: u32,
+) -> (u32, u32, u16) {
+    let idx = usize::try_from(pos).unwrap_or(usize::MAX);
+    if idx >= usize::from(tree.element_count()) {
+        return pattern_keys
+            .get(&pos)
+            .copied()
+            .unwrap_or((u32::MAX, u32::MAX, u16::MAX));
+    }
+    let at = Position::from(pos);
+    let span = tree.span_of(at);
+    (
+        u32::from(span.start),
+        u32::from(span.end),
+        u16::from(tree.kind_of(at)),
+    )
+}
+
 /// Returns the `(start, end, kind)` key of `position` in `tree`.
 fn node_key(tree: &FileTree, pos: u32) -> (u32, u32, u16) {
     let idx = usize::try_from(pos).unwrap_or(usize::MAX);
@@ -101,6 +123,7 @@ fn node_key(tree: &FileTree, pos: u32) -> (u32, u32, u16) {
 fn canonicalize_rows(
     relation: Option<Relation>,
     tree: &FileTree,
+    pattern_keys: &HashMap<u32, (u32, u32, u16)>,
     rows: Vec<Vec<Cell>>,
 ) -> Vec<String> {
     let rep_col = match relation {
@@ -111,7 +134,7 @@ fn canonicalize_rows(
     if let Some(col) = rep_col {
         for row in &rows {
             if let (Some(Cell::Node(member)), Some(Cell::Node(rep))) = (row.first(), row.get(col)) {
-                let key = node_key(tree, *member);
+                let key = node_key_with_patterns(tree, pattern_keys, *member);
                 let _entry: &mut (u32, u32, u16) = least
                     .entry(*rep)
                     .and_modify(|held| *held = (*held).min(key))
@@ -121,30 +144,29 @@ fn canonicalize_rows(
     }
     rows.into_iter()
         .map(|row| {
-            let mapped: Vec<Cell> = row
-                .into_iter()
-                .enumerate()
-                .map(|(col_idx, cell)| match cell {
-                    Cell::Node(pos) => {
-                        let key = if rep_col == Some(col_idx) {
-                            least
-                                .get(&pos)
-                                .copied()
-                                .unwrap_or_else(|| node_key(tree, pos))
-                        } else {
-                            node_key(tree, pos)
-                        };
-                        Cell::Node(key_hash(key))
-                    }
-                    Cell::Unlocated
-                    | Cell::Name(_)
-                    | Cell::Unknown(_)
-                    | Cell::File(_)
-                    | Cell::Span(_, _)
-                    | Cell::Number(_)
-                    | Cell::Flag(_) => cell,
-                })
-                .collect();
+            let mapped: Vec<Cell> =
+                row.into_iter()
+                    .enumerate()
+                    .map(|(col_idx, cell)| match cell {
+                        Cell::Node(pos) => {
+                            let key = if rep_col == Some(col_idx) {
+                                least.get(&pos).copied().unwrap_or_else(|| {
+                                    node_key_with_patterns(tree, pattern_keys, pos)
+                                })
+                            } else {
+                                node_key_with_patterns(tree, pattern_keys, pos)
+                            };
+                            Cell::Node(key_hash(key))
+                        }
+                        Cell::Unlocated
+                        | Cell::Name(_)
+                        | Cell::Unknown(_)
+                        | Cell::File(_)
+                        | Cell::Span(_, _)
+                        | Cell::Number(_)
+                        | Cell::Flag(_) => cell,
+                    })
+                    .collect();
             render_row(&mapped)
         })
         .collect()
@@ -420,16 +442,64 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
     rendered
 }
 
+/// Extracts synthetic pattern node `(start, end, kind)` keys from `PatternSyntax` so canonical
+/// digest hashing resolves synthetic pattern positions identically to embedded tree positions.
+fn collect_pattern_keys(
+    file: &mut ryo_language::NumberedFile<'_>,
+    vocab_kinds: &[NameText<'static>],
+) -> HashMap<u32, (u32, u32, u16)> {
+    let mut map = HashMap::new();
+    let kinds = CatalogService.kinds(Relation::PatternSyntax);
+    let demand = all_columns(kinds.len());
+    let mut sink = ColumnSink::default();
+    let answer = file
+        .facts
+        .fill(Relation::PatternSyntax, &demand, file.fact_words, &mut sink);
+    if !matches!(answer, FactAnswer::Answered(_)) {
+        return map;
+    }
+    let lookup = ryo_language::share(file.fact_words);
+    let (Some(id_col), Some(kind_col), Some(span_col)) = (
+        sink.columns.first(),
+        sink.columns.get(2),
+        sink.columns.get(6),
+    ) else {
+        return map;
+    };
+    for ((&id_word, &kind_word), &span_word) in
+        id_col.iter().zip(kind_col.iter()).zip(span_col.iter())
+    {
+        let pos = u32::from(CellsService.node_position(NodeId::from(u64::from(id_word))));
+        let sym = u32::try_from(u64::from(kind_word)).unwrap_or(u32::MAX);
+        let kind_text =
+            std::str::from_utf8(<&[u8]>::from(lookup.text(TextId::from(sym)))).unwrap_or_default();
+        let kind_code = vocab_kinds
+            .iter()
+            .position(|name| <&str>::from(*name) == kind_text)
+            .and_then(|idx| u16::try_from(idx).ok())
+            .unwrap_or(u16::MAX);
+        let ryo_language::Value::Span(span) =
+            CellsService.decode(ryo_language::CellKind::Span, span_word)
+        else {
+            continue;
+        };
+        let _prev = map.insert(pos, (u32::from(span.start), u32::from(span.end), kind_code));
+    }
+    map
+}
+
 /// Checks one sample's catalog relation digests against `rel_entries`, returning the
 /// number of digests verified.
 fn check_sample_relations(
     file: &mut ryo_language::NumberedFile<'_>,
     walk_req: WalkRequest<'_>,
+    vocab_kinds: &[NameText<'static>],
     unknowns: &[ryo_language::UnknownName],
     rel_entries: &[DigestEntry],
 ) -> usize {
     let sample_rel = <&str>::from(walk_req.path);
     let bytes = <&[u8]>::from(walk_req.source);
+    let pattern_keys = collect_pattern_keys(file, vocab_kinds);
     let mut sink = ColumnSink::default();
     let mut checked = 0_usize;
     for (rel_name, want_count, want_hex) in rel_entries {
@@ -456,7 +526,7 @@ fn check_sample_relations(
         );
         let lookup = ryo_language::share(file.fact_words);
         let decoded = decode_columns(&sink, kinds, &lookup, bytes, sample_rel, unknowns);
-        let rendered = canonicalize_rows(Some(rel), file.tree, decoded);
+        let rendered = canonicalize_rows(Some(rel), file.tree, &pattern_keys, decoded);
         let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
         assert_eq!(
             (got_count, &got_hex),
@@ -474,8 +544,6 @@ struct SampleCheckEnv<'a> {
     kinds: &'a [NameText<'static>],
     /// Walk unknown reason names.
     unknowns: &'a [ryo_language::UnknownName],
-    /// Every catalog relation passed in `VisitRequest.needs`.
-    all_rels: &'a [Relation],
 }
 
 /// Counts of frozen entries verified while checking samples.
@@ -517,7 +585,6 @@ where
     R: ryo_language::NumberedReader + ?Sized,
 {
     let (want_syntax, want_lexical) = sample.completeness;
-    let project = EmptyProject::default();
     let walk_req = WalkRequest {
         path: SourcePath::from(sample.sample_rel),
         file: FileId::from(0_u32),
@@ -528,9 +595,7 @@ where
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(env.all_rels),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     reader
         .visit(visit, tree, symbols, &mut |mut file, syms| {
@@ -549,8 +614,13 @@ where
                 sample.sample_rel
             );
             counts.completeness += 1;
-            counts.digests +=
-                check_sample_relations(&mut file, walk_req, env.unknowns, sample.rel_entries);
+            counts.digests += check_sample_relations(
+                &mut file,
+                walk_req,
+                env.kinds,
+                env.unknowns,
+                sample.rel_entries,
+            );
             record_spelled_kinds(file.tree, file.words, env.kinds, seen_spelled);
             let view = AdapterView {
                 sample_rel: sample.sample_rel,
@@ -579,7 +649,6 @@ fn check_frozen_samples(
     let env = SampleCheckEnv {
         kinds: &vocabulary.kinds.0,
         unknowns: walk.unknown_reasons(),
-        all_rels: CatalogService.all(),
     };
     let mut reader = walk.open();
     let mut tree = FileTree::default();

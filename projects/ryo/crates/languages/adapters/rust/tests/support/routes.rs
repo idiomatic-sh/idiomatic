@@ -10,9 +10,9 @@ use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, Coverage, Expansions, FactAnswer,
     FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL,
-    NameText, NamedRequest, NoteRequest, Position, Recognition, Relation, RelationNeeds,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest,
+    NameText, NamedRequest, NoteRequest, Position, Recognition, Relation, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -531,8 +531,6 @@ struct SampleCheckEnv<'a> {
     kinds: &'a [NameText<'static>],
     /// Walk unknown reason names.
     unknowns: &'a [ryo_language::UnknownName],
-    /// Every catalog relation passed in `VisitRequest.needs`.
-    all_rels: &'a [Relation],
 }
 
 /// Counts of frozen entries verified while checking samples.
@@ -574,7 +572,6 @@ where
     R: ryo_language::NumberedReader + ?Sized,
 {
     let (want_syntax, want_lexical) = sample.completeness;
-    let project = EmptyProject::default();
     let walk_req = WalkRequest {
         path: SourcePath::from(sample.sample_rel),
         file: FileId::from(0_u32),
@@ -585,9 +582,7 @@ where
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(env.all_rels),
-        named: env.named,
-        project: &project,
+        words: WordRequest::Wanted,
     };
     reader
         .visit(visit, tree, symbols, &mut |mut file, syms| {
@@ -651,7 +646,6 @@ fn check_frozen_samples(
         mention_kinds: &mention_kinds,
         kinds: &vocabulary.kinds.0,
         unknowns: walk.unknown_reasons(),
-        all_rels: CatalogService.all(),
     };
     let mut reader = walk.open();
     let mut tree = FileTree::default();

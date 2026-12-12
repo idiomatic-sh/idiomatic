@@ -1,36 +1,34 @@
-//! The patterns of the adapter: which elements carry a regular-expression pattern, and the trees `oxc_regular_expression` parses of
-//! them, written under each carrier with the properties the domain reads.
+//! Lazy regular-expression pattern extraction and parsing over a finalized `FileTree`.
+//!
+//! Zero work is performed during `walk()`. When a surviving rule requests `PatternSyntax`,
+//! `PatternChild`, `PatternParse`, or `SourceLocation` on a file carrying regex literals or
+//! `RegExp(...)` constructor calls, this module scans the finalized `FileTree` for carriers and
+//! parses them with `oxc_regular_expression`, assigning synthetic pattern node positions in the
+//! high-bit namespace starting at `PATTERN_ELEMENT_BASE` (`0xC000_0000`).
 
-use super::super::arena::service::{intern_text, pooled_text};
-use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_CONSTRUCTOR, UNKNOWN_FLAGS};
-use super::super::projection::service::declaration_start;
-use super::super::types::{
-    Carrier, CarrierIndex, Carries, Hosting, PatternFlags, PatternForm, PatternOrigin,
-    PatternReach, TextPool, VisitorStack,
-};
+use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_ELEMENT_BASE, UNKNOWN_FLAGS};
+use super::super::types::{Carrier, PatternFlags, PatternForm, PatternOrigin, PatternReach};
 use crate::domain::file_view::types::{
-    CarrierFacts, PatternFlagStatus, PatternFlagText, PatternRefusal,
+    CarrierFacts, PatternElementFact, PatternFacts, PatternFlagStatus, PatternFlagText,
+    PatternNesting, PatternParentKind, PatternRefusal, SemanticFacts, TokenOrdinal, TokenSpellings,
 };
-use crate::domain::syntax::constants::PATTERN_VALUE;
-use crate::domain::syntax::service::kind_bits;
+use crate::domain::nodes::types::Node;
+use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
+use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::{Kind, PatternNode};
-use crate::outbound::syntax::types::PatternWant;
+use crate::domain::tokens::types::Token;
 use oxc_allocator::Allocator;
-use oxc_ast::{
-    AstKind,
-    ast::{Argument, Expression},
-};
 use oxc_regular_expression::{
     ConstructorParser, LiteralParser, Options,
     visit::{RegExpAstKind, Visit},
 };
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
-    ByteSpan, EmbeddedMapping, EmbeddedText, FieldCode, FileTreeWriter, NameText, Offset,
-    ToolMessage, TreeWrite as _,
+    ByteSlice, ByteSpan, ChildOrdinal, FileTree, Integer, NameText, Offset, Position, ToolMessage,
+    TreeRead as _, Trees as _, TreesService,
 };
 
-/// The kind of pattern element the library's node is; nothing for the library's wrappers.
+/// Maps an `oxc_regular_expression` AST node kind onto a domain `PatternNode`.
 fn pattern_node(kind: RegExpAstKind<'_>) -> Option<PatternNode> {
     Some(match kind {
         RegExpAstKind::Pattern(_) => PatternNode::Pattern,
@@ -55,95 +53,197 @@ fn pattern_node(kind: RegExpAstKind<'_>) -> Option<PatternNode> {
     })
 }
 
-/// Notes the string a call of `RegExp` takes first as a possible carrier, with the flags its second argument gives.
-pub(in super::super) fn constructed(projection: &mut VisitorStack<'_>, kind: AstKind<'_>) {
-    if projection.patterns == PatternWant::Omitted {
-        return;
-    }
-    let (callee, arguments) = if let AstKind::CallExpression(call) = kind {
-        (&call.callee, &call.arguments)
-    } else if let AstKind::NewExpression(call) = kind {
-        (&call.callee, &call.arguments)
-    } else {
-        return;
+/// Decodes the token at `token_pos` from `decoded`, if present.
+fn decoded_token<'a>(
+    tree: &FileTree,
+    decoded: &'a TokenSpellings,
+    token_pos: Position,
+) -> Option<NameText<'a>> {
+    let Ok(index) = usize::try_from(u32::from(token_pos)) else {
+        return None;
     };
-    let Expression::Identifier(name) = callee else {
-        return;
+    let ordinal = index.checked_sub(usize::from(tree.node_count()))?;
+    let Ok(ordinal_u32) = u32::try_from(ordinal) else {
+        return None;
     };
-    if name.name != PATTERN_CONSTRUCTOR {
-        return;
+    let Ok(found) = decoded
+        .places
+        .binary_search_by_key(&TokenOrdinal(ordinal_u32), |entry| entry.token)
+    else {
+        return None;
+    };
+    let entry = *decoded.places.get(found)?;
+    let Ok(from) = usize::try_from(u32::from(entry.start)) else {
+        return None;
+    };
+    let Ok(to) = usize::try_from(u32::from(entry.end)) else {
+        return None;
+    };
+    decoded.texts.0.get(from..to).map(NameText::from)
+}
+
+/// Decoded value of a `Node::Literal` string literal at `at`, if it is a quoted string literal.
+fn string_literal_value<'a>(
+    tree: &FileTree,
+    decoded: &'a TokenSpellings,
+    at: Position,
+) -> Option<NameText<'a>> {
+    if kind_of(tree.kind_of(at)) != Kind::Node(Node::Literal) {
+        return None;
     }
-    let flags = match arguments.get(1) {
-        None => PatternFlags::Absent,
-        Some(Argument::StringLiteral(flags)) => {
-            let range = intern_text(&mut projection.arena, NameText::from(flags.value.as_str()));
-            PatternFlags::Quoted(flags.span, range)
+    let token = tree
+        .children_of(at)
+        .iter()
+        .copied()
+        .find(|&child| kind_of(tree.kind_of(child)) == Kind::Token(Token::String))?;
+    decoded_token(tree, decoded, token)
+}
+
+/// Identifier name of a `Node::Identifier` at `at` (preferring decoded spelling over raw slice).
+fn identifier_name<'a>(
+    tree: &FileTree,
+    source: NameText<'a>,
+    decoded: &'a TokenSpellings,
+    at: Position,
+) -> Option<NameText<'a>> {
+    if kind_of(tree.kind_of(at)) != Kind::Node(Node::Identifier) {
+        return None;
+    }
+    if let Some(tok) = tree.children_of(at).iter().copied().find(|&child| {
+        matches!(
+            kind_of(tree.kind_of(child)),
+            Kind::Token(Token::Identifier | Token::Keyword)
+        )
+    }) && let Some(text) = decoded_token(tree, decoded, tok)
+    {
+        return Some(text);
+    }
+    let span = tree.span_of(at);
+    let Ok(from) = usize::try_from(u32::from(span.start)) else {
+        return None;
+    };
+    let Ok(to) = usize::try_from(u32::from(span.end)) else {
+        return None;
+    };
+    <&str>::from(source).get(from..to).map(NameText::from)
+}
+
+/// Converts a `FileTree` `ByteSpan` into an Oxc `Span`.
+fn oxc_span_of(tree: &FileTree, at: Position) -> Span {
+    let span = tree.span_of(at);
+    Span::new(u32::from(span.start), u32::from(span.end))
+}
+
+/// Collects regex literal carriers (`/.../flags`) directly from `tree.ids_of_kind(Node::Literal)`.
+fn collect_literal_carriers<'a>(tree: &FileTree, source: NameText<'a>, out: &mut Vec<Carrier<'a>>) {
+    let text = <&str>::from(source);
+    for &host in tree.ids_of_kind(kind_bits(Kind::Node(Node::Literal))) {
+        let span = oxc_span_of(tree, host);
+        let from = usize::try_from(span.start).unwrap_or(usize::MAX);
+        let to = usize::try_from(span.end).unwrap_or(usize::MAX);
+        let Some(raw) = text.get(from..to) else {
+            continue;
+        };
+        if !raw.starts_with('/') {
+            continue;
         }
-        Some(_) => PatternFlags::Unknown,
-    };
-    let (span, form) = match (arguments.first(), &flags) {
-        (Some(Argument::StringLiteral(pattern)), _) => {
-            let global = name.reference_id.get().is_some_and(|reference| {
-                projection
-                    .scoping
-                    .as_ref()
-                    .is_some_and(|scoping| declaration_start(scoping, reference).is_none())
+        let Some(last_slash) = raw.rfind('/') else {
+            continue;
+        };
+        if last_slash == 0_usize {
+            continue;
+        }
+        let pattern_start = span.start.saturating_add(1_u32);
+        let pattern_end = span
+            .start
+            .saturating_add(u32::try_from(last_slash).unwrap_or(0_u32));
+        let flags_start = pattern_end.saturating_add(1_u32);
+        out.push(Carrier {
+            host,
+            span,
+            form: PatternForm::Literal(Span::new(pattern_start, pattern_end)),
+            flags: PatternFlags::Bare(Span::new(flags_start, span.end)),
+        });
+    }
+}
+
+/// Collects `RegExp(...)` and `new RegExp(...)` constructor carriers from `tree`.
+fn collect_constructor_carriers<'a>(
+    tree: &FileTree,
+    source: NameText<'a>,
+    decoded: &'a TokenSpellings,
+    semantics: Option<&SemanticFacts>,
+    out: &mut Vec<Carrier<'a>>,
+) {
+    let call_ids = tree.ids_of_kind(kind_bits(Kind::Node(Node::CallExpression)));
+    let new_ids = tree.ids_of_kind(kind_bits(Kind::Node(Node::NewExpression)));
+    for &call in call_ids.iter().chain(new_ids.iter()) {
+        let mut ast_children = tree
+            .children_of(call)
+            .iter()
+            .copied()
+            .filter(|&child| matches!(kind_of(tree.kind_of(child)), Kind::Node(_)));
+        let Some(callee) = ast_children.next() else {
+            continue;
+        };
+        if identifier_name(tree, source, decoded, callee)
+            .is_none_or(|name| <&str>::from(name) != REGEXP_CONSTRUCTOR)
+        {
+            continue;
+        }
+        let mut args = ast_children.filter(|&child| {
+            kind_of(tree.kind_of(child)) != Kind::Node(Node::TSTypeParameterInstantiation)
+        });
+        let Some(first_arg) = args.next() else {
+            continue;
+        };
+        let second_arg = args.next();
+        let flags = match second_arg {
+            None => PatternFlags::Absent,
+            Some(pos) => match string_literal_value(tree, decoded, pos) {
+                Some(text) => PatternFlags::Quoted(oxc_span_of(tree, pos), text),
+                None => PatternFlags::Unknown,
+            },
+        };
+        if string_literal_value(tree, decoded, first_arg).is_some() {
+            let global = semantics.is_some_and(|sem| {
+                match sem
+                    .references
+                    .binary_search_by_key(&callee, |entry| entry.at)
+                {
+                    Ok(idx) => sem
+                        .references
+                        .get(idx)
+                        .is_some_and(|entry| entry.declaration.is_none()),
+                    Err(_) => false,
+                }
             });
             let origin = if global {
                 PatternOrigin::Global
             } else {
                 PatternOrigin::Local
             };
-            (pattern.span, PatternForm::Constructor(origin))
+            out.push(Carrier {
+                host: first_arg,
+                span: oxc_span_of(tree, first_arg),
+                form: PatternForm::Constructor(origin),
+                flags,
+            });
+        } else if let (Some(flags_pos), PatternFlags::Quoted(flags_span, _)) = (second_arg, flags) {
+            out.push(Carrier {
+                host: flags_pos,
+                span: flags_span,
+                form: PatternForm::Flags,
+                flags,
+            });
+        } else {
+            // Non-string first argument with no static flags literal produces no carrier.
         }
-        (Some(_), PatternFlags::Quoted(span, _)) => (*span, PatternForm::Flags),
-        _ => return,
-    };
-    projection.arena.carriers.push(Carrier {
-        span,
-        form,
-        flags,
-        host: Hosting::Unwritten,
-    });
-    projection
-        .pending
-        .push(CarrierIndex(projection.arena.carriers.len() - 1_usize));
-}
-
-/// Whether the node the walk enters carries a pattern.
-pub(in super::super) fn carried(projection: &mut VisitorStack<'_>, kind: AstKind<'_>) -> Carries {
-    if projection.patterns == PatternWant::Omitted {
-        return Carries::Nothing;
-    }
-    if let AstKind::RegExpLiteral(literal) = kind {
-        let start = literal.span.start.saturating_add(1_u32);
-        let end =
-            start.saturating_add(u32::try_from(literal.regex.pattern.text.len()).unwrap_or(0_u32));
-        projection.arena.carriers.push(Carrier {
-            span: literal.span,
-            form: PatternForm::Literal(Span::new(start, end)),
-            flags: PatternFlags::Bare(Span::new(end.saturating_add(1_u32), literal.span.end)),
-            host: Hosting::Unwritten,
-        });
-        Carries::Pattern(CarrierIndex(projection.arena.carriers.len() - 1_usize))
-    } else if let AstKind::StringLiteral(literal) = kind
-        && projection.pending.last().is_some_and(|index| {
-            projection
-                .arena
-                .carriers
-                .get(index.0)
-                .is_some_and(|carrier| carrier.span == literal.span)
-        })
-        && let Some(index) = projection.pending.pop()
-    {
-        Carries::Pattern(index)
-    } else {
-        Carries::Nothing
     }
 }
 
 /// What the library made of the pattern a carrier gives it.
-pub(in super::super) enum PatternOutcome<'a> {
+enum PatternOutcome<'a> {
     /// The pattern, parsed.
     Parsed(oxc_regular_expression::ast::Pattern<'a>),
     /// What the library refused: its message and where it points.
@@ -156,27 +256,26 @@ pub(in super::super) enum PatternOutcome<'a> {
 }
 
 /// A carrier's pattern as the library read it, and how far it is written.
-pub(in super::super) struct ParsedPattern<'a> {
+struct ParsedPattern<'a> {
     /// Whether the carrier's pattern is written whole or only when refused.
-    pub(in super::super) reach: PatternReach,
+    reach: PatternReach,
     /// The flags the pattern was read with.
-    pub(in super::super) flags: NameText<'a>,
+    flags: NameText<'a>,
     /// Where the flags are written, when they are.
-    pub(in super::super) flags_span: Option<Span>,
+    flags_span: Option<Span>,
     /// What the library made of the pattern.
-    pub(in super::super) outcome: PatternOutcome<'a>,
+    outcome: PatternOutcome<'a>,
 }
 
-/// Reads the pattern of one carrier with the library; none for a carrier that gives it no pattern to read.
-pub(in super::super) fn parsed<'a>(
+/// Parses one carrier's pattern using `oxc_regular_expression`.
+fn parse_carrier<'a>(
     allocator: &'a Allocator,
     source: NameText<'a>,
-    carrier: &Carrier,
-    text_pool: &'a TextPool,
+    carrier: &Carrier<'a>,
 ) -> Option<ParsedPattern<'a>> {
     let (flags, flags_span) = match carrier.flags {
         PatternFlags::Bare(span) => (slice(source, span), Some(span)),
-        PatternFlags::Quoted(span, range) => (pooled_text(text_pool, range), Some(span)),
+        PatternFlags::Quoted(span, text) => (text, Some(span)),
         PatternFlags::Absent => (NameText::from(NO_FLAGS), None),
         PatternFlags::Unknown => (NameText::from(UNKNOWN_FLAGS), None),
     };
@@ -185,7 +284,7 @@ pub(in super::super) fn parsed<'a>(
             let PatternFlags::Bare(bare) = carrier.flags else {
                 return None;
             };
-            let parsed = LiteralParser::new(
+            let res = LiteralParser::new(
                 allocator,
                 <&str>::from(slice(source, pattern)),
                 Some(<&str>::from(slice(source, bare))),
@@ -195,7 +294,7 @@ pub(in super::super) fn parsed<'a>(
                 },
             )
             .parse();
-            (PatternReach::Read, parsed)
+            (PatternReach::Read, res)
         }
         PatternForm::Constructor(origin) => {
             let reach = match origin {
@@ -228,57 +327,113 @@ pub(in super::super) fn parsed<'a>(
     })
 }
 
-/// Writes a parsed pattern's elements into the numbered file tree as an embedded segment under the carrier.
-struct PatternTreeWriter<'b, 't> {
-    /// The file tree writer being written.
-    builder: &'b mut FileTreeWriter<'t>,
+/// Open pattern element frame used while collecting synthetic `PatternElementFact`s in pre-order.
+struct OpenPatternFrame {
+    /// Synthetic position of the open pattern element.
+    id: Position,
+    /// Whether this open element is a `CharacterClassRange`.
+    parent_kind: PatternParentKind,
+    /// Next direct child ordinal to assign.
+    next_ordinal: ChildOrdinal,
 }
 
-impl<'a> Visit<'a> for PatternTreeWriter<'_, '_> {
+/// Visits a parsed `oxc_regular_expression::ast::Pattern` and appends `PatternElementFact`s in
+/// exact pre-order with synthetic positions starting at `base`.
+struct PatternElementCollector<'out> {
+    /// Carrier literal position in `FileTree`.
+    carrier: Position,
+    /// Starting synthetic position (`PATTERN_ELEMENT_BASE`).
+    base: Position,
+    /// Destination flat pre-order element buffer.
+    elements: &'out mut Vec<PatternElementFact>,
+    /// Stack of currently open ancestor pattern elements.
+    open: Vec<OpenPatternFrame>,
+}
+
+impl<'a> Visit<'a> for PatternElementCollector<'_> {
     fn enter_node(&mut self, kind: RegExpAstKind<'a>) {
         let Some(node) = pattern_node(kind) else {
             return;
         };
-        self.builder.enter_node(
-            kind_bits(Kind::Pattern(node)),
-            FieldCode::from(0_u16),
-            Offset::from(kind.span().start),
+        let id = Position::from(
+            u32::from(self.base)
+                .saturating_add(u32::try_from(self.elements.len()).unwrap_or(u32::MAX)),
         );
-        let number = if let RegExpAstKind::Character(character) = kind {
-            Some(character.value)
-        } else if let RegExpAstKind::IndexedReference(reference) = kind {
-            Some(reference.index)
+        let (parent, parent_kind, ordinal, nesting) = if let Some(top) = self.open.last_mut() {
+            let ord = top.next_ordinal;
+            top.next_ordinal = ChildOrdinal::from(u32::from(ord).saturating_add(1_u32));
+            (top.id, top.parent_kind, ord, PatternNesting::Nested)
         } else {
-            None
+            (
+                self.carrier,
+                PatternParentKind::Other,
+                ChildOrdinal::from(0_u32),
+                PatternNesting::Root,
+            )
         };
-        if let Some(number) = number {
-            let _written = self
-                .builder
-                .node_property_fmt(PATTERN_VALUE, format_args!("{number}"));
-        }
+        let value = Integer::from(if let RegExpAstKind::Character(character) = kind {
+            i64::from(character.value)
+        } else if let RegExpAstKind::IndexedReference(reference) = kind {
+            i64::from(reference.index)
+        } else {
+            0_i64
+        });
+        let span = kind.span();
+        self.elements.push(PatternElementFact {
+            id,
+            carrier: self.carrier,
+            parent,
+            ordinal,
+            kind: node,
+            span: ByteSpan {
+                start: Offset::from(span.start),
+                end: Offset::from(span.end),
+            },
+            value,
+            parent_kind,
+            nesting,
+        });
+        self.open.push(OpenPatternFrame {
+            id,
+            parent_kind: if node == PatternNode::CharacterClassRange {
+                PatternParentKind::Range
+            } else {
+                PatternParentKind::Other
+            },
+            next_ordinal: ChildOrdinal::from(0_u32),
+        });
     }
 
     fn leave_node(&mut self, kind: RegExpAstKind<'a>) {
         if pattern_node(kind).is_some() {
-            self.builder.leave_node(Offset::from(kind.span().end));
+            let _popped = self.open.pop();
         }
     }
 }
 
-/// Writes the pattern of every carrier into `builder` as an embedded segment and appends its facts to `out`.
-pub(in super::super) fn written_numbered_patterns(
-    allocator: &Allocator,
-    source: NameText<'_>,
-    carriers: &[Carrier],
-    text_pool: &TextPool,
-    builder: &mut FileTreeWriter<'_>,
-    out: &mut Vec<CarrierFacts>,
+/// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
+pub(in super::super) fn collect_patterns(
+    bytes: ByteSlice<'_>,
+    tree: &FileTree,
+    decoded: &TokenSpellings,
+    semantics: Option<&SemanticFacts>,
+    out: &mut PatternFacts,
 ) {
-    for carrier in carriers {
-        let Hosting::At(host) = carrier.host else {
-            continue;
-        };
-        let Some(read) = parsed(allocator, source, carrier, text_pool) else {
+    out.carriers.clear();
+    out.elements.clear();
+    let source = TreesService.readable_text(bytes).0;
+    let mut carriers = Vec::new();
+    collect_literal_carriers(tree, source, &mut carriers);
+    collect_constructor_carriers(tree, source, decoded, semantics, &mut carriers);
+    if carriers.is_empty() {
+        return;
+    }
+    carriers.sort_unstable_by_key(|carrier| carrier.host);
+    let base = Position::from(PATTERN_ELEMENT_BASE);
+    let allocator = Allocator::default();
+    let mut open = Vec::with_capacity(16_usize);
+    for carrier in &carriers {
+        let Some(read) = parse_carrier(&allocator, source, carrier) else {
             continue;
         };
         if read.reach == PatternReach::Checked && matches!(read.outcome, PatternOutcome::Parsed(_))
@@ -286,20 +441,23 @@ pub(in super::super) fn written_numbered_patterns(
             continue;
         }
         let mut fact = CarrierFacts {
-            host,
+            host: carrier.host,
             flags: PatternFlagText(<&str>::from(read.flags).to_owned()),
             refusal: None,
             flag_status: PatternFlagStatus::Accepted,
             place: None,
         };
-        let text = EmbeddedText {
-            text: source,
-            mapping: EmbeddedMapping::Exact(Offset::from(0_u32)),
-        };
-        let _root = builder.embed(host, text);
         match &read.outcome {
             PatternOutcome::Parsed(pattern) => {
-                PatternTreeWriter { builder }.visit_pattern(pattern);
+                open.clear();
+                let mut collector = PatternElementCollector {
+                    carrier: carrier.host,
+                    base,
+                    elements: &mut out.elements,
+                    open: std::mem::take(&mut open),
+                };
+                collector.visit_pattern(pattern);
+                open = collector.open;
             }
             PatternOutcome::Refused { message, place } => {
                 fact.flag_status = if place
@@ -317,7 +475,7 @@ pub(in super::super) fn written_numbered_patterns(
                 });
             }
         }
-        out.push(fact);
+        out.carriers.push(fact);
     }
 }
 
@@ -326,7 +484,7 @@ fn constructor_parser<'a>(
     allocator: &'a Allocator,
     source: NameText<'a>,
     pattern: Option<Span>,
-    flags: &PatternFlags,
+    flags: &PatternFlags<'a>,
 ) -> ConstructorParser<'a> {
     let (flags_text, flags_start) = match flags {
         PatternFlags::Quoted(span, _) => (Some(<&str>::from(slice(source, *span))), span.start),

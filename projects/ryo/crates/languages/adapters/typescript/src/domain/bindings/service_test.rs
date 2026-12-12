@@ -55,8 +55,9 @@ fn subject(count: usize) -> &'static str {
         source: ByteSlice::from(&[][..]),
         file: FileId::from(0_u32),
         model: &mut model,
+        semantics: None,
         flow: None,
-        patterns: &[],
+        patterns: None,
         decoded: &decoded,
     };
     let candidates: Vec<BoundName> = (0..count)

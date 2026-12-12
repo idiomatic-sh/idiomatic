@@ -23,10 +23,10 @@ use ryo_language::{
     ManifestText, MeasurementCount, Missing, ModuleIdentityRow, NamedRequest, NoteRequest,
     NumberedWalk, ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow,
     PointName, ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds,
-    ReportText, Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableFill, VisitRequest,
-    WalkRequest, WorkspaceMemberRow, name_ref_literal,
+    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Repository,
+    RootPath, Rows, SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest, WorkspaceMemberRow,
+    name_ref_literal,
 };
 use ryo_python::settings::parser_settings::value::PythonParserSettings;
 use ryo_python::settings::types::PythonTargetVersion;
@@ -389,8 +389,6 @@ fn check_one_catalog_relation(
     let walk = language.walk();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
-    let all = CatalogService.all();
-    let project = EmptyProject::default();
     let relation = item.relation;
     let folder_name = item.expected.relation;
     let folder = relations_dir.join(folder_name);
@@ -425,9 +423,7 @@ fn check_one_catalog_relation(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(all),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let visited = reader.visit(request, tree, symbols, &mut |file, visit_syms| {
             let dfs_map = dfs_order_map(file.tree);
@@ -568,9 +564,7 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
     };
     let request = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(&[]),
-        named: &[indent_decl],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut actual_rows: Vec<Vec<Cell>> = Vec::new();
     let visited = reader.visit(
@@ -857,7 +851,6 @@ fn check_workspace_manifest_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let empty_project = EmptyProject::default();
 
     for (idx, (rel_path, bytes)) in raw_files.iter().enumerate() {
         files.push(FilePath::from(rel_path.clone()));
@@ -885,9 +878,7 @@ fn check_workspace_manifest_fixture(
                     notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[]),
-                named: &[],
-                project: &empty_project,
+                words: WordRequest::Wanted,
             };
             let visited = reader.visit(req, &mut tree, &mut symbols, &mut |file, _symbols| {
                 note = file.notes.clone();

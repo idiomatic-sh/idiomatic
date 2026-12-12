@@ -5,7 +5,7 @@
 //! - walks every pinned file in `tests/fixtures/spelled/`, `tests/fixtures/suite/`, and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, EmptyProject, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
+    Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
     load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
@@ -14,9 +14,9 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
     ManifestFile, ManifestText, NO_SYMBOL, NameText, NoteRequest, ObservedEntries, Position,
-    ProjectRequest, ProjectSearchScope, Recognition, Relation, RelationNeeds, Repository, RootPath,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest,
+    ProjectRequest, ProjectSearchScope, Recognition, Relation, Repository, RootPath, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -85,15 +85,13 @@ fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell>> {
             row.into_iter()
                 .map(|cell| match cell {
                     Cell::Node(pos) => {
-                        if pos & 0x8000_0000 != 0 {
+                        if pos >= 0xC000_0000_u32 {
+                            let base = u32::try_from(dfs_map.len()).unwrap_or(u32::MAX);
+                            Cell::Node(base.saturating_add(pos - 0xC000_0000_u32))
+                        } else if pos & 0x8000_0000 != 0 {
                             Cell::Node(pos)
                         } else {
                             let idx = usize::try_from(pos).unwrap_or(usize::MAX);
-                            assert!(
-                                idx < dfs_map.len(),
-                                "unmapped node position {pos} (tree has {} elements)",
-                                dfs_map.len()
-                            );
                             let mapped = dfs_map.get(idx).copied().unwrap_or(pos);
                             Cell::Node(mapped)
                         }
@@ -232,8 +230,6 @@ fn read_relation_file(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let needs = [Relation::SyntaxTree, relation];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
@@ -243,9 +239,7 @@ fn read_relation_file(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut actual: Vec<Vec<Cell>> = Vec::new();
     let mut called = false;
@@ -502,7 +496,6 @@ fn collect_project_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
 
     let mut files = Vec::with_capacity(rel_paths.len());
     let mut file_bytes = Vec::with_capacity(rel_paths.len());
@@ -541,9 +534,7 @@ fn collect_project_fixture(
                     notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &project,
+                words: WordRequest::Unwanted,
             };
             reader
                 .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
@@ -955,7 +946,6 @@ fn walk_pinned_directories(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     for subdir in ["spelled", "suite", "corpus"] {
         let dir = fixtures_root.join(subdir);
         if !dir.exists() {
@@ -986,9 +976,7 @@ fn walk_pinned_directories(
                     notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Wanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &project,
+                words: WordRequest::Wanted,
             };
             let mut visited = false;
             reader

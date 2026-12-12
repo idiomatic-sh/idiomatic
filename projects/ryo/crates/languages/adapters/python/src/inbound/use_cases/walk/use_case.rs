@@ -7,10 +7,8 @@ use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{
-    Analysed, PythonFile, PythonScratch, PythonWalk, PythonWalkFile,
-};
-use crate::domain::node::types::{SyntaxFile, WalkBuffers, Walked, WalkedTree};
+use crate::domain::model_view::types::{Analysed, PythonScratch, PythonWalk, PythonWalkFile};
+use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
@@ -26,19 +24,17 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{
-    PythonSourceKind, ReportedSyntax, SyntaxRetention, SyntaxSource, WalkOptions,
-};
+use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::types::PythonPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
-    FileRelation, FileTree, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
-    LanguageNaming, MeasurementCount, NameText, NoteRequest, OptionalCapability,
-    ParseConfigurationIdentity, PointName, Position, ProjectUse, Recognition, Relation,
-    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
-    WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
+    FileRelation, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
+    LanguageNaming, MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity,
+    PointName, Position, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
+    SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes,
+    finished,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -279,7 +275,6 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         scratch: &mut PythonWalkScratch,
         visit: &mut impl FileVisit,
@@ -292,32 +287,15 @@ where
             .ports
             .instruments
             .enter(PointName::from(PythonPoint::WalkSyntax));
-        let reported = if needs.0.contains(&Relation::SyntaxError) {
-            ReportedSyntax::Every
-        } else {
-            ReportedSyntax::Refusals
-        };
         scratch.file.model.target = TargetVersion::from(self.ports.settings.target_version());
         let buffers = std::mem::take(&mut scratch.walk);
-        let emit_fields = if request.fields == FieldRequest::Wanted || !needs.0.is_empty() {
-            FieldRequest::Wanted
-        } else {
-            FieldRequest::Unwanted
-        };
-        let retention = if needs.0.is_empty()
-            && request.notes == NoteRequest::Unwanted
-            && request.fields == FieldRequest::Unwanted
-        {
-            SyntaxRetention::DropAstBeforeFinish
-        } else {
-            SyntaxRetention::KeepAst
-        };
+        let emit_fields = FieldRequest::Wanted;
         let mut built = Built::default();
         let mut consume = |walked: Walked<'_, '_, '_>, hosts: &mut Vec<Position>| match walked {
             Walked::Strings(walked_tree) => {
                 self.type_hosts(scratch, &mut built, walked_tree, hosts);
             }
-            Walked::Whole(written, walked_tree) => {
+            Walked::Whole(written, walked_ast) => {
                 let finish_mark = self
                     .ports
                     .instruments
@@ -326,14 +304,22 @@ where
                 self.ports.instruments.leave(finish_mark, &[]);
                 elements_written =
                     u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
+                let target = scratch.file.model.target;
+                let file_built = if walked_ast.segments.is_empty() {
+                    built
+                } else {
+                    Built::default()
+                };
                 let mut walk_file = PythonWalkFile {
-                    file: file_view(
-                        finalized,
-                        walked_tree,
-                        request.file,
-                        &mut scratch.file,
-                        built,
-                    ),
+                    table: finalized,
+                    ast: walked_ast,
+                    file_id: request.file,
+                    target,
+                    model: &mut scratch.file.model,
+                    built: file_built,
+                    analysed: Analysed::default(),
+                    buffers: &mut scratch.file.buffers,
+                    typed: std::cell::OnceCell::new(),
                     notes: &self.ports.notes,
                     brace_format: &self.ports.brace_format,
                     format_syntax: &self.ports.format_syntax,
@@ -356,9 +342,7 @@ where
             source,
             WalkOptions {
                 source_kind: kind,
-                reported,
                 emit_fields,
-                retention,
             },
             tree,
             buffers,
@@ -476,41 +460,5 @@ where
                 value: strings_examined.into(),
             }],
         );
-    }
-}
-
-/// Builds the borrowed file view used by both catalog and column suppliers.
-pub(crate) fn file_view<'a>(
-    table: &'a FileTree,
-    tree: &'a WalkedTree<'_>,
-    file: ryo_language::FileId,
-    scratch: &'a mut PythonScratch,
-    built: Built,
-) -> PythonFile<'a> {
-    let own = tree.segments.first().map_or(tree.nodes.len(), |segment| {
-        usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
-    });
-    let target = scratch.model.target;
-    PythonFile {
-        syntax: SyntaxFile {
-            table,
-            nodes: tree.nodes.get(..own).unwrap_or_default(),
-            tree: TypedTree {
-                segments: &tree.segments,
-                parents: &tree.parents,
-                ends: &tree.ends,
-                nodes: &tree.nodes,
-                annotations: tree.annotations,
-                declarations: tree.declarations,
-            },
-            text: tree.text,
-            file,
-            completeness: tree.completeness,
-        },
-        target,
-        model: &mut scratch.model,
-        built,
-        analysed: Analysed::default(),
-        buffers: &mut scratch.buffers,
     }
 }

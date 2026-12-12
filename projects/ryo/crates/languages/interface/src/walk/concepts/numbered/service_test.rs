@@ -5,11 +5,7 @@ use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
-use crate::author::types::{
-    ByteSlice, Bytes, FilePath, FixedNames, FixedWord, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, SourcePath,
-};
-use crate::connection::concepts::file_project::interface::FileProject;
+use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::source_words::types::SourceWords;
@@ -20,8 +16,8 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, FillCompleteness,
-    LanguageNaming, NamedRequest, NoteRequest, ProjectUse, Recognition, RelationNeeds,
-    VisitRequest, WalkRequest,
+    LanguageNaming, NamedRequest, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::WalkUseCase;
@@ -33,7 +29,6 @@ use ryo_relations::{
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Offset, Position, TableFill};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
-use std::path::Path;
 
 macro_rules! stub_walk {
     ($name:ident, fixed: $fixed:expr, outcome: $outcome:expr) => {
@@ -127,7 +122,6 @@ macro_rules! stub_walk {
             fn walk(
                 &self,
                 _: WalkRequest<'_>,
-                _: RelationNeeds<'_>,
                 _: &mut FileTreeWriter<'_>,
                 _: &mut (),
                 _: &mut impl FileVisit,
@@ -228,20 +222,6 @@ fn an_empty_fixed_name_is_refused_at_link() {
     );
 }
 
-struct NoProject(ProjectSearchScope);
-
-impl FileProject for NoProject {
-    fn entry(&self, _: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-    fn entries(&self, _: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
-    }
-}
-
 #[test]
 fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
     let walk =
@@ -249,7 +229,6 @@ fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = NoProject(ProjectSearchScope::Undeclared);
     let request = WalkRequest {
         path: SourcePath::from("bad.src"),
         file: FileId::from(0_u32),
@@ -261,9 +240,7 @@ fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
     let visited = reader.visit(
         VisitRequest {
             request,
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         },
         &mut tree,
         &mut symbols,
@@ -288,7 +265,6 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = NoProject(ProjectSearchScope::Undeclared);
     let request = WalkRequest {
         path: SourcePath::from("silent.src"),
         file: FileId::from(1_u32),
@@ -300,9 +276,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     let visited = reader.visit(
         VisitRequest {
             request,
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         },
         &mut tree,
         &mut symbols,

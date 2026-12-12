@@ -362,6 +362,15 @@ pub(super) fn token_kind(kind: oxc_parser::Kind) -> Result<Token, oxc_parser::Ki
 #[path = "schemas_test.rs"]
 mod tests;
 
+/// Shared `oxc_parser::ParseOptions` used across the syntax walk and lazy semantic/CFG passes so
+/// AST node structure and preorder positions stay 1-to-1 identical.
+pub(super) fn parse_options() -> oxc_parser::ParseOptions {
+    oxc_parser::ParseOptions {
+        preserve_parens: false,
+        ..oxc_parser::ParseOptions::default()
+    }
+}
+
 /// What Oxc reads a file of `dialect` as: what it reads a file of that extension as, a file of declarations as declarations, and
 /// every JavaScript file with JSX, as oxlint reads `.js`, `.mjs` and `.cjs` files.
 pub(super) fn source_type_of(dialect: Dialect) -> SourceType {

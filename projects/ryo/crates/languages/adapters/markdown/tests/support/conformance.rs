@@ -5,16 +5,16 @@
 //!   `tests/fixtures/corpus/` (12 real-world Markdown documents), and `tests/fixtures/spelled/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, load_unreachable_kinds,
-    offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
+    record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, RelationNeeds, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest,
+    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -268,7 +268,6 @@ fn check_relation_fixtures(
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
 
     for fixture in catalog_fixtures() {
         let folder = fixture.expected.relation;
@@ -279,11 +278,6 @@ fn check_relation_fixtures(
             .join("input.md");
         let bytes = std::fs::read(&input_path)
             .map_err(|err| format!("read {}: {err}", input_path.display()))?;
-        let needs: &[Relation] = if fixture.relation == Relation::SemanticSyntax {
-            &[Relation::SyntaxTree, Relation::SemanticSyntax]
-        } else {
-            std::slice::from_ref(&fixture.relation)
-        };
         let visit = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from(shown.as_str()),
@@ -293,9 +287,7 @@ fn check_relation_fixtures(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(needs),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
         reader
@@ -378,7 +370,6 @@ fn walk_pinned_files(
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
 
     let mut files = collect_markdown_files(&fixtures_root.join("suite"))?;
     files.extend(collect_markdown_files(&fixtures_root.join("corpus"))?);
@@ -406,9 +397,7 @@ fn walk_pinned_files(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&answered),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

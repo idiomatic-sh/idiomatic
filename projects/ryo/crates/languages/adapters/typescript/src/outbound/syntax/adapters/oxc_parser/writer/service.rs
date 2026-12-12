@@ -1,14 +1,12 @@
-//! Writes the finished flat Oxc projection into the engine's numbered `FileTreeWriter`, reusing flat sibling stacks.
+//! Writes the finished flat Oxc syntax projection into the engine's numbered `FileTreeWriter`,
+//! reusing flat sibling stacks.
 
 use super::super::arena::service::{
-    kind_and_span_of, leaf_at, next_sibling, node_at, node_handle, piece_ref, pooled_text,
-    semantic_id_of, span_of,
+    kind_and_span_of, leaf_at, next_sibling, node_at, node_handle, piece_ref, pooled_text, span_of,
 };
 use super::super::constants::NO_INDEX;
-use super::super::patterns::service::written_numbered_patterns;
 use super::super::types::{
-    Carrier, FlatArena, FlowDraft, Hosting, LeafIndex, NodeIndex, NodePositions, PieceHandle,
-    PieceRef, PropIndex, PropValue, ScratchHandles, TextPool, WrittenNodePosition,
+    FlatArena, LeafIndex, NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, ScratchHandles,
 };
 use crate::domain::fields::interface::Fields as _;
 use crate::domain::fields::service::FieldsService;
@@ -18,23 +16,18 @@ use crate::domain::numbered_fields::interface::NumberedFields as _;
 use crate::domain::numbered_fields::service::NumberedFieldsService;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::{
-    FlowPresence, FlowWant, PatternWant, SemanticWant, SiblingHandle, WalkBuffers, Wants,
-};
-use oxc_allocator::Allocator;
+use crate::outbound::syntax::types::{SiblingHandle, WalkBuffers};
 use ryo_language::{
-    Decoded as _, DecodedService, FieldCode, FileTreeWriter, FloatBuffer, FlowMemberFact,
-    FlowStepFact, NameText, Offset, Position, SyntaxAcceptance, TreeWrite as _,
+    Decoded as _, DecodedService, FieldCode, FileTreeWriter, FloatBuffer, NameText, Offset,
+    SyntaxAcceptance, TreeWrite as _,
 };
 
-/// Writes the projected flat Oxc tree, control flow, patterns, and diagnostics into `FileTreeWriter` and `WalkBuffers`.
+/// Writes the projected flat Oxc syntax tree and parser diagnostics into `FileTreeWriter` and `WalkBuffers`.
 pub(in super::super) struct NumberedWriter<'b, 't, 'buf> {
     /// The file tree writer for the current file.
     builder: &'b mut FileTreeWriter<'t>,
     /// Reusable per-worker scratch buffers.
     buffers: &'buf mut WalkBuffers,
-    /// What optional facts the walk requested.
-    wants: Wants,
 }
 
 impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
@@ -42,14 +35,16 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
     pub(in super::super) fn new(
         builder: &'b mut FileTreeWriter<'t>,
         buffers: &'buf mut WalkBuffers,
-        wants: Wants,
     ) -> Self {
+        buffers.semantics.references.clear();
+        buffers.semantics.redeclarations.clear();
+        buffers.semantics.diagnostics.clear();
         buffers.flow.blocks.clear();
         buffers.flow.edges.clear();
         buffers.flow.steps.clear();
         buffers.flow.members.clear();
-        buffers.has_flow = FlowPresence::Absent;
-        buffers.patterns.clear();
+        buffers.patterns.carriers.clear();
+        buffers.patterns.elements.clear();
         buffers.decoded.texts.0.clear();
         buffers.decoded.places.clear();
         buffers.sibling_pieces.clear();
@@ -57,29 +52,10 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
         buffers.sibling_kinds.clear();
         buffers.sibling_starts.clear();
         buffers.sibling_ends.clear();
-        Self {
-            builder,
-            buffers,
-            wants,
-        }
+        Self { builder, buffers }
     }
 
-    /// Whether the walk asked for control-flow facts.
-    pub(in super::super) const fn needs_flow(&self) -> FlowWant {
-        self.wants.flow
-    }
-
-    /// Whether the walk asked for regular-expression pattern facts.
-    pub(in super::super) const fn needs_patterns(&self) -> PatternWant {
-        self.wants.patterns
-    }
-
-    /// Whether the walk asked for `oxc_semantic` scoping or semantic early-error checks.
-    pub(in super::super) const fn needs_semantics(&self) -> SemanticWant {
-        self.wants.semantics
-    }
-
-    /// Records a syntax or semantic diagnostic on the file tree.
+    /// Records a syntax diagnostic on the file tree.
     pub(in super::super) fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
         self.builder.diagnose(start, end, message);
     }
@@ -100,65 +76,17 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
     /// Writes the projected `FlatArena` tree into `self.builder` using reusable sibling stacks.
     pub(in super::super) fn tree(
         &mut self,
-        arena: &mut FlatArena,
+        arena: &FlatArena,
         root: NodeIndex,
-        positions: &mut [WrittenNodePosition],
         source: NameText<'_>,
     ) {
         let mut state = WriteState {
-            nodes: Position::from(0_u32),
             tokens: TokenOrdinal(0_u32),
             source,
-            positions,
             buffers: self.buffers,
             builder: self.builder,
         };
         write_numbered(arena, node_handle(root), FieldCode::from(0_u16), &mut state);
-    }
-
-    /// Translates drafted control-flow facts into element positions in `self.buffers.flow`.
-    pub(in super::super) fn flow(&mut self, flow: &FlowDraft, positions: &NodePositions) {
-        self.buffers.flow.blocks.extend_from_slice(&flow.cfg_blocks);
-        self.buffers.flow.edges.extend_from_slice(&flow.cfg_edges);
-        for drafted in &flow.cfg_steps {
-            if let Some(&pos) = positions.0.get(drafted.node.index())
-                && pos.0 != NO_INDEX
-            {
-                self.buffers.flow.steps.push(FlowStepFact {
-                    node: Position::from(pos.0),
-                    ..drafted.step
-                });
-            }
-        }
-        for (&pos, block) in positions.0.iter().zip(&flow.node_blocks) {
-            if pos.0 != NO_INDEX {
-                self.buffers.flow.members.push(FlowMemberFact {
-                    node: Position::from(pos.0),
-                    block: *block,
-                });
-            }
-        }
-        self.buffers.has_flow = FlowPresence::Present;
-    }
-
-    /// Writes parsed regular-expression patterns into `self.builder` and `self.buffers.patterns`.
-    pub(in super::super) fn patterns(
-        &mut self,
-        allocator: &Allocator,
-        source: NameText<'_>,
-        carriers: &[Carrier],
-        text_pool: &TextPool,
-    ) {
-        if self.wants.patterns == PatternWant::Needed {
-            written_numbered_patterns(
-                allocator,
-                source,
-                carriers,
-                text_pool,
-                self.builder,
-                &mut self.buffers.patterns,
-            );
-        }
     }
 
     /// Sets syntax acceptance on the file tree.
@@ -168,15 +96,11 @@ impl<'b, 't, 'buf> NumberedWriter<'b, 't, 'buf> {
 }
 
 /// Mutable traversal state threaded through `write_numbered` without extra arguments.
-struct WriteState<'src, 'pos, 'b, 't, 'buf> {
-    /// Count of AST nodes written so far (preorder node index).
-    nodes: Position,
+struct WriteState<'src, 'b, 't, 'buf> {
     /// Count of tokens written so far.
     tokens: TokenOrdinal,
     /// File source text for token spellings.
     source: NameText<'src>,
-    /// Mapping from Oxc semantic `NodeId` index to written tree `Position` (`NO_INDEX` when absent).
-    positions: &'pos mut [WrittenNodePosition],
     /// Reusable sibling stacks and decoded token store.
     buffers: &'buf mut WalkBuffers,
     /// Target `FileTreeWriter`.
@@ -197,10 +121,6 @@ fn write_properties(arena: &FlatArena, mut prop_idx: PropIndex, builder: &mut Fi
             PropValue::Static(text) => {
                 builder.node_property(prop.id, text);
             }
-            PropValue::Offset(offset) => {
-                let raw = u32::from(offset);
-                let _written = builder.node_property_fmt(prop.id, format_args!("{raw}"));
-            }
             PropValue::Float(bits) => {
                 let text = DecodedService.binary64_text(bits, &mut float_buf);
                 builder.node_property(prop.id, text);
@@ -218,7 +138,7 @@ fn write_leaf(
     arena: &FlatArena,
     leaf_idx: LeafIndex,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, '_>,
+    state: &mut WriteState<'_, '_, '_, '_>,
 ) {
     let Some(&leaf) = leaf_at(arena, leaf_idx) else {
         return;
@@ -249,36 +169,12 @@ fn write_leaf(
     }
 }
 
-/// Records optional control-flow node position and regular-expression carrier host for `node_idx`.
-fn record_node_metadata(
-    arena: &mut FlatArena,
-    node_idx: NodeIndex,
-    state: &mut WriteState<'_, '_, '_, '_, '_>,
-) {
-    if let Some(sem_id) = semantic_id_of(arena, node_idx)
-        && let Some(pos_slot) = state
-            .positions
-            .get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
-    {
-        *pos_slot = WrittenNodePosition(u32::from(state.nodes));
-    }
-    if !arena.carrier_nodes.is_empty()
-        && let Ok(found) = arena
-            .carrier_nodes
-            .binary_search_by_key(&node_idx, |entry| entry.node)
-        && let Some(&entry) = arena.carrier_nodes.get(found)
-        && let Some(carrier) = arena.carriers.get_mut(entry.carrier.0)
-    {
-        carrier.host = Hosting::At(state.nodes);
-    }
-}
-
 /// Writes the standard tree into the numbered file tree, reusing flat sibling stacks so zero Vecs are allocated per node.
 fn write_numbered(
-    arena: &mut FlatArena,
+    arena: &FlatArena,
     handle: PieceHandle,
     field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, '_>,
+    state: &mut WriteState<'_, '_, '_, '_>,
 ) {
     let node_idx = match piece_ref(handle) {
         Some(PieceRef::Leaf(leaf_idx)) => {
@@ -297,8 +193,6 @@ fn write_numbered(
         state.builder.token(kind_bits(node.kind), field, start, end);
         return;
     };
-    record_node_metadata(arena, node_idx, state);
-    state.nodes = Position::from(u32::from(state.nodes).saturating_add(1_u32));
     state.builder.enter_node(kind_bits(node.kind), field, start);
     write_properties(arena, node.first_prop, state.builder);
 

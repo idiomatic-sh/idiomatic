@@ -186,8 +186,6 @@ pub(crate) struct FileDemand {
     pub has_plan: Presence,
     /// Whether any runnable binding is cut across files.
     pub has_cut: Presence,
-    /// Distinct catalog relations demanded by runnable bindings.
-    pub relations: Vec<Relation>,
     /// Distinct named schemas demanded by runnable bindings, in name order.
     pub named: Vec<&'static FileRelation>,
     /// Named schemas declared only by other languages, materialized as empty 0-row tables.
@@ -207,7 +205,6 @@ impl Default for FileDemand {
         Self {
             has_plan: Presence::Absent,
             has_cut: Presence::Absent,
-            relations: Vec::new(),
             named: Vec::new(),
             absent_named: Vec::new(),
             needs_words: Presence::Absent,

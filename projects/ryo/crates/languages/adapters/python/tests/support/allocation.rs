@@ -10,7 +10,7 @@ use ryo_language::{
     FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree, HeapBytes,
     LanguageConnection, LanguageNaming, NamedRequest, NoteRequest, NumberedReader, ObservedEntries,
     ObservedEntryState, ParseMemoryMultiplier, ParseMemorySample, ProjectSearchScope, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
     check_parse_memory_multiplier,
 };
 use std::fmt::Write as _;
@@ -171,7 +171,6 @@ fn walk_and_fill<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
@@ -181,9 +180,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(answered),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     let mut rows_written = 0_usize;
@@ -218,7 +215,6 @@ fn paired_allocation_comparison(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
 
     for (name, bytes) in samples {
         let text = std::str::from_utf8(bytes)
@@ -232,9 +228,7 @@ fn paired_allocation_comparison(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
-            needs: RelationNeeds(&[]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
 
         let mut run_walk = || -> Result<(), String> {
@@ -345,19 +339,42 @@ struct ProbeFile<'a> {
     measure: bool,
 }
 
+/// Snapshots the top `width` recycled spare column buffers' `(ptr, capacity)` before a fill.
+fn pooled_column_ptrs(sink: &ColumnSink, width: usize) -> Vec<(*const CellWord, usize)> {
+    sink.spare
+        .iter()
+        .rev()
+        .take(width)
+        .map(|buf| (buf.as_ptr(), buf.capacity()))
+        .collect()
+}
+
+/// Checks whether `sink.columns` reused the exact `pooled` `(ptr, capacity)` buffers.
+fn columns_matched_pool(
+    sink: &ColumnSink,
+    pooled: &[(*const CellWord, usize)],
+    width: usize,
+) -> bool {
+    let emitted: Vec<(*const CellWord, usize)> = sink
+        .columns
+        .iter()
+        .map(|buf| (buf.as_ptr(), buf.capacity()))
+        .collect();
+    pooled.len() == width && emitted == pooled
+}
+
 /// Walks one distinct file and fills a single catalog `rel`, optionally measuring fill-only DHAT
-/// stats and asserting column buffer pointer+capacity reuse.
+/// stats (both cold first fill that lazily initializes `TypedIndex` and warm second fill on the
+/// same file) and asserting column buffer pointer+capacity reuse.
 fn fill_one_relation<R>(
     reader: &mut R,
     bufs: &mut ReuseBuffers,
     rel: Relation,
     probe: ProbeFile<'_>,
-) -> Result<(usize, u64, usize, bool), String>
+) -> Result<(usize, u64, u64, usize, bool), String>
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
-    let needs = [rel];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(probe.path),
@@ -367,16 +384,15 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let width = CatalogService.kinds(rel).len();
     let demand = all_columns(rel);
     let mut called = false;
     let mut rows = 0_usize;
-    let mut fill_blocks = 0_u64;
-    let mut fill_retained = 0_usize;
+    let mut cold_fill_blocks = 0_u64;
+    let mut warm_fill_blocks = 0_u64;
+    let mut warm_fill_retained = 0_usize;
     let mut columns_reused = false;
     reader
         .visit(
@@ -386,40 +402,54 @@ where
             &mut |file, _syms| {
                 called = true;
                 bufs.sink.recycle();
-                let pooled_ptrs: Vec<(*const CellWord, usize)> = bufs
-                    .sink
-                    .spare
-                    .iter()
-                    .rev()
-                    .take(width)
-                    .map(|buf| (buf.as_ptr(), buf.capacity()))
-                    .collect();
-                let before = dhat::HeapStats::get();
+                let pooled = pooled_column_ptrs(&bufs.sink, width);
+                let before_cold = dhat::HeapStats::get();
                 let answer = file
                     .facts
                     .fill(rel, &demand, file.fact_words, &mut bufs.sink);
-                let after = dhat::HeapStats::get();
+                let after_cold = dhat::HeapStats::get();
                 assert!(
                     matches!(answer, FactAnswer::Answered(_)),
                     "column reuse fill did not answer {rel:?}: {answer:?}"
                 );
-                let emitted_ptrs: Vec<(*const CellWord, usize)> = bufs
-                    .sink
-                    .columns
-                    .iter()
-                    .map(|buf| (buf.as_ptr(), buf.capacity()))
-                    .collect();
-                columns_reused = pooled_ptrs.len() == width && emitted_ptrs == pooled_ptrs;
-                if probe.measure {
-                    fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
-                    fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
-                }
+                let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
                 rows = bufs.sink.columns.first().map_or(0, Vec::len);
+                if probe.measure {
+                    cold_fill_blocks = after_cold
+                        .total_blocks
+                        .saturating_sub(before_cold.total_blocks);
+                    bufs.sink.recycle();
+                    let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
+                    let before_warm = dhat::HeapStats::get();
+                    let warm_answer =
+                        file.facts
+                            .fill(rel, &demand, file.fact_words, &mut bufs.sink);
+                    let after_warm = dhat::HeapStats::get();
+                    assert!(
+                        matches!(warm_answer, FactAnswer::Answered(_)),
+                        "warm reuse fill did not answer {rel:?}: {warm_answer:?}"
+                    );
+                    columns_reused =
+                        cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
+                    warm_fill_blocks = after_warm
+                        .total_blocks
+                        .saturating_sub(before_warm.total_blocks);
+                    warm_fill_retained =
+                        after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
+                } else {
+                    columns_reused = cold_reused;
+                }
             },
         )
         .map_err(|err| format!("reuse visit failed for {rel:?} ({}): {err:?}", probe.path))?;
     assert!(called, "reuse visit callback did not run for {rel:?}");
-    Ok((rows, fill_blocks, fill_retained, columns_reused))
+    Ok((
+        rows,
+        cold_fill_blocks,
+        warm_fill_blocks,
+        warm_fill_retained,
+        columns_reused,
+    ))
 }
 
 /// Walks one distinct file and fills Python's named `indent-region` relation, optionally measuring
@@ -444,9 +474,7 @@ where
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(&[]),
-        named,
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let width = named.first().map_or(0, |decl| decl.columns.len());
     let mut called = false;
@@ -462,14 +490,7 @@ where
             &mut |file, syms| {
                 called = true;
                 bufs.sink.recycle();
-                let pooled_ptrs: Vec<(*const CellWord, usize)> = bufs
-                    .sink
-                    .spare
-                    .iter()
-                    .rev()
-                    .take(width)
-                    .map(|buf| (buf.as_ptr(), buf.capacity()))
-                    .collect();
+                let pooled = pooled_column_ptrs(&bufs.sink, width);
                 let req = NamedRequest {
                     tree: file.tree,
                     relations: named,
@@ -478,25 +499,40 @@ where
                     words: file.named_words,
                     symbols: syms,
                 };
-                let before = dhat::HeapStats::get();
                 let answers = file.facts.named(req, &mut [&mut bufs.sink]);
-                let complete = matches!(answers.as_slice(), [Ok(FileRows::Complete)]);
-                drop(answers);
-                let after = dhat::HeapStats::get();
                 assert!(
-                    complete,
+                    matches!(answers.as_slice(), [Ok(FileRows::Complete)]),
                     "indent-region fill must return a single Ok(FileRows::Complete)"
                 );
-                let emitted_ptrs: Vec<(*const CellWord, usize)> = bufs
-                    .sink
-                    .columns
-                    .iter()
-                    .map(|buf| (buf.as_ptr(), buf.capacity()))
-                    .collect();
-                columns_reused = pooled_ptrs.len() == width && emitted_ptrs == pooled_ptrs;
+                let cold_reused = columns_matched_pool(&bufs.sink, &pooled, width);
                 if probe.measure {
-                    fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
-                    fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
+                    bufs.sink.recycle();
+                    let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
+                    let warm_req = NamedRequest {
+                        tree: file.tree,
+                        relations: named,
+                        request: walk_req,
+                        project: &project,
+                        words: file.named_words,
+                        symbols: syms,
+                    };
+                    let before_warm = dhat::HeapStats::get();
+                    let warm_answers = file.facts.named(warm_req, &mut [&mut bufs.sink]);
+                    let warm_complete = matches!(warm_answers.as_slice(), [Ok(FileRows::Complete)]);
+                    drop(warm_answers);
+                    let after_warm = dhat::HeapStats::get();
+                    assert!(
+                        warm_complete,
+                        "warm indent-region fill must return a single Ok(FileRows::Complete)"
+                    );
+                    columns_reused =
+                        cold_reused && columns_matched_pool(&bufs.sink, &warm_pooled, width);
+                    fill_blocks = after_warm
+                        .total_blocks
+                        .saturating_sub(before_warm.total_blocks);
+                    fill_retained = after_warm.curr_bytes.saturating_sub(before_warm.curr_bytes);
+                } else {
+                    columns_reused = cold_reused;
                 }
                 rows = bufs.sink.columns.first().map_or(0, Vec::len);
             },
@@ -522,8 +558,6 @@ fn check_non_reusing_negative_control<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
-    let needs = [Relation::Defines];
     let demand = all_columns(Relation::Defines);
     let visit = VisitRequest {
         request: WalkRequest {
@@ -534,9 +568,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut control_called = false;
     let mut control_blocks = 0_u64;
@@ -610,7 +642,7 @@ where
         Relation::SourceLocation,
     ];
     for &rel in &checked_relations {
-        let (warm_rows, _, _, _) = fill_one_relation(
+        let (warm_rows, _, _, _, _) = fill_one_relation(
             reader,
             bufs,
             rel,
@@ -621,7 +653,7 @@ where
                 measure: false,
             },
         )?;
-        let (first_rows, _, _, _) = fill_one_relation(
+        let (first_rows, _, _, _, _) = fill_one_relation(
             reader,
             bufs,
             rel,
@@ -632,17 +664,18 @@ where
                 measure: false,
             },
         )?;
-        let (second_rows, fill_blocks, fill_retained, columns_reused) = fill_one_relation(
-            reader,
-            bufs,
-            rel,
-            ProbeFile {
-                path: "second.py",
-                file_id: FileId::from(2_u32),
-                src: second_source,
-                measure: true,
-            },
-        )?;
+        let (second_rows, cold_blocks, warm_blocks, warm_retained, columns_reused) =
+            fill_one_relation(
+                reader,
+                bufs,
+                rel,
+                ProbeFile {
+                    path: "second.py",
+                    file_id: FileId::from(2_u32),
+                    src: second_source,
+                    measure: true,
+                },
+            )?;
         assert!(
             warm_rows > 0 && first_rows > 0 && second_rows > first_rows,
             "relation {rel:?} must emit strictly growing positive rows (warm={warm_rows}, first={first_rows}, second={second_rows})"
@@ -651,13 +684,17 @@ where
             columns_reused,
             "second distinct file fill for {rel:?} must reuse every pooled column buffer without reallocating (rows={second_rows})"
         );
-        assert_eq!(
-            fill_blocks, 0,
-            "second distinct file fill for {rel:?} allocated {fill_blocks} heap blocks (rows={second_rows})"
+        assert!(
+            cold_blocks <= 4,
+            "cold first fill for {rel:?} allocated {cold_blocks} blocks (expected at most 4 for lazy TypedIndex)"
         );
         assert_eq!(
-            fill_retained, 0,
-            "second distinct file fill for {rel:?} retained {fill_retained} bytes"
+            warm_blocks, 0,
+            "warm second fill for {rel:?} allocated {warm_blocks} heap blocks (rows={second_rows})"
+        );
+        assert_eq!(
+            warm_retained, 0,
+            "warm second fill for {rel:?} retained {warm_retained} bytes"
         );
     }
     Ok(())
@@ -752,12 +789,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 ) -> Result<(), String> {
     let source = rich_python(40);
     let walk = linked.walk();
-    let needs = [Relation::Defines];
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
     let expected_cols = CatalogService.kinds(Relation::Defines).len();
     let demand = all_columns(Relation::Defines);
     let visit = VisitRequest {
@@ -769,9 +804,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     reader

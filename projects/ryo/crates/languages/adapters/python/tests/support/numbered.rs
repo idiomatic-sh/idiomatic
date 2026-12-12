@@ -2,12 +2,10 @@
 //! a Python file read through it is lent as a numbered tree.
 
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments, LanguageNaming,
-    MeasurementCount, NoteRequest, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
-    ProjectSearchScope, RelationNeeds, SourcePath, Symbols, TreeRead as _, VisitRequest,
-    WalkRequest,
+    ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
+    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
-use std::path::Path;
 
 /// Silent `Instruments` kit for integration tests that do not inspect telemetry.
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,27 +19,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty project bridge for standalone file walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Verifies a Python file is lent through a numbered visit.
@@ -58,7 +35,6 @@ pub(crate) fn run() {
     let mut reader = language.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut lent = 0_usize;
     let mut observed_elements = 0_usize;
     let mut observed_syntax = None;
@@ -71,9 +47,7 @@ pub(crate) fn run() {
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
         lent = lent.saturating_add(1_usize);

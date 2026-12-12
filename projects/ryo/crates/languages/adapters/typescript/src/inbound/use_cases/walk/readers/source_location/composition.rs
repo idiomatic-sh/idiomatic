@@ -77,5 +77,30 @@ ryo_language::fills! {
                 end_column: end_pos.column,
             });
         }
+        if let Some(patterns) = file.patterns {
+            for element in &patterns.elements {
+                let span = element.span;
+                let start_u32 = u32::from(span.start);
+                let end_u32 = u32::from(span.end);
+                if start_u32 > end_u32
+                    || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len()
+                {
+                    continue;
+                }
+                let start_pos = place(&starts, span.start);
+                let end_pos = place(&starts, span.end);
+                rows.write(Row {
+                    id: FileViewService.node_cell(file, element.id),
+                    file: file.file,
+                    span,
+                    start_line: start_pos.line,
+                    end_line: end_pos.line,
+                    start_byte: Integer::from(i64::from(start_u32)),
+                    end_byte: Integer::from(i64::from(end_u32)),
+                    start_column: start_pos.column,
+                    end_column: end_pos.column,
+                });
+            }
+        }
     }
 }

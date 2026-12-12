@@ -2,7 +2,7 @@
 //! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalk, TypeScriptWalkFile};
+use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::service::{reading_of, reads, recognized};
 use crate::domain::model::interface::Model as _;
@@ -15,17 +15,15 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{
-    FlowPresence, FlowWant, PatternWant, SemanticWant, SyntaxSource, WalkBuffers, Wants,
-};
+use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, LanguageNaming, MeasurementCount,
     OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
-    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
-    WalkError, WalkRequest, count_from_le_bytes, finished,
+    SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes, finished,
 };
 use strum::EnumCount as _;
 
@@ -101,6 +99,12 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     let items_cap = Count::from(SOFT_CAP_WALK_ITEMS);
     let patterns_cap = Count::from(SOFT_CAP_PATTERNS);
+    buffers.semantics.references.clear();
+    shrink_vec(&mut buffers.semantics.references, items_cap);
+    buffers.semantics.redeclarations.clear();
+    shrink_vec(&mut buffers.semantics.redeclarations, items_cap);
+    buffers.semantics.diagnostics.clear();
+    shrink_vec(&mut buffers.semantics.diagnostics, patterns_cap);
     buffers.flow.blocks.clear();
     shrink_vec(&mut buffers.flow.blocks, items_cap);
     buffers.flow.edges.clear();
@@ -109,9 +113,10 @@ pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     shrink_vec(&mut buffers.flow.steps, items_cap);
     buffers.flow.members.clear();
     shrink_vec(&mut buffers.flow.members, items_cap);
-    buffers.has_flow = FlowPresence::Absent;
-    buffers.patterns.clear();
-    shrink_vec(&mut buffers.patterns, patterns_cap);
+    buffers.patterns.carriers.clear();
+    shrink_vec(&mut buffers.patterns.carriers, patterns_cap);
+    buffers.patterns.elements.clear();
+    shrink_vec(&mut buffers.patterns.elements, items_cap);
     buffers.decoded.texts.0.clear();
     if buffers.decoded.texts.0.capacity() > SOFT_CAP_DECODED_BYTES {
         buffers.decoded.texts.0.shrink_to(SOFT_CAP_DECODED_BYTES);
@@ -132,89 +137,13 @@ pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
 
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
 #[derive(Debug, Default)]
-pub(crate) struct TypeScriptScratch {
+pub(crate) struct TypeScriptScratch<P = ()> {
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
-    /// Per-file syntax-adapter buffers (flow facts, pattern carriers, decoded tokens, sibling stacks).
+    /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
     pub(crate) walk: WalkBuffers,
-}
-
-/// Computes optional syntax-walk `Wants` from the requested relation needs.
-fn wants_of(needs: RelationNeeds<'_>) -> Wants {
-    let flow = if [
-        Relation::FlowBlock,
-        Relation::FlowEdge,
-        Relation::FlowMember,
-        Relation::FlowStep,
-    ]
-    .iter()
-    .any(|relation| needs.0.contains(relation))
-    {
-        FlowWant::Needed
-    } else {
-        FlowWant::Omitted
-    };
-    let patterns = if [
-        Relation::PatternSyntax,
-        Relation::PatternChild,
-        Relation::PatternParse,
-    ]
-    .iter()
-    .any(|relation| needs.0.contains(relation))
-    {
-        PatternWant::Needed
-    } else {
-        PatternWant::Omitted
-    };
-    let semantics = if flow == FlowWant::Needed
-        || patterns == PatternWant::Needed
-        || [
-            Relation::BindingRead,
-            Relation::BindingUse,
-            Relation::Resolves,
-        ]
-        .iter()
-        .any(|relation| needs.0.contains(relation))
-    {
-        SemanticWant::Needed
-    } else {
-        SemanticWant::Omitted
-    };
-    Wants {
-        flow,
-        patterns,
-        semantics,
-    }
-}
-
-/// Maps `WalkRequest` and optional embedded stretches onto a `SyntaxPort::read` call.
-fn read_syntax<S>(
-    syntax: &S,
-    request: WalkRequest<'_>,
-    stretches: Option<&[Stretch<'_>]>,
-    tree: &mut FileTreeWriter<'_>,
-    wants: Wants,
-    buffers: &mut WalkBuffers,
-) -> Result<(), WalkError>
-where
-    S: SyntaxPort,
-{
-    match reading_of(request.path, request.source, stretches) {
-        Scripting::Own(dialect) => syntax.read(
-            SyntaxSource(<&[u8]>::from(request.source)),
-            dialect,
-            tree,
-            wants,
-            buffers,
-        ),
-        Scripting::Script(script, dialect) => syntax.read(
-            SyntaxSource(<&[u8]>::from(script.as_slice())),
-            dialect,
-            tree,
-            wants,
-            buffers,
-        ),
-    }
+    /// Per-file projection scratch owned by the `SyntaxPort` adapter.
+    pub(crate) syntax: P,
 }
 
 /// Walk use case implementation for TypeScript.
@@ -225,7 +154,7 @@ where
     N: NotesPort + 'static,
     I: Instruments,
 {
-    type Scratch = TypeScriptScratch;
+    type Scratch = TypeScriptScratch<S::Scratch>;
 
     const KIND_COUNT: Count = count_from_le_bytes(
         (Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT).to_le_bytes(),
@@ -364,9 +293,8 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
-        scratch: &mut TypeScriptScratch,
+        scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
         let stretches = {
@@ -382,18 +310,21 @@ where
         if request.naming == LanguageNaming::Detected && recognition != Recognition::Reads {
             return Err(WalkError::Unsupported);
         }
-        let wants = wants_of(needs);
+        let scripting = reading_of(request.path, request.source, stretches.as_deref());
+        let (script_bytes, dialect) = match &scripting {
+            Scripting::Own(dialect) => (request.source, *dialect),
+            Scripting::Script(owned, dialect) => (owned.as_slice(), *dialect),
+        };
         let syntax_mark = self
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::WalkSyntax));
-        let walk_result = read_syntax(
-            &self.ports.syntax,
-            request,
-            stretches.as_deref(),
+        let walk_result = self.ports.syntax.read(
+            SyntaxSource(<&[u8]>::from(script_bytes)),
+            dialect,
             tree,
-            wants,
             &mut scratch.walk,
+            &mut scratch.syntax,
         );
         if let Err(err) = walk_result {
             clear_and_shrink_walk_buffers(&mut scratch.walk);
@@ -422,20 +353,22 @@ where
         );
         ModelService.clear(&mut scratch.model);
         {
-            let flow_view = match scratch.walk.has_flow {
-                FlowPresence::Present => Some(&scratch.walk.flow),
-                FlowPresence::Absent => None,
-            };
             let mut file = TypeScriptWalkFile {
-                view: TypeScriptFile {
-                    table,
-                    source: request.source,
-                    file: request.file,
-                    model: &mut scratch.model,
-                    flow: flow_view,
-                    patterns: &scratch.walk.patterns,
-                    decoded: &scratch.walk.decoded,
-                },
+                table,
+                source: request.source,
+                script: script_bytes,
+                dialect,
+                file: request.file,
+                model: &mut scratch.model,
+                decoded: &scratch.walk.decoded,
+                semantics_buf: &mut scratch.walk.semantics,
+                semantics_ready: PassState::Unloaded,
+                flow_buf: &mut scratch.walk.flow,
+                flow_ready: PassState::Unloaded,
+                patterns_buf: &mut scratch.walk.patterns,
+                patterns_ready: PassState::Unloaded,
+                syntax_scratch: &mut scratch.syntax,
+                syntax: &self.ports.syntax,
                 notes: &self.ports.notes,
             };
             let mut source =

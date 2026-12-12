@@ -21,6 +21,7 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::FactSource;
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
+    WordRequest,
 };
 use crate::walk::interface::WalkUseCase;
 use instrumentation::{
@@ -196,7 +197,7 @@ where
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
         self.words.clear();
-        if self.needs.0.contains(&Relation::SyntaxTree) {
+        if self.words_request == WordRequest::Wanted {
             let token_start = instruments.enter(PointName::from(LanguagePoint::TokenWords));
             self.words.reserve(count);
             for index in 0..count {
@@ -257,7 +258,7 @@ where
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
-        let VisitRequest { request, needs, .. } = visit;
+        let VisitRequest { request, words } = visit;
         let instruments = &self.walk.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
@@ -274,7 +275,7 @@ where
         let mut lend = Lend {
             walk: self.walk,
             request,
-            needs,
+            words_request: words,
             words: &mut self.words,
             fact_words: &mut self.fact_words,
             named_words: &mut self.named_words,
@@ -285,7 +286,7 @@ where
             visits: Count::from(0_usize),
         };
         let walk = &self.walk.walk;
-        let outcome = walk.walk(request, needs, &mut writer, &mut self.scratch, &mut lend);
+        let outcome = walk.walk(request, &mut writer, &mut self.scratch, &mut lend);
         let checked = match outcome {
             Ok(()) if usize::from(lend.visits) == 0_usize => Err(WalkError::Unsupported),
             other => other,

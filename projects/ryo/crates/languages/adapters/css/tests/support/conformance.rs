@@ -5,16 +5,16 @@
 //! - verifies spelled kind coverage against `tests/fixtures/unreachable_kinds.tsv`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, load_unreachable_kinds,
-    offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
+    record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, RelationNeeds, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest,
+    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -209,8 +209,6 @@ fn read_catalog_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let needs = [relation, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
@@ -220,9 +218,7 @@ fn read_catalog_fixture(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
     reader
@@ -470,13 +466,10 @@ fn walk_directory(
                 )
         })
         .collect();
-    let mut needs_with_tree = answered.clone();
-    needs_with_tree.push(Relation::SyntaxTree);
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
 
     for path in &files {
         let rel = path
@@ -494,9 +487,7 @@ fn walk_directory(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&needs_with_tree),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

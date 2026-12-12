@@ -4,10 +4,9 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileTree, Instruments,
-    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, NumberedReader,
-    ObservedEntries, ObservedEntryState, OutcomeName, PointName, ProjectSearchScope, Relation,
-    RelationNeeds, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
+    FactAnswer, FieldRequest, FileId, FileTree, Instruments, LanguageConnection, LanguageNaming,
+    MeasurementCount, NoteRequest, NumberedReader, OutcomeName, PointName, Relation, SourcePath,
+    Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -37,27 +36,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty project bridge for standalone benchmark walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Column sink recycling buffers across fills and counting total rows written.
@@ -168,8 +146,6 @@ struct WalkState {
     symbols: Symbols,
     /// Reusable column buffer pool.
     sink: BenchSink,
-    /// Standalone project bridge.
-    project: EmptyProject,
 }
 
 /// Walks `text` with pre-opened `reader` and fills every answered catalog relation into `state`,
@@ -181,7 +157,6 @@ fn read(
     path: &str,
     text: &str,
 ) -> usize {
-    let all = CatalogService.all();
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(path),
@@ -191,9 +166,7 @@ fn read(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(all),
-        named: &[],
-        project: &state.project,
+        words: WordRequest::Unwanted,
     };
     let mut total_rows = 0_usize;
     let outcome = reader.visit(
@@ -304,7 +277,6 @@ fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
     let Ok(linked) = linked else {
         return;
     };
-    let project = EmptyProject::default();
     let fn_cols: Box<[ColumnNumber]> = (0..CatalogService.kinds(Relation::Function).len())
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
@@ -328,9 +300,7 @@ fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
-            needs: RelationNeeds(&[Relation::Function, Relation::Reference]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
         let mut total_rows = 0_usize;
         let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {

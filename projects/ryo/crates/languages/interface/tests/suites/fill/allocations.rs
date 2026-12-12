@@ -7,21 +7,19 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
     ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
-    FileFacts, FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter,
-    FileVisit, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow,
-    KindBits, LanguageNaming, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, ObservedEntries, ObservedEntryState, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse,
-    Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, ReportText, RowNumber,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness,
-    TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, TreeRead as _,
-    TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    FileFacts, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
+    FillCompleteness, FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits,
+    LanguageNaming, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest,
+    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, ProjectUse, Recognition, Relation, RenderOutcome,
+    RenderRequest, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    Symbols, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
+    TreeRead as _, TreeWrite as _, TypedReader as _, UnknownName, VisitRequest, WalkError,
+    WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
 };
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
-use std::path::Path;
 
 /// Base file count `N` compared against `4N` files.
 const BASE_FILES: usize = 8;
@@ -185,7 +183,7 @@ impl WalkUseCase for PooledFillWalk {
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
         fn uses_project(&self) -> ProjectUse { ProjectUse::Ignores }
-        fn walk(&self, request: WalkRequest<'_>, _needs: RelationNeeds<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
+        fn walk(&self, request: WalkRequest<'_>, tree: &mut FileTreeWriter<'_>, _scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError> {
             let end = Offset::from(u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX));
             tree.enter_node(KindBits::from(KIND_ROOT), NO_FIELD, Offset::from(0_u32));
             for (start, stop) in [(0_u32, 4_u32), (5_u32, 9_u32), (10_u32, 14_u32)] {
@@ -203,16 +201,6 @@ impl WalkUseCase for PooledFillWalk {
             visit.visit(FileFacts { file: request.file, path: request.path, tree: finished, source: request.source, facts: &mut facts });
             Ok(())
         }
-    }
-}
-
-/// No-op `FileProject` double for single-file pooled fill runs.
-struct NoProject(ProjectSearchScope);
-impl FileProject for NoProject {
-    compact_methods! {
-        fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
-        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
-        fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
     }
 }
 
@@ -359,9 +347,7 @@ fn a_second_files_fill_allocates_no_column() {
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));
-    let project = NoProject(ProjectSearchScope::Undeclared);
     let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
-    let needs = RelationNeeds(&[Relation::Function, Relation::TokenLink]);
     let source = ByteSlice::from(&b"fn_a fn_b fn_c"[..]);
     let mut consumer = MeasuringConsumer {
         store: &mut store,
@@ -392,9 +378,7 @@ fn a_second_files_fill_allocates_no_column() {
                     .visit(
                         VisitRequest {
                             request: req,
-                            needs,
-                            named: &[],
-                            project: &project,
+                            words: WordRequest::Unwanted,
                         },
                         &mut tree,
                         &mut symbols,

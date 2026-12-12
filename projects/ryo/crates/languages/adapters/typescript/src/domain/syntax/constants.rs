@@ -20,14 +20,6 @@ pub(crate) const NUMERIC_VALUE: PropertyId = property_id_from_le_bytes(2_u16.to_
 pub(crate) const FLOAT_NUMBER: &str = "float";
 /// The numeric kind of a `BigInt` literal, an integer of any size.
 pub(crate) const INTEGER_NUMBER: &str = "integer";
-/// The node property that holds how an identifier reference uses its name.
-pub(crate) const REFERENCE_FLAGS: PropertyId = property_id_from_le_bytes(3_u16.to_le_bytes());
-/// The node property that holds, in decimal, where the name a resolved identifier reference resolves to is first declared.
-pub(crate) const REFERENCE_DECLARATION: PropertyId = property_id_from_le_bytes(4_u16.to_le_bytes());
-/// The node property that holds, in decimal, where a binding identifier that declares a name again first declared it.
-pub(crate) const REDECLARATION_OF: PropertyId = property_id_from_le_bytes(5_u16.to_le_bytes());
-/// The property a pattern element holds when it stands for a number.
-pub(crate) const PATTERN_VALUE: PropertyId = property_id_from_le_bytes(8_u16.to_le_bytes());
 /// The property a file's `Program` holds: [`RAISED_FLAG`] when read as TypeScript, [`LOWERED_FLAG`] for JavaScript.
 pub(crate) const TYPESCRIPT_SYNTAX_FLAG: PropertyId =
     property_id_from_le_bytes(12_u16.to_le_bytes());
@@ -40,6 +32,13 @@ pub(crate) const LOWERED_FLAG: &str = "0";
 pub(crate) const SHAPES_INCOMPLETE: &str = "expression shapes require a complete syntax tree";
 /// The prefix a legacy octal literal (`017`) is written with, as the shared reader takes it.
 pub(crate) const LEGACY_OCTAL_PREFIX: [u8; 2] = *b"0o";
+
+/// Default diagnostic phase spelling matching `ConnectionService::syntax_error_rows`.
+pub(crate) const DIAGNOSTIC_PHASE_PARSE: &[u8] = b"parse";
+/// Default diagnostic impact spelling matching `ConnectionService::syntax_error_rows`.
+pub(crate) const DIAGNOSTIC_IMPACT_INCOMPLETE: &[u8] = b"incomplete";
+/// Default diagnostic code spelling matching `ConnectionService::syntax_error_rows`.
+pub(crate) const DIAGNOSTIC_CODE_UNSPECIFIED: &[u8] = b"unspecified";
 
 /// Grammar kinds without a specialized semantic row remain visible through `syntax_tree`.
 #[cfg(test)]

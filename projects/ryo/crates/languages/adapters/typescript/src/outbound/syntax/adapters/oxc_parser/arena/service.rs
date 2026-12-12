@@ -4,11 +4,10 @@ use super::super::constants::{LEAF_TAG, NO_INDEX};
 use super::super::types::{
     ChildRange, ChildSpan, DecodedIndex, FlatArena, FlatLeaf, FlatNode, FlatProp, LeafIndex,
     NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, SemanticNodeIndex, TextPool,
-    TextRange,
+    TextRange, TrackNodes,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::FlowWant;
 use oxc_span::Span;
 use ryo_language::{NameText, PropertyId};
 
@@ -187,10 +186,10 @@ pub(in super::super) fn push_prop(
     idx
 }
 
-/// Allocates a `FlatNode` in `arena`, recording its semantic `node_id` when `flow == FlowWant::Needed`.
+/// Allocates a `FlatNode` in `arena`, recording its semantic `node_id` when `track_nodes == TrackNodes::Yes`.
 pub(in super::super) fn alloc_node(
     arena: &mut FlatArena,
-    flow: FlowWant,
+    track_nodes: TrackNodes,
     kind: Kind,
     span: Span,
     first_prop: PropIndex,
@@ -205,7 +204,7 @@ pub(in super::super) fn alloc_node(
         next_sibling: PieceHandle(NO_INDEX),
         first_prop,
     });
-    if flow == FlowWant::Needed {
+    if track_nodes == TrackNodes::Yes {
         arena.node_ids.push(node_id);
     }
     index

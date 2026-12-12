@@ -1,12 +1,12 @@
 //! Linear growth check over generated CSS stylesheets of size N and 4N: verifies non-refused fills,
 //! positive per-relation row counts, and linear element and row scaling.
 
-use super::contract::{EmptyProject, QuietKit, all_columns};
+use super::contract::{QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId, FileTree,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols,
-    TreeRead as _, VisitRequest, WalkRequest,
+    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, TreeRead as _,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -54,7 +54,6 @@ fn walk_all_rows(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("site.css"),
@@ -64,9 +63,7 @@ fn walk_all_rows(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&answered),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut called = false;
     let mut elements = 0_usize;

@@ -21,11 +21,11 @@ use ryo_language::{
     ManifestText, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest, ObservedEntries,
     ObservedEntryState, Offset, OptionalCapability, Position, PrimaryFileRole, ProjectEntries,
     ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse,
-    Recognition, Relation, RelationNeeds, RenderContext, RenderOutcome, RenderReason,
-    RenderRequest, ReportText, Repository, Resolved, RootPath, RowWriter, Rows, SourcePath,
-    SourceWords, Support, Symbols, SyntaxCompleteness, SyntaxErrorRow, TableFill, TextCarriage,
-    TokenLink, TokenLinkColumn, TokenLinkRow, TreeImpact, TreeWrite as _, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary, absent, link,
+    Recognition, Relation, RenderContext, RenderOutcome, RenderReason, RenderRequest, ReportText,
+    Repository, Resolved, RootPath, RowWriter, Rows, SourcePath, SourceWords, Support, Symbols,
+    SyntaxCompleteness, SyntaxErrorRow, TableFill, TextCarriage, TokenLink, TokenLinkColumn,
+    TokenLinkRow, TreeImpact, TreeWrite as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    absent, link,
 };
 use ryo_language::{Expansions, Symbol};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -286,7 +286,6 @@ impl WalkUseCase for ConnWalk {
     fn walk(
         &self,
         _request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         _tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         _visit: &mut impl FileVisit,

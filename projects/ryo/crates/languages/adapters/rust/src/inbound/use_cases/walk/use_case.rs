@@ -31,9 +31,9 @@ use ryo_language::{
     Expansions, FieldRequest, FileFacts, FileRelation, FileTree, FileTreeWriter, FileVisit, Flag,
     Instruments, KindBits, LanguageNaming, MeasurementCount, NO_FIELD, NameText, Offset,
     OptionalCapability, ParseConfigurationIdentity, PointName, Position, ProjectUse, PropertyId,
-    PropertyText, Recognition, Relation, RelationNeeds, ReportText, SkippedDirectory, SourcePath,
-    SourceWords, Symbols, TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _, UnknownName,
-    WalkError, WalkRequest, classify_written_fields,
+    PropertyText, Recognition, Relation, ReportText, SkippedDirectory, SourcePath, SourceWords,
+    Symbols, TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError,
+    WalkRequest, classify_written_fields,
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
@@ -522,7 +522,6 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         scratch: &mut RustScratch,
         visit: &mut impl FileVisit,

@@ -8,7 +8,7 @@ use ryo_language::{
     FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow,
     KindBits, LanguageNaming, ManifestName, ManifestReader, NamedRequest, ObservedEntries,
     OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
-    ProjectRequest, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest,
+    ProjectRequest, ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest,
     Resolved, RowWriter, Rows, SkippedDirectory, SourcePath, SourceWords, Support, Symbols,
     SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
     WalkVocabulary, absent,
@@ -153,7 +153,6 @@ impl WalkUseCase for CompleteLanguage {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
         _: &mut FileTreeWriter<'_>,
         _: &mut Self::Scratch,
         _: &mut impl FileVisit,

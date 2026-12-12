@@ -10,7 +10,7 @@ mod private_language {
         FillCompleteness, Fillers, KindBits, LanguageConnection, LanguageNaming, ManifestName,
         ManifestReader, NamedRequest, ObservedEntries, OptionalCapability,
         ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest,
-        ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome, RenderRequest, Resolved,
+        ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest, Resolved,
         RowWriter, SkippedDirectory, SourcePath, SourceWords, Support, Symbols, SyntaxCompleteness,
         TableFill, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
     };
@@ -126,7 +126,6 @@ mod private_language {
         fn walk(
             &self,
             _: WalkRequest<'_>,
-            _: RelationNeeds<'_>,
             _: &mut FileTreeWriter<'_>,
             _: &mut Self::Scratch,
             _: &mut impl FileVisit,

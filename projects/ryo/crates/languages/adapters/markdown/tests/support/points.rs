@@ -1,11 +1,10 @@
 //! Instrumentation points integration test: verifies `ryo_markdown::linked(log)` enters and leaves
 //! every Markdown point (`markdown.walk.syntax`, `markdown.walk.finished`) in LIFO pairs.
 
-use super::contract::EmptyProject;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, Relation, RelationNeeds, SourcePath, Symbols,
-    VisitRequest, WalkRequest,
+    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest,
+    WordRequest,
 };
 use std::sync::{Arc, Mutex};
 
@@ -108,7 +107,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let sources: [(&str, &[u8]); 2] = [
         ("README.md", b"# Hello\n\nSome *prose* and `code`.\n"),
         (
@@ -127,9 +125,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&[Relation::Prose, Relation::Defines]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Unwanted,
         };
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
@@ -148,9 +144,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let declined = reader.visit(bad_visit, &mut tree, &mut symbols, &mut |_file, _syms| {});
     assert!(

@@ -6,8 +6,8 @@ use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
     FieldRequest, FileId, FileRows, FileTree, LanguageNaming, Lookup as _, NamedRequest,
-    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RelationNeeds, RowNumber,
-    SourcePath, Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest,
+    NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RowNumber, SourcePath,
+    Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
 use instrumentation::Off;
@@ -217,9 +217,7 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
             .visit(
                 VisitRequest {
                     request,
-                    needs: RelationNeeds(&[]),
-                    named: &[tag],
-                    project: &project,
+                    words: WordRequest::Unwanted,
                 },
                 &mut tree,
                 &mut symbols,

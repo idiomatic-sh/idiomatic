@@ -16,8 +16,7 @@ use crate::fixtures::decode::Cell;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, CellKind, FactSource, FieldRequest, FileFacts, FileId, FileRows, FileTree,
-    FileVisit, LanguageNaming, NamedRequest, NoteRequest, RelationNeeds, SourcePath, Symbols,
-    WalkRequest,
+    FileVisit, LanguageNaming, NamedRequest, NoteRequest, SourcePath, Symbols, WalkRequest,
 };
 
 /// Mention input fixture bytes.
@@ -119,13 +118,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         columns: 0,
         complete: false,
     };
-    let walk_res = instance.walk(
-        request,
-        RelationNeeds(&[]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    );
+    let walk_res = instance.walk(request, &mut tree, &mut scratch, &mut visitor);
     assert_eq!(walk_res, Ok(()));
     (visitor.complete, visitor.columns, visitor.rows)
 }

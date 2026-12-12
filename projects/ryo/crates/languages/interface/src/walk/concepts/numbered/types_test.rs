@@ -12,7 +12,7 @@ use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, LanguageNaming,
-    NamedRequest, ProjectUse, Recognition, RelationNeeds, WalkRequest,
+    NamedRequest, ProjectUse, Recognition, WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::WalkUseCase;
@@ -96,7 +96,6 @@ impl WalkUseCase for StubWalk {
     fn walk(
         &self,
         _: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
         _: &mut FileTreeWriter<'_>,
         _scratch: &mut (),
         _: &mut impl FileVisit,

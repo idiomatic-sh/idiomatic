@@ -53,7 +53,9 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
             buffers: &mut buffers,
         };
 
-        if fills_are_complete_of(&file) != FillCompleteness::Complete {
+        if fills_are_complete_of(file.syntax.completeness, file.target)
+            != FillCompleteness::Complete
+        {
             issues.push("fills_are_complete_of must be strictly flow-independent".to_owned());
         }
         let mut words = layer(&FrozenDictionary::default());

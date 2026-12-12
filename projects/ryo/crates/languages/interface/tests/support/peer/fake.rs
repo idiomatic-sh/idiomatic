@@ -7,9 +7,9 @@ use crate::subject::{
     FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers,
     FixedNames, KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, Offset,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation,
-    RelationNeeds, RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TableFill, TextCarriage, TreeWrite as _, UnknownName, UnknownReason,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness,
+    TableFill, TextCarriage, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds,
+    WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use instrumentation::Off;
@@ -128,7 +128,6 @@ impl WalkUseCase for SecondWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,

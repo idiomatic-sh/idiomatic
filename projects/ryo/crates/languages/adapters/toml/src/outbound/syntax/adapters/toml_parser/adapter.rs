@@ -24,7 +24,7 @@ use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{DecodeRequest, SyntaxSource};
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
     Trees as _, TreesService, WalkError,
@@ -186,7 +186,6 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
 pub(super) fn parse_events<T>(
     tree: T,
     text: SyntaxSource<'_>,
-    values: DecodeRequest,
     writer_open: &mut Vec<Kind>,
     held: &mut Vec<HeldSpace>,
     decode_buf: &mut DecodeBuffer,
@@ -206,7 +205,6 @@ where
     decode_buf.0.clear();
     digit_buf.0.clear();
     let mut writer = EventWriter {
-        values,
         tree,
         source,
         open: writer_open,
@@ -236,7 +234,6 @@ impl SyntaxPort for SyntaxTomlParserAdapter {
     fn read(
         &self,
         text: SyntaxSource<'_>,
-        values: DecodeRequest,
         decodings: &mut Decodings,
         scratch: &mut ParserScratch,
         builder: &mut FileTreeWriter<'_>,
@@ -254,7 +251,6 @@ impl SyntaxPort for SyntaxTomlParserAdapter {
         } = parse_events(
             Numbered::new(builder, decodings, &mut scratch.numbered_open),
             text,
-            values,
             &mut scratch.writer_open,
             &mut scratch.held,
             &mut scratch.decode_buf,

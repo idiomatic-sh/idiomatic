@@ -9,9 +9,8 @@ use crate::domain::syntax::constants::RECEIVER;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSlice, ChildOrdinal, Dictionary, Intern as _, KindBits, Lookup as _, NameText, Offset,
-    ParameterKind, Position, PropertyId, PropertyText, Symbol, TextBytes, TextId, TreeRead as _,
-    TreeText as _,
+    ByteSlice, Dictionary, Intern as _, KindBits, Lookup as _, NameText, Offset, ParameterKind,
+    Position, PropertyId, PropertyText, Symbol, TextBytes, TextId, TreeRead as _, TreeText as _,
 };
 
 /// Stateless service implementing `SyntaxReading`.
@@ -107,10 +106,6 @@ impl SyntaxReading for SyntaxReadingService {
         )
     }
 
-    fn ordinal_of(&self, file: &TypeScriptFile<'_>, at: Position) -> ChildOrdinal {
-        file.table.ordinal_of(at)
-    }
-
     fn positions<'a>(&self, file: &'a TypeScriptFile<'_>) -> impl Iterator<Item = Position> + 'a {
         (0..usize::from(file.table.element_count()))
             .map(|index| Position::from(u32::try_from(index).unwrap_or(u32::MAX)))
@@ -165,19 +160,6 @@ impl SyntaxReading for SyntaxReadingService {
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => {
                 ParameterKind::Positional
             }
-        }
-    }
-
-    fn offset(
-        &self,
-        file: &TypeScriptFile<'_>,
-        at: Position,
-        property: PropertyId,
-    ) -> Option<Offset> {
-        let raw = self.property_of(file, at, property)?;
-        match <&str>::from(raw).parse::<u32>() {
-            Ok(parsed) => Some(Offset::from(parsed)),
-            Err(_) => None,
         }
     }
 

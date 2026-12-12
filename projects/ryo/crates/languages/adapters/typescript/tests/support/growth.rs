@@ -1,11 +1,11 @@
 //! Linear growth checks over generated TypeScript modules of size `N` and `4N`.
 
-use super::contract::{EmptyProject, QuietKit, all_columns};
+use super::contract::{QuietKit, all_columns};
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Coverage, FactAnswer, FieldRequest, FileId, FileTree,
-    LanguageConnection, LanguageNaming, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols,
-    TreeRead as _, VisitRequest, WalkRequest,
+    LanguageConnection, LanguageNaming, NoteRequest, Relation, SourcePath, Symbols, TreeRead as _,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 
@@ -53,7 +53,6 @@ fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usi
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("growth.ts"),
@@ -63,9 +62,7 @@ fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usi
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&answered),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut total_rows = 0_usize;
     let mut elements = 0_usize;

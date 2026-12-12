@@ -47,8 +47,9 @@ fn subject((): ()) -> bool {
         source: ByteSlice::from(&[][..]),
         file: FileId::from(0_u32),
         model: &mut model,
+        semantics: None,
         flow: None,
-        patterns: &[],
+        patterns: None,
         decoded: &decoded,
     };
     let mut dict = layer(&FrozenDictionary::default());

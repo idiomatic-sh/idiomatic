@@ -8,9 +8,9 @@ use ryo_language::{
     FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, Flag, Instruments,
     LanguageNaming, Lookup as _, MeasurementCount, NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest,
     ObservedEntries, ObservedEntryState, OutcomeName, PointName, Position, ProjectSearchScope,
-    Recognition, Relation, RelationNeeds, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    Symbols, TableFill, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName,
-    Value, VisitRequest, WalkEngine, WalkRequest, kind_codes,
+    Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
+    TableFill, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
+    VisitRequest, WalkEngine, WalkRequest, WordRequest, kind_codes,
 };
 
 use super::table_fill::ColumnSink;
@@ -698,7 +698,6 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
         }
     }
     let mut seen_text: BTreeSet<String> = BTreeSet::new();
-    let project = EmptyProject::default();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
@@ -712,9 +711,7 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(CatalogService.all()),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let _visit_result: Result<(), ryo_language::WalkError> =
             reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
@@ -1025,7 +1022,6 @@ fn walk_route_samples(
     terms: &HashMap<Symbol, &'static str>,
 ) -> RouteOutputs {
     let named_decls: &[FileRelation] = walk.named_declarations();
-    let named_refs: Vec<&FileRelation> = named_decls.iter().collect();
     let indent_region_decl = named_decls
         .iter()
         .find(|decl| decl.name == ryo_language::name_ref_literal(b"indent-region"));
@@ -1039,7 +1035,6 @@ fn walk_route_samples(
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let unknowns = walk.unknown_reasons();
-    let all_relations = CatalogService.all();
 
     for sample in samples {
         let mut sample_rows: Vec<(String, usize, String)> = Vec::new();
@@ -1056,9 +1051,7 @@ fn walk_route_samples(
         };
         let request = VisitRequest {
             request: walk_request,
-            needs: RelationNeeds(all_relations),
-            named: &named_refs,
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let visited = reader.visit(
             request,

@@ -1,12 +1,13 @@
 //! The `node` concept's interface.
 
-use super::types::{Numbered, SyntaxFile};
+use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::token::TokenKind;
+use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
+use ruff_python_ast::{AnyNodeRef, InterpolatedStringElement, Mod, ModExpression};
 
 use ryo_language::{
     ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, NameText, NodeId, Offset, Position,
@@ -120,4 +121,20 @@ pub(crate) trait Node {
     /// The scope the node `id` is evaluated in, as a table id: the model's `scope_of` over the place the id numbers, the module when
     /// the model holds none.
     fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position;
+
+    /// Visits an element of an f-string or a t-string as the library does, with an interpolation's
+    /// format spec entered as the `JoinedStr` node it represents.
+    fn visit_element<'a, V>(&self, visitor: &mut V, element: &'a InterpolatedStringElement)
+    where
+        V: SourceOrderVisitor<'a>;
+
+    /// Appends every pre-order typed node of `module` to `nodes` using the same traversal as `Walker`.
+    fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>);
+
+    /// Appends every pre-order typed node of `exprs` to `nodes` using the same traversal as `Walker`.
+    fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>);
+
+    /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
+    #[must_use = "returns the materialized typed node index"]
+    fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t>;
 }

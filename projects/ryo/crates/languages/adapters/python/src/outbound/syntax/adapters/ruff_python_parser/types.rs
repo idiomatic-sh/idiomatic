@@ -154,8 +154,6 @@ pub(super) struct Walker<'b, 'w, 't> {
     pub annotations_deferred: ryo_language::Flag,
     /// Whether declarations without values bind names in this source.
     pub declarations: crate::domain::model::types::AnnotatedDeclarations,
-    /// The typed node of each id written so far.
-    pub nodes: Vec<ruff_python_ast::AnyNodeRef<'t>>,
     /// The parent of each id written so far; the root is its own.
     pub parents: Vec<ryo_language::Position>,
     /// Where the subtree of each id written so far ends; a node still open ends after itself.
@@ -188,8 +186,8 @@ pub(crate) struct DecodedSource<'a>(pub std::borrow::Cow<'a, str>);
 pub(super) struct ParsedString<'p> {
     /// The place of the string literal.
     pub host: ryo_language::Position,
-    /// The parse.
-    pub parsed: StringParse,
+    /// The parse (owned so its token stream can be dropped immediately after writing the segment).
+    pub parsed: ruff_python_parser::Parsed<ruff_python_ast::ModExpression>,
     /// The text the parse's offsets are of: the text of the string's own tree when it is read in place, its decoded value
     /// otherwise.
     pub text: ryo_language::NameText<'p>,
@@ -201,12 +199,27 @@ pub(super) struct ParsedString<'p> {
     pub mapping: ryo_language::EmbeddedMapping,
 }
 
-/// The library's parse of a string as a type expression.
-pub(super) enum StringParse {
-    /// Read in place: the offsets are the string's own.
-    InPlace(ruff_python_parser::typing::ParsedAnnotation),
-    /// Read from the decoded value: the string has escapes or is written in parts.
-    Decoded(ruff_python_parser::Parsed<ruff_python_ast::ModExpression>),
+/// Completed multi-round embedded walk result returned after temporary walk buffers and token
+/// streams of embedded expressions have been dropped.
+pub(super) struct EmbeddedDone {
+    /// Embedded expressions collected per round in reverse order (innermost round first).
+    pub embedded_rounds: Vec<Vec<ruff_python_ast::ModExpression>>,
+    /// Total syntax nodes written across the module and all embedded segments.
+    pub node_count: ryo_language::Count,
+    /// Parent position of each syntax node, by node id.
+    pub parents: Vec<ryo_language::Position>,
+    /// Subtree end position of each syntax node, by node id.
+    pub ends: Vec<ryo_language::Position>,
+    /// Embedded segment descriptors in write order.
+    pub segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
+    /// Whether the module postpones the evaluation of its annotations.
+    pub annotations: crate::domain::model::types::BindingAnnotationTiming,
+    /// What a declaration without a value does to its name.
+    pub declarations: crate::domain::model::types::AnnotatedDeclarations,
+    /// Syntax and lexical completeness of the walked file.
+    pub completeness: crate::domain::node::types::Wholeness,
+    /// Bounded reusable buffers to return to the caller after `Walked::Whole`.
+    pub buffers: crate::domain::node::types::WalkBuffers,
 }
 
 /// The text the offsets of a string's nodes are of, and how its bytes map to the file's.
@@ -215,23 +228,5 @@ pub(super) struct TextAround<'p> {
     /// The text.
     pub text: ryo_language::NameText<'p>,
     /// How its bytes map to the file's.
-    pub mapping: ryo_language::EmbeddedMapping,
-}
-
-/// Decoded text owned by a deferred escaped or concatenated string annotation.
-#[derive(Clone, Debug)]
-pub(super) struct DeferredText(pub String);
-
-/// One simple string-annotation embed queued for single-item parsing after the module AST is
-/// dropped during syntax-only walks.
-#[derive(Clone, Debug)]
-pub(super) struct DeferredEmbed {
-    /// Host string-literal table id in `FileTree`.
-    pub host_table_id: ryo_language::Position,
-    /// Byte span in the decoded module text when embedded in place.
-    pub source_span: Option<ryo_language::ByteSpan>,
-    /// Decoded string text when the string has escapes or concatenated parts.
-    pub owned_text: Option<DeferredText>,
-    /// How embedded byte offsets map back to file offsets.
     pub mapping: ryo_language::EmbeddedMapping,
 }

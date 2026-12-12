@@ -11,10 +11,10 @@ use crate::subject::{
     Intern as _, KindBits, LanguageNaming, Missing, NO_FIELD, NameRef, NameText, NamedRequest,
     NodeId, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition,
-    Relation, RelationNeeds, RenderOutcome, RenderRequest, ReportText, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow, TableFill, TextBytes,
-    TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _,
-    TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Relation, RenderOutcome, RenderRequest, ReportText, Rows, SkippedDirectory, SourcePath,
+    SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow, TableFill, TextBytes, TextCarriage,
+    TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _, TreeWrite as _,
+    UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_table::{Shape, ShapeColumn};
 use std::path::Path;
@@ -317,7 +317,6 @@ impl WalkUseCase for FixtureWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,

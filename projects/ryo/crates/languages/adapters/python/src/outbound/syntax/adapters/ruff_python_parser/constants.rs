@@ -133,3 +133,7 @@ pub(super) const BARE_STARRED_TARGET_MESSAGE: &str =
 
 /// The text `duplicate type parameter`.
 pub(super) const DUPLICATE_TYPE_PARAMETER_MESSAGE: &str = "duplicate type parameter";
+
+/// Maximum retained capacity of reusable per-file walk buffers before releasing them prior to
+/// `FileTree` finalization so giant files do not keep temporary walk columns live during finish.
+pub(super) const RETAINED_WALK_NODE_CAP: usize = 8_192;

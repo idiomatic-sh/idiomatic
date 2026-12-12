@@ -48,7 +48,6 @@ pub(in super::super) fn check_absent(relation: Relation) -> Result<String, WalkE
         &walk,
         "input.py",
         b"x = 1\nprint(x)\n",
-        &[relation],
         &mut table,
         &mut scratch,
         &mut visitor,

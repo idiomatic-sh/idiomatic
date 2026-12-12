@@ -1,0 +1,188 @@
+//! Lazy `oxc_semantic` binding facts and semantic early-error collection mapped onto finalized
+//! `FileTree` positions.
+
+use super::super::projection::service::declaration_start;
+use super::super::schemas::{parse_options, source_type_of};
+use super::super::types::IdentPlace;
+use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
+use crate::domain::file_view::types::{
+    DiagnosticMessage, RedeclarationFact, ReferenceFact, SemanticDiagnostic, SemanticFacts,
+};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::syntax::types::{Dialect, Kind};
+use crate::outbound::syntax::types::SyntaxSource;
+use oxc_allocator::Allocator;
+use oxc_ast::AstKind;
+use oxc_ast::ast::Program;
+use oxc_ast_visit::Visit;
+use oxc_parser::Parser;
+use oxc_semantic::{Scoping, SemanticBuilderReturn};
+use oxc_span::Span;
+use ryo_language::{
+    ByteSlice, ByteSpan, FileTree, NameText, Offset, Position, TreeRead as _, Trees as _,
+    TreesService,
+};
+
+/// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileTree`
+/// position, disambiguating shorthand properties/specifiers (`{ x }`, `import { x }`, `export { x }`).
+fn resolve_ident_position(
+    tree: &FileTree,
+    sorted_idents: &[IdentPlace],
+    start: Offset,
+) -> Option<Position> {
+    let lo = sorted_idents.partition_point(|entry| entry.start < start);
+    let rest = sorted_idents.get(lo..)?;
+    let count = rest.partition_point(|entry| entry.start == start);
+    if count == 0_usize {
+        return None;
+    }
+    if count == 1_usize {
+        return rest.first().map(|entry| entry.at);
+    }
+    let first_pos = rest.first()?.at;
+    let parent_kind = kind_of(tree.kind_of(tree.parent_of(first_pos)));
+    if parent_kind == Kind::Node(Node::ExportSpecifier) {
+        Some(first_pos)
+    } else {
+        rest.get(count - 1_usize).map(|entry| entry.at)
+    }
+}
+
+/// AST visitor collecting lazy `ReferenceFact` and `RedeclarationFact` entries from `Scoping`.
+struct SemanticCollector<'s, 't, 'out> {
+    /// Finalized file tree for shorthand disambiguation.
+    tree: &'t FileTree,
+    /// All `Node::Identifier` and `Node::JSXIdentifier` positions sorted stably by `span.start`.
+    sorted_idents: &'t [IdentPlace],
+    /// Computed `oxc_semantic::Scoping`.
+    scoping: &'s Scoping,
+    /// Output semantic facts container.
+    out: &'out mut SemanticFacts,
+}
+
+impl<'a> Visit<'a> for SemanticCollector<'_, '_, '_> {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        if let AstKind::IdentifierReference(identifier_ref) = kind
+            && let Some(id) = identifier_ref.reference_id.get()
+            && let Some(at) = resolve_ident_position(
+                self.tree,
+                self.sorted_idents,
+                Offset::from(identifier_ref.span.start),
+            )
+        {
+            let reference = self.scoping.get_reference(id);
+            let flags = NameText::from(match (reference.is_read(), reference.is_write()) {
+                (true, true) => READ_WRITE,
+                (false, true) => WRITE,
+                (true, false) => VALUE,
+                (false, false) => TYPE,
+            });
+            self.out.references.push(ReferenceFact {
+                at,
+                declaration: declaration_start(self.scoping, id),
+                flags,
+            });
+        }
+        if let AstKind::BindingIdentifier(binding) = kind
+            && let Some(symbol) = binding.symbol_id.get()
+            && self.scoping.symbol_span(symbol) != binding.span
+            && let Some(at) = resolve_ident_position(
+                self.tree,
+                self.sorted_idents,
+                Offset::from(binding.span.start),
+            )
+        {
+            self.out.redeclarations.push(RedeclarationFact {
+                at,
+                first: Offset::from(self.scoping.symbol_span(symbol).start),
+            });
+        }
+    }
+}
+
+/// Extracts `SemanticFacts` from an already-computed `SemanticBuilderReturn`, reusing `sorted_idents`.
+pub(in super::super) fn populate_semantics_from_return(
+    readable: NameText<'_>,
+    program: &Program<'_>,
+    semantic: &SemanticBuilderReturn<'_>,
+    tree: &FileTree,
+    sorted_idents: &mut Vec<IdentPlace>,
+    out: &mut SemanticFacts,
+) {
+    out.references.clear();
+    out.redeclarations.clear();
+    out.diagnostics.clear();
+    let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+    for diagnostic in &semantic.diagnostics {
+        let span = diagnostic
+            .labels
+            .as_slice()
+            .first()
+            .map_or(Span::new(0_u32, readable_bytes), |label| {
+                Span::new(label.offset(), label.offset().saturating_add(label.len()))
+            });
+        out.diagnostics.push(SemanticDiagnostic {
+            span: ByteSpan {
+                start: Offset::from(span.start),
+                end: Offset::from(span.end),
+            },
+            message: DiagnosticMessage(diagnostic.to_string()),
+        });
+    }
+    sorted_idents.clear();
+    let id_positions = tree.ids_of_kind(kind_bits(Kind::Node(Node::Identifier)));
+    let jsx_positions = tree.ids_of_kind(kind_bits(Kind::Node(Node::JSXIdentifier)));
+    let needed = id_positions.len().saturating_add(jsx_positions.len());
+    if sorted_idents.capacity() < needed {
+        sorted_idents.reserve(needed);
+    }
+    for &at in id_positions.iter().chain(jsx_positions.iter()) {
+        sorted_idents.push(IdentPlace {
+            start: tree.span_of(at).start,
+            at,
+        });
+    }
+    // Stable sort preserves exact preorder ties for shorthand properties and specifiers.
+    sorted_idents.sort_by_key(|entry| entry.start);
+    let scoping = semantic.semantic.scoping();
+    let mut collector = SemanticCollector {
+        tree,
+        sorted_idents,
+        scoping,
+        out,
+    };
+    collector.visit_program(program);
+    out.references.sort_unstable_by_key(|entry| entry.at);
+    out.redeclarations.sort_unstable_by_key(|entry| entry.at);
+}
+
+/// Lazily computes `oxc_semantic` binding facts and semantic early errors without CFG construction.
+pub(in super::super) fn collect_semantics(
+    text: SyntaxSource<'_>,
+    dialect: Dialect,
+    tree: &FileTree,
+    sorted_idents: &mut Vec<IdentPlace>,
+    out: &mut SemanticFacts,
+) {
+    let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
+    let source_str = <&str>::from(readable);
+    let source_type = source_type_of(dialect);
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source_str, source_type)
+        .with_options(parse_options())
+        .parse();
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .with_build_nodes(false)
+        .with_cfg(false)
+        .build(&parsed.program);
+    populate_semantics_from_return(
+        readable,
+        &parsed.program,
+        &semantic,
+        tree,
+        sorted_idents,
+        out,
+    );
+}

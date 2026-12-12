@@ -21,7 +21,6 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::Kind;
-use ruff_python_ast::visitor::source_order::walk_interpolated_string_element;
 use ruff_python_ast::visitor::source_order::{
     SourceOrderVisitor, TraversalSignal, walk_annotation,
 };
@@ -163,7 +162,7 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         &mut self,
         interpolated_string_element: &'t InterpolatedStringElement,
     ) {
-        visit_element(self, interpolated_string_element);
+        NodeService.visit_element(self, interpolated_string_element);
     }
 
     fn visit_annotation(&mut self, expr: &'t Expr) {
@@ -189,7 +188,7 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         let parent = self.open.last().map(|open| open.node);
         let strings = self.strings.last().copied().unwrap_or(Strings::Formatted);
         // The id the table gives the node as it opens: the walk keeps it in the library's own node index.
-        let id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        let id = u32::try_from(self.parents.len()).unwrap_or(u32::MAX);
         node.node_index().set(NodeIndex::from(id));
         self.builder.enter_node(
             kind_bits(concrete_node_kind(node, strings)),
@@ -199,7 +198,6 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         if matches!(node, AnyNodeRef::ModModule(_)) {
             self.write_module_properties();
         }
-        self.nodes.push(node);
         let at = Position::from(id);
         // The root of a file is its own parent; the root of a string's expression has the string for its parent.
         self.parents.push(
@@ -286,7 +284,7 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         self.fill(end);
         if let Some(open) = self.open.pop() {
             self.fields.truncate(open.from.0);
-            let after = Position::from(u32::try_from(self.nodes.len()).unwrap_or(u32::MAX));
+            let after = Position::from(u32::try_from(self.parents.len()).unwrap_or(u32::MAX));
             if let Some(subtree_end) = self
                 .subtree_ends
                 .get_mut(usize::from(NodeService.index_of(open.at)))
@@ -296,31 +294,4 @@ impl<'t> SourceOrderVisitor<'t> for Walker<'_, '_, 't> {
         }
         self.builder.leave_node(end);
     }
-}
-
-/// Visits an element of an f-string or a t-string as the library does, but with an interpolation's format spec entered as the node
-/// it is: the library's own walk visits the spec's parts and never the spec, which the standard has as the `JoinedStr` of the
-/// interpolation's `format_spec`.
-pub(crate) fn visit_element<'a, V>(visitor: &mut V, element: &'a InterpolatedStringElement)
-where
-    V: SourceOrderVisitor<'a>,
-{
-    let InterpolatedStringElement::Interpolation(interpolation) = element else {
-        walk_interpolated_string_element(visitor, element);
-        return;
-    };
-    let node = AnyNodeRef::from(element);
-    if visitor.enter_node(node).is_traverse() {
-        visitor.visit_expr(&interpolation.expression);
-        if let Some(spec) = &interpolation.format_spec {
-            let spec_node = AnyNodeRef::from(spec.as_ref());
-            if visitor.enter_node(spec_node).is_traverse() {
-                for part in &spec.elements {
-                    visitor.visit_interpolated_string_element(part);
-                }
-            }
-            visitor.leave_node(spec_node);
-        }
-    }
-    visitor.leave_node(node);
 }

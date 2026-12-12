@@ -8,8 +8,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FieldRequest, FileFacts, FileId,
     FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, LanguageNaming, NamedRequest,
-    NoteRequest, Relation, RelationNeeds, SourcePath, Symbols, WalkError, WalkRequest, layer,
-    writer,
+    NoteRequest, Relation, SourcePath, Symbols, WalkError, WalkRequest, layer, writer,
 };
 
 /// Summary of one filled catalog relation.
@@ -92,14 +91,7 @@ where
         demand,
         summary: None,
     };
-    let needs = [relation];
-    walk.walk(
-        request,
-        RelationNeeds(&needs),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
     visitor.summary.ok_or(WalkError::Unsupported)
 }
 

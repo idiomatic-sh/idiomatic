@@ -2,12 +2,12 @@
 //! both produce a valid numbered walk over Go source and `go.mod` files, with populated vocabulary
 //! and token words.
 
-use super::contract::{EmptyProject, QuietKit};
+use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, Relation,
-    RelationNeeds, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest,
+    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, SourcePath,
+    Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
 };
 
 /// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
@@ -70,7 +70,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let samples: [(&str, &[u8]); 2] = [
         ("cmd/app/main.go", b"package main\nfunc main() {}\n"),
         (
@@ -78,7 +77,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             b"module example.com/app\n\nrequire example.com/lib v1.0.0\n",
         ),
     ];
-    let needs = [Relation::Function, Relation::SyntaxTree, Relation::Entry];
     for (idx, (path, source)) in samples.iter().enumerate() {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -89,9 +87,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&needs),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         let mut lent = 0_usize;
         reader

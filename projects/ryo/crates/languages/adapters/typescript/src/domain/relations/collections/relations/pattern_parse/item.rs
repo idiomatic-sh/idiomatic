@@ -20,9 +20,12 @@ ryo_language::fills! {
         /// One row of the relation.
         type Row = <ryo_language::PatternParse as ryo_language::RelationsItem>::Row;
         let file = &*file;
+        let Some(patterns) = file.patterns else {
+            return;
+        };
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for fact in file.patterns {
+        for fact in &patterns.carriers {
             if SyntaxReadingService.kind(file, fact.host) != Kind::Node(Node::Literal) {
                 continue;
             }

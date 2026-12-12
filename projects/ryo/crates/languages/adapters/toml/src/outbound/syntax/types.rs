@@ -4,12 +4,3 @@
 /// the parser could not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SyntaxSource<'a>(pub &'a [u8]);
-
-/// Whether the syntax adapter should decode scalar values in addition to quoted keys and strings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DecodeRequest {
-    /// Decode quoted keys and strings only (when no relation asks for scalar values).
-    KeysOnly,
-    /// Decode quoted keys, strings, and unquoted scalar values (booleans, integers, floats, datetimes).
-    ScalarsAndKeys,
-}

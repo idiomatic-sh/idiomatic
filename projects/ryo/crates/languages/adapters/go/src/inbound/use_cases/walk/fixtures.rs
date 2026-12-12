@@ -6,8 +6,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
     FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, LanguageNaming,
-    NamedRequest, NoteRequest, Relation, RelationNeeds, SourcePath, Symbols, WalkError,
-    WalkRequest,
+    NamedRequest, NoteRequest, Relation, SourcePath, Symbols, WalkError, WalkRequest,
 };
 
 /// Summary of one relation fill produced by `fill_with`.
@@ -84,13 +83,7 @@ where
         notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
-    walk.walk(
-        request,
-        RelationNeeds(&[relation]),
-        &mut tree,
-        &mut scratch,
-        &mut visitor,
-    )?;
+    walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
     let answer = visitor
         .answer
         .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));

@@ -4,12 +4,11 @@
 use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
-    ColumnNumber, ColumnSet, Demand, FilePath, FileProject, FileTree, Flag, FrozenDictionary,
-    Instruments, Integer, KindBits, LanguageConnection, Lookup as _, MeasurementCount, NO_FILE,
-    NO_SPAN, NO_SYMBOL, ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName,
-    Position, ProjectSearchScope, Relation, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _,
-    UnknownName, Value,
+    ColumnNumber, ColumnSet, Demand, FileTree, Flag, FrozenDictionary, Instruments, Integer,
+    KindBits, LanguageConnection, Lookup as _, MeasurementCount, NO_FILE, NO_SPAN, NO_SYMBOL,
+    Offset, OutcomeName, PointName, Position, Relation, Symbol, SymbolTable as _,
+    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextCarriage, TextId,
+    TreeRead as _, UnknownName, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -26,27 +25,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` double for per-file walks without repository observations.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default undeclared project search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Builds a `Demand` requesting all `count` columns in positional order.

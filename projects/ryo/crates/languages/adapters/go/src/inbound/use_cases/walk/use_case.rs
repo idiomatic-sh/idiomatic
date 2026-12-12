@@ -24,8 +24,8 @@ use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, LanguageNaming, MeasurementCount,
     OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
-    RelationNeeds, SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName,
-    WalkError, WalkRequest, classify_written_fields, count_from_le_bytes, finished,
+    SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
+    classify_written_fields, count_from_le_bytes, finished,
 };
 use strum::EnumCount as _;
 
@@ -108,7 +108,6 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,

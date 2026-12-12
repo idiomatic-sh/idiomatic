@@ -21,10 +21,10 @@ use ryo_language::{
     LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText, NamedRequest,
     NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability, PrimaryFileRole,
     ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, RelationNeeds, RenderOutcome,
-    RenderRequest, Resolved, RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols,
-    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkRow, TreeRead as _,
-    UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest, Resolved,
+    RootPath, Rows, SourcePath, SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill,
+    TextBytes, TextCarriage, TokenLink, TokenLinkRow, TreeRead as _, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::{FileId, RowWriter};
@@ -350,7 +350,6 @@ impl WalkUseCase for ScanWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         (): &mut (),
         visit: &mut impl FileVisit,

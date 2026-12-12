@@ -185,14 +185,12 @@ where
     let mut reader = walk.open();
     let mut tree = ryo_language::FileTree::default();
     let mut symbols = ryo_language::Symbols::default();
-    let project = EmptyProject::default();
     let relation = <Item::Relation as ryo_language::RelationsItem>::relation();
     let width = ryo_language::CatalogService.kinds(relation).len();
     let cols: Box<[ryo_language::ColumnNumber]> = (0..width)
         .map(|idx| ryo_language::ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
     let demand = ryo_language::Demand::Columns(ryo_language::ColumnSet(cols));
-    let needs = [relation];
     let request = ryo_language::VisitRequest {
         request: ryo_language::WalkRequest {
             path,
@@ -202,9 +200,7 @@ where
             notes: ryo_language::NoteRequest::Unwanted,
             fields: ryo_language::FieldRequest::Wanted,
         },
-        needs: ryo_language::RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: ryo_language::WordRequest::Unwanted,
     };
     let mut summary = Reading::default();
     reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {

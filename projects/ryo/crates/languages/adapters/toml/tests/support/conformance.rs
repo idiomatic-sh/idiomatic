@@ -6,16 +6,16 @@
 //! - walks every pinned TOML file in `tests/fixtures/suite/` and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, offset_to_point,
-    record_spelled_kinds, verify_spelled_kind_coverage,
+    Cell, QuietKit, all_columns, decode_columns, offset_to_point, record_spelled_kinds,
+    verify_spelled_kind_coverage,
 };
 use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL, NameText, NoteRequest,
-    Position, Relation, RelationNeeds, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TreeRead as _, VisitRequest, WalkRequest,
+    Position, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, TreeRead as _, VisitRequest, WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -211,8 +211,6 @@ fn read_catalog_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let needs = [relation, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
@@ -222,9 +220,7 @@ fn read_catalog_fixture(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut result_rows: Option<Vec<Vec<Cell>>> = None;
     reader
@@ -373,7 +369,6 @@ fn walk_pinned_dir(
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let project = EmptyProject::default();
     let mut walked_count = 0_usize;
     for path in collect_files(dir)? {
         let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
@@ -395,9 +390,7 @@ fn walk_pinned_dir(
                 notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
-            needs: RelationNeeds(&walk_needs),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         };
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

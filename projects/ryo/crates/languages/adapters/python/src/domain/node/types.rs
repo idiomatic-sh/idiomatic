@@ -132,6 +132,47 @@ pub(crate) enum Walked<'b, 'w, 't> {
     /// The tree so far, with the strings the walk met since it last asked: the caller answers the places of those the language
     /// reads as type expressions, and the walk embeds the expression of each that parses as one.
     Strings(&'b WalkedTree<'t>),
-    /// The whole tree, whose table the builder holds, lent while the parses live: the caller reads it and answers nothing.
-    Whole(&'b mut FileTreeWriter<'w>, &'b mut WalkedTree<'t>),
+    /// The whole syntax AST, whose table the builder holds, lent after token streams and walk
+    /// temporaries have been dropped: the caller reads it and answers nothing.
+    Whole(&'b mut FileTreeWriter<'w>, &'b WalkedAst<'t>),
+}
+
+/// Completed syntax AST lent after walking a file, with token streams and temporary walk buffers
+/// already dropped so typed node indexing can be materialized lazily on demand.
+#[derive(Debug)]
+pub(crate) struct WalkedAst<'t> {
+    /// Parsed module syntax (tokens already dropped); `None` only in syntax-port fakes.
+    pub(crate) module: Option<ruff_python_ast::Mod>,
+    /// Parsed embedded string-annotation expressions in segment order (tokens already dropped).
+    pub(crate) embedded: Vec<ruff_python_ast::ModExpression>,
+    /// Total syntax node count across module and embedded segments.
+    pub(crate) node_count: ryo_language::Count,
+    /// The parent of each syntax node, by its id; the root is its own.
+    pub(crate) parents: Vec<Position>,
+    /// Where the subtree of each syntax node ends, by its id.
+    pub(crate) ends: Vec<Position>,
+    /// The embedded segments written, in the order they were written.
+    pub(crate) segments: Vec<EmbeddedSite>,
+    /// Whether the module postpones the evaluation of its annotations.
+    pub(crate) annotations: BindingAnnotationTiming,
+    /// What a declaration without a value does to its name: binds it in a stub.
+    pub(crate) declarations: crate::domain::model::types::AnnotatedDeclarations,
+    /// The text the parser read: the file's own bytes when they are UTF-8.
+    pub(crate) text: NameText<'t>,
+    /// Whether the file was read whole.
+    pub(crate) completeness: Wholeness,
+}
+
+/// Pre-order typed node index materialized lazily from `WalkedAst` when a filler reads typed AST.
+#[derive(Debug)]
+pub(crate) struct TypedIndex<'t> {
+    /// The typed node of each syntax node, by its id (module followed by each embedded segment).
+    pub(crate) nodes: Vec<AnyNodeRef<'t>>,
+}
+
+/// Pre-order visitor state appending typed nodes into a caller-provided vector.
+#[derive(Debug)]
+pub(super) struct NodeCollector<'t, 'v> {
+    /// Destination vector of pre-order typed nodes.
+    pub nodes: &'v mut Vec<AnyNodeRef<'t>>,
 }

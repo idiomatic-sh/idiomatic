@@ -11,9 +11,8 @@ use ryo_language::{
     FilePackageRow, FilePath, FileTree, FileVisit, Flag, GivenProjectInventory, LanguageNaming,
     ManifestDiagnosticRow, ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing,
     NoteRequest, ObservedEntries, PackageDependencyRow, ProjectRequest, ProjectSearchScope,
-    Relation, RelationNeeds, ReportText, Repository, RootPath, Rows, SourceDependencyRow,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    WorkspaceMemberRow,
+    Relation, ReportText, Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, WorkspaceMemberRow,
 };
 
 /// What an item wrote for a repository.
@@ -218,13 +217,7 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         notes: NoteRequest::Wanted,
         fields: FieldRequest::Unwanted,
     };
-    match walker.walk(
-        request,
-        RelationNeeds(&[]),
-        &mut tree,
-        &mut scratch,
-        &mut capture,
-    ) {
+    match walker.walk(request, &mut tree, &mut scratch, &mut capture) {
         Ok(()) => capture.notes,
         Err(_) => Bytes::default(),
     }

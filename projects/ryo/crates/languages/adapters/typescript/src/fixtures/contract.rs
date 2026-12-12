@@ -2,12 +2,11 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileTree, FillItem, Instruments,
-    KindBits, LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, ObservedEntries,
-    ObservedEntryState, OutcomeName, PointName, ProjectSearchScope, RelationNeeds, RelationsItem,
-    SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest,
+    FactAnswer, FieldRequest, FileId, FileTree, FillItem, Instruments, KindBits,
+    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName,
+    RelationsItem, SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest,
+    WordRequest,
 };
-use std::path::Path;
 
 /// Quiet `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -21,27 +20,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` implementation for unit tests without project entries.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Undeclared search scope retained so `search_scope` can return a reference.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Text showing a single syntax kind in fixture verification.
@@ -155,14 +133,12 @@ where
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let relation = <Item::Relation as RelationsItem>::relation();
     let width = CatalogService.kinds(relation).len();
     let cols: Box<[ColumnNumber]> = (0..width)
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
     let demand = Demand::Columns(ColumnSet(cols));
-    let needs = [relation];
     let request = VisitRequest {
         request: WalkRequest {
             path,
@@ -172,9 +148,7 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     let mut summary = Reading::default();
     reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {

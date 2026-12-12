@@ -5,8 +5,8 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
     ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FileVisit, FrozenDictionary,
-    Intern as _, LanguageNaming, NoteRequest, Relation, RelationNeeds, RelationsItem, SourcePath,
-    TextBytes, TreeRead as _, WalkError, WalkRequest, freeze, layer, writer,
+    Intern as _, LanguageNaming, NoteRequest, Relation, RelationsItem, SourcePath, TextBytes,
+    TreeRead as _, WalkError, WalkRequest, freeze, layer, writer,
 };
 
 /// How many elements the file's own tree has in the walk's table: its nodes, then its tokens; the embedded segments follow.
@@ -108,7 +108,7 @@ impl FileVisit for NoopVisit {
     }
 }
 
-/// Walks `bytes` with `walk` as file 0, `needs` named as the relations read, and hands the lent file to `visit`.
+/// Walks `bytes` with `walk` as file 0 and hands the lent file to `visit`.
 ///
 /// # Errors
 ///
@@ -117,7 +117,6 @@ pub(crate) fn walked_with<W, V>(
     walk: &W,
     path: &str,
     bytes: &[u8],
-    needs: &[Relation],
     table: &mut FileTree,
     scratch: &mut W::Scratch,
     visit: &mut V,
@@ -136,7 +135,6 @@ where
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        RelationNeeds(needs),
         &mut builder,
         scratch,
         visit,
@@ -152,7 +150,6 @@ pub(crate) fn walked<W>(
     walk: &W,
     path: &str,
     bytes: &[u8],
-    needs: &[Relation],
     table: &mut FileTree,
     scratch: &mut W::Scratch,
 ) -> Result<(), WalkError>
@@ -160,5 +157,5 @@ where
     W: WalkUseCase,
 {
     let mut noop = NoopVisit;
-    walked_with(walk, path, bytes, needs, table, scratch, &mut noop)
+    walked_with(walk, path, bytes, table, scratch, &mut noop)
 }

@@ -1,12 +1,12 @@
 //! Numbered walk integration check: verifies `ryo_json::linked` and `ryo_json::register` both
 //! produce a valid numbered walk over a JSON file, with populated vocabulary and token words.
 
-use super::contract::{EmptyProject, QuietKit};
+use super::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, Relation,
-    RelationNeeds, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest,
+    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectEngine, SourcePath,
+    Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
 };
 
 /// Minimal `LanguageRegistration` capturing the concrete registered walk name and kind count.
@@ -70,9 +70,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let source = b"{\"name\": \"ryo\", \"items\": [1, true, null]}\n";
-    let needs = [Relation::Entry, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("package.json"),
@@ -82,9 +80,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut lent = 0_usize;
     reader

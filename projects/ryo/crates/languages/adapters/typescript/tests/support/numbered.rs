@@ -1,12 +1,12 @@
 //! Numbered-visit integration checks for `idiomatic-sh-ryo-typescript`.
 
-use super::contract::{EmptyProject, QuietKit};
+use super::contract::QuietKit;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FileTree, Instruments, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, RelationNeeds,
-    SourcePath, Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest,
+    LanguageNaming, LanguageRegistration, NoteRequest, NumberedWalk, ProjectUse, SourcePath,
+    Symbols, TreeRead as _, VisitRequest, WalkEngine as _, WalkRequest, WordRequest,
 };
 
 /// Captures registrations handed to `ryo_typescript::register`.
@@ -46,7 +46,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = language.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut lent = 0_usize;
     let mut element_count = 0_usize;
     let visit = VisitRequest {
@@ -58,9 +57,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     reader
         .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

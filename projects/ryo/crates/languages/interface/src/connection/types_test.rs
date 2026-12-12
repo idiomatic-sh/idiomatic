@@ -3,7 +3,7 @@
 use super::concepts::file_project::interface::FileProject;
 use super::types::{
     FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
-    ProjectUse, RelationNeeds, VisitRequest, WalkRequest,
+    ProjectUse, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -80,9 +80,7 @@ fn connection_types_round_trip_and_format() {
 
     let visit = VisitRequest {
         request: walk_request,
-        needs: RelationNeeds(&[]),
-        named: &[],
-        project: &project,
+        words: WordRequest::Unwanted,
     };
     assert!(
         format!("{visit:?}").contains("VisitRequest"),

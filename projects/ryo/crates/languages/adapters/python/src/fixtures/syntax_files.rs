@@ -77,7 +77,6 @@ where
         &walk,
         "module.py",
         source.as_bytes(),
-        &[],
         &mut table,
         &mut scratch,
     );

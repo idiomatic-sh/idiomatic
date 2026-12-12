@@ -26,11 +26,11 @@ use ryo_language::{
     LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NamedRequest,
     NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
     Position, PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse, Recognition, RelationNeeds,
-    RenderOutcome, RenderRequest, Resolved, RootPath, Rows, SkippedDirectory, SourcePath,
-    SourceWords, Symbol, SymbolTableService, SyntaxCompleteness, TableFill, TextBytes,
-    TextCarriage, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons,
-    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse, Recognition, RenderOutcome,
+    RenderRequest, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SymbolTableService, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, ToolMessage,
+    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -423,7 +423,6 @@ impl WalkUseCase for ExtWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,

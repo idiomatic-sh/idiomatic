@@ -14,9 +14,9 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, Coverage, FieldRequest,
     FileId, FilePath, FileTree, GivenProjectInventory, Integer, LanguageConnection, LanguageNaming,
     ManifestFile, ManifestText, NO_SYMBOL, NameText, NamedRequest, NoteRequest, ObservedEntries,
-    Position, ProjectRequest, ProjectSearchScope, Relation, RelationNeeds, Repository, RootPath,
-    SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _,
-    VisitRequest, WalkRequest,
+    Position, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
+    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TreeRead as _, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -241,8 +241,6 @@ fn read_catalog_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
-    let needs = [relation, Relation::SyntaxTree];
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
@@ -252,9 +250,7 @@ fn read_catalog_fixture(
             notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
-        needs: RelationNeeds(&needs),
-        named: &[],
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
     reader
@@ -338,9 +334,7 @@ fn read_mention_fixture(
     };
     let visit = VisitRequest {
         request: walk_req,
-        needs: RelationNeeds(&[]),
-        named: &named,
-        project: &project,
+        words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
     reader
@@ -837,7 +831,6 @@ fn load_manifest_case<R>(
 where
     R: ryo_language::NumberedReader + ?Sized,
 {
-    let empty_project = EmptyProject::default();
     let mut rels = Vec::new();
     collect_files(root, root, &mut rels)?;
     rels.sort();
@@ -868,9 +861,7 @@ where
                     notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &empty_project,
+                words: WordRequest::Wanted,
             };
             reader
                 .visit(visit, tree, walk_symbols, &mut |file, _syms| {
@@ -984,7 +975,6 @@ fn check_suite_and_corpus(
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let mut walked_count = 0_usize;
     for dir_name in ["allocation", "spelled", "suite", "corpus"] {
         let dir = fixtures_root.join(dir_name);
@@ -1008,9 +998,7 @@ fn check_suite_and_corpus(
                     notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Unwanted,
                 },
-                needs: RelationNeeds(&[Relation::SyntaxTree]),
-                named: &[],
-                project: &project,
+                words: WordRequest::Wanted,
             };
             reader
                 .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {

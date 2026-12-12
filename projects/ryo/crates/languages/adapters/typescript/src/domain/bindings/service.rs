@@ -6,20 +6,37 @@ use super::constants::{
 };
 use super::interface::Bindings;
 use super::types::Definition;
-use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::file_view::types::{ReferenceFact, TypeScriptFile};
 use crate::domain::model::types::{BindingIndex, BoundName, IndexState};
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
-use crate::domain::syntax::constants::{REDECLARATION_OF, REFERENCE_DECLARATION, REFERENCE_FLAGS};
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{DeclarationKind, NameText, ParameterKind, Position, Symbol};
+use ryo_language::{DeclarationKind, NameText, Offset, ParameterKind, Position, Symbol};
 use std::cell::{Ref, RefCell};
+
+/// Looks up the lazily computed semantic reference fact at `at`, if any.
+fn reference_fact<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<&'a ReferenceFact> {
+    let refs = &tree.semantics?.references;
+    match refs.binary_search_by_key(&at, |entry| entry.at) {
+        Ok(idx) => refs.get(idx),
+        Err(_) => None,
+    }
+}
+
+/// Looks up the primary declaration offset for a redeclared binding identifier at `at`, if any.
+fn redeclaration_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Offset> {
+    let redecls = &tree.semantics?.redeclarations;
+    match redecls.binary_search_by_key(&at, |entry| entry.at) {
+        Ok(idx) => redecls.get(idx).map(|entry| entry.first),
+        Err(_) => None,
+    }
+}
 
 /// Stateless service implementing `Bindings`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -100,11 +117,7 @@ impl Bindings for BindingsService {
                     index.names.push(BoundName {
                         start: SyntaxReadingService.start_of(tree, definition.binding),
                         at: definition.id,
-                        redeclares: SyntaxReadingService.offset(
-                            tree,
-                            definition.binding,
-                            REDECLARATION_OF,
-                        ),
+                        redeclares: redeclaration_of(tree, definition.binding),
                     });
                 }
             }
@@ -122,7 +135,7 @@ impl Bindings for BindingsService {
         index: &'i BindingIndex,
         at: Position,
     ) -> &'i [BoundName] {
-        let Some(first) = SyntaxReadingService.offset(tree, at, REFERENCE_DECLARATION) else {
+        let Some(first) = reference_fact(tree, at).and_then(|fact| fact.declaration) else {
             return &[];
         };
         let key = |name: &BoundName| name.redeclares.unwrap_or(name.start);
@@ -137,7 +150,7 @@ impl Bindings for BindingsService {
         index: &BindingIndex,
         at: Position,
     ) -> Option<Position> {
-        let first = SyntaxReadingService.offset(tree, at, REFERENCE_DECLARATION)?;
+        let first = reference_fact(tree, at).and_then(|fact| fact.declaration)?;
         self.candidates(tree, index, at)
             .iter()
             .find(|name| name.start == first)
@@ -150,7 +163,7 @@ impl Bindings for BindingsService {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol> {
-        let word = SyntaxReadingService.property_of(tree, at, REFERENCE_FLAGS)?;
+        let word = reference_fact(tree, at)?.flags;
         Some(SyntaxReadingService.derived(symbols, word))
     }
 
@@ -162,10 +175,7 @@ impl Bindings for BindingsService {
         at: Position,
     ) -> Symbol {
         let name = NameFactsService.identifier(tree, symbols, at);
-        let word = if SyntaxReadingService
-            .property_of(tree, at, REFERENCE_DECLARATION)
-            .is_some()
-        {
+        let word = if reference_fact(tree, at).is_some_and(|fact| fact.declaration.is_some()) {
             if self.candidates(tree, index, at).len() > 1 {
                 ALTERNATIVE_DECLARATIONS
             } else {

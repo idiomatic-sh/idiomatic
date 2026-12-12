@@ -63,8 +63,6 @@ pub(crate) struct CatalogRelationInfo {
 pub(crate) struct CatalogSnapshot {
     /// Every catalog relation in declaration order.
     pub all: &'static [Relation],
-    /// Own-tree node relation (`syntax-tree`), discovered via metadata without naming variants.
-    pub syntax_tree: Option<Relation>,
     /// Per-relation static metadata keyed by [`Relation`].
     pub by_relation: FxHashMap<Relation, CatalogRelationInfo>,
 }

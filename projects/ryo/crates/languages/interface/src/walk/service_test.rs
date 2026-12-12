@@ -7,10 +7,9 @@ use super::interface::WalkUseCase;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    ByteSlice, Bytes, FilePath, FixedNames, ManifestName, ObservedEntries, ObservedEntryState,
-    PrimaryFileRole, ProjectEntries, ProjectSearchScope, SourcePath,
+    ByteSlice, Bytes, FixedNames, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
+    SourcePath,
 };
-use crate::connection::concepts::file_project::interface::FileProject;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
@@ -30,7 +29,7 @@ use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{
     Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill,
     FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, ProjectUse,
-    Recognition, RelationNeeds, VisitRequest, WalkRequest,
+    Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::project::interface::ProjectUseCase;
 use crate::project::service::absent;
@@ -46,7 +45,6 @@ use ryo_table::{
     CellKind, Count, NameText, Offset, Shape, ShapeColumn, StoredRead as _, TableFill, Tables as _,
 };
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -144,7 +142,6 @@ impl WalkUseCase for CountingWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        _needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         _scratch: &mut (),
         visit: &mut impl FileVisit,
@@ -227,15 +224,6 @@ impl LanguageRegistration for RecordingRegistrar {
     }
 }
 
-struct EmptyProject(ProjectSearchScope);
-impl FileProject for EmptyProject {
-    compact_methods! {
-        fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
-        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
-        fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
-    }
-}
-
 fn syntax_error_shape() -> Shape {
     Shape::from(
         [
@@ -277,7 +265,6 @@ fn visit_parses_once_per_file() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut reader = walk.open();
     let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
-    let project = EmptyProject(ProjectSearchScope::Undeclared);
     let request = WalkRequest {
         path: SourcePath::from("file.src"),
         file: FileId::from(1_u32),
@@ -290,9 +277,7 @@ fn visit_parses_once_per_file() {
     let result = reader.visit(
         VisitRequest {
             request,
-            needs: RelationNeeds(&[Relation::SyntaxTree, Relation::SyntaxError]),
-            named: &[],
-            project: &project,
+            words: WordRequest::Wanted,
         },
         &mut tree,
         &mut symbols,
@@ -343,11 +328,65 @@ fn visit_parses_once_per_file() {
     );
     assert_eq!(
         seen_words, 2_usize,
-        "token words populated for SyntaxTree need"
+        "token words populated when WordRequest::Wanted"
     );
     assert_eq!(
         seen_notes, b"note",
         "notes written when NoteRequest::Wanted"
+    );
+}
+
+#[test]
+fn word_request_controls_token_word_population() {
+    let parses = Arc::new(AtomicUsize::new(0_usize));
+    let Ok(walk) = NumberedWalk::new(
+        CountingWalk {
+            parses,
+            instruments: Off,
+        },
+        Off,
+    ) else {
+        panic!("CountingWalk constructs NumberedWalk");
+    };
+    let mut reader = walk.open();
+    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    let request = WalkRequest {
+        path: SourcePath::from("file.src"),
+        file: FileId::from(2_u32),
+        source: ByteSlice::from(&b"hello"[..]),
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        fields: FieldRequest::Unwanted,
+    };
+    let mut wanted_words = 0_usize;
+    let first = reader.visit(
+        VisitRequest {
+            request,
+            words: WordRequest::Wanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| wanted_words = file.words.len(),
+    );
+    let () = first.expect("visit with WordRequest::Wanted succeeds");
+    assert_eq!(
+        wanted_words, 2_usize,
+        "token words populated when WordRequest::Wanted"
+    );
+    let mut unwanted_words = usize::MAX;
+    let second = reader.visit(
+        VisitRequest {
+            request,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| unwanted_words = file.words.len(),
+    );
+    let () = second.expect("visit with WordRequest::Unwanted succeeds");
+    assert_eq!(
+        unwanted_words, 0_usize,
+        "token words stay empty when WordRequest::Unwanted"
     );
 }
 

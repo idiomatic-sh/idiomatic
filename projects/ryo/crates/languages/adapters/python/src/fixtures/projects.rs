@@ -180,7 +180,6 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         &walk,
         path,
         text.as_bytes(),
-        &[],
         &mut table,
         &mut scratch,
         &mut collector,

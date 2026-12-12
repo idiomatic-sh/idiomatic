@@ -10,14 +10,14 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{DecodeRequest, SyntaxSource};
+use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::TomlPoint;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
     FileVisit, Instruments, LanguageNaming, OptionalCapability, ParseConfigurationIdentity,
-    PointName, ProjectUse, Recognition, Relation, RelationNeeds, SkippedDirectory, SourcePath,
-    SourceWords, UnknownName, WalkError, WalkRequest,
+    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    UnknownName, WalkError, WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -164,7 +164,6 @@ where
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        needs: RelationNeeds<'_>,
         tree: &mut FileTreeWriter<'_>,
         scratch: &mut TomlScratch,
         visit: &mut impl FileVisit,
@@ -172,20 +171,6 @@ where
         if self.recognizes(request.path, request.naming) != Recognition::Reads {
             return Err(WalkError::Unsupported);
         }
-        // These relations expose decoded scalar values or depend on decoded keys.
-        let values = if needs.0.iter().any(|relation| {
-            matches!(
-                relation,
-                Relation::StringLiteral
-                    | Relation::Mapping
-                    | Relation::Entry
-                    | Relation::SequenceElement
-            )
-        }) {
-            DecodeRequest::ScalarsAndKeys
-        } else {
-            DecodeRequest::KeysOnly
-        };
         let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
@@ -196,7 +181,6 @@ where
                 .enter(PointName::from(TomlPoint::WalkSyntax));
             let syntax_result = self.ports.syntax.read(
                 SyntaxSource(bytes),
-                values,
                 &mut scratch.decodings,
                 &mut scratch.parser,
                 tree,
