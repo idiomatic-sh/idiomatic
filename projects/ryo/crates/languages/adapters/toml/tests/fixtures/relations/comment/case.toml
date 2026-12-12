@@ -13,13 +13,24 @@ roles = ["expected"]
 sha256 = "624bc34e16bfe27a725583ffe707c6286db770f3c272cb2275e52b04e8c8000e"
 
 [components]
+"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"walk.syntax" = 1
 "fill.comment" = 1
 
 [[points]]
 operation = "fill.comment"
 point = "ryo_toml::domain::relations::collections::relations::comment::item::CommentItem.fill"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"walk.syntax" = "toml.walk.syntax"
+
+[[points]]
+operation = "walk.syntax"
+point = "toml.walk.syntax"
 calls = 1
 counts = {}

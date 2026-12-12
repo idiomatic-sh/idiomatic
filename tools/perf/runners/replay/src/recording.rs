@@ -59,13 +59,16 @@ struct Lent {
 }
 
 /// Recorder for a component reached through a lending callback. Setup and decoding run outside
-/// its measurement. Exactly one production `measure` call must complete per sample.
+/// its measurement. Select either one lending dispatch or one named enclosing production span.
 #[derive(Clone, Debug)]
-pub struct ComponentKit(RecordingKit);
+pub struct ComponentKit(RecordingKit, Option<PointName>);
 
 impl ComponentKit {
     /// Whether a point belongs to the component executing on the calling thread.
-    fn active(&self) -> bool {
+    fn active(&self, point: PointName) -> bool {
+        if let Some(selected) = self.1 {
+            return point == selected;
+        }
         let recording = self
             .0
             .0
@@ -80,8 +83,20 @@ impl Instruments for ComponentKit {
     type Start = Option<RecordingStart>;
 
     fn enter(&self, point: PointName) -> Self::Start {
-        if !self.active() {
+        if !self.active(point) {
             return None;
+        }
+        if self.1.is_some() {
+            // A named span is a single dispatch too. The recorder checks completion
+            // and the suite uses its component clock to verify the declared count.
+            let mut state = self
+                .0
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let scope = state.boundary.get_or_insert_with(Lent::default);
+            scope.calls += 1;
+            scope.point = Some(point);
         }
         Some(self.0.enter(point))
     }
@@ -93,7 +108,7 @@ impl Instruments for ComponentKit {
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        if self.active() {
+        if self.active(point) {
             self.0.outcome(point, outcome);
         }
     }
@@ -104,6 +119,12 @@ impl Instruments for ComponentKit {
         counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
+        if self.1.is_some() {
+            let start = self.enter(point);
+            let result = operation();
+            self.leave(start, counts);
+            return result;
+        }
         let previous = {
             let mut state = self
                 .0
@@ -405,7 +426,16 @@ impl RecordingKit {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .boundary
             .get_or_insert_with(Lent::default);
-        ComponentKit(self.clone())
+        ComponentKit(self.clone(), None)
+    }
+
+    /// Observe this production point alone, preserving its real source and inclusive clocks.
+    /// The enclosing visit and its other operations still execute to verify the final result.
+    #[must_use]
+    pub fn at_point(&self, name: &'static str) -> ComponentKit {
+        let mut component = self.component();
+        component.1 = Some(PointName::from(name));
+        component
     }
 
     /// Capture preparation checks for this suite invocation only.

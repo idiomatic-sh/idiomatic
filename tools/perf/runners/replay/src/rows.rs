@@ -51,6 +51,8 @@ pub trait RowSelection {
     type Provider: RowProvider;
     /// Public replay selector.
     const OPERATION: OperationId;
+    /// When present, time a production span feeding these rows instead of the item dispatch.
+    const ENTRY_POINT: Option<&'static str> = None;
     /// Typed production operation to invoke.
     const SELECTION: <Self::Provider as RowProvider>::Selection;
     /// File name in the capture directory.
@@ -86,7 +88,10 @@ impl<S: RowSelection> ReplayCase<RecordingKit> for CapturedRows<S> {
         }
         Ok(Preparation {
             prepared: (
-                S::Provider::open(kit.component())?,
+                S::Provider::open(match S::ENTRY_POINT {
+                    Some(name) => kit.at_point(name),
+                    None => kit.component(),
+                })?,
                 capture.file(S::INPUT)?.to_vec(),
             ),
             expected: S::Provider::expected(S::SELECTION, S::GROUPED.then_some(S::SHOWN))?,
@@ -125,7 +130,7 @@ macro_rules! row_cases {
     (@grouped $variant:ident) => { true };
     (@shown $folder:literal, $file:literal, $shown:literal) => { $shown };
     (@shown $folder:literal, $file:literal) => { concat!($folder, "/", $file) };
-    ($suite:expr, $root:expr, $provider:ty, $selection:ident; $( $case:ident $(as $variant:ident)? => ($op:literal, $folder:literal, $file:literal $(, $shown:literal)?) ),+ $(,)?) => { {
+    ($suite:expr, $root:expr, $provider:ty, $selection:ident; $( $case:ident $(as $variant:ident)? $(at $point:literal)? => ($op:literal, $folder:literal, $file:literal $(, $shown:literal)?) ),+ $(,)?) => { {
         $(
             struct $case;
             impl $crate::rows::RowSelection for $case {
@@ -133,6 +138,7 @@ macro_rules! row_cases {
                 const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
                 const SELECTION: <$provider as $crate::rows::RowProvider>::Selection = $crate::row_cases!(@relation $selection, $case $(, $variant)?);
                 const GROUPED: bool = $crate::row_cases!(@grouped $($variant)?);
+                $(const ENTRY_POINT: Option<&'static str> = Some($point);)?
                 const INPUT: &'static str = $file;
                 const SHOWN: &'static str = $crate::row_cases!(@shown $folder, $file $(, $shown)?);
                 const EXPECTED_SOURCE: &'static [u8] = include_bytes!(concat!("../fixtures/relations/", $folder, "/expected.rs"));

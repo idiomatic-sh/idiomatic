@@ -23,11 +23,13 @@ roles = ["expected"]
 sha256 = "d56c8263295c3858225c80dc8a7fd302f0e214ecfd9b16cd3fdcff08afcd8341"
 
 [components]
+"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment.js" = "src/domain/relations/collections/relations/comment/item.rs"
 "fill.comment.mts" = "src/domain/relations/collections/relations/comment/item.rs"
 "fill.comment.ts" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"walk.syntax" = 1
 "fill.comment.js" = 1
 "fill.comment.mts" = 1
 "fill.comment.ts" = 1
@@ -49,3 +51,12 @@ operation = "fill.comment.ts"
 point = "ryo_typescript::domain::relations::collections::relations::comment::item::CommentItem.fill"
 calls = 1
 counts = {}
+
+[entry_clocks]
+"walk.syntax" = "typescript.walk.syntax"
+
+[[points]]
+operation = "walk.syntax"
+point = "typescript.walk.syntax"
+calls = 1
+counts = { elements = 17 }

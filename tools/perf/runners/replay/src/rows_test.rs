@@ -65,3 +65,38 @@ fn an_empty_registry_fails_before_loading_inputs() {
     .expect_err("empty registry");
     assert!(error.to_string().contains("no registered unit cases"));
 }
+
+/// Isolating a point keeps its production origin even when another operation wraps it.
+#[test]
+fn selecting_a_nested_point_preserves_its_source_and_counts() {
+    use instrumentation::{Instruments as _, PointName};
+    let recorder = crate::RecordingKit::default();
+    let kit = recorder.at_point("nested");
+    kit.measure(PointName::from("outer"), || {
+        let start = kit.enter(PointName::from("nested"));
+        kit.measure(PointName::from("sibling"), || ());
+        kit.leave(start, &[]);
+    });
+    let snapshot = recorder.observations().expect("balanced recording");
+    assert!(snapshot.component_elapsed.is_some());
+    assert_eq!(snapshot.first_entry, Some(file!()));
+    assert_eq!(snapshot.points.len(), 1);
+    assert_eq!(
+        snapshot.points[&crate::artifacts::RecordedName("nested".into())]
+            .counts
+            .calls
+            .0,
+        1
+    );
+    recorder.begin_sample();
+    kit.measure(PointName::from("sibling"), || ());
+    assert!(recorder.observations().is_err(), "missing selected span");
+
+    recorder.begin_sample();
+    kit.measure(PointName::from("nested"), || ());
+    kit.measure(PointName::from("nested"), || ());
+    let Err(error) = recorder.observations() else {
+        panic!("two selected spans cannot price a single dispatch");
+    };
+    assert!(error.to_string().contains("observed 2"), "{error}");
+}

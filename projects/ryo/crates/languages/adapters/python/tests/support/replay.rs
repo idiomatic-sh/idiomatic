@@ -283,6 +283,9 @@ pub(super) fn run(root: &str) -> Result<(), ReplayError> {
     let root = Path::new(root).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "python.walk.syntax" => ("walk.syntax", "comment", "input.py"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         SourceLocation => ("fill.source_location", "source_location", "input.py"),
         TokenLink => ("fill.token_link", "token_link", "input.py"),
         Reference => ("fill.reference", "reference", "input.py"),

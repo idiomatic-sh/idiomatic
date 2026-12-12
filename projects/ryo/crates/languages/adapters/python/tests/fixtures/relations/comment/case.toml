@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "cfd24d9f6bf7662d140807585bde8521c8a89caf97f9af429e8cbeffb45874c1"
 
 [components]
+"walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
 "fill.comment" = "src/domain/relations/collections/relations/comment/item.rs"
 
 [operations]
+"walk.syntax" = 1
 "fill.comment" = 1
 
 [[points]]
@@ -23,3 +25,12 @@ operation = "fill.comment"
 point = "ryo_python::domain::relations::collections::relations::comment::item::CommentItem.fill"
 calls = 1
 counts = {}
+
+[entry_clocks]
+"walk.syntax" = "python.walk.syntax"
+
+[[points]]
+operation = "walk.syntax"
+point = "python.walk.syntax"
+calls = 1
+counts = { elements = 46 }
