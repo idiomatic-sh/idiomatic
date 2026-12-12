@@ -441,6 +441,16 @@ fn check_syntax_readers() -> Result<(), String> {
             ("let value: Missing; 'not a directive';", [0, 0]),
         ],
     )?;
+    let literals = [(
+        Relation::NumericLiteral,
+        PointName::from(
+            "ryo_typescript::domain::syntax_reading::service::NumericWriter.numeric_literal_rows",
+        ),
+    )];
+    check_writer_batches(
+        literals,
+        [("const a = [123,1.5,2n];", [3]), ("const a = '123';", [0])],
+    )?;
     let shapes = [(
         Relation::ExpressionShape,
         PointName::from(

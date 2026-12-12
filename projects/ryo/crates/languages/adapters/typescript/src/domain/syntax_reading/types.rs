@@ -15,3 +15,10 @@ pub(crate) struct WordSink<'w> {
     /// Scratch buffer for assembling composite names without reallocating.
     pub built: &'w mut WordBuffer,
 }
+
+/// Whole-file numeric literal projection.
+#[derive(Debug)]
+pub(crate) struct NumericWriter<'i, I> {
+    /// Worker kit chosen by the provider's caller.
+    pub(crate) instruments: &'i I,
+}

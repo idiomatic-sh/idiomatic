@@ -10,6 +10,13 @@ use ryo_language::{
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReading {
+    /// Numeric projection bound to the requesting worker.
+    type Numbers<'i, I: ryo_language::Instruments + 'i>: WriteNumbers;
+    /// Borrow the worker's kit to read numeric literals.
+    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w>(&self, words: &'w mut Dictionary, built: &'w mut WordBuffer) -> WordSink<'w>;
 
@@ -99,4 +106,15 @@ pub(crate) trait SyntaxReading {
 
     /// The cell of the name made from the parts since `from`.
     fn end_name(&self, words: &mut WordSink<'_>, from: NameMark) -> Symbol;
+}
+
+/// Whole-file numeric literal projection.
+pub(crate) trait WriteNumbers {
+    /// Emit the file's numeric literal rows in their original order.
+    fn numeric_literal_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::NumericLiteralRow>,
+    );
 }
