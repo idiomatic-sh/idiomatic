@@ -204,7 +204,7 @@ fn replay() -> Result<(), ReplayError> {
 }
 
 fn main() -> std::io::Result<()> {
-    if let Some("--case" | "--list" | "--samples") = std::env::args().nth(1).as_deref() {
+    if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
         replay().map_err(std::io::Error::other)
     } else {
         divan::main();

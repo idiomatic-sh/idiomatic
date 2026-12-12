@@ -434,7 +434,7 @@ fn main() -> io::Result<()> {
             let measurements = measure(3_u32);
             cases.and(measurements)?;
         }
-        [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
+        _ if ryo_replay::selected_from_args(&args) => {
             replay().map_err(io::Error::other)?;
         }
         _ => divan::main(),

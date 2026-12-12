@@ -314,7 +314,7 @@ fn main() -> io::Result<()> {
             measure(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
         [] => replay().map_err(io::Error::other).and(measure(3))?,
-        [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
+        _ if ryo_replay::selected_from_args(&args) => {
             replay().map_err(io::Error::other)?;
         }
         _ => divan::main(),
