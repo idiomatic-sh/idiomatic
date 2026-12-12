@@ -28,6 +28,9 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let scalar_manifest =
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
+    suite.run::<run::PlacesReplay>(&ryo_replay::Capture::manifest(
+        &kernels_dir.join("native-places"),
+    ))?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run::<compare::CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;

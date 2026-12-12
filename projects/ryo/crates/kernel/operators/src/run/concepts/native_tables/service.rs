@@ -1,4 +1,5 @@
 //! Read a projected relation directly from the current file's native syntax data.
+use super::schema::Projection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;
@@ -6,7 +7,7 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 
 use ryo_symbols::Intern as _;
-use ryo_table::{CellWord, ColumnNumber, Count, Offset, Position, Shape, TableWrite as _, Tables};
+use ryo_table::{CellWord, ColumnNumber, Count, Offset, Position, TableWrite as _, Tables};
 use ryo_tree::{TokenText, TreeRead as _, TreeText as _};
 
 /// A place in the original input, measured in physical lines and bytes.
@@ -53,19 +54,6 @@ fn location(
 /// Intern one source spelling and return its table word.
 fn symbol(resources: &mut impl Resources, bytes: ryo_symbols::TextBytes<'_>) -> CellWord {
     u64::from(u32::from(resources.symbols().intern(bytes))).into()
-}
-
-/// The prepared physical columns of one native relation.
-#[derive(Clone, Copy)]
-pub(crate) struct Projection<'a> {
-    /// Stable place of the projection in the prepared plan.
-    pub writer: crate::run::types::WriterSlot,
-    /// Declared output names, kinds, and their order.
-    pub shape: &'a Shape,
-    /// Native relation providing the values.
-    pub form: TreeForm,
-    /// Explicit source ordinals, or implicit leading columns when empty.
-    pub columns: &'a [ColumnNumber],
 }
 
 /// Slice sorted tree positions to the visible file extent.
@@ -309,38 +297,47 @@ where
     }))
 }
 
-/// Project only the requested physical columns. Text interning can borrow a decoded spelling from
-/// the tree. A source spelling crosses the two different borrows of Resources in reusable scratch.
-pub(crate) fn materialize<S>(
-    buffers: &mut FileBuffers<S>,
-    inputs: &impl PlanInputs<S>,
-    resources: &mut impl Resources,
-    projection: Projection<'_>,
-    extent: NativeExtent,
-    file: CellWord,
-) -> Result<S::Table, OperatorFault>
-where
-    S: Tables,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::NativeProjection for Owner
 {
-    let tree = inputs.tree();
-    let limit = match extent {
-        NativeExtent::Own => usize::try_from(u32::from(tree.own_end()))
-            .map_err(|_cause| OperatorFault::ShapeMismatch)?,
-        NativeExtent::Whole => usize::from(tree.element_count()),
-        NativeExtent::Filled => return Err(OperatorFault::WrongOperation),
-    };
-    project(
-        buffers,
-        inputs,
-        resources,
-        projection,
-        file,
-        (0..limit).map(|id| {
-            u32::try_from(id)
-                .map(Position::from)
-                .map_err(|_overflow| OperatorFault::ShapeMismatch)
-        }),
-    )
+    fn materialize<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        inputs: &impl PlanInputs<S>,
+        resources: &mut impl Resources,
+        projection: Projection<'_>,
+        extent: NativeExtent,
+        file: CellWord,
+    ) -> Result<S::Table, OperatorFault>
+    where
+        S: Tables,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::materialize)).into(),
+            || {
+                let tree = inputs.tree();
+                let limit = match extent {
+                    NativeExtent::Own => usize::try_from(u32::from(tree.own_end()))
+                        .map_err(|_cause| OperatorFault::ShapeMismatch)?,
+                    NativeExtent::Whole => usize::from(tree.element_count()),
+                    NativeExtent::Filled => return Err(OperatorFault::WrongOperation),
+                };
+                project(
+                    buffers,
+                    inputs,
+                    resources,
+                    projection,
+                    file,
+                    (0..limit).map(|id| {
+                        u32::try_from(id)
+                            .map(Position::from)
+                            .map_err(|_overflow| OperatorFault::ShapeMismatch)
+                    }),
+                )
+            },
+        )
+    }
 }
 
 /// Write projected rows in the position order selected by the full reader or by an index.

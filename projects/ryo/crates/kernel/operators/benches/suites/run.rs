@@ -472,3 +472,97 @@ pub(crate) fn historical_worker_replays(
     worker_case!(RenderSyntaxReplay, RenderSyntax, "render-syntax");
     Ok(())
 }
+
+/// Original source and two element boundaries from the file-worker case.
+#[derive(serde::Deserialize)]
+struct FileInput {
+    /// Source containing CRLF, a multibyte character and CR.
+    source: String,
+    /// Start byte of the token.
+    start: u32,
+    /// Exclusive end of the token.
+    end: u32,
+    /// Decoded token payload.
+    decoded: String,
+    /// Exclusive end of the root.
+    root_end: u32,
+    /// Distinct fallback values that expose accidental provider reads.
+    supplied: [u64; 9],
+}
+
+/// Measure native projection independently of graph preparation and base execution.
+pub(crate) struct PlacesReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PlacesReplay {
+    const OPERATION: OperationId = OperationId::new("run.native-places");
+    type Prepared = builder::Work<ryo_replay::ComponentKit>;
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use ryo_table::{CellKind, Shape, ShapeColumn};
+        use ryo_tree::TreeWrite as _;
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(crate::suites::err("expected one native projection"));
+        }
+        let file: FileInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(crate::suites::err)?;
+        let expected = crate::suites::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?)
+                .map_err(crate::suites::err)?,
+        )?;
+        let shape = Shape::from(
+            (0..file.supplied.len())
+                .map(|number| ShapeColumn {
+                    name: format!("column{number}").into(),
+                    kind: CellKind::Number,
+                })
+                .collect::<Vec<_>>(),
+        );
+        let fallback = TestTable::from_rows(&shape, &[&file.supplied]);
+        let tree = op::TreeInput {
+            relation: 0.into(),
+            catalog: ryo_relations::Relation::SyntaxTree,
+            slot: 0.into(),
+            form: op::TreeForm::Places,
+            columns: &[],
+        };
+        let mut prepared = builder::restore_graph(
+            &[(
+                &op::OperatorCall::Base(0.into()),
+                &[op::PlanInput::Tree(tree)],
+            )],
+            &[shape],
+            vec![fallback],
+            kit.at_point("ryo_operators::run::concepts::native_tables::service::materialize"),
+        )
+        .map_err(crate::suites::err)?;
+        prepared.context.bytes = file.source.into_bytes();
+        prepared.input.extent = op::NativeExtent::Whole;
+        {
+            let mut writer =
+                ryo_tree::tree_write::service::writer(&mut prepared.input.tree, 2.into());
+            writer.enter_node(0.into(), 0.into(), 0.into());
+            writer.decoded_token(
+                1.into(),
+                1.into(),
+                file.start.into(),
+                file.end.into(),
+                file.decoded.as_str().into(),
+            );
+            writer.leave_node(file.root_end.into());
+            let _root = ryo_tree::tree_write::service::finished(&mut writer);
+        }
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}
