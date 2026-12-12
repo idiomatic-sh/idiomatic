@@ -55,6 +55,16 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<suites::LastReaders>(&dir)?;
     suite.run_corpus_matrix::<suites::SpreadJobs>(&dir)?;
     suite.run_corpus_matrix::<suites::FrameProgram>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScreenContents>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScreenMatch>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScreenMiss>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScreenRecovery>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScanMatch>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScanMiss>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScanRead>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScanCheck>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScanEvaluation>(&dir)?;
+    suite.run_corpus_matrix::<suites::ScanPublish>(&dir)?;
     suite.finish()
 }
 

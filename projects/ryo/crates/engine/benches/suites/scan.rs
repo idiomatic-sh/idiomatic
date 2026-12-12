@@ -432,7 +432,7 @@ where
 {
     const OPERATION: OperationId = OperationId::new("engine.scan.visit_and_publish");
     type Prepared = ScanPrepared<I>;
-    type Expected = ([u64; 7], Vec<(String, PublishedRows)>);
+    type Expected = ScanExpected;
     type Output<'a>
         = ScanObserved
     where
@@ -494,4 +494,31 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     if let Ok(state) = build_scan_state("target", raw, Off) {
         let _ignored = run_scan_all(&state, Some(bencher));
     }
+}
+
+/// The pinned batch totals and per-file projection from the original syntax events.
+pub(crate) type ScanExpected = ([u64; 7], Vec<(String, PublishedRows)>);
+
+/// One file with both local projections certified or the filtered projection skipped.
+pub(super) fn branch_case(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+    branch: super::Branch,
+) -> Result<Preparation<ScanPrepared<ryo_replay::ComponentKit>, ScanExpected>, ReplayError> {
+    let (word, file) = super::select_file(capture, branch)?;
+    let rows = expected_rows(&file, 0, word.as_bytes())?;
+    let published = u64::try_from(rows[0].len() + rows[1].len())
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let counts = match branch {
+        super::Branch::Match => [1, published, 2, 3, 0, 1, 1],
+        super::Branch::Miss => [1, published, 1, 2, 1, 1, 1],
+        super::Branch::Recovered => {
+            return Err(ReplayError::new("scan walk declares complete syntax"));
+        }
+    };
+    let expected = (counts, vec![(file.path.clone(), rows)]);
+    Ok(Preparation {
+        prepared: build_scan_state(&word, vec![file], kit)?,
+        expected,
+    })
 }

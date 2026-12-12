@@ -448,3 +448,21 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
         let _ignored = run_screen_pass(&mut state, Some(bencher));
     }
 }
+
+/// Independent single-file decisions for a literal match, a miss, or recovered syntax.
+pub(super) fn branch_case(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+    branch: super::Branch,
+) -> Result<Preparation<ScreenPrepared<ryo_replay::ComponentKit>, ScreenObserved>, ReplayError> {
+    let (word, file) = super::select_file(capture, branch)?;
+    let (counts, verdicts) = match branch {
+        super::Branch::Match => ([1, 0, 0, 2, 1], [Verdict::ExactCandidate; 2]),
+        super::Branch::Miss => ([1, 0, 1, 1, 1], [Verdict::ExactCandidate, Verdict::Skip]),
+        super::Branch::Recovered => ([1, 2, 0, 0, 1], [Verdict::Run; 2]),
+    };
+    Ok(Preparation {
+        prepared: build_screen_state(&word, &[file], kit)?,
+        expected: ScreenObserved(counts, vec![verdicts], vec![Relation::Function]),
+    })
+}

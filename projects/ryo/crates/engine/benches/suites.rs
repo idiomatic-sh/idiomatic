@@ -17,10 +17,19 @@ use ryo_replay::{
 /// The recorder rejects a second call or a mismatched source, even when row counts agree.
 macro_rules! single_dispatch {
     ($case:ident, $batch:path, $point:literal) => {
+        single_dispatch!(
+            $case,
+            $batch,
+            concat!("engine.", $point),
+            $point,
+            <$batch as ReplayCase<ComponentKit>>::prepare
+        );
+    };
+    ($case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr) => {
         #[doc = concat!("One production dispatch of ", $point, ".")]
         pub(crate) struct $case;
         impl ReplayCase<RecordingKit> for $case {
-            const OPERATION: OperationId = OperationId::new(concat!("engine.", $point));
+            const OPERATION: OperationId = OperationId::new($op);
             type Prepared = <$batch as ReplayCase<ComponentKit>>::Prepared;
             type Expected = <$batch as ReplayCase<ComponentKit>>::Expected;
             type Output<'a> = <$batch as ReplayCase<ComponentKit>>::Output<'a>;
@@ -30,7 +39,7 @@ macro_rules! single_dispatch {
                 kit: RecordingKit,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
                 check_ops(capture, Self::OPERATION, 1)?;
-                <$batch as ReplayCase<ComponentKit>>::prepare(capture, kit.at_point($point))
+                ($prepare)(capture, kit.at_point($point))
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
                 <$batch as ReplayCase<ComponentKit>>::run(state)
@@ -75,4 +84,107 @@ single_dispatch!(
     FrameProgram,
     cross_file::CrossFileReplay,
     "cross_file.evaluate.frame"
+);
+
+/// Branch selected from the original capture before running the production service.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Branch {
+    /// Whole file with a literal match.
+    Match,
+    /// Whole file with no literal match.
+    Miss,
+    /// Diagnostic forces both direct screen bindings to run.
+    Recovered,
+}
+
+/// Rebase one original file to ordinal zero, preserving its syntax, bytes and links.
+fn select_file(
+    capture: &Capture,
+    branch: Branch,
+) -> Result<(String, crate::corpus::FixtureFile), ReplayError> {
+    let fixture = crate::corpus::decode_capture(capture)?;
+    for file in fixture.files {
+        let rows = scan::expected_rows(&file, 0, fixture.present_word.as_bytes())?;
+        let actual = if file.events.iter().any(|event| event.0 == 4) {
+            Branch::Recovered
+        } else if rows[1].is_empty() {
+            Branch::Miss
+        } else {
+            Branch::Match
+        };
+        if actual == branch && !rows[0].is_empty() {
+            return Ok((fixture.present_word, file));
+        }
+    }
+    Err(ReplayError::new("capture lacks the selected file branch"))
+}
+single_dispatch!(
+    ScreenContents,
+    screen::ScreenReplay,
+    "engine.screen.contents",
+    "screen.screen.contents",
+    |capture, kit| screen::branch_case(capture, kit, Branch::Match)
+);
+single_dispatch!(
+    ScreenMatch,
+    screen::ScreenReplay,
+    "engine.screen.match",
+    "screen.screen.checks",
+    |capture, kit| screen::branch_case(capture, kit, Branch::Match)
+);
+single_dispatch!(
+    ScreenMiss,
+    screen::ScreenReplay,
+    "engine.screen.miss",
+    "screen.screen.checks",
+    |capture, kit| screen::branch_case(capture, kit, Branch::Miss)
+);
+single_dispatch!(
+    ScreenRecovery,
+    screen::ScreenReplay,
+    "engine.screen.recovered",
+    "screen.screen.checks",
+    |capture, kit| screen::branch_case(capture, kit, Branch::Recovered)
+);
+single_dispatch!(
+    ScanMatch,
+    scan::ScanReplay,
+    "engine.scan.match",
+    "execute.scan",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
+);
+single_dispatch!(
+    ScanMiss,
+    scan::ScanReplay,
+    "engine.scan.miss",
+    "execute.scan",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
+);
+single_dispatch!(
+    ScanRead,
+    scan::ScanReplay,
+    "engine.scan.read",
+    "execute.scan.read_parse",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
+);
+single_dispatch!(
+    ScanCheck,
+    scan::ScanReplay,
+    "engine.scan.checks",
+    "execute.scan.checks",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
+);
+single_dispatch!(
+    ScanEvaluation,
+    scan::ScanReplay,
+    "engine.scan.evaluation",
+    "execute.scan.evaluation",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
+);
+single_dispatch!(
+    ScanPublish,
+    scan::ScanReplay,
+    "engine.scan.publish",
+    "execute.scan.publish",
+    |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
 );
