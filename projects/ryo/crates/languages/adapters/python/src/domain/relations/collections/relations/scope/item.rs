@@ -2,7 +2,6 @@
 //! scope that encloses it, the module's for the outermost; the module encloses itself.
 
 use crate::domain::keyed_rows::interface::KeyedRows as _;
-use crate::domain::keyed_rows::service::KeyedRowsService;
 use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
 use crate::domain::model_view::types::PythonWalk;
 
@@ -14,6 +13,6 @@ ryo_language::fills! {
         file.lexical.scope_rows(file, rows);
     }
     key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows| {
-        KeyedRowsService.scope_rows_of(file, key, rows);
+        file.keyed.scope_rows_of(file, key, rows);
     }
 }

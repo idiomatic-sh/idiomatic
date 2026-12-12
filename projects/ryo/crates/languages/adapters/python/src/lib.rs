@@ -124,6 +124,7 @@ where
         ports: WalkPorts {
             bindings: domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
+            keyed: domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),
             lexical: domain::lexical_facts::service::LexicalFactsService
                 .writer(instruments.clone()),
             evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
@@ -214,6 +215,7 @@ where
         ports: WalkPorts {
             bindings: domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
+            keyed: domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),
             lexical: domain::lexical_facts::service::LexicalFactsService
                 .writer(instruments.clone()),
             evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(

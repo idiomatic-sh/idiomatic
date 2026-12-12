@@ -1,7 +1,6 @@
 //! The `reference` relation of the language: every name reference in a Python file.
 
 use crate::domain::keyed_rows::interface::KeyedRows as _;
-use crate::domain::keyed_rows::service::KeyedRowsService;
 use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
 use crate::domain::model_view::types::PythonWalk;
 
@@ -13,6 +12,6 @@ ryo_language::fills! {
         file.lexical.reference_rows(file, words, rows);
     }
     key(ryo_language::Column::Reference(ryo_language::ReferenceColumn::Occurrence)) |file, words, key, rows| {
-        KeyedRowsService.reference_rows_of(file, words, key, rows);
+        file.keyed.reference_rows_of(file, words, key, rows);
     }
 }

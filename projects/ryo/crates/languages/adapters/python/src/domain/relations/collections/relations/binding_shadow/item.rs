@@ -2,7 +2,6 @@
 
 use crate::domain::binding_facts::interface::WriteBindingFacts as _;
 use crate::domain::keyed_rows::interface::KeyedRows as _;
-use crate::domain::keyed_rows::service::KeyedRowsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `binding_shadow` rows of one Python file from its syntax tree.
@@ -13,6 +12,6 @@ ryo_language::fills! {
         file.bindings.binding_shadow_rows(file, words, rows);
     }
     key(ryo_language::Column::BindingShadow(ryo_language::BindingShadowColumn::Binding)) |file, words, key, rows| {
-        KeyedRowsService.binding_shadow_rows_of(file, words, key, rows);
+        file.keyed.binding_shadow_rows_of(file, words, key, rows);
     }
 }

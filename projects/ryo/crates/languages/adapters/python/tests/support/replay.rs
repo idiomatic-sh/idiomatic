@@ -28,6 +28,8 @@ struct Key {
 
 /// One recorded demand backed by a separate conformance row oracle.
 trait KeyFixture {
+    /// Select the item or the nested semantic writer for this request.
+    fn component(kit: RecordingKit) -> ComponentKit;
     /// Independent runtime selector.
     const OPERATION: OperationId;
     /// Relation and one of its declared keys.
@@ -93,7 +95,7 @@ impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
         };
         Ok(Preparation {
             prepared: (
-                Provider::open(kit.component())?,
+                Provider::open(K::component(kit))?,
                 capture.file(K::INPUT)?.to_vec(),
                 key,
             ),
@@ -126,10 +128,15 @@ impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
 
 /// Register the typed key, its independent value, its source and the actual coded oracle.
 macro_rules! keyed {
-    ($suite:ident, $root:ident; $( $case:ident => ($op:literal, $rel:ident, $col:ident::$field:ident, $folder:literal, $input:literal, $shown:literal, $key_file:literal) ),+ $(,)?) => {
+    (@component $kit:ident) => { $kit.component() };
+    (@component $kit:ident, $point:literal) => { $kit.at_point($point) };
+    ($suite:ident, $root:ident; $( $case:ident $(at $point:literal)? => ($op:literal, $rel:ident, $col:ident::$field:ident, $folder:literal, $input:literal, $shown:literal, $key_file:literal) ),+ $(,)?) => {
         $(
             struct $case;
             impl KeyFixture for $case {
+                fn component(kit: RecordingKit) -> ComponentKit {
+                    keyed!(@component kit $(, $point)?)
+                }
                 const OPERATION: OperationId = OperationId::new($op);
                 const RELATION: Relation = Relation::$rel;
                 const COLUMN: Column = Column::$rel(ryo_language::$col::$field);
@@ -473,22 +480,34 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         StringLiteral => ("fill.string_literal", "string_literal", "input.py"),
         SyntaxError => ("fill.syntax_error", "syntax_error", "input.py"),
     );
+    register_keyed(&mut suite, &root)?;
+    suite.finish()
+}
+
+/// Register the key selectors at item and semantic writer boundaries.
+fn register_keyed(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     keyed!(suite, root;
         BindingReadName => ("fill.binding_read.key", BindingRead, BindingReadColumn::Name, "binding_read", "input.py", "binding_read/input.py", "key.name.txt"),
+        BindingReadNameRows at "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_read_rows_of" => ("keyed.binding_read", BindingRead, BindingReadColumn::Name, "binding_read", "input.py", "binding_read/input.py", "key.name.txt"),
         BindingShadowBinding => ("fill.binding_shadow.key", BindingShadow, BindingShadowColumn::Binding, "binding_shadow", "input.py", "binding_shadow/input.py", "key.binding.txt"),
+        BindingShadowBindingRows at "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_shadow_rows_of" => ("keyed.binding_shadow", BindingShadow, BindingShadowColumn::Binding, "binding_shadow", "input.py", "binding_shadow/input.py", "key.binding.txt"),
         ConstantKeyId => ("fill.constant_key.key", ConstantKey, ConstantKeyColumn::Id, "constant_key", "input.py", "constant_key/input.py", "key.id.txt"),
         ExpressionShapeId => ("fill.expression_shape.key", ExpressionShape, ExpressionShapeColumn::Id, "expression_shape", "input.py", "expression_shape/input.py", "key.id.txt"),
         ExpressionTypeId => ("fill.expression_type.key", ExpressionType, ExpressionTypeColumn::Id, "expression_type", "input.py", "expression_type/input.py", "key.id.txt"),
         FunctionId => ("fill.function.key", Function, FunctionColumn::Id, "function", "input.py", "function/input.py", "key.id.txt"),
         InheritsOccurrence => ("fill.inherits.key", Inherits, InheritsColumn::Occurrence, "inherits", "input.py", "inherits/input.py", "key.occurrence.txt"),
         LookupScopeReference => ("fill.lookup_scope.key", LookupScope, LookupScopeColumn::Reference, "lookup_scope", "input.comprehension.py", "lookup_scope/comprehension.py", "key.reference.txt"),
+        LookupScopeReferenceRows at "ryo_python::domain::keyed_rows::service::KeyedRowsService.lookup_scope_rows_of" => ("keyed.lookup_scope", LookupScope, LookupScopeColumn::Reference, "lookup_scope", "input.comprehension.py", "lookup_scope/comprehension.py", "key.reference.txt"),
         ReferenceOccurrence => ("fill.reference.key", Reference, ReferenceColumn::Occurrence, "reference", "input.py", "reference/input.py", "occurrence.txt"),
+        ReferenceOccurrenceRows at "ryo_python::domain::keyed_rows::service::KeyedRowsService.reference_rows_of" => ("keyed.reference", Reference, ReferenceColumn::Occurrence, "reference", "input.py", "reference/input.py", "occurrence.txt"),
         ResolvesOccurrence => ("fill.resolves.key", Resolves, ResolvesColumn::Occurrence, "resolves", "input.py", "resolves/input.py", "key.occurrence.txt"),
+        ResolvesOccurrenceRows at "ryo_python::domain::keyed_rows::service::KeyedRowsService.resolves_rows_of" => ("keyed.resolves", Resolves, ResolvesColumn::Occurrence, "resolves", "input.py", "resolves/input.py", "key.occurrence.txt"),
         ScopeChild => ("fill.scope.key", Scope, ScopeColumn::Child, "scope", "input.py", "scope/input.py", "key.child.txt"),
+        ScopeChildRows at "ryo_python::domain::keyed_rows::service::KeyedRowsService.scope_rows_of" => ("keyed.scope", Scope, ScopeColumn::Child, "scope", "input.py", "scope/input.py", "key.child.txt"),
         TokenLinkSource => ("fill.token_link.key.source", TokenLink, TokenLinkColumn::Source, "token_link", "input.py", "token_link/input.py", "key.source.txt"),
         TokenLinkTarget => ("fill.token_link.key.target", TokenLink, TokenLinkColumn::Target, "token_link", "input.py", "token_link/input.py", "key.target.txt"),
     );
-    suite.finish()
+    Ok(())
 }
 
 /// The project reader decides whether an explicit path is source or configuration.

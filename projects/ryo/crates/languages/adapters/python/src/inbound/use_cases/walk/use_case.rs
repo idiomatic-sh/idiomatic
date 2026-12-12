@@ -107,6 +107,8 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.
     pub(crate) lexical: crate::domain::lexical_facts::types::LexicalWriter<I>,
+    /// Keyed semantic rows bound to the walk.
+    pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<I>,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: crate::domain::model_view::types::ModelBuilder<I>,
     /// File-level evaluations writer.
@@ -445,6 +447,7 @@ where
                     typed: std::cell::OnceCell::new(),
                     bindings: &self.ports.bindings,
                     lexical: &self.ports.lexical,
+                    keyed: &self.ports.keyed,
                     builder: &self.ports.builder,
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,

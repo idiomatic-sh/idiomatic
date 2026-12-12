@@ -46,7 +46,8 @@ fn subject(source: Input) -> usize {
             CellsService.node_id(file_id, Position::from(0_u32)),
         ));
         let mut sink = KeyedSink::<ScopeRow>(Vec::new());
-        KeyedRowsService.scope_rows_of(view, key, &mut sink);
+        KeyedRowsService::new(crate::fixtures::contract::QuietKit)
+            .scope_rows_of(view, key, &mut sink);
         count = sink.0.len();
     });
     count
@@ -66,7 +67,8 @@ fn succeeds() {
             let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
             for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
                 let mut rows = KeyedSink::<BindingReadRow>(Vec::new());
-                KeyedRowsService.binding_read_rows_of(view, &mut words, text, &mut rows);
+                KeyedRowsService::new(crate::fixtures::contract::QuietKit)
+                    .binding_read_rows_of(view, &mut words, text, &mut rows);
                 assert_eq!(rows.0.len(), expected);
             }
         },

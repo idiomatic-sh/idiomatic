@@ -624,6 +624,7 @@ pub(crate) fn run() {
     exercise_semantic_passes(&language, &log);
     exercise_writers(&language, &log);
     exercise_expression_passes(&language, &log);
+    exercise_keyed_writers(&language, &log);
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",
@@ -888,4 +889,139 @@ fn exercise_expression_passes(language: &ryo_language::LanguageConnection, log: 
     assert_eq!(walked, Ok(()), "expression walk");
     assert_eq!(visits, 1, "one expression file");
     log.assert_balanced_and_reset("expression facts");
+}
+
+/// Exercise one populated selection, a repeat, and a miss for each semantic key.
+fn exercise_keyed_writers(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    use ryo_language::{Catalog as _, CatalogService, CellWord, ColumnNumber, FillExtent};
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("keys.py"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(b"x = 1\nx = 2\ny = [a for a in b]\nz = x + x\n".as_slice()),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    let mut visits = 0_usize;
+    let walked = language.walk().open().visit(
+        request,
+        &mut FileTree::default(),
+        &mut Symbols::default(),
+        &mut |file, _| {
+            visits += 1;
+            for (relation, key_column, point) in keyed_writers() {
+                let mut all = ColumnSink::default();
+                let whole = file.facts.fill(
+                    relation,
+                    &super::conformance::all_columns_demand(relation),
+                    file.fact_words,
+                    &mut all,
+                );
+                assert_eq!(
+                    whole,
+                    FactAnswer::Answered(FillExtent::Asked),
+                    "whole {relation:?}"
+                );
+                assert_eq!(
+                    log.scope_count(point),
+                    0,
+                    "whole bypasses keyed {relation:?}"
+                );
+                let ordinal = CatalogService
+                    .columns(relation)
+                    .iter()
+                    .position(|column| *column == key_column);
+                let selected =
+                    ordinal.and_then(|at| all.columns.get(at).zip(u32::try_from(at).ok()));
+                let mut requests = 0;
+                let populated = selected
+                    .into_iter()
+                    .filter_map(|(keys, number)| keys.first().map(|key| (keys, number, key)));
+                for (keys, number, key) in populated {
+                    let expected: Vec<Vec<_>> = all
+                        .columns
+                        .iter()
+                        .map(|cells| {
+                            cells
+                                .iter()
+                                .zip(keys)
+                                .filter_map(|(cell, candidate)| (candidate == key).then_some(*cell))
+                                .collect()
+                        })
+                        .collect();
+                    let empty = vec![Vec::new(); all.columns.len()];
+                    for (value, wanted) in [
+                        (*key, &expected),
+                        (*key, &expected),
+                        (CellWord::from(u64::MAX), &empty),
+                    ] {
+                        let demand = Demand::Key {
+                            column: ColumnNumber::from(number),
+                            key: value,
+                        };
+                        let mut rows = ColumnSink::default();
+                        let answer = file
+                            .facts
+                            .fill(relation, &demand, file.fact_words, &mut rows);
+                        requests += 1;
+                        assert_eq!(
+                            answer,
+                            FactAnswer::Answered(FillExtent::Asked),
+                            "keyed {relation:?}"
+                        );
+                        assert_eq!(&rows.columns, wanted, "{relation:?} request {requests}");
+                        assert_eq!(
+                            log.scope_count(point),
+                            requests,
+                            "one batch per {relation:?} request"
+                        );
+                    }
+                }
+                assert_eq!(requests, 3, "expected a populated {relation:?} key");
+            }
+        },
+    );
+    assert_eq!(walked, Ok(()), "keyed walk");
+    assert_eq!(visits, 1, "one keyed file");
+    log.assert_balanced_and_reset("keyed rows");
+}
+
+/// Catalog keys and production points for the Python semantic writers.
+fn keyed_writers() -> [(Relation, ryo_language::Column, &'static str); 6] {
+    use ryo_language::Column;
+    [
+        (
+            Relation::BindingRead,
+            Column::BindingRead(ryo_language::BindingReadColumn::Name),
+            "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_read_rows_of",
+        ),
+        (
+            Relation::BindingShadow,
+            Column::BindingShadow(ryo_language::BindingShadowColumn::Binding),
+            "ryo_python::domain::keyed_rows::service::KeyedRowsService.binding_shadow_rows_of",
+        ),
+        (
+            Relation::LookupScope,
+            Column::LookupScope(ryo_language::LookupScopeColumn::Reference),
+            "ryo_python::domain::keyed_rows::service::KeyedRowsService.lookup_scope_rows_of",
+        ),
+        (
+            Relation::Reference,
+            Column::Reference(ryo_language::ReferenceColumn::Occurrence),
+            "ryo_python::domain::keyed_rows::service::KeyedRowsService.reference_rows_of",
+        ),
+        (
+            Relation::Resolves,
+            Column::Resolves(ryo_language::ResolvesColumn::Occurrence),
+            "ryo_python::domain::keyed_rows::service::KeyedRowsService.resolves_rows_of",
+        ),
+        (
+            Relation::Scope,
+            Column::Scope(ryo_language::ScopeColumn::Child),
+            "ryo_python::domain::keyed_rows::service::KeyedRowsService.scope_rows_of",
+        ),
+    ]
 }

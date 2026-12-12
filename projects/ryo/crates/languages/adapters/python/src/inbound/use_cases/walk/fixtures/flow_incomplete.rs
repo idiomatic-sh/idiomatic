@@ -30,6 +30,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         let mut file = PythonFile {
             bindings: &walk.ports.bindings,
             lexical: &walk.ports.lexical,
+            keyed: &walk.ports.keyed,
             builder: &walk.ports.builder,
             indentation: &walk.ports.indentation,
             evaluations: &walk.ports.evaluations,

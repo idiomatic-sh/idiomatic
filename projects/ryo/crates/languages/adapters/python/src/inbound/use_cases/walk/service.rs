@@ -84,6 +84,7 @@ fn with_python_file<N, B, F, L, I, R>(
     let mut view = PythonFile {
         bindings: walk_file.bindings,
         lexical: walk_file.lexical,
+        keyed: walk_file.keyed,
         builder: walk_file.builder,
         evaluations: walk_file.evaluations,
         terminals: walk_file.terminals,

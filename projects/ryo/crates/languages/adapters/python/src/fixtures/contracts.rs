@@ -89,6 +89,7 @@ pub(crate) fn walk() -> PythonWalk<
         ports: WalkPorts {
             bindings: crate::domain::binding_facts::service::BindingFactsService.writer(QuietKit),
             lexical: crate::domain::lexical_facts::service::LexicalFactsService.writer(QuietKit),
+            keyed: crate::domain::keyed_rows::service::KeyedRowsService::new(QuietKit),
             evaluations:
                 crate::domain::annotation_evaluation::service::AnnotationEvaluationService::new(
                     QuietKit,

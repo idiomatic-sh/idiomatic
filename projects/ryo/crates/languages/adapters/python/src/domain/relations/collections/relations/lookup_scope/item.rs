@@ -2,7 +2,6 @@
 
 use crate::domain::binding_facts::interface::WriteBindingFacts as _;
 use crate::domain::keyed_rows::interface::KeyedRows as _;
-use crate::domain::keyed_rows::service::KeyedRowsService;
 use crate::domain::model_view::types::PythonWalk;
 
 /// Reads the `lookup_scope` rows of one Python file from its syntax tree.
@@ -13,6 +12,6 @@ ryo_language::fills! {
         file.bindings.lookup_scope_rows(file, words, rows);
     }
     key(ryo_language::Column::LookupScope(ryo_language::LookupScopeColumn::Reference)) |file, words, key, rows| {
-        KeyedRowsService.lookup_scope_rows_of(file, words, key, rows);
+        file.keyed.lookup_scope_rows_of(file, words, key, rows);
     }
 }

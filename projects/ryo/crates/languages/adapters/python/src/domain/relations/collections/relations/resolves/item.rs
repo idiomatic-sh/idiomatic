@@ -1,7 +1,6 @@
 //! The `resolves` relation of the language: lexical resolution of references to definitions.
 
 use crate::domain::keyed_rows::interface::KeyedRows as _;
-use crate::domain::keyed_rows::service::KeyedRowsService;
 use crate::domain::lexical_facts::interface::WriteLexicalFacts as _;
 use crate::domain::model_view::types::PythonWalk;
 
@@ -13,6 +12,6 @@ ryo_language::fills! {
         file.lexical.resolves_rows(file, words, rows);
     }
     key(ryo_language::Column::Resolves(ryo_language::ResolvesColumn::Occurrence)) |file, words, key, rows| {
-        KeyedRowsService.resolves_rows_of(file, words, key, rows);
+        file.keyed.resolves_rows_of(file, words, key, rows);
     }
 }

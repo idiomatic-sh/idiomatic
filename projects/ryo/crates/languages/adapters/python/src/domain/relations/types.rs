@@ -15,6 +15,8 @@ pub(crate) struct PythonFile<'f, I> {
     pub(crate) bindings: &'f BindingWriter<I>,
     /// File-wide lexical rows.
     pub(crate) lexical: &'f LexicalWriter<I>,
+    /// Keyed semantic rows bound to the walk.
+    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
 
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f ModelBuilder<I>,
@@ -56,6 +58,8 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
     pub(crate) bindings: &'f BindingWriter<I>,
     /// File-wide lexical rows.
     pub(crate) lexical: &'f LexicalWriter<I>,
+    /// Keyed semantic rows bound to the walk.
+    pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
 
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f ModelBuilder<I>,
