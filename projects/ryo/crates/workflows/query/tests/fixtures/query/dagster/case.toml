@@ -8,10 +8,16 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 workload = "Replay dagster warm-cache query execution across all 25 query workflow components."
 
+[components]
+"query.budget.fits" = "src/application/budget/service.rs"
+"query.budget.exceeds" = "src/application/budget/service.rs"
+
 [operations]
 "query.query" = 1
 "query.rows" = 1
 "query.budget" = 1
+"query.budget.fits" = 1
+"query.budget.exceeds" = 1
 "query.pipeline" = 1
 "query.spread" = 1
 "query.admit" = 1
@@ -962,3 +968,17 @@ point = "scheduler.spread"
 calls = 1
 counts = { jobs_in = 2, workers_out = 2 }
 outcomes = { ran = 1 }
+
+[[points]]
+operation = "query.budget.fits"
+point = "query.budget.check"
+calls = 1
+counts = {}
+outcomes = { fits = 1 }
+
+[[points]]
+operation = "query.budget.exceeds"
+point = "query.budget.check"
+calls = 1
+counts = {}
+outcomes = { exceeds = 1 }

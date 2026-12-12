@@ -1,0 +1,26 @@
+corpus_revision = "6348905abd8154a3caf907296d2c0b5dcafa67da"
+engine_revision = "6348905abd8154a3caf907296d2c0b5dcafa67da"
+producer = "The query workflow budget unit case propagates an unreadable memory port. This contract fixture pins the source error and complete caller-visible diagnostic."
+
+[[files]]
+path = "reason.txt"
+roles = ["input"]
+sha256 = "7c3bc6b20efa66b5b3d95ad6367576cdc8b0d3d2c94b49a6db5d76cb43846967"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "c7124b4516b7654473cdc2b149c81950ffef5b7b774390afea7470d6a9bb315f"
+
+[components]
+"query.budget.read_error" = "src/application/budget/service.rs"
+
+[operations]
+"query.budget.read_error" = 1
+
+[[points]]
+operation = "query.budget.read_error"
+point = "query.budget.check"
+calls = 1
+counts = {}
+outcomes = { read_error = 1 }

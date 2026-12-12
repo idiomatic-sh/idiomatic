@@ -19,25 +19,21 @@ fn reports_fits_when_resident_bytes_are_within_budget() {
         Ok(BudgetCheck::Fits),
         "resident bytes under budget must fit"
     );
-    let snapshot = recorder
-        .snapshot()
-        .expect("budget probe must record balanced instrumentation spans");
-    assert!(
-        !snapshot.threads.is_empty(),
-        "budget probe must record at least one instrumentation point"
-    );
+    assert_budget_outcome(&recorder, "fits");
 }
 
 #[test]
 fn reports_exceeds_when_resident_bytes_exceed_budget() {
     let fake = MemoryFake::with_bytes(MemoryBytes::from(1000_u64), MemoryBytes::from(1500_u64));
-    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), Recorder::default());
+    let recorder = Recorder::default();
+    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
     assert_eq!(
         guard.check(RuleOrdinal::from(1_u32)),
         Ok(BudgetCheck::Exceeds),
         "resident bytes above budget must exceed"
     );
+    assert_budget_outcome(&recorder, "exceeds");
 }
 
 #[test]
@@ -50,13 +46,16 @@ fn propagates_memory_read_failure_as_tool_message() {
             reason: MemoryFailure::from("proc unavailable".to_owned()),
         }),
     );
-    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), Recorder::default());
+    let recorder = Recorder::default();
+    let guard = ResidentBudget::new(fake, MemoryBytes::from(1000_u64), recorder.clone());
 
-    let result = guard.check(RuleOrdinal::from(2_u32));
-    assert!(
-        matches!(result, Err(msg) if msg.as_ref().contains("proc unavailable")),
-        "memory read failure must propagate diagnostic text"
+    assert_eq!(
+        guard.check(RuleOrdinal::from(2_u32)),
+        Err(ryo_language::ToolMessage::from(
+            "cannot read the machine's memory: proc unavailable".to_owned()
+        ))
     );
+    assert_budget_outcome(&recorder, "read_error");
 }
 
 #[test]
@@ -111,5 +110,21 @@ fn enforces_exact_zero_and_u64_max_budget_boundaries_fail_closed() {
     assert_eq!(
         at_max.check(RuleOrdinal::from(0_u32)),
         Ok(BudgetCheck::Exceeds)
+    );
+}
+
+/// The caller's kit must record the outcome on exactly one completed budget check.
+fn assert_budget_outcome(recorder: &Recorder, outcome: &'static str) {
+    let snapshot = recorder.snapshot().expect("budget spans must balance");
+    assert_eq!(snapshot.threads.len(), 1);
+    let thread = &snapshot.threads[&std::thread::current().id()];
+    let point = thread
+        .points
+        .get("query.budget.check")
+        .expect("the supplied kit observed the production budget check");
+    assert_eq!(point.calls, 1);
+    assert_eq!(
+        point.outcomes,
+        std::collections::BTreeMap::from([(outcome, 1)])
     );
 }

@@ -8,10 +8,16 @@ image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d
 source = "src/vs/editor/common/model/textModel.ts"
 workload = "Replay vscode glob-filtered and cross-file query execution across all 25 query workflow components."
 
+[components]
+"query.budget.fits" = "src/application/budget/service.rs"
+"query.budget.exceeds" = "src/application/budget/service.rs"
+
 [operations]
 "query.query" = 1
 "query.rows" = 1
 "query.budget" = 1
+"query.budget.fits" = 1
+"query.budget.exceeds" = 1
 "query.pipeline" = 1
 "query.spread" = 1
 "query.admit" = 1
@@ -974,3 +980,17 @@ point = "scheduler.spread"
 calls = 1
 counts = { jobs_in = 2, workers_out = 2 }
 outcomes = { ran = 1 }
+
+[[points]]
+operation = "query.budget.fits"
+point = "query.budget.check"
+calls = 1
+counts = {}
+outcomes = { fits = 1 }
+
+[[points]]
+operation = "query.budget.exceeds"
+point = "query.budget.check"
+calls = 1
+counts = {}
+outcomes = { exceeds = 1 }

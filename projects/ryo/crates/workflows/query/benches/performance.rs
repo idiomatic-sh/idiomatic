@@ -85,7 +85,7 @@ mod scheduler;
 #[path = "performance/session_report/bench.rs"]
 mod session_report;
 
-use application::budget::BudgetReplay;
+use application::budget::{BudgetCheckReplay, BudgetReadErrorReplay, BudgetReplay};
 use application::pipeline::PipelineReplay;
 use application::spread::SpreadReplay;
 use domain::admit::AdmitReplay;
@@ -139,6 +139,12 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<QueryReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<RowsReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<BudgetReplay<RecordingKit>>(&dir)?;
+    suite.run_corpus_matrix::<BudgetCheckReplay<false>>(&dir)?;
+    suite.run_corpus_matrix::<BudgetCheckReplay<true>>(&dir)?;
+    suite.run::<BudgetReadErrorReplay>(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/budget/read_error/case.toml"),
+    )?;
     suite.run_corpus_matrix::<PipelineReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<SpreadReplay<RecordingKit>>(&dir)?;
     suite.run_corpus_matrix::<AdmitReplay<RecordingKit>>(&dir)?;
