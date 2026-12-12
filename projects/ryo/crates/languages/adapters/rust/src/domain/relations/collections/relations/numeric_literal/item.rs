@@ -24,36 +24,39 @@ pub(crate) struct NumericLiteralItem;
 impl RustFill for NumericLiteralItem {
     type Relation = NumericLiteral;
 
-    fn fill(
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let literal_kind = kind_bits(Kind::Node(Node::Literal));
-        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
-            if ElementReadsService.kind_at(tree.elements, at) != literal_kind {
-                continue;
-            }
-            match NumericLiteralsService.stored(&tree, at) {
-                LiteralNumber::NotNumeric => {}
-                LiteralNumber::Unread => {
-                    rows.partial(ReportText::from(NUMBER_UNREAD), Missing::Any);
+    ryo_language::fills! {
+        method NumericLiteralItem;
+        fn fill(
+            file: &mut RustFile<'_>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<NumericLiteralRow>,
+        ) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let literal_kind = kind_bits(Kind::Node(Node::Literal));
+            for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+                if ElementReadsService.kind_at(tree.elements, at) != literal_kind {
+                    continue;
                 }
-                LiteralNumber::Known { kind, value, exact } => {
-                    let kind_sym = SymbolTableService.intern_derived(symbols, tree.source, kind);
-                    let value_sym = SymbolTableService.intern_derived(symbols, tree.source, value);
-                    rows.write(NumericLiteralRow {
-                        id: CellsService.node_id(tree.file, at),
-                        kind: FileViewService.cell(kind_sym, symbols, tree.source, words),
-                        value: FileViewService.cell(value_sym, symbols, tree.source, words),
-                        exact_digits: exact,
-                        file: tree.file,
-                        span: ByteSpan {
-                            start: start(&tree, at),
-                            end: end(&tree, at),
-                        },
-                    });
+                match NumericLiteralsService.stored(&tree, at) {
+                    LiteralNumber::NotNumeric => {}
+                    LiteralNumber::Unread => {
+                        rows.partial(ReportText::from(NUMBER_UNREAD), Missing::Any);
+                    }
+                    LiteralNumber::Known { kind, value, exact } => {
+                        let kind_sym = SymbolTableService.intern_derived(symbols, tree.source, kind);
+                        let value_sym = SymbolTableService.intern_derived(symbols, tree.source, value);
+                        rows.write(NumericLiteralRow {
+                            id: CellsService.node_id(tree.file, at),
+                            kind: FileViewService.cell(kind_sym, symbols, tree.source, words),
+                            value: FileViewService.cell(value_sym, symbols, tree.source, words),
+                            exact_digits: exact,
+                            file: tree.file,
+                            span: ByteSpan {
+                                start: start(&tree, at),
+                                end: end(&tree, at),
+                            },
+                        });
+                    }
                 }
             }
         }

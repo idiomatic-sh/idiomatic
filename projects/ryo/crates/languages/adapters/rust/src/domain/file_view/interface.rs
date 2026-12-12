@@ -21,6 +21,7 @@ where
 
     /// Fills `rows` from `file`, interning any derived text in `words`.
     fn fill(
+        instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
@@ -49,6 +50,7 @@ pub(crate) trait FileView {
     /// Runs a relation filler `F` over `file`, writing its rows into `rows`.
     fn fill_relation<F>(
         &self,
+        instruments: &impl ryo_language::Instruments,
         file: &mut RustFile<'_>,
         words: &mut Dictionary,
         rows: &mut impl Rows<<F::Relation as RelationsItem>::Row>,

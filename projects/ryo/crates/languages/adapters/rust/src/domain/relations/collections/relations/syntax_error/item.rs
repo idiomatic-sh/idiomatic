@@ -21,43 +21,46 @@ pub(crate) struct SyntaxErrorItem;
 impl RustFill for SyntaxErrorItem {
     type Relation = SyntaxError;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != root_kind {
-                continue;
-            }
-            if is_root(&tree, at) != Rootness::Root {
-                continue;
-            }
-            for (index, diagnostic) in ElementReadsService.diagnostics(tree.elements).enumerate() {
-                let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
-                let phase = SymbolTableService.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(PARSE_PHASE),
-                );
-                let impact = SymbolTableService.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(INCOMPLETE_IMPACT),
-                );
-                let code = SymbolTableService.intern_derived(
-                    symbols,
-                    tree.source,
-                    NameText::from(UNSPECIFIED_CODE),
-                );
-                let message = diagnostic_message(&tree, symbols, &diagnostic);
-                rows.write(SyntaxErrorRow {
-                    id: diagnostic_id(&tree, number),
-                    message: FileViewService.cell(message, symbols, tree.source, words),
-                    phase: FileViewService.cell(phase, symbols, tree.source, words),
-                    impact: FileViewService.cell(impact, symbols, tree.source, words),
-                    code: FileViewService.cell(code, symbols, tree.source, words),
-                    file: tree.file,
-                    span: diagnostic_span(&diagnostic),
-                });
+    ryo_language::fills! {
+        method SyntaxErrorItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if ElementReadsService.kind_at(tree.elements, at) != root_kind {
+                    continue;
+                }
+                if is_root(&tree, at) != Rootness::Root {
+                    continue;
+                }
+                for (index, diagnostic) in ElementReadsService.diagnostics(tree.elements).enumerate() {
+                    let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
+                    let phase = SymbolTableService.intern_derived(
+                        symbols,
+                        tree.source,
+                        NameText::from(PARSE_PHASE),
+                    );
+                    let impact = SymbolTableService.intern_derived(
+                        symbols,
+                        tree.source,
+                        NameText::from(INCOMPLETE_IMPACT),
+                    );
+                    let code = SymbolTableService.intern_derived(
+                        symbols,
+                        tree.source,
+                        NameText::from(UNSPECIFIED_CODE),
+                    );
+                    let message = diagnostic_message(&tree, symbols, &diagnostic);
+                    rows.write(SyntaxErrorRow {
+                        id: diagnostic_id(&tree, number),
+                        message: FileViewService.cell(message, symbols, tree.source, words),
+                        phase: FileViewService.cell(phase, symbols, tree.source, words),
+                        impact: FileViewService.cell(impact, symbols, tree.source, words),
+                        code: FileViewService.cell(code, symbols, tree.source, words),
+                        file: tree.file,
+                        span: diagnostic_span(&diagnostic),
+                    });
+                }
             }
         }
     }

@@ -22,35 +22,38 @@ pub(crate) struct AssignsItem;
 impl RustFill for AssignsItem {
     type Relation = Assigns;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<AssignsRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let let_kind = kind_bits(Kind::Node(Node::LetStmt));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != let_kind {
-                continue;
+    ryo_language::fills! {
+        method AssignsItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<AssignsRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let let_kind = kind_bits(Kind::Node(Node::LetStmt));
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if ElementReadsService.kind_at(tree.elements, at) != let_kind {
+                    continue;
+                }
+                let Some(name) = BindingsService.bound_name(&tree, at) else {
+                    continue;
+                };
+                let Some(literal) = BindingsService.assigned_string(&tree, at) else {
+                    continue;
+                };
+                rows.write(AssignsRow {
+                    occurrence: CellsService.node_id(tree.file, literal),
+                    binding: CellsService.node_id(tree.file, name),
+                    value: CellsService.node_id(tree.file, literal),
+                    owner: FileViewService.cell(
+                        ScopesService.owner(&tree, at),
+                        symbols,
+                        tree.source,
+                        words,
+                    ),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, literal),
+                        end: end(&tree, literal),
+                    },
+                });
             }
-            let Some(name) = BindingsService.bound_name(&tree, at) else {
-                continue;
-            };
-            let Some(literal) = BindingsService.assigned_string(&tree, at) else {
-                continue;
-            };
-            rows.write(AssignsRow {
-                occurrence: CellsService.node_id(tree.file, literal),
-                binding: CellsService.node_id(tree.file, name),
-                value: CellsService.node_id(tree.file, literal),
-                owner: FileViewService.cell(
-                    ScopesService.owner(&tree, at),
-                    symbols,
-                    tree.source,
-                    words,
-                ),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, literal),
-                    end: end(&tree, literal),
-                },
-            });
         }
     }
 }

@@ -21,37 +21,40 @@ pub(crate) struct CallArgumentItem;
 impl RustFill for CallArgumentItem {
     type Relation = CallArgument;
 
-    fn fill(
-        file: &mut RustFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<CallArgumentRow>,
-    ) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
-        ];
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
-                continue;
-            }
-            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
-                continue;
-            };
-            for (ordinal, argument) in ReferencesService.arguments_of(&tree, at).enumerate() {
-                let position = Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
-                let passed = ReferencesService.passed(&tree, argument);
-                rows.write(CallArgumentRow {
-                    call: CellsService.node_id(tree.file, call.callee),
-                    position,
-                    expression: CellsService.node_id(tree.file, argument),
-                    passes: FileViewService.cell(passed, symbols, tree.source, words),
-                    file: tree.file,
-                    span: ByteSpan {
-                        start: start(&tree, argument),
-                        end: end(&tree, argument),
-                    },
-                });
+    ryo_language::fills! {
+        method CallArgumentItem;
+        fn fill(
+            file: &mut RustFile<'_>,
+            words: &mut Dictionary,
+            rows: &mut impl Rows<CallArgumentRow>,
+        ) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let wanted = [
+                kind_bits(Kind::Node(Node::CallExpr)),
+                kind_bits(Kind::Node(Node::MethodCallExpr)),
+            ];
+            for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+                if !wanted.contains(&ElementReadsService.kind_at(tree.elements, at)) {
+                    continue;
+                }
+                let Some(call) = ReferencesService.called(&tree, symbols, at) else {
+                    continue;
+                };
+                for (ordinal, argument) in ReferencesService.arguments_of(&tree, at).enumerate() {
+                    let position = Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
+                    let passed = ReferencesService.passed(&tree, argument);
+                    rows.write(CallArgumentRow {
+                        call: CellsService.node_id(tree.file, call.callee),
+                        position,
+                        expression: CellsService.node_id(tree.file, argument),
+                        passes: FileViewService.cell(passed, symbols, tree.source, words),
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: start(&tree, argument),
+                            end: end(&tree, argument),
+                        },
+                    });
+                }
             }
         }
     }

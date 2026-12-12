@@ -23,30 +23,33 @@ pub(crate) struct ReferenceItem;
 impl RustFill for ReferenceItem {
     type Relation = Reference;
 
-    fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ReferenceRow>) {
-        let FileParts { tree, symbols, .. } = FileViewService.split(file);
-        let path_kind = kind_bits(Kind::Node(Node::Path));
-        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
-            if ElementReadsService.kind_at(tree.elements, at) != path_kind {
-                continue;
+    ryo_language::fills! {
+        method ReferenceItem;
+        fn fill(file: &mut RustFile<'_>, words: &mut Dictionary, rows: &mut impl Rows<ReferenceRow>) {
+            let FileParts { tree, symbols, .. } = FileViewService.split(file);
+            let path_kind = kind_bits(Kind::Node(Node::Path));
+            for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+                if ElementReadsService.kind_at(tree.elements, at) != path_kind {
+                    continue;
+                }
+                if ReferencesService.is_written_use(&tree, at) != Usage::Written {
+                    continue;
+                }
+                let Some(target) = ReferencesService.name(&tree, symbols, at) else {
+                    continue;
+                };
+                let owner = ScopesService.owner(&tree, at);
+                rows.write(ReferenceRow {
+                    occurrence: CellsService.node_id(tree.file, at),
+                    owner: FileViewService.cell(owner, symbols, tree.source, words),
+                    target: FileViewService.cell(target, symbols, tree.source, words),
+                    file: tree.file,
+                    span: ByteSpan {
+                        start: start(&tree, at),
+                        end: end(&tree, at),
+                    },
+                });
             }
-            if ReferencesService.is_written_use(&tree, at) != Usage::Written {
-                continue;
-            }
-            let Some(target) = ReferencesService.name(&tree, symbols, at) else {
-                continue;
-            };
-            let owner = ScopesService.owner(&tree, at);
-            rows.write(ReferenceRow {
-                occurrence: CellsService.node_id(tree.file, at),
-                owner: FileViewService.cell(owner, symbols, tree.source, words),
-                target: FileViewService.cell(target, symbols, tree.source, words),
-                file: tree.file,
-                span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
-                },
-            });
         }
     }
 }

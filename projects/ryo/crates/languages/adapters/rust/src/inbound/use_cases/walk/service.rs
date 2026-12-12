@@ -41,14 +41,14 @@ macro_rules! written {
     ($( $module:ident: $relation:ident => $item:path; )*) => {
         $(
             fn $module(
-                _instruments: &impl ryo_language::Instruments,
+                instruments: &impl ryo_language::Instruments,
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 ensure_elements(file);
-                FileViewService.fill_relation::<$item>(&mut file.view, words, rows);
+                FileViewService.fill_relation::<$item>(instruments, &mut file.view, words, rows);
                 Fill::Written(match demand {
                     Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
                     Demand::Key { .. } => FillExtent::Whole,
