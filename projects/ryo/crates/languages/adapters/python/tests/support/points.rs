@@ -646,6 +646,15 @@ pub(crate) fn run() {
         &language,
         &log,
         [(
+            Relation::LiteralExpressionParse,
+            "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows",
+        )],
+        [("'T'\n'unclosed('\n", [2]), ("pass\n", [0])],
+    );
+    exercise_batches(
+        &language,
+        &log,
+        [(
             Relation::EmbeddedExpression,
             "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
         )],

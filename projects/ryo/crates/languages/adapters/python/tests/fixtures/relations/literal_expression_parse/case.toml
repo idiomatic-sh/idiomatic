@@ -1,0 +1,31 @@
+corpus_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+engine_revision = "edf5bf82489c98d1614ddce5a4fd70364ce67f3e"
+producer = "Provider-owned typed conformance fixture for the linked Python reader."
+
+[[files]]
+path = "input.py"
+roles = ["input"]
+sha256 = "130b1fd997b00400d54d5820a7b98b9ffab97f17fccb057eb89d271c261c537a"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "9182015d5193f9fb6cdfca0104c8d4dddf0785b0c6b0509d6a45e5f647925c5a"
+
+[components]
+"rows.literal_expression_parse" = "src/domain/literal_expression_parsing/service.rs"
+
+[operations]
+"rows.literal_expression_parse" = 1
+
+[entry_clocks]
+"rows.literal_expression_parse" = "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows"
+
+[expected_outputs]
+"rows.literal_expression_parse" = ["decoded-rows"]
+
+[[points]]
+operation = "rows.literal_expression_parse"
+point = "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows"
+calls = 1
+counts = {}

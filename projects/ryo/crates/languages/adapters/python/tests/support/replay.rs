@@ -727,6 +727,7 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         TokenLink at "ryo_python::domain::token_links::service::TokenScanner.scan" => ("tokens.scan", "token_link", "input.py"),
         ProvenanceLabels as QualifiedName at "ryo_python::domain::model_names::service::NameBatch.fixed_words" => ("model.fixed_words", "qualified_name", "input.py"),
         EmbeddedExpression at "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows" => ("rows.embedded_expression", "embedded_expression", "input.py"),
+        LiteralExpressionParse at "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows" => ("rows.literal_expression_parse", "literal_expression_parse", "input.py"),
         BytesLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows" => ("rows.bytes_literal", "bytes_literal", "input.py"),
         BindingEvent at "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows" => ("rows.binding_event", "binding_event", "input.py"),
         BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),

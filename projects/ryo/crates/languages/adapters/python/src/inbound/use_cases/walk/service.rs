@@ -21,6 +21,8 @@ use crate::domain::rendering::constants::UNRENDERED;
 
 use crate::domain::rendering::types::{RenderRead, RenderRole};
 
+use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsing as _;
+use crate::domain::literal_expression_parsing::service::LiteralExpressionParsingService;
 use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
 use crate::domain::standard_format_spec::service::StandardFormatSpecService;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
@@ -688,7 +690,7 @@ where
     }
 
     fn literal_expression_parse(
-        _instruments: &impl Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -696,7 +698,11 @@ where
     ) -> Fill {
         let port = file.literal_expression;
         with_python_file(file, |target| {
-            LiteralExpressionReader { port }.fill_parse(target, words, rows);
+            LiteralExpressionReader {
+                port,
+                writer: LiteralExpressionParsingService.writer(instruments),
+            }
+            .fill_parse(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }

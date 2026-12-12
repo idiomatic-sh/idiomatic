@@ -21,3 +21,19 @@ pub(crate) enum LiteralParseOutcome {
     /// Logical source or reconstruction was unavailable; never a negative parse result.
     Unavailable,
 }
+
+/// Writes one batch with the worker's instruments.
+#[derive(Debug)]
+pub(crate) struct LiteralParseWriter<'i, I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}
+
+/// The syntactic answer for one literal occurrence, including unavailable input.
+#[derive(Debug)]
+pub(crate) struct LiteralAnswer {
+    /// Position of this occurrence in the file.
+    pub(crate) id: ryo_language::Position,
+    /// Result of reading this literal as an annotation.
+    pub(crate) outcome: LiteralParseOutcome,
+}

@@ -1295,7 +1295,10 @@ pub(super) fn replay_manifest(
 /// Exact response promised to an all-column request. The format reader
 /// emits a complete batch independent of the requested projection.
 pub(super) fn all_columns_extent(relation: Relation) -> ryo_language::FillExtent {
-    if relation == Relation::FormatSpecification {
+    if matches!(
+        relation,
+        Relation::FormatSpecification | Relation::LiteralExpressionParse
+    ) {
         ryo_language::FillExtent::Whole
     } else {
         ryo_language::FillExtent::Asked

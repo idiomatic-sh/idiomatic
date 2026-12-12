@@ -1,17 +1,13 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
 
-use super::constants::PYTHON_STRING_ANNOTATION;
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
-use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsing as _;
-use crate::domain::literal_expression_parsing::service::INCOMPLETE;
-use crate::domain::literal_expression_parsing::service::LiteralExpressionParsingService;
+use crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing as _;
+use crate::domain::literal_expression_parsing::types::LiteralParseWriter;
 use crate::domain::literal_expression_parsing::types::{
-    CarrierInput, LiteralDialect, LiteralParseOutcome,
+    CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
 };
 use crate::domain::literal_facts::interface::LiteralFacts as _;
 use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::raw_format::interface::RawFormat as _;
@@ -30,12 +26,14 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
-pub(crate) struct LiteralExpressionReader<'p, L> {
+pub(crate) struct LiteralExpressionReader<'p, L, I> {
+    /// Whole-file writer for the streamed parse outcomes.
+    pub(crate) writer: LiteralParseWriter<'p, I>,
     /// Injected string-annotation parser port.
     pub(crate) port: &'p L,
 }
 
-impl<L> LiteralExpressionReader<'_, L>
+impl<L, I: ryo_language::Instruments> LiteralExpressionReader<'_, L, I>
 where
     L: LiteralExpressionPort,
 {
@@ -99,43 +97,17 @@ where
         let carrier = &mut file.buffers.text;
         let tokens = &mut file.buffers.positions;
         tokens.clear();
-        let mut whole =
-            if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
-                ryo_language::SyntaxCompleteness::Incomplete
-            } else {
-                syntax.completeness.lexical
-            };
-        for Numbered { id, node } in
-            NodeService.semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
-        {
-            if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
-                continue;
-            }
-            let outcome = self.parsed_as_annotation(&syntax, node, tokens, carrier);
-            if outcome == LiteralParseOutcome::Unavailable {
-                whole = ryo_language::SyntaxCompleteness::Incomplete;
-            }
-            rows.write(ryo_language::LiteralExpressionParseRow {
-                id: NodeService.node_cell(&syntax, id),
-                dialect: ModelNamesService.fixed_word(
-                    words,
-                    memo,
-                    ryo_language::NameText::from(PYTHON_STRING_ANNOTATION),
-                ),
-                outcome: ModelNamesService.fixed_word(
-                    words,
-                    memo,
-                    LiteralExpressionParsingService.outcome_name(outcome),
-                ),
-                file: syntax.file,
-                span: NodeService.span_at(&syntax, id),
+        let outcomes = NodeService
+            .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
+            .filter_map(|Numbered { id, node }| {
+                if !matches!(node, AnyNodeRef::ExprStringLiteral(_)) {
+                    return None;
+                }
+                Some(LiteralAnswer {
+                    id,
+                    outcome: self.parsed_as_annotation(&syntax, node, tokens, carrier),
+                })
             });
-        }
-        if whole == ryo_language::SyntaxCompleteness::Incomplete {
-            rows.partial(
-                ryo_language::ReportText::from(INCOMPLETE),
-                ryo_language::Missing::Any,
-            );
-        }
+        self.writer.parse_rows(&syntax, outcomes, words, memo, rows);
     }
 }
