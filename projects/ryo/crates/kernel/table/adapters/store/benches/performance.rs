@@ -41,6 +41,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<tables::PrepareReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::transformations::AnswersReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::transformations::ReceiveReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::OwnedReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::EncoderReplay>(&subject_dir)?;
     suite.finish()
 }
 

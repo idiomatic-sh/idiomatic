@@ -493,6 +493,7 @@ macro_rules! write_case {
     };
 }
 write_case!(PrepareReplay, "store.tables.prepare");
+write_case!(OwnedReplay, "store.table.owned");
 write_case!(WorkerReplay, "store.factory.worker");
 write_case!(FinishReplay, "store.writer.finish");
 
@@ -551,29 +552,39 @@ fn pack_file(
     )
 }
 
-/// Pack one real worker table and read the resulting block without assembling a population.
-pub(crate) struct PackReplay;
-impl ReplayCase<RecordingKit> for PackReplay {
-    const OPERATION: OperationId = OperationId::new("store.tables.pack");
-    type Prepared = (MeasuredStore, MeasuredTable);
-    type Expected = Vec<u64>;
-    type Output<'a> = Result<PackedTable, TableError>;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        captured_table(capture, Self::OPERATION, kit.at_point("store.tables.pack"))
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        pack_file(state, 3_u64)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        verify_file_rows(3_u64, expected, actual.as_ref().ok(), checks);
-    }
+/// Read every packed key after running the selected pack stage.
+macro_rules! pack_case {
+    ($case:ident,$point:literal) => {
+        #[doc=concat!("Verify packed file and key cells after ",$point,".")]
+        pub(crate) struct $case;
+        impl ReplayCase<RecordingKit> for $case {
+            const OPERATION: OperationId = OperationId::new($point);
+            type Prepared = (MeasuredStore, MeasuredTable);
+            type Expected = Vec<u64>;
+            type Output<'a> = Result<PackedTable, TableError>;
+            fn prepare(
+                capture: &Capture,
+                kit: RecordingKit,
+            ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+                captured_table(capture, Self::OPERATION, kit.at_point($point))
+            }
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                pack_file(state, 3_u64)
+            }
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                verify_file_rows(3_u64, expected, actual.as_ref().ok(), checks);
+            }
+        }
+    };
 }
+pack_case!(PackReplay, "store.tables.pack");
+pack_case!(EncoderReplay, "store.pack.slice");
 
 /// Omit the second descriptor on a populated two-column table.
 pub(crate) struct ShortPackReplay;

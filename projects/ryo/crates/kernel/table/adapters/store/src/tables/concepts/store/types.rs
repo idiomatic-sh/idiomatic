@@ -20,6 +20,8 @@ use std::rc::Rc;
 /// Encodes worker tables into immutable sendable `PackedTable` blocks.
 #[derive(Debug)]
 pub(crate) struct PackService<I> {
+    /// Encoder for column slices passed to the packer.
+    pub(super) encoder: crate::tables::concepts::packed_words::service::WordEncoder<I>,
     /// Worker room service interning schemas and canonical empty packed blocks.
     pub(super) rooms: Rc<RoomService<I>>,
     /// Population service materializing multi-piece populations on pack.

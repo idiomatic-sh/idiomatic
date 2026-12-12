@@ -149,20 +149,25 @@ impl<P: ColumnPool, I: Instruments> TableService<P, I> {
         columns: Vec<Vec<CellWord>>,
         retained_cells: Count,
     ) -> WorkerTable<P, I> {
-        let width = Count::from(shape_columns(&shape).len());
-        let indexes = self.context.indexes.new_kept(width);
-        let id = TableId(self.context.rooms.next_stamp());
-        WorkerTable::from_inner(Rc::new(WorkerTableInner {
-            id,
-            storage: TableStorage::Owned(OwnedInner {
-                shape,
-                rows,
-                columns,
-                indexes,
-                retained_cells,
-            }),
-            context: Rc::clone(&self.context),
-        }))
+        self.context.instruments.measure(
+            crate::tables::types::StorePoint::TableOwned.into(),
+            || {
+                let width = Count::from(shape_columns(&shape).len());
+                let indexes = self.context.indexes.new_kept(width);
+                let id = TableId(self.context.rooms.next_stamp());
+                WorkerTable::from_inner(Rc::new(WorkerTableInner {
+                    id,
+                    storage: TableStorage::Owned(OwnedInner {
+                        shape,
+                        rows,
+                        columns,
+                        indexes,
+                        retained_cells,
+                    }),
+                    context: Rc::clone(&self.context),
+                }))
+            },
+        )
     }
 
     /// Wraps a shared `FilledInner` in a `WorkerTable`.
