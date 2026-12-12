@@ -224,3 +224,19 @@ fn captured_terminal_strips_styles_from_answers_and_streams() {
         .expect("open stream");
     assert_eq!(dest.take(), b"value-stream");
 }
+
+/// A missing payload must leave a useful message with or without a source location.
+#[test]
+fn panic_details_preserve_location_and_identify_non_text_payloads() {
+    let at = std::panic::Location::caller();
+    assert_eq!(
+        super::panic_detail(Some(at), Some("bad input")),
+        format!(" at {}:{}: bad input", at.file(), at.line()),
+        "the original location and message are retained"
+    );
+    assert_eq!(
+        super::panic_detail(None, None),
+        ": panic with a non-text payload",
+        "an opaque payload still explains the internal error"
+    );
+}

@@ -161,22 +161,22 @@ pub(crate) fn unwritten(failed: &std::io::Error) -> Outcome {
 /// Says that the command panicked: what happened, where, and where to report it, on stderr,
 /// in place of Rust's own text; the command then ends as [`Outcome::Error`].
 pub(crate) fn panicked(panic: &std::panic::PanicHookInfo<'_>) {
-    let place = panic
-        .location()
-        .map(|location| format!(" at {}:{}", location.file(), location.line()))
-        .unwrap_or_default();
-    let message = panic
-        .payload()
-        .downcast_ref::<&str>()
-        .map(|text| (*text).to_owned())
-        .or_else(|| panic.payload().downcast_ref::<String>().cloned())
-        .unwrap_or_default();
+    let detail = panic_detail(panic.location(), panic.payload_as_str());
     // Nothing is left to say when stderr is gone.
     let _ignored: std::io::Result<()> = writeln!(
         std::io::stderr(),
-        "error: internal error in {} {}{place}: {message}\nhelp: this is a bug; please report it, with the command line you ran: {}/issues/new",
+        "error: internal error in {} {}{detail}\nhelp: this is a bug; please report it, with the command line you ran: {}/issues/new",
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION"),
         env!("CARGO_PKG_REPOSITORY"),
     );
+}
+
+/// Preserve the location when supplied and explain a non-text panic payload.
+fn panic_detail(location: Option<&std::panic::Location<'_>>, payload: Option<&str>) -> String {
+    let message = payload.unwrap_or("panic with a non-text payload");
+    match location {
+        Some(at) => format!(" at {}:{}: {message}", at.file(), at.line()),
+        None => format!(": {message}"),
+    }
 }
