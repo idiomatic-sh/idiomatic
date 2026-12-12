@@ -448,6 +448,11 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
         "${{ github.event_name == 'pull_request' && 'pr-test --diff \"origin/${BASE_REF:-main}\"' || 'pr-main' }}"
     )
     test_step = next(step for step in linux_steps if step.get("run") == expected_test_run)
+    lint_step = linux_steps[linux_steps.index(test_step) - 1]
+    assert lint_step.get("id") == "product_lint"
+    assert test_step.get("if") == "${{ !cancelled() && (steps.product_lint.outcome == 'success' || steps.product_lint.outcome == 'failure') }}"
+    assert not lint_step.get("continue-on-error")
+    assert not test_step.get("continue-on-error")
     assert test_step.get("env") == {"BASE_REF": "${{ github.base_ref }}"}
 
 
@@ -684,7 +689,16 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}
         pr_main_tools = [tid for tid, t in product_tools.items() if "pr-main" in t["groups"]]
-        assert pr_main_tools == ["test-main"], (product, pr_main_tools)
+        expected_main_tools = ["test-main"]
+        if product == "ryo":
+            for tool_id in ("component-replays", "component-timings"):
+                tool = product_tools[tool_id]
+                assert {"pr-main", "pr-test"} <= set(tool["groups"])
+                assert "target" not in tool
+                script = tool_id.replace("-", "_")
+                assert tool["run"] == ["python3", f"../../ci/scripts/checks/{script}.py"]
+                expected_main_tools.append(tool_id)
+        assert pr_main_tools == expected_main_tools, (product, pr_main_tools)
         assert product_tools["test-main"]["run"] == expected_main_run, product
         assert "target" not in product_tools["test-main"], product
         affected_tool = product_tools["test-affected"]
