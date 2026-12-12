@@ -116,7 +116,7 @@ where
 pub(crate) struct ScanObserved([u64; 7], Vec<FileAnswers<BenchStore>>);
 
 /// Check each binding separately, including empty and partial answers.
-fn verify_rows(
+fn verify_rows<const N: usize>(
     expected: &[(String, PublishedRows)],
     actual: &[FileAnswers<BenchStore>],
 ) -> Result<(), ReplayError> {
@@ -124,12 +124,17 @@ fn verify_rows(
         return Err(ReplayError::new("missing or extra file answers"));
     }
     for (file, ((path, want), got)) in expected.iter().zip(actual).enumerate() {
-        if got.rules.len() != want.len() {
+        // Only the single-binding case projects the first result. The full
+        // scan must account for every binding in the independent reference.
+        let expected_bindings = if N == 1 { &want[..1] } else { &want[..] };
+        if expected_bindings.len() != N || got.rules.len() != N {
             return Err(ReplayError::new(format!(
                 "file {file}: wrong binding count"
             )));
         }
-        for (binding, (rows_expected, outcome)) in want.iter().zip(&got.rules).enumerate() {
+        for (binding, (rows_expected, outcome)) in
+            expected_bindings.iter().zip(&got.rules).enumerate()
+        {
             let matches = match &outcome.answer {
                 RuleAnswer::Empty { partial } => partial.is_empty() && rows_expected.is_empty(),
                 RuleAnswer::Rows {
@@ -334,11 +339,14 @@ pub(crate) fn carry_files_into_handovers(
 }
 
 /// Runs one `share` + `open` + `scan` batch over all 3 rules, optionally inside `bencher`.
-fn run_scan_all<I>(state: &ScanPrepared<I>, bencher: Option<Bencher<'_, '_>>) -> ScanObserved
+fn run_scan_all<I, const N: usize>(
+    state: &ScanPrepared<I>,
+    bencher: Option<Bencher<'_, '_>>,
+) -> ScanObserved
 where
     I: Instruments,
 {
-    let enabled = [0_usize, 1, 2].map(|idx| EnabledRule {
+    let enabled = std::array::from_fn::<_, N, _>(|idx| EnabledRule {
         binding: BindingPlace(Count::from(idx)),
         syntax: SyntaxGate::AnySyntax,
         rows: RowKeeping::EveryRow,
@@ -349,7 +357,8 @@ where
         RootPath::from("/repo".to_owned()),
         FileAnswers::default(),
     );
-    with_session(state, &state.1, &[0, 1, 2], |svc, scratch| {
+    let ordinals = std::array::from_fn::<_, N, _>(|idx| u32::try_from(idx).unwrap_or(u32::MAX));
+    with_session(state, &state.1, &ordinals, |svc, scratch| {
         let retain = bencher.is_none();
         let mut run_once = || {
             let mut answers = Vec::new();
@@ -386,12 +395,16 @@ where
 }
 
 /// Replay `ScanService` (`share`, `open`, `scan`) across the four standard corpora.
-pub(crate) struct ScanReplay;
-impl<I> ReplayCase<I> for ScanReplay
+pub(crate) struct ScanReplay<const N: usize = 3>;
+impl<I, const N: usize> ReplayCase<I> for ScanReplay<N>
 where
     I: Instruments,
 {
-    const OPERATION: OperationId = OperationId::new("engine.scan.visit_and_publish");
+    const OPERATION: OperationId = if N == 1 {
+        OperationId::new("engine.scan.rule.coverage")
+    } else {
+        OperationId::new("engine.scan.visit_and_publish")
+    };
     type Prepared = ScanPrepared<I>;
     type Expected = ScanExpected;
     type Output<'a>
@@ -402,6 +415,19 @@ where
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if N == 1 {
+            let (word, file) = crate::corpus::select_file(capture, Branch::Match)?;
+            let rows = expected_rows(&file, 0, word.as_bytes())?;
+            let published =
+                u64::try_from(rows[0].len()).map_err(|err| ReplayError::new(err.to_string()))?;
+            return Ok(Preparation {
+                expected: (
+                    [1, published, 1, 1, 0, 0, 0],
+                    vec![(file.path.clone(), rows)],
+                ),
+                prepared: build_scan_state(build_engine_programs(&word), vec![file], kit)?,
+            });
+        }
         let fixture = decode_capture(capture)?;
         check_ops(
             capture,
@@ -431,7 +457,7 @@ where
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        run_scan_all(state, None)
+        run_scan_all::<_, N>(state, None)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -447,7 +473,10 @@ where
             "scan-carried-blocks",
         ];
         check_all(checks, &NAMES, &expected.0, &actual.0);
-        checks.check("scan-projected-rows", verify_rows(&expected.1, &actual.1));
+        checks.check(
+            "scan-projected-rows",
+            verify_rows::<N>(&expected.1, &actual.1),
+        );
     }
 }
 
@@ -457,7 +486,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
     if let Ok(state) = build_scan_state(build_engine_programs("target"), raw, Off) {
-        let _ignored = run_scan_all(&state, Some(bencher));
+        let _ignored = run_scan_all::<_, 3>(&state, Some(bencher));
     }
 }
 
