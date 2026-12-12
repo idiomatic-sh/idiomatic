@@ -9,9 +9,12 @@ use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 
 /// The `globset` matching adapter.
 #[derive(Debug)]
-pub(crate) struct PatternMatchingGlobsetAdapter;
+pub(crate) struct PatternMatchingGlobsetAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}
 
-impl PatternMatchingPort for PatternMatchingGlobsetAdapter {
+impl<I: ryo_language::Instruments> PatternMatchingPort for PatternMatchingGlobsetAdapter<I> {
     fn matches(
         &self,
         pattern: &Pattern,
@@ -31,16 +34,25 @@ impl PatternMatchingPort for PatternMatchingGlobsetAdapter {
         pattern: &Pattern,
         names: &[&EntryName],
     ) -> Result<Vec<Matching>, PatternMatchingError> {
-        let matcher = Matcher::try_from(&*pattern.0)?;
-        Ok(names
-            .iter()
-            .map(|name| {
-                if matcher.compiled.is_match(&*name.0) {
-                    Matching::Matches
-                } else {
-                    Matching::Differs
-                }
-            })
-            .collect())
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PatternMatchingGlobsetAdapter.match_batch)
+            )),
+            || {
+                let matcher = Matcher::try_from(&*pattern.0)?;
+                Ok(names
+                    .iter()
+                    .map(|name| {
+                        if matcher.compiled.is_match(&*name.0) {
+                            Matching::Matches
+                        } else {
+                            Matching::Differs
+                        }
+                    })
+                    .collect())
+            },
+        )
     }
 }

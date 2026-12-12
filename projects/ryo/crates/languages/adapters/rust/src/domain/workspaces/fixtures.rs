@@ -60,7 +60,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
                 std::mem::take(&mut looking.matches.wanted)
                     .into_iter()
                     .map(|comparison| {
-                        let matching = globset()
+                        let matching = globset(crate::fixtures::contract::QuietKit)
                             .matches(&comparison.pattern, &comparison.name)
                             .map_err(|err| Reason(err.to_string().into()));
                         (comparison, matching)
@@ -75,7 +75,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
             std::mem::take(&mut looking.platforms.wanted)
                 .into_iter()
                 .map(|platform| {
-                    let shown = cargo_platform().show(&platform);
+                    let shown = cargo_platform(crate::fixtures::contract::QuietKit).show(&platform);
                     (platform, shown)
                 }),
         );

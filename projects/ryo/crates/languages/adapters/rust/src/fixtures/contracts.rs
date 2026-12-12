@@ -61,7 +61,7 @@ where
     }
 
     fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
-        native(root.clone())
+        native(self.instruments, root.clone())
     }
 
     fn matching(&self) -> &Self::Matching {
@@ -116,9 +116,9 @@ where
 pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
         manifest: toml(QuietKit),
-        matching: globset(),
+        matching: globset(QuietKit),
         scheduler: job_scheduler(),
-        conditions: cargo_platform(),
+        conditions: cargo_platform(QuietKit),
         notes: postcard(QuietKit),
         instruments: QuietKit,
     })

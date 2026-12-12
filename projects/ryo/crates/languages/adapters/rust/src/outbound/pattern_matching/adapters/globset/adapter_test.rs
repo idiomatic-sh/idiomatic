@@ -1,11 +1,12 @@
 //! The `globset` adapter of the matching port: the port's contract rows run through it, then the cases specific to it.
 
-use super::adapter::PatternMatchingGlobsetAdapter;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
 use crate::domain::rust_targets::types::Pattern;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
+use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::pattern_matching::fixtures::contract::check;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort as _;
 
@@ -43,12 +44,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((pattern, text): Input) -> Result<Value, Failure> {
-    PatternMatchingGlobsetAdapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
+    globset(QuietKit).matches(&Pattern(pattern.into()), &EntryName(text.into()))
 }
 
 #[test]
 fn succeeds() {
-    check(&PatternMatchingGlobsetAdapter);
+    check(&globset(QuietKit));
     run(CASES, Word::Succeeds, subject);
 }
 

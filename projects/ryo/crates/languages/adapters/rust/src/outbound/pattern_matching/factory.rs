@@ -5,6 +5,11 @@
 
 /// The `globset` matching adapter.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn globset() -> impl crate::outbound::pattern_matching::interface::PatternMatchingPort {
-    super::adapters::globset::adapter::PatternMatchingGlobsetAdapter
+pub(crate) fn globset<I>(
+    instruments: I,
+) -> impl crate::outbound::pattern_matching::interface::PatternMatchingPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::globset::adapter::PatternMatchingGlobsetAdapter { instruments }
 }

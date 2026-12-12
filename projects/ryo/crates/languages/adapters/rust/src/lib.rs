@@ -73,7 +73,7 @@ where
     }
 
     fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
-        native(root.clone())
+        native(self.instruments.clone(), root.clone())
     }
 
     fn matching(&self) -> &Self::Matching {
@@ -121,9 +121,9 @@ where
 {
     ProjectContract::new(RustProjectPorts {
         manifest: toml(instruments.clone()),
-        matching: globset(),
+        matching: globset(instruments.clone()),
         scheduler: job_scheduler(),
-        conditions: cargo_platform(),
+        conditions: cargo_platform(instruments.clone()),
         notes: postcard(instruments.clone()),
         instruments,
     })

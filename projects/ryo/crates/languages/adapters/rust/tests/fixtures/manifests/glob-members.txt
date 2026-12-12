@@ -1,0 +1,2 @@
+[[File("Cargo.toml"), File("member-a/Cargo.toml")], [File("Cargo.toml"), File("member-b/Cargo.toml")]]
+partials None

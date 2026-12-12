@@ -20,16 +20,18 @@ use ryo_language::RootPath;
 
 /// The `native` repository adapter.
 #[derive(Debug)]
-pub(crate) struct RepositoryNativeAdapter {
+pub(crate) struct RepositoryNativeAdapter<I> {
+    /// Kit chosen by the provider composition root.
+    instruments: I,
     /// The root of the repository, as the run names it.
     root: RootPath,
 }
 
-impl RepositoryNativeAdapter {
+impl<I> RepositoryNativeAdapter<I> {
     /// The adapter over the files below `root`.
     #[must_use = "discarding the returned value drops computed data"]
-    pub(crate) const fn new(root: RootPath) -> Self {
-        Self { root }
+    pub(crate) const fn new(instruments: I, root: RootPath) -> Self {
+        Self { instruments, root }
     }
 
     /// `path` placed under the root, where `path` is relative and may be empty.
@@ -105,9 +107,16 @@ fn read(path: &Path) -> Section<FileText> {
     }
 }
 
-impl RepositoryPort for RepositoryNativeAdapter {
+impl<I: ryo_language::Instruments> RepositoryPort for RepositoryNativeAdapter<I> {
     fn text(&self, path: &RepoPath) -> Section<FileText> {
-        read(&self.placed_under(path))
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RepositoryNativeAdapter.text)
+            )),
+            || read(&self.placed_under(path)),
+        )
     }
 
     fn entries(&self, directory: &RepoPath) -> Entries {

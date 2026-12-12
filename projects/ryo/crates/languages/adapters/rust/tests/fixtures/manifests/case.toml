@@ -1,6 +1,6 @@
 corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
 engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
-producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented."
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented. Glob membership hand-checked against the workspace pattern. Missing member diagnostic recorded from the native repository replay."
 
 [[files]]
 path = "analyzed_source.txt"
@@ -93,7 +93,50 @@ path = "toml-valid.txt"
 roles = ["expected"]
 sha256 = "2f95f582a77f9005d06167d23e19d3d00a5a1b4beb4fc388c64f164fe30ba113"
 
+[[files]]
+path = "glob/Cargo.toml"
+roles = ["input"]
+sha256 = "7633d4bfbd41fde9793b4a31ceb79e8691fb4bbb60a4f9f410b317d633a025e1"
+
+[[files]]
+path = "glob/member-a/Cargo.toml"
+roles = ["input"]
+sha256 = "f189593bc1146399a3f326842c9ae3aaa359426a7159a9bdaca2431bf9240960"
+
+[[files]]
+path = "glob/member-b/Cargo.toml"
+roles = ["input"]
+sha256 = "cfa863c896ecb1c28e9631d20c3f4b428f32546d23ed391ff521beac28e45073"
+
+[[files]]
+path = "glob/other/Cargo.toml"
+roles = ["input"]
+sha256 = "f51f168f8e6b5d92c74bb26ee7ba799e94d6e5e6adb5f6e24fb25d6cecdd0893"
+
+[[files]]
+path = "glob-members.txt"
+roles = ["expected"]
+sha256 = "2918b325815b6c08b5aa7b85bca9f23f2aa8a9a6552a1e4335dffce8f88927bf"
+
+[[files]]
+path = "missing-member/Cargo.toml"
+roles = ["input"]
+sha256 = "ad10177e2b885e5c88dd108399f8cdffac32eba84f8c97dea38ebe61fcde29e7"
+
+[[files]]
+path = "missing-member/member-a/src/lib.rs"
+roles = ["input"]
+sha256 = "cf07b114ec58e80d037edba0e9c802349cbd751efc0f2093999d043f18574f8d"
+
+[[files]]
+path = "missing-member.txt"
+roles = ["expected"]
+sha256 = "2d025a283defe5f43b3f2bf4428d82b1707f19a855c371c3ee05e6bb5c322b03"
+
 [components]
+"project.repository_text" = "src/outbound/repository/adapters/native/adapter.rs"
+"project.match_batch" = "src/outbound/pattern_matching/adapters/globset/adapter.rs"
+"project.platform" = "src/outbound/conditions/adapters/cargo_platform/adapter.rs"
 "parser.toml.valid" = "src/outbound/manifest/adapters/toml/adapter.rs"
 "parser.toml.invalid" = "src/outbound/manifest/adapters/toml/adapter.rs"
 "manifest.analyzed_source" = "src/domain/links/collections/links/analyzed_source/item.rs"
@@ -104,6 +147,9 @@ sha256 = "2f95f582a77f9005d06167d23e19d3d00a5a1b4beb4fc388c64f164fe30ba113"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
 [operations]
+"project.repository_text" = 1
+"project.match_batch" = 1
+"project.platform" = 1
 "parser.toml.valid" = 1
 "parser.toml.invalid" = 1
 "manifest.analyzed_source" = 1
@@ -114,6 +160,9 @@ sha256 = "2f95f582a77f9005d06167d23e19d3d00a5a1b4beb4fc388c64f164fe30ba113"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"project.repository_text" = "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text"
+"project.match_batch" = "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch"
+"project.platform" = "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show"
 "parser.toml.valid" = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
 "parser.toml.invalid" = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
 "manifest.analyzed_source" = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
@@ -171,6 +220,24 @@ point = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdap
 calls = 1
 counts = {}
 
+[[points]]
+operation = "project.platform"
+point = "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.match_batch"
+point = "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project.repository_text"
+point = "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "parser.toml.valid" = ["project-answer"]
 "parser.toml.invalid" = ["project-answer"]
@@ -180,3 +247,6 @@ counts = {}
 "manifest.manifest_diagnostic" = ["project-answer"]
 "manifest.package_dependency" = ["project-answer"]
 "manifest.workspace_member" = ["project-answer"]
+"project.match_batch" = ["project-answer"]
+"project.platform" = ["project-answer"]
+"project.repository_text" = ["project-answer"]
