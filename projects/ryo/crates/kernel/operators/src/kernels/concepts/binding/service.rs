@@ -281,9 +281,9 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
         _kinds: &[CellWord],
         symbols: &mut impl Intern,
     ) -> Result<PreparedStep, OperatorFault> {
-        use crate::compare::concepts::binding::interface::SelectBinding as _;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
         use crate::compare::concepts::binding::service::begin_select;
+        use crate::compare::concepts::select_binding::interface::SelectBinding as _;
         use crate::kernels::concepts::select::interface::SelectionPlanning as _;
         use crate::kernels::concepts::select::service as select_kernel;
         use crate::kernels::service::{compare_of, instruments_of};

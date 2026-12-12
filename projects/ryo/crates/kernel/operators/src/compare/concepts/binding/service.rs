@@ -574,7 +574,7 @@ fn reduce_list_frame<'a>(
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::SelectBinding for Owner
+    crate::compare::concepts::select_binding::interface::SelectBinding for Owner
 {
     fn bind_select_step(
         &self,

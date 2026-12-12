@@ -227,9 +227,9 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 
 #[test]
 fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
-    use super::interface::SelectBinding as _;
     use super::schema::SelectBindStep;
     use super::service::begin_select;
+    use crate::compare::concepts::select_binding::interface::SelectBinding as _;
     use crate::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
     let kit = instrumentation::recording::Recorder::default();
     let kernels = crate::test_worker::kernels(kit.clone());
