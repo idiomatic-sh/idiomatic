@@ -83,7 +83,7 @@ roles = ["expected"]
 sha256 = "61515911418512327d0c3b0928dcc63e3ce48f243255df375d9f7f61489833cb"
 
 [[files]]
-path = "toml-valid/Cargo.toml"
+path = "toml-valid/Cargo.toml.fixture"
 roles = ["input"]
 sha256 = "c14630cf0d3ea8be17d145a82f158f47b642c6a0364ac75e09a196521f062ac6"
 
@@ -94,22 +94,22 @@ roles = ["expected"]
 sha256 = "2f95f582a77f9005d06167d23e19d3d00a5a1b4beb4fc388c64f164fe30ba113"
 
 [[files]]
-path = "glob/Cargo.toml"
+path = "glob/Cargo.toml.fixture"
 roles = ["input"]
 sha256 = "7633d4bfbd41fde9793b4a31ceb79e8691fb4bbb60a4f9f410b317d633a025e1"
 
 [[files]]
-path = "glob/member-a/Cargo.toml"
+path = "glob/member-a/Cargo.toml.fixture"
 roles = ["input"]
 sha256 = "f189593bc1146399a3f326842c9ae3aaa359426a7159a9bdaca2431bf9240960"
 
 [[files]]
-path = "glob/member-b/Cargo.toml"
+path = "glob/member-b/Cargo.toml.fixture"
 roles = ["input"]
 sha256 = "cfa863c896ecb1c28e9631d20c3f4b428f32546d23ed391ff521beac28e45073"
 
 [[files]]
-path = "glob/other/Cargo.toml"
+path = "glob/other/Cargo.toml.fixture"
 roles = ["input"]
 sha256 = "f51f168f8e6b5d92c74bb26ee7ba799e94d6e5e6adb5f6e24fb25d6cecdd0893"
 
@@ -119,14 +119,14 @@ roles = ["expected"]
 sha256 = "2918b325815b6c08b5aa7b85bca9f23f2aa8a9a6552a1e4335dffce8f88927bf"
 
 [[files]]
-path = "missing-member/Cargo.toml"
+path = "missing-member/Cargo.toml.fixture"
 roles = ["input"]
 sha256 = "ad10177e2b885e5c88dd108399f8cdffac32eba84f8c97dea38ebe61fcde29e7"
 
 [[files]]
 path = "missing-member/member-a/src/lib.rs"
 roles = ["input"]
-sha256 = "cf07b114ec58e80d037edba0e9c802349cbd751efc0f2093999d043f18574f8d"
+sha256 = "0781734eb181f7336e8f59119718fa02d1f3471f4064bbdf5304268d4485230a"
 
 [[files]]
 path = "missing-member.txt"

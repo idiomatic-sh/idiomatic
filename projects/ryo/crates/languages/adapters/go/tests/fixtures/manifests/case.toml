@@ -88,7 +88,7 @@ roles = ["expected"]
 sha256 = "d42f76617153cb8face3616f83997d113bb6a78d9538ca1488a6065af56b5b43"
 
 [[files]]
-path = "gomod-valid/go.mod"
+path = "gomod-valid/go.mod.fixture"
 roles = ["input"]
 sha256 = "2476480bc6f4a6faa769640327d17ee7ae42da2d5dd8a94cfb22bab880bcb776"
 

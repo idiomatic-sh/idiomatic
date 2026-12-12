@@ -884,11 +884,9 @@ pub(super) fn load_replay_manifest(
         .join(folder);
     let mut raw = Vec::new();
     collect_files(&root, &root, &mut raw);
-    for (path, bytes) in &raw {
-        let name = format!("{folder}/{path}");
-        if capture.file(&name).map_err(|error| error.to_string())? != bytes {
-            return Err(format!("manifest input changed during preparation: {name}"));
-        }
+    for (path, bytes) in &mut raw {
+        *path =
+            ryo_replay::rows::manifest_input(Some((capture, folder)), std::mem::take(path), bytes)?;
     }
     Ok(load_manifest_case(language, &raw))
 }

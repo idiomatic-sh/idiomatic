@@ -83,37 +83,37 @@ roles = ["expected"]
 sha256 = "c977ccc17ca21e05185520b0b1aa5ce17dbdb7001d4783b879b7599d8d1515cd"
 
 [[files]]
-path = "npm-valid/package.json"
+path = "npm-valid/package.json.fixture"
 roles = ["input"]
 sha256 = "81605aeb7d27d8c1c7ad8fce7e384188d7d1fd557c5bc0ae08059da6312c74b4"
 
 [[files]]
-path = "bun-valid/package.json"
+path = "bun-valid/package.json.fixture"
 roles = ["input"]
 sha256 = "47d41eed6346325083d8ddd5a920a86ea37e0613929af481968d5797a787ba66"
 
 [[files]]
-path = "bun-invalid/package.json"
+path = "bun-invalid/package.json.fixture"
 roles = ["input"]
 sha256 = "2ab238ed25ac77a8ff7af46b61c1fbb06f91eb01d540ae09a730f0cac4125a6e"
 
 [[files]]
-path = "pnpm-valid/pnpm-workspace.yaml"
+path = "pnpm-valid/pnpm-workspace.yaml.fixture"
 roles = ["input"]
 sha256 = "35a3f7741e6f49422c237eb17b1c85491184c8ba7d43f8b6dcc337c1394ff645"
 
 [[files]]
-path = "pnpm-valid/package.json"
+path = "pnpm-valid/package.json.fixture"
 roles = ["input"]
 sha256 = "a39fb0f79f857b29b4539923c9710613e09e10b04950f374dbe2e88bde16e2ff"
 
 [[files]]
-path = "pnpm-invalid/pnpm-workspace.yaml"
+path = "pnpm-invalid/pnpm-workspace.yaml.fixture"
 roles = ["input"]
 sha256 = "fa9448327a131e1cf57f22466303ca7e3482f25c283c818e2b87931199787c8a"
 
 [[files]]
-path = "tsconfig-valid/tsconfig.json"
+path = "tsconfig-valid/tsconfig.json.fixture"
 roles = ["input"]
 sha256 = "2cdc96e5af7b2ad6bf9c6c9842448d7d26a832cc86fc2aff72044f395144c876"
 
@@ -128,7 +128,7 @@ roles = ["input"]
 sha256 = "b40dedde60828bf61d1fadbfc3bb7ea2e0421e9511d22f1b5fb44ae5ba07dbb3"
 
 [[files]]
-path = "tsconfig-invalid/tsconfig.json"
+path = "tsconfig-invalid/tsconfig.json.fixture"
 roles = ["input"]
 sha256 = "a6fb08fda1acb957b6116bd37811a1fe41a01611c0631edbf786d6889a27a55c"
 
@@ -169,7 +169,7 @@ roles = ["expected"]
 sha256 = "e45322a941979272f6c6a6a5924588949b4c1272be2c3805f0f87a5af8d44f69"
 
 [[files]]
-path = "npm-invalid/package.json"
+path = "npm-invalid/package.json.fixture"
 roles = ["input"]
 sha256 = "30beb57fd702809fea8d1934b5e0c00407bb443f607054a1fcbc45eecde40fad"
 

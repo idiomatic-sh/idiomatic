@@ -93,47 +93,47 @@ roles = ["expected"]
 sha256 = "cd7bf492ca56aa70354bf2a9ddd1e9f47555be5077c3226ffda6cac6ec701be0"
 
 [[files]]
-path = "pep621-valid/pyproject.toml"
+path = "pep621-valid/pyproject.toml.fixture"
 roles = ["input"]
 sha256 = "61641c3d47a77349a99e2bcd61a6460db6231420d25c1f857624850007f665af"
 
 [[files]]
-path = "poetry-valid/pyproject.toml"
+path = "poetry-valid/pyproject.toml.fixture"
 roles = ["input"]
 sha256 = "cf5dfb56ee95313f35a1705d46a380b23f99ac81401a400ed23e387b1d691784"
 
 [[files]]
-path = "poetry-invalid/pyproject.toml"
+path = "poetry-invalid/pyproject.toml.fixture"
 roles = ["input"]
 sha256 = "63e0cdac22fc9141cb5d8e081061b33f0a0b606cf909b7bbd9478ecc5d610ad7"
 
 [[files]]
-path = "uv-valid/pyproject.toml"
+path = "uv-valid/pyproject.toml.fixture"
 roles = ["input"]
 sha256 = "9711a69dfceb7379a01b705d978e396b5aa5b31facf8cd329d7ae05a81f68e80"
 
 [[files]]
-path = "uv-invalid/pyproject.toml"
+path = "uv-invalid/pyproject.toml.fixture"
 roles = ["input"]
 sha256 = "38680357d901ed305aed65b3ffe7790c952a1f161cf7ce91984f288256df2d38"
 
 [[files]]
-path = "pip-valid/requirements.txt"
+path = "pip-valid/requirements.txt.fixture"
 roles = ["input"]
 sha256 = "da383f152caa6f4e01ce843a19746994fc5475122fdb846374d868ce91236dab"
 
 [[files]]
-path = "pip-invalid/requirements.txt"
+path = "pip-invalid/requirements.txt.fixture"
 roles = ["input"]
 sha256 = "f8cb3baf12c313579bcd24d3a2863c658927bf696068f16129d53775d6d2c9c4"
 
 [[files]]
-path = "pipenv-valid/Pipfile"
+path = "pipenv-valid/Pipfile.fixture"
 roles = ["input"]
 sha256 = "27348c51f0abe51c6211cecbd421bd8b259e19d76373d80654fb9e8ee4b3157e"
 
 [[files]]
-path = "pipenv-invalid/Pipfile"
+path = "pipenv-invalid/Pipfile.fixture"
 roles = ["input"]
 sha256 = "b305875e6d7eb1eb954c0cd5a5e4161bac9e83a856865a8f6c7bef1112f95af8"
 
