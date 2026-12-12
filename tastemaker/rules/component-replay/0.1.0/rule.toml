@@ -1,0 +1,121 @@
+description = "Every executable component placed by this spec has its own captured replay operation."
+why = "Performance iteration needs a reproducer for the exact component. A containing service or an identically named component in a sibling package cannot supply its capture."
+
+query = '''
+param roles: set<string>;
+let files = project(from="filesystem.file", columns=["path"]);
+let member-sources = capture(from=files, path="path", pattern="{*crate}/src/{*role}", captures=["crate", "role"]);
+let root-sources = capture(from=files, path="path", pattern="src/{*role}", captures=["role"]);
+let top-sources = extend(from=root-sources, values={"crate": "/"});
+let sources = union(left=member-sources, right=top-sources);
+let wanted = select * from sources where glob_any(role, $roles);
+let member-fixtures = capture(from=files, path="path", pattern="{*crate}/tests/fixtures/{*case}/case.toml", captures=["crate", "case"]);
+let root-fixtures = capture(from=files, path="path", pattern="tests/fixtures/{*case}/case.toml", captures=["case"]);
+let top-fixtures = extend(from=root-fixtures, values={"crate": "/"});
+let fixtures = union(left=member-fixtures, right=top-fixtures);
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "kind", "key", "decoded"]);
+let standard = select id, owner from "mapping" where kind = "standard";
+let roots = antijoin(left=standard, right=entries, left-on=["owner"], right-on=["occurrence"]);
+let sections = select e.file as file, e.key as key, e.kind as kind, e.occurrence as occurrence from entries as e join roots as r on e.owner = r.id;
+let tables = select e.file as file, e.key as section, m.id as id from sections as e join "mapping" as m on e.occurrence = m.owner where e.kind = "mapping";
+let fields = select t.file as file, t.section as section, e.key as operation, e.decoded as value, e.kind as kind from tables as t join entries as e on t.id = e.owner;
+let components = select * from fields where section = "components" and kind = "string";
+let operations = select * from fields where section = "operations" and kind = "integer";
+let declared = select c.file as file, c.operation as operation, c.value as source from components as c join operations as o on c.file = o.file where c.operation = o.operation;
+let scoped = select f.crate as crate, d.operation as operation, d.source as source from fixtures as f join declared as d on f.path = d.file;
+let claims = capture(from=scoped, path="source", pattern="src/{*role}", captures=["role"]);
+let conflicts = select a.crate as crate, a.operation as operation from claims as a join claims as b on a.operation = b.operation where a.crate = b.crate and a.role != b.role;
+let unique = antijoin(left=claims, right=conflicts, left-on=["crate","operation"], right-on=["crate","operation"]);
+let missing = antijoin(left=wanted, right=unique, left-on=["crate","role"], right-on=["crate","role"]);
+emit missing subject "path" key("path");
+'''
+
+[params]
+roles = { type = "set<string>", description = "Crate-relative executable placements beneath src selected by the enclosing architecture spec." }
+
+[diagnostic]
+primary = "path"
+message = "component {path} lacks an independently selected capture operation"
+help = "Record this crate-relative source path under [components] using a distinct [operations] key. Register the replay with the crate's performance target and verify its result and production entry span."
+
+[given]
+include = ["**"]
+params.roles = ["**/service.rs", "**/item.rs", "**/adapter.rs"]
+
+[[scenarios]]
+id = "nested-components-share-fixture"
+scenario = "Each component keeps its own selectable operation when fixture files are shared."
+given.files.'demo/src/work/service.rs' = ''
+given.files.'demo/src/work/concepts/leaf/service.rs' = ''
+given.files.'demo/tests/fixtures/work/sample/case.toml' = """
+[components]
+parent = "src/work/service.rs"
+leaf = "src/work/concepts/leaf/service.rs"
+[operations]
+parent = 1
+leaf = 2
+"""
+
+[[scenarios]]
+id = "parent-and-foreign-capture"
+scenario = "An arbitrarily deep addition and a new collection item need their own operations."
+given.files.'one/src/work/service.rs' = ''
+given.files.'one/src/work/concepts/group/concepts/deeper/service.rs' = ''
+given.files.'one/src/catalog/collections/ops/novel/item.rs' = ''
+given.files.'one/tests/fixtures/work/sample/case.toml' = """
+[components]
+parent = "src/work/service.rs"
+[operations]
+parent = 1
+"""
+given.files.'two/tests/fixtures/work/sample/case.toml' = """
+[components]
+leaf = "src/work/concepts/group/concepts/deeper/service.rs"
+[operations]
+leaf = 1
+"""
+then.findings = [{ path = "one/src/work/concepts/group/concepts/deeper/service.rs" }, { path = "one/src/catalog/collections/ops/novel/item.rs" }]
+
+[[scenarios]]
+id = "same-operation-cannot-cover-two-components"
+scenario = "Reusing a selector for different components across manifests is ambiguous."
+given.files.'src/a/adapter.rs' = ''
+given.files.'src/b/adapter.rs' = ''
+given.files.'tests/fixtures/work/one/case.toml' = """
+[components]
+read = "src/a/adapter.rs"
+[operations]
+read = 1
+"""
+given.files.'tests/fixtures/work/two/case.toml' = """
+[components]
+read = "src/b/adapter.rs"
+[operations]
+read = 1
+"""
+then.findings = [{ path = "src/a/adapter.rs" }, { path = "src/b/adapter.rs" }]
+
+[[scenarios]]
+id = "unmatched-selector"
+scenario = "Spelling the component path in a comment or an unregistered operation leaves the component uncovered."
+given.files.'src/x/item.rs' = ''
+given.files.'src/x/types.rs' = ''
+given.files.'tests/fixtures/work/sample/case.toml' = """
+[components]
+missing = "src/x/item.rs"
+[operations]
+something_else = 1
+"""
+then.findings = [{ path = "src/x/item.rs" }]
+
+[[scenarios]]
+id = "nested-table-is-not-a-capture"
+scenario = "A table of unrelated fixture metadata cannot declare a component."
+given.files.'src/a/service.rs' = ''
+given.files.'tests/fixtures/work/sample/case.toml' = """
+[other.components]
+leaf = "src/a/service.rs"
+[operations]
+leaf = 1
+"""
+then.findings = [{ path = "src/a/service.rs" }]

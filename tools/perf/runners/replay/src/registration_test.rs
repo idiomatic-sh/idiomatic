@@ -181,3 +181,31 @@ fn comparison_runs_the_resolved_relative_file() -> std::io::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn component_requires_its_own_first_measured_entry_and_reference_counts() {
+    let manifest =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point/case.toml");
+    let capture = Capture::load(&manifest).expect("load component capture");
+    let kit = RecordingKit::default();
+    let point = PointName::from("component.read");
+    let prepared = kit.enter(point);
+    kit.leave(prepared, &[]);
+    kit.begin_sample();
+    assert!(
+        kit.verify_points(&capture, OperationId::new("component-read"))
+            .is_err()
+    );
+    let entered = kit.enter(point);
+    kit.leave(entered, &[]);
+    kit.verify_points(&capture, OperationId::new("component-read"))
+        .expect("the component produced its reference count");
+    let wrong_source = kit
+        .verify_points(&capture, OperationId::new("wrong-component"))
+        .expect_err("a different component's point must fail");
+    assert!(wrong_source.to_string().contains("component-entry"));
+    let count_drift = kit
+        .verify_points(&capture, OperationId::new("extra-calls"))
+        .expect_err("an unexpected change in work must fail");
+    assert!(count_drift.to_string().contains("calls"));
+}

@@ -264,6 +264,13 @@ run = ["cargo", "test", "--release", "--locked", "-p", "idiomatic-sh-ryo-python"
 timeout-seconds = 1800
 
 [[tools]]
+id = "component-replays"
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Every selected component must reproduce its digest-pinned answers, point counts and entry span.
+run = ["python3", "../../ci/scripts/checks/component_replays.py"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "memory-allocation"
 groups = ["memory", "pr", "pr-test"]
 # Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)

@@ -6,6 +6,7 @@ specs = [
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.2", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
 ]
 rules = [
+  { rule = "idiomatic.arch/component-replay@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = ["**/service.rs", "**/collections/**/item.rs"] }, description = "Each executable placement has an independently runnable captured operation." },
   { rule = "idiomatic.ryo/service-takes-instruments@0.1.2", include = ["src/*/service.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Every domain service receives instruments through its constructor." },
   { rule = "idiomatic.ryo/native-module-declarations@0.1.0", include = ["tests/suites/contracts.rs", "tests/suites/allocations.rs", "tests/suites/*/contracts_suite.rs", "tests/suites/*/allocations_suite.rs", "tests/support.rs", "tests/support/*.rs", "src/*/collections/*.rs"], description = "Native suite, support, and collection index files contain only external module declarations." },
 ]
@@ -92,6 +93,18 @@ fn counts() {}
 files.'alpha/benches/suites/widget.rs' = '''
 impl ReplayCase for WidgetReplay {}
 '''
+
+files.'alpha/tests/fixtures/widget/small/case.toml' = '''
+[components]
+widget = "src/widget/service.rs"
+[operations]
+widget = 1
+[[files]]
+path = "answer.capture"
+roles = ["input", "expected"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+'''
+files.'alpha/tests/fixtures/widget/small/answer.capture' = ''
 
 [[scenarios]]
 id = 'clean-domain-crate-passes'

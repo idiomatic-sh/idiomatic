@@ -16,3 +16,31 @@ point = "sample.point"
 calls = 0
 counts = {}
 outcomes = { complete = 1 }
+
+[operations]
+component-read = 1
+wrong-component = 1
+extra-calls = 1
+
+[components]
+component-read = "src/registration_test.rs"
+wrong-component = "src/capture.rs"
+extra-calls = "src/registration_test.rs"
+
+[[points]]
+operation = "component-read"
+point = "component.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "wrong-component"
+point = "component.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "extra-calls"
+point = "component.read"
+calls = 2
+counts = {}

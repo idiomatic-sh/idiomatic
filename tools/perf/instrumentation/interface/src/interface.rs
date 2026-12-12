@@ -6,6 +6,7 @@ pub trait Instruments: Clone + Send + Sync + 'static {
     type Start;
 
     /// Open the named span on the current thread.
+    #[track_caller]
     fn enter(&self, point: PointName) -> Self::Start;
 
     /// Close the most recently opened span on its originating thread.

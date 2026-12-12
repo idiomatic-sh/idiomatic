@@ -5,6 +5,7 @@ specs = [
   { spec = "idiomatic.arch/sdk@0.3.1", include = ["."], description = "SDK resource structure and structural re-export boundary." },
 ]
 rules = [
+  { rule = "idiomatic.arch/component-replay@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "resources/**/entry.rs"] }, description = "Each executable placement has an independently runnable captured operation." },
   { rule = "idiomatic.ryo/the-sdk-picks-nothing-below@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs"], description = "The SDK passes caller choices down without silently picking defaults from below." },
 ]
 
