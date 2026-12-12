@@ -22,15 +22,14 @@ use ryo_language::{
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
-    LanguageBuild, LanguageConnection, LanguageError, LanguageNaming, LanguageNumber, LanguagePort,
-    LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NamedRequest,
-    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse, Recognition, RenderOutcome,
-    RenderRequest, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SymbolTableService, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, ToolMessage,
-    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    LanguageBuild, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName,
+    LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NamedRequest, NumberedWalk,
+    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectToRead, ProjectUse, Recognition, RenderOutcome, RenderRequest, Resolved,
+    RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService,
+    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, ToolMessage, TreeRead as _,
+    TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -393,7 +392,7 @@ impl WalkUseCase for ExtWalk {
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("ext"))

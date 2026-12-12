@@ -5,8 +5,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
-    FileFacts, FileId, FileTree, FileVisit, FrozenDictionary, LanguageNaming, NoteRequest,
-    Relation, SourcePath, WalkError, WalkRequest, layer, writer,
+    FileFacts, FileId, FileTree, FileVisit, FrozenDictionary, Relation, SourcePath, WalkError,
+    WalkRequest, layer, writer,
 };
 
 /// Result of running one walk and filling one relation.
@@ -80,8 +80,6 @@ where
             path,
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.0),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
         &mut builder,

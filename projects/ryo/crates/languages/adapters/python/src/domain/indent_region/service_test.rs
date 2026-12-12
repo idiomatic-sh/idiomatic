@@ -5,7 +5,7 @@ use super::service::IndentRegionService;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::ColumnSink;
-use crate::fixtures::contract::{EmptyProject, QuietKit};
+use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FileRows, FileTree, LanguageNaming, NoteRequest, SourcePath,
     Symbols, TableFill, VisitRequest, WalkRequest, layer, name_ref_literal,
@@ -39,17 +39,16 @@ fn subject(source: Input) -> Value {
     let mut reader = connection.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let named_refs = [&INDENT_REGION];
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("indent.py"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: ryo_language::WordRequest::Unwanted,
     };
     let mut column_count = 0_usize;
@@ -59,19 +58,8 @@ fn subject(source: Input) -> Value {
         let mut words = layer(&ryo_language::FrozenDictionary::default());
         let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
         let named_req = ryo_language::NamedRequest {
-            tree: file.tree,
             relations: &named_refs,
-            request: WalkRequest {
-                path: SourcePath::from("indent.py"),
-                file: FileId::from(0_u32),
-                source: ByteSlice::from(source),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Wanted,
-            },
-            project: &project,
             words: &mut words,
-            symbols: &mut Symbols::default(),
         };
         let results = file.facts.named(named_req, &mut sinks);
         assert_eq!(results.len(), 1_usize);

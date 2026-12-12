@@ -8,15 +8,14 @@ use super::service::MentionService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kinds;
 use crate::fixtures::contract::{
-    ColumnSink, EmptyProject, Expected, MentionExpectedRow, decode_columns, expected_rows, file,
-    name, node, span,
+    ColumnSink, Expected, MentionExpectedRow, decode_columns, expected_rows, file, name, node, span,
 };
 use crate::fixtures::contracts::walk;
 use crate::fixtures::decode::Cell;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, CellKind, FactSource, FieldRequest, FileFacts, FileId, FileRows, FileTree,
-    FileVisit, LanguageNaming, NamedRequest, NoteRequest, SourcePath, Symbols, WalkRequest,
+    FileVisit, NamedRequest, SourcePath, WalkRequest,
 };
 
 /// Mention input fixture bytes.
@@ -49,8 +48,6 @@ const EXPECTED: &[MentionExpectedRow] = &[
 
 /// Visitor invoking `FactSource::named` for `&MENTION`.
 struct MentionVisitor<'a> {
-    /// Original walk request.
-    request: WalkRequest<'a>,
     /// Source bytes being walked.
     source: &'a [u8],
     /// Display path for decoded cells.
@@ -71,17 +68,11 @@ impl FileVisit for MentionVisitor<'_> {
         F: FactSource,
     {
         let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
-        let mut symbols = Symbols::default();
-        let project = EmptyProject::default();
         let mut sink = ColumnSink::default();
         let results = file.facts.named(
             NamedRequest {
-                tree: file.tree,
                 relations: &[&MENTION],
-                request: self.request,
-                project: &project,
                 words: &mut words,
-                symbols: &mut symbols,
             },
             &mut [&mut sink],
         );
@@ -99,8 +90,6 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         path: SourcePath::from(shown),
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.as_bytes()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
@@ -110,7 +99,6 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
     );
     let mut visitor = MentionVisitor {
-        request,
         source: source.as_bytes(),
         shown,
         kinds: MENTION.columns.iter().map(|col| col.kind).collect(),

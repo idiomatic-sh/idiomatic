@@ -496,6 +496,48 @@ where
     say(out, base, &scratch.reports);
 }
 
+/// Maximum decoded-string byte capacity retained in `TreeSitterScratch` across files (`32 KiB`).
+const SOFT_CAP_DECODED_BYTES: usize = 32 * 1024;
+
+/// Maximum stack capacity retained in `TreeSitterScratch` across files.
+const SOFT_CAP_STACK: usize = 1_024;
+
+/// Maximum DFS pending capacity retained in `TreeSitterScratch` across files.
+const SOFT_CAP_PENDING: usize = 2_048;
+
+/// Maximum parser diagnostic capacity retained in `TreeSitterScratch` across files.
+const SOFT_CAP_REPORTS: usize = 256;
+
+/// Clears `vec` and shrinks it back to `cap` when oversized.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    vec.clear();
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+impl ryo_language::WalkScratch for TreeSitterScratch {
+    fn reset_after_file(&mut self) {
+        if let Some(parser) = self.parser.as_mut() {
+            parser.reset();
+        }
+        clear_and_shrink_vec(&mut self.nodes, Count::from(RETAINED_CONCRETE_CAP));
+        clear_and_shrink_vec(&mut self.open_concrete, Count::from(SOFT_CAP_STACK));
+        clear_and_shrink_vec(&mut self.reports, Count::from(SOFT_CAP_REPORTS));
+        clear_and_shrink_vec(&mut self.pieces.nodes, Count::from(RETAINED_PIECE_CAP));
+        clear_and_shrink_vec(&mut self.pieces.lexemes, Count::from(RETAINED_PIECE_CAP));
+        self.pieces.decoded.0.clear();
+        if self.pieces.decoded.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.pieces.decoded.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        }
+        clear_and_shrink_vec(&mut self.pieces.consumed, Count::from(RETAINED_PIECE_CAP));
+        clear_and_shrink_vec(&mut self.pending, Count::from(SOFT_CAP_PENDING));
+        clear_and_shrink_vec(&mut self.open_write, Count::from(SOFT_CAP_STACK));
+    }
+}
+
 impl SyntaxPort for SyntaxTreeSitterGoAdapter {
     type Scratch = TreeSitterScratch;
 

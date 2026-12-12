@@ -18,14 +18,14 @@ use super::table_fill::ColumnSink;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
     ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
-    FilePackageRow, FilePath, FileProject, FileRelation, FileRows, FileTree, GivenProjectInventory,
-    Instruments, LanguageNaming, LanguageRegistration, ManifestDiagnosticRow, ManifestFile,
-    ManifestText, MeasurementCount, Missing, ModuleIdentityRow, NamedRequest, NoteRequest,
-    NumberedWalk, ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow,
-    PointName, ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Repository,
-    RootPath, Rows, SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest, WorkspaceMemberRow,
+    FilePackageRow, FilePath, FileRelation, FileRows, FileTree, GivenProjectInventory, Instruments,
+    LanguageNaming, LanguageRegistration, ManifestDiagnosticRow, ManifestFile, ManifestText,
+    MeasurementCount, Missing, ModuleIdentityRow, NamedRequest, NoteRequest, NumberedWalk,
+    ObservedEntries, ObservedEntryState, OutcomeName, PackageDependencyRow, PointName,
+    ProjectEntries, ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Repository, RootPath, Rows,
+    SourceDependencyRow, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
+    Symbols, TableFill, VisitRequest, WalkRequest, WordRequest, WorkspaceMemberRow,
     name_ref_literal,
 };
 use ryo_python::settings::parser_settings::value::PythonParserSettings;
@@ -179,27 +179,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty project bridge for standalone walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Minimal `LanguageRegistration` capturing the registered language name.
@@ -419,10 +398,10 @@ fn check_one_catalog_relation(
                 path: SourcePath::from(shown.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let visited = reader.visit(request, tree, symbols, &mut |file, visit_syms| {
@@ -524,7 +503,6 @@ fn check_catalog_relation_fixtures(
 fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, relations_dir: &Path) {
     let walk = language.walk();
     let unknowns = walk.unknown_reasons();
-    let project = EmptyProject::default();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
@@ -558,12 +536,12 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
         path: SourcePath::from(shown),
         file: FileId::from(0_u32),
         source: ByteSlice::from(indent_bytes.as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let request = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut actual_rows: Vec<Vec<Cell>> = Vec::new();
@@ -571,17 +549,13 @@ fn check_indent_region_fixture(language: &ryo_language::LanguageConnection, rela
         request,
         &mut tree,
         &mut symbols,
-        &mut |file, visit_symbols| {
+        &mut |file, _visit_symbols| {
             let dfs_map = dfs_order_map(file.tree);
             let mut sink = ColumnSink::default();
             let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
             let req = NamedRequest {
-                tree: file.tree,
                 relations: &[indent_decl],
-                request: walk_req,
-                project: &project,
                 words: file.named_words,
-                symbols: visit_symbols,
             };
             let results = file.facts.named(req, &mut sinks);
             assert_eq!(results.len(), 1_usize, "expected one named relation result");
@@ -864,20 +838,16 @@ fn check_workspace_manifest_fixture(
             });
         }
         let mut note = Bytes::default();
-        if walk.recognizes(
-            SourcePath::from(rel_path.as_str()),
-            LanguageNaming::Detected,
-        ) == Recognition::Reads
-        {
+        if walk.recognizes(SourcePath::from(rel_path.as_str())) == Recognition::Reads {
             let req = VisitRequest {
                 request: WalkRequest {
                     path: SourcePath::from(rel_path.as_str()),
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             };
             let visited = reader.visit(req, &mut tree, &mut symbols, &mut |file, _symbols| {

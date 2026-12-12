@@ -214,10 +214,10 @@ fn read_catalog_fixture(
             path: SourcePath::from(shown),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
@@ -483,10 +483,10 @@ fn walk_directory(
                 path: SourcePath::from(rel.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         reader

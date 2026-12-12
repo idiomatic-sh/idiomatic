@@ -9,7 +9,7 @@ use crate::subject::{
     NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Position, RowNumber, SourcePath,
     Symbols, TextId, TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
-use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
+use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::Off;
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use sha2::{Digest as _, Sha256};
@@ -133,10 +133,6 @@ where
     store: &'a mut T,
     /// Prepared `fixture_tag` schema.
     shape: &'a T::Prepared,
-    /// Active walk request.
-    request: WalkRequest<'a>,
-    /// Project double forwarded into `NamedRequest`.
-    project: &'a NoProject,
     /// Rendered row lines collected from this visit.
     rows: Vec<String>,
 }
@@ -145,18 +141,14 @@ impl<T> NumberedConsumer for NamedRecorder<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    fn consume<F>(&mut self, file: NumberedFile<'_, F>, _symbols: &mut Symbols)
     where
         F: FactSource,
     {
         let mut writer = self.store.write_filled(self.shape);
         let req = NamedRequest {
-            tree: file.tree,
             relations: &[fixture_tag()],
-            request: self.request,
-            project: self.project,
             words: file.named_words,
-            symbols,
         };
         assert_eq!(
             file.facts.named(req, &mut [&mut writer]),
@@ -191,32 +183,26 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let (mut reader, mut store) = (walk.open_typed(), open_worker(Off));
     let tag = fixture_tag();
     let tag_shape = store.prepare(&named_shape(tag));
-    let (project, mut tree, mut symbols) = (
-        NoProject::undeclared(),
-        FileTree::default(),
-        Symbols::default(),
-    );
+    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
     let mut lines = Vec::new();
     for &(path, bytes) in samples {
         let request = WalkRequest {
             path: SourcePath::from(path),
             file: FileId::from(1_u32),
             source: ByteSlice::from(bytes),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         };
         let mut recorder = NamedRecorder {
             store: &mut store,
             shape: &tag_shape,
-            request,
-            project: &project,
             rows: Vec::new(),
         };
         reader
             .visit(
                 VisitRequest {
                     request,
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
                     words: WordRequest::Unwanted,
                 },
                 &mut tree,

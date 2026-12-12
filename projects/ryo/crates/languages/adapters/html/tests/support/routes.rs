@@ -478,12 +478,12 @@ where
         path: SourcePath::from(sample.sample_rel),
         file: FileId::from(0_u32),
         source: ByteSlice::from(sample.bytes),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let visit = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     reader
@@ -677,8 +677,7 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
             Some("recognizes") => {
                 let sample = parts.get(1).copied().unwrap_or_default();
                 let want = parts.get(2).copied().unwrap_or_default();
-                let got = walk.recognizes(SourcePath::from(sample), LanguageNaming::Detected)
-                    == Recognition::Reads;
+                let got = walk.recognizes(SourcePath::from(sample)) == Recognition::Reads;
                 assert_eq!(
                     got.to_string(),
                     want,

@@ -6,21 +6,18 @@
 pub(crate) mod test_tables;
 
 use super::{
-    concepts::{file_project::interface::FileProject, vocabulary::types::WalkVocabulary},
+    concepts::vocabulary::types::WalkVocabulary,
     errors::WalkError,
     interface::{Connection as _, FactSource as _, Fillers},
     service::ConnectionService,
     types::{
-        Coverage, FactAnswer, FieldRequest, FileColumn, FileCompleteness, FileRelation, FileRows,
-        Fill, FillCompleteness, FillExtent, LanguageNaming, NamedRequest, NoteRequest, WalkRequest,
+        Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
+        FillCompleteness, FillExtent, NamedRequest,
     },
 };
 use crate::author::{
-    concepts::{diagnostics::types::SyntaxCompleteness, symbol_table::types::Symbols},
-    types::{
-        ByteSlice, Bytes, FilePath, FixedNames, FixedWord, ObservedEntries, ObservedEntryState,
-        ProjectSearchScope, SourcePath, ToolMessage,
-    },
+    concepts::diagnostics::types::SyntaxCompleteness,
+    types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage},
 };
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
 use ryo_operators::{
@@ -41,7 +38,6 @@ use ryo_tree::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileTree, KindBits, TreeImpact,
     TreeWrite as _, tree_write,
 };
-use std::path::Path;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -101,15 +97,6 @@ impl Rows<SyntaxErrorRow> for KeptDiagnostics {
         fn write(&mut self, row: SyntaxErrorRow) { self.0.push(row); }
         fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
         fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
-    }
-}
-
-struct NoProject(ProjectSearchScope);
-impl FileProject for NoProject {
-    compact_methods! {
-        fn entry(&self, _: &Path) -> ObservedEntryState { ObservedEntryState::Unknown }
-        fn entries(&self, _: &[FilePath]) -> ObservedEntries { ObservedEntries::default() }
-        fn search_scope(&self) -> &ProjectSearchScope { &self.0 }
     }
 }
 
@@ -257,20 +244,19 @@ compact_methods! {
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
-        let (tree, project, mut state, mut symbols) = (FileTree::default(), NoProject(ProjectSearchScope::Undeclared), MockState::new(2_u32), Symbols::default());
+        let mut state = MockState::new(2_u32);
         let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-        let mut run_named = |mock: &mut MockState, path: &'static str, file: u32| {
+        let mut run_named = |mock: &mut MockState| {
             let mut source = ConnectionService.file_source::<MockWalk, Off>(mock, &Off);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
-            let request = WalkRequest { path: SourcePath::from(path), file: FileId::from(file), source: ByteSlice::from(&b""[..]), naming: LanguageNaming::Detected, notes: NoteRequest::Unwanted, fields: FieldRequest::Unwanted };
-            let req = NamedRequest { tree: &tree, relations: &[&SCHEMA_A, &SCHEMA_B], request, project: &project, words: &mut named_words, symbols: &mut symbols };
+            let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
             source.named(req, &mut [&mut sink_a, &mut sink_b])
         };
-        let replies = run_named(&mut state, "a.src", 2_u32);
+        let replies = run_named(&mut state);
         assert_eq!(replies, vec![Ok(FileRows::Complete), Ok(FileRows::Partial(ToolMessage::from("incomplete named".to_owned())))], "named replies");
         assert_eq!(probe.counts(), (6_usize, 6_usize), "3 takes and 3 cols");
         state.short_named = true;
-        assert_eq!(run_named(&mut state, "b.src", 3_u32), vec![Err(WalkError::Library), Err(WalkError::Library)], "short reply refuses every schema");
+        assert_eq!(run_named(&mut state), vec![Err(WalkError::Library), Err(WalkError::Library)], "short reply refuses every schema");
     }
 }
 
@@ -343,7 +329,7 @@ impl Fillers for MockWalk {
                     cells.clear();
                     cells.push(match column.kind {
                         CellKind::Symbol => CellWord::from(u64::from(u32::from(word))),
-                        CellKind::File => CellWord::from(u64::from(u32::from(request.request.file))),
+                        CellKind::File => CellWord::from(u64::from(u32::from(file.file))),
                         CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => CellWord::from(u64::try_from(idx).unwrap_or(0_u64)),
                     });
                     sink.column(cells);

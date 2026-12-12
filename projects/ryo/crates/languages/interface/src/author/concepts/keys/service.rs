@@ -6,20 +6,50 @@ use super::types::{
     RetainedKeyIndex, WordRange,
 };
 use rustc_hash::FxHasher;
-use ryo_table::Position;
+use ryo_table::{Count, Position};
 use std::hash::{Hash, Hasher as _};
 
 /// Stateless unit service for `Keys` operations.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KeysService;
 
+/// Key-index class/record/bucket capacity above which buffers shrink back to `RETAIN_KEYS` (hysteresis).
+const TRIGGER_KEYS: usize = 131_072;
+
+/// Retained key-index capacity after shrinking an oversized index.
+const RETAIN_KEYS: usize = 4_096;
+
+/// Key-word capacity above which `words` shrinks back to `RETAIN_KEY_WORDS` (hysteresis).
+const TRIGGER_KEY_WORDS: usize = 262_144;
+
+/// Retained flattened key-word capacity after shrinking an oversized index.
+const RETAIN_KEY_WORDS: usize = 8_192;
+
+/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
+#[inline]
+fn shrink_key_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
+    vec.clear();
+    if vec.capacity() > usize::from(trigger) {
+        vec.shrink_to(usize::from(retain));
+    }
+}
+
 impl Keys for KeysService {
     fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
-        index.classes.clear();
-        index.words.clear();
-        index.records.clear();
+        let trigger_keys = Count::from(TRIGGER_KEYS);
+        let retain_keys = Count::from(RETAIN_KEYS);
+        shrink_key_vec(&mut index.classes, trigger_keys, retain_keys);
+        shrink_key_vec(
+            &mut index.words,
+            Count::from(TRIGGER_KEY_WORDS),
+            Count::from(RETAIN_KEY_WORDS),
+        );
+        shrink_key_vec(&mut index.records, trigger_keys, retain_keys);
         index.buckets.clear();
-        index.scratch.clear();
+        if index.buckets.capacity() > TRIGGER_KEYS {
+            index.buckets.shrink_to(RETAIN_KEYS);
+        }
+        shrink_key_vec(&mut index.scratch, trigger_keys, retain_keys);
         index.state = KeyState::Fresh;
     }
 

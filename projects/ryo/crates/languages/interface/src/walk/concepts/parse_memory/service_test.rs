@@ -1,9 +1,12 @@
-//! Unit tests exercising every passing and failing branch of `check_parse_memory_multiplier`.
+//! Unit tests exercising every passing and failing branch of `check_parse_memory_multiplier`,
+//! `check_scratch_high_water_shrink`, and `check_naming_routing`.
 
 use super::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
-use super::errors::ParseMemoryError;
-use super::service::check_parse_memory_multiplier;
-use super::types::{HeapBytes, ParseMemoryMultiplier, ParseMemorySample};
+use super::errors::{NamingContractError, ParseMemoryError, ScratchShrinkError};
+use super::service::{
+    check_naming_routing, check_parse_memory_multiplier, check_scratch_high_water_shrink,
+};
+use super::types::{HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample};
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{
     ByteSlice, Bytes, FixedNames, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
@@ -23,8 +26,8 @@ use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::{Connection as _, Fillers};
 use crate::connection::service::ConnectionService;
 use crate::connection::types::{
-    Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, LanguageNaming,
-    NamedRequest, ProjectUse, Recognition, WalkRequest,
+    Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, NamedRequest, ProjectUse,
+    Recognition, WalkRequest,
 };
 use crate::project::interface::ProjectUseCase;
 use crate::project::service::absent;
@@ -134,8 +137,15 @@ impl WalkUseCase for FakeWalk {
         &[]
     }
 
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
-        Recognition::Reads
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if std::path::Path::new(<&str>::from(path))
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("fake"))
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -161,22 +171,24 @@ impl WalkUseCase for FakeWalk {
         _scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        assert_eq!(
-            request.notes,
-            crate::NoteRequest::Unwanted,
-            "parse-memory contract must request Unwanted notes"
-        );
-        assert_eq!(
-            request.fields,
-            crate::FieldRequest::Unwanted,
-            "parse-memory contract must request Unwanted fields"
-        );
         if self.fail_walk {
+            return Err(WalkError::Library);
+        }
+        if <&str>::from(request.path) == "fail_named_only.fake"
+            && request.file == FileId::from(1_u32)
+        {
+            return Err(WalkError::Library);
+        }
+        if <&str>::from(request.path) == "fail_unrecognized.unknown" {
             return Err(WalkError::Library);
         }
         if self.emit_element {
             let end = u32::try_from(<&[u8]>::from(request.source).len()).unwrap_or(u32::MAX);
             tree.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
+            if <&str>::from(request.path) == "diverge.fake" && request.file == FileId::from(1_u32) {
+                tree.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
+                tree.leave_node(Offset::from(end));
+            }
             tree.leave_node(Offset::from(end));
         }
         let finished_tree = tree_write::service::finished(tree);
@@ -410,4 +422,168 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
     )
     .expect_err("empty tree must fail");
     assert_eq!(empty_err, ParseMemoryError::EmptyTree);
+}
+
+fn shrink_sample<'a>(large: &'a [u8], tiny: &'a [u8]) -> ScratchShrinkSample<'a> {
+    ScratchShrinkSample {
+        path: SourcePath::from("ok.fake"),
+        large_source: ByteSlice::from(large),
+        tiny_source: ByteSlice::from(tiny),
+        max_retained_bytes: HeapBytes::from(65_536_usize),
+    }
+}
+
+#[test]
+fn scratch_shrink_contract_checks_passing_and_failing_cases() {
+    let linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: true,
+        fail_walk: false,
+    });
+    let large = vec![b'x'; MIN_PARSE_MEMORY_SAMPLE_BYTES];
+    let tiny = b"x";
+    let full_sample = shrink_sample(large.as_slice(), &tiny[..]);
+
+    let report =
+        check_scratch_high_water_shrink(&linked, full_sample, || HeapBytes::from(1024_usize))
+            .expect("bounded retained heap passes");
+    assert_eq!(
+        report.large_source_bytes,
+        Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES)
+    );
+    assert_eq!(report.large_elements, Count::from(1_usize));
+    assert_eq!(report.retained_after_large, HeapBytes::from(0_usize));
+
+    let mut samples = [1_000_usize, 200_000_usize, 180_000_usize].into_iter();
+    let mut sample_calls = 0_usize;
+    let exceeded = check_scratch_high_water_shrink(&linked, full_sample, || {
+        sample_calls += 1_usize;
+        HeapBytes::from(samples.next().expect("exactly three heap samples"))
+    })
+    .expect_err("excess retained heap fails");
+    assert_eq!(sample_calls, 3_usize);
+    assert_eq!(
+        exceeded,
+        ScratchShrinkError::RetainedExceeded {
+            large_source_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
+            retained_after_large: HeapBytes::from(199_000_usize),
+            retained_after_tiny: HeapBytes::from(179_000_usize),
+            max_retained_bytes: HeapBytes::from(65_536_usize),
+            retained_bytes: HeapBytes::from(199_000_usize),
+        }
+    );
+
+    let too_small =
+        check_scratch_high_water_shrink(&linked, shrink_sample(&tiny[..], &tiny[..]), || {
+            HeapBytes::from(0_usize)
+        })
+        .expect_err("small sample must fail");
+    assert!(matches!(
+        too_small,
+        ScratchShrinkError::SampleTooSmall { .. }
+    ));
+
+    let empty_tiny =
+        check_scratch_high_water_shrink(&linked, shrink_sample(large.as_slice(), &b""[..]), || {
+            HeapBytes::from(0_usize)
+        })
+        .expect_err("empty tiny sample must fail");
+    assert_eq!(empty_tiny, ScratchShrinkError::EmptyTinySample);
+
+    let failing_linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: true,
+        fail_walk: true,
+    });
+    let walk_failed =
+        check_scratch_high_water_shrink(&failing_linked, full_sample, || HeapBytes::from(0_usize))
+            .expect_err("walk error must propagate");
+    assert_eq!(
+        walk_failed,
+        ScratchShrinkError::WalkFailed(WalkError::Library)
+    );
+
+    let empty_linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: false,
+        fail_walk: false,
+    });
+    let empty_tree =
+        check_scratch_high_water_shrink(&empty_linked, full_sample, || HeapBytes::from(0_usize))
+            .expect_err("empty tree must fail");
+    assert_eq!(empty_tree, ScratchShrinkError::EmptyTree);
+}
+
+#[test]
+fn naming_routing_contract_checks_passing_and_failing_cases() {
+    let linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: true,
+        fail_walk: false,
+    });
+    let tiny = ByteSlice::from(&b"x"[..]);
+    let check = |conn: &LanguageConnection, good: &str, bad: &str| {
+        check_naming_routing(conn, SourcePath::from(good), SourcePath::from(bad), tiny)
+    };
+
+    check(&linked, "ok.fake", "other.unknown").expect("naming routing passes for valid adapter");
+    assert_eq!(
+        check(&linked, "other.unknown", "other2.unknown").expect_err("declined must fail"),
+        NamingContractError::RecognizedPathDeclined
+    );
+    assert_eq!(
+        check(&linked, "ok.fake", "also.fake").expect_err("accepted unrecognized must fail"),
+        NamingContractError::UnrecognizedPathAccepted
+    );
+
+    let failing_linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: true,
+        fail_walk: true,
+    });
+    assert_eq!(
+        check(&failing_linked, "ok.fake", "other.unknown").expect_err("failing detected must fail"),
+        NamingContractError::DetectedRecognizedFailed(WalkError::Library)
+    );
+
+    let empty_linked = link_fake(FakeWalk {
+        syntax: SyntaxCompleteness::Complete,
+        fills: FillCompleteness::Complete,
+        emit_element: false,
+        fail_walk: false,
+    });
+    assert_eq!(
+        check(&empty_linked, "ok.fake", "other.unknown").expect_err("empty tree must fail"),
+        NamingContractError::EmptyTree
+    );
+
+    assert_eq!(
+        check(&linked, "fail_named_only.fake", "other.unknown")
+            .expect_err("Named failure on recognized path must fail"),
+        NamingContractError::NamedRecognizedFailed(WalkError::Library)
+    );
+    assert_eq!(
+        check(&linked, "diverge.fake", "other.unknown")
+            .expect_err("Detected vs Named element divergence must fail"),
+        NamingContractError::DetectedVsNamedDiverged {
+            detected_elements: Count::from(1_usize),
+            named_elements: Count::from(2_usize),
+        }
+    );
+    assert_eq!(
+        check(&linked, "ok.fake", "fail_unrecognized.unknown")
+            .expect_err("Named failure on unrecognized path must fail"),
+        NamingContractError::NamedUnrecognizedFailed(WalkError::Library)
+    );
+    let unrefused = NamingContractError::DetectedUnrecognizedNotRefused;
+    assert_ne!(unrefused.to_string(), "");
+    assert!(matches!(
+        unrefused,
+        NamingContractError::DetectedUnrecognizedNotRefused
+    ));
 }

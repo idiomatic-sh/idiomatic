@@ -83,10 +83,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 path: SourcePath::from(*path),
                 file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(*source),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let mut lent = 0_usize;

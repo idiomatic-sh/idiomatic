@@ -27,9 +27,7 @@ use crate::connection::concepts::vocabulary::types::{
     WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
-};
+use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, VisitRequest};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::workspace_member::WorkspaceMemberRow;
@@ -67,7 +65,7 @@ impl WalkEngine for StubWalk {
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
         fn open(&self) -> Box<dyn NumberedReader + '_> { Box::new(NoopReader) }
         fn projections(&self) -> &'static [Relation] { &[] }
-        fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition { Recognition::Declines }
+        fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Declines }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }

@@ -1,7 +1,7 @@
 //! Checks for `uses_project`, ordered `render`, and ordered `named` relation fills.
 
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::fixtures::contract::{ColumnSink, EmptyProject, QuietKit};
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
@@ -44,10 +44,10 @@ fn check_unsupported_render_reason(
             path: SourcePath::from("semantics/unsupported.py"),
             file: FileId::from(1_u32),
             source: ByteSlice::from(unsupported_bytes.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     reader.visit(unsupported_request, tree, symbols, &mut |file, _symbols| {
@@ -96,10 +96,10 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
             path: SourcePath::from("render_order.py"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut faults = Vec::new();
@@ -172,8 +172,6 @@ pub(in super::super) fn check_render_in_request_order() -> Result<String, WalkEr
 /// requested relation without truncating.
 fn check_named_schema_mismatch(
     file: &mut ryo_language::NumberedFile<'_>,
-    walk_request: WalkRequest<'_>,
-    project: &EmptyProject,
     named_words: &mut ryo_language::Dictionary,
     path: &str,
     faults: &mut Vec<String>,
@@ -186,12 +184,8 @@ fn check_named_schema_mismatch(
     let mut unknown_sink = ColumnSink::default();
     let mut short_out: [&mut dyn TableFill; 1] = [&mut unknown_sink];
     let mismatch_req = ryo_language::NamedRequest {
-        tree: file.tree,
         relations: &mismatch_refs,
-        request: walk_request,
-        project,
         words: named_words,
-        symbols: &mut ryo_language::Symbols::default(),
     };
     let mismatch_results = file.facts.named(mismatch_req, &mut short_out);
     if mismatch_results.len() != 2_usize
@@ -213,7 +207,6 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
     let mut reader = connection.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = ryo_language::Symbols::default();
-    let project = EmptyProject::default();
     let unknown_decl = ryo_language::FileRelation {
         name: name_ref_literal(b"no-such-named-relation"),
         columns: &[],
@@ -232,12 +225,12 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
             path: SourcePath::from(*path),
             file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
             source: ByteSlice::from(*bytes),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         };
         let request = VisitRequest {
             request: walk_req,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
         reader.visit(
@@ -260,12 +253,8 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
                 let mut sinks: [&mut dyn TableFill; 2] = [&mut indent_sink, &mut unknown_sink];
                 let named_refs = [&both[0], &both[1]];
                 let named_req = ryo_language::NamedRequest {
-                    tree: file.tree,
                     relations: &named_refs,
-                    request: walk_req,
-                    project: &project,
                     words: &mut named_words,
-                    symbols: &mut ryo_language::Symbols::default(),
                 };
                 let results = file.facts.named(named_req, &mut sinks);
                 if results.len() != 2_usize {
@@ -284,14 +273,7 @@ pub(in super::super) fn check_ordered_named_results() -> Result<String, WalkErro
                 if indent_sink.columns.first().map_or(0_usize, Vec::len) < 1_usize {
                     faults.push(format!("indent-region emitted no rows for {path}"));
                 }
-                check_named_schema_mismatch(
-                    &mut file,
-                    walk_req,
-                    &project,
-                    &mut named_words,
-                    path,
-                    &mut faults,
-                );
+                check_named_schema_mismatch(&mut file, &mut named_words, path, &mut faults);
             },
         )?;
     }

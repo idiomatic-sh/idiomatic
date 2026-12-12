@@ -21,7 +21,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, TextCarriage, WalkError, WalkRequest,
+    Relation, SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use std::sync::atomic::Ordering;
 
@@ -36,7 +36,7 @@ enum Given {
     LinkedNumbered,
     /// Verifies token and property leaf kinds carry text while container nodes omit it.
     Spells,
-    /// Verifies `.html`/`.htm` files are recognized on `Detected`, while other paths and `Named` are declined.
+    /// Verifies `.html`/`.htm` files are recognized while other paths are declined.
     Recognition,
     /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
     CoverageAbsent,
@@ -46,8 +46,8 @@ enum Given {
     DemandExists,
     /// Verifies requesting any named relation returns `WalkError::Unsupported`.
     UnsupportedNamed,
-    /// Verifies `walk` declines `LanguageNaming::Named` with `WalkError::Unsupported`.
-    WalkDeclinesNamed,
+    /// Verifies `linked` declines non-HTML paths under `LanguageNaming::Detected` with `WalkError::Unsupported`.
+    WalkDeclinesOtherPath,
     /// Verifies `WalkError::Library` propagates when the syntax port fails.
     LibraryError,
     /// Verifies `html.walk.syntax` instrument span is closed even when syntax reading returns `Err`.
@@ -91,7 +91,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("html_paths_are_recognized_and_other_paths_are_not"),
         word: Word::Succeeds,
         input: || Given::Recognition,
-        expect: Expect::Value("reads,reads,declines,declines"),
+        expect: Expect::Value("reads,reads,declines"),
     },
     Case {
         name: CaseName("token_link_and_annotation_evaluation_are_absent_not_yet_read"),
@@ -118,9 +118,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("unsupported"),
     },
     Case {
-        name: CaseName("walk_declines_named_path_with_unsupported"),
+        name: CaseName("walk_declines_other_path_under_detected_with_unsupported"),
         word: Word::Refuses,
-        input: || Given::WalkDeclinesNamed,
+        input: || Given::WalkDeclinesOtherPath,
         expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
     },
     Case {
@@ -181,15 +181,12 @@ where
         path: SourcePath::from("sample.html"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"<p>hi</p>".as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = HtmlScratch::default();
     let mut file_tree = FileTree::default();
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
-        request,
         unknown,
         unsupported: Flag::Lowered,
     };
@@ -213,31 +210,27 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
     }
 }
 
-/// Verifies that `walk` refuses `LanguageNaming::Named`.
-fn probe_declines_named<W>(instance: &W) -> Result<&'static str, WalkError>
-where
-    W: WalkUseCase<Scratch = HtmlScratch>,
-{
-    let mut scratch = HtmlScratch::default();
-    let mut file_tree = FileTree::default();
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
-    let request = WalkRequest {
-        path: SourcePath::from("sample.html"),
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(b"<p>hi</p>".as_slice()),
-        naming: LanguageNaming::Named,
-        notes: NoteRequest::Unwanted,
-        fields: FieldRequest::Wanted,
-    };
-    let mut visitor = UnsupportedNamedVisitor {
-        request,
-        unknown: FileRelation {
-            name: ryo_language::name_ref_literal(b"none"),
-            columns: &[],
+/// Verifies that the numbered walk wrapper refuses non-HTML paths under `LanguageNaming::Detected`.
+fn probe_declines_other_path() -> Result<&'static str, WalkError> {
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("lib.rs"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"<p>hi</p>".as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
         },
-        unsupported: Flag::Lowered,
-    };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    )?;
     Ok("unexpected")
 }
 
@@ -285,19 +278,16 @@ where
     }
 }
 
-/// Checks path recognition across `.html`, `.htm`, non-HTML, and explicit `Named` requests.
+/// Checks path recognition across `.html`, `.htm`, and non-HTML paths.
 fn probe_recognition<W>(instance: &W) -> &'static str
 where
     W: WalkUseCase,
 {
-    let html = instance.recognizes(SourcePath::from("index.html"), LanguageNaming::Detected);
-    let htm = instance.recognizes(SourcePath::from("index.htm"), LanguageNaming::Detected);
-    let rs = instance.recognizes(SourcePath::from("lib.rs"), LanguageNaming::Detected);
-    let named = instance.recognizes(SourcePath::from("index.html"), LanguageNaming::Named);
-    match (html, htm, rs, named) {
-        (Recognition::Reads, Recognition::Reads, Recognition::Declines, Recognition::Declines) => {
-            "reads,reads,declines,declines"
-        }
+    let html = instance.recognizes(SourcePath::from("index.html"));
+    let htm = instance.recognizes(SourcePath::from("index.htm"));
+    let rs = instance.recognizes(SourcePath::from("lib.rs"));
+    match (html, htm, rs) {
+        (Recognition::Reads, Recognition::Reads, Recognition::Declines) => "reads,reads,declines",
         _ => "unexpected",
     }
 }
@@ -369,7 +359,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 columns: &[],
             },
         ),
-        Given::WalkDeclinesNamed => probe_declines_named(&instance),
+        Given::WalkDeclinesOtherPath => probe_declines_other_path(),
         Given::LibraryError => {
             let bad = failing_walk();
             drop(fill_with(

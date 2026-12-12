@@ -154,15 +154,12 @@ where
         path: SourcePath::from("Cargo.toml"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"name = \"demo\"\n".as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = TomlScratch::default();
     let mut file_tree = FileTree::default();
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
-        request,
         unknown,
         unsupported: Flag::Lowered,
     };
@@ -206,14 +203,14 @@ fn probe_error_closes_span() -> &'static str {
     }
 }
 
-/// Checks file recognition for `.toml`, lock files, and non-TOML paths across both naming modes.
+/// Checks file recognition for `.toml`, lock files, and non-TOML paths.
 fn probe_recognition(instance: &impl WalkUseCase) -> &'static str {
-    let toml_det = instance.recognizes(SourcePath::from("Cargo.toml"), LanguageNaming::Detected);
-    let lock_det = instance.recognizes(SourcePath::from("Cargo.lock"), LanguageNaming::Detected);
-    let toml_named = instance.recognizes(SourcePath::from("Cargo.toml"), LanguageNaming::Named);
-    let rs_det = instance.recognizes(SourcePath::from("src/lib.rs"), LanguageNaming::Detected);
-    let rs_named = instance.recognizes(SourcePath::from("src/lib.rs"), LanguageNaming::Named);
-    match (toml_det, lock_det, toml_named, rs_det, rs_named) {
+    let toml_det = instance.recognizes(SourcePath::from("Cargo.toml"));
+    let lock_det = instance.recognizes(SourcePath::from("Cargo.lock"));
+    let pyproject = instance.recognizes(SourcePath::from("pyproject.toml"));
+    let rs_det = instance.recognizes(SourcePath::from("src/lib.rs"));
+    let txt_det = instance.recognizes(SourcePath::from("README.md"));
+    match (toml_det, lock_det, pyproject, rs_det, txt_det) {
         (
             Recognition::Reads,
             Recognition::Reads,
@@ -289,13 +286,26 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             },
         ),
         Given::WalkDeclinesOther => {
-            drop(fill_with(
-                &instance,
-                SourcePath::from("src/lib.rs"),
-                SyntaxSource(b"fn f() {}"),
-                Relation::Entry,
-                all_columns(Count::from(14_usize)),
-            )?);
+            let linked = crate::linked(crate::fixtures::contract::QuietKit)
+                .map_err(|_err| WalkError::Library)?;
+            let mut reader = linked.walk().open();
+            let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+            reader.visit(
+                ryo_language::VisitRequest {
+                    request: WalkRequest {
+                        path: SourcePath::from("src/lib.rs"),
+                        file: FileId::from(0_u32),
+                        source: ByteSlice::from(b"fn f() {}".as_slice()),
+                        fields: FieldRequest::Wanted,
+                    },
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: ryo_language::WordRequest::Unwanted,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {},
+            )?;
             Ok("unexpected")
         }
         Given::LibraryError => {

@@ -183,7 +183,7 @@ impl WalkUseCase for AllocatingLanguage {
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::literal(b"allocating-double-v1") }
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
-        fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition { Recognition::Reads }
+        fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Reads }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
@@ -288,8 +288,6 @@ fn held(language: AllocatingLanguage) -> bool {
         path: SourcePath::from("sample.double"),
         file: FileId::from(1_u32),
         source: ByteSlice::from(SAMPLE),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     };
     let mut consumer = PooledFunctionConsumer {
@@ -302,6 +300,8 @@ fn held(language: AllocatingLanguage) -> bool {
 
     let visit = VisitRequest {
         request,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let warmed = measure_blocks(WARMUPS, || {

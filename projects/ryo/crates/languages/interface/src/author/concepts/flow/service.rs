@@ -75,10 +75,25 @@ impl Flow for FlowService {
     }
 }
 
-/// Empties all vectors in `graph` while preserving retained capacities.
+/// Control-flow vector capacity above which buffers shrink back to `RETAIN_FLOW` (hysteresis).
+const TRIGGER_FLOW: usize = 8_192;
+
+/// Retained control-flow vector capacity after shrinking an oversized graph.
+const RETAIN_FLOW: usize = 512;
+
+/// Clears `vec` and shrinks it back to `RETAIN_FLOW` when oversized past `TRIGGER_FLOW`.
+#[inline]
+fn shrink_flow_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > TRIGGER_FLOW {
+        vec.shrink_to(RETAIN_FLOW);
+    }
+}
+
+/// Empties all vectors in `graph` and shrinks oversized allocations back to soft caps.
 pub(crate) fn clear_flow(graph: &mut FlowGraph) {
-    graph.blocks.clear();
-    graph.edges.clear();
-    graph.steps.clear();
-    graph.members.clear();
+    shrink_flow_vec(&mut graph.blocks);
+    shrink_flow_vec(&mut graph.edges);
+    shrink_flow_vec(&mut graph.steps);
+    shrink_flow_vec(&mut graph.members);
 }

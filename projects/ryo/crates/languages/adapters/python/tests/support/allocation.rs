@@ -7,11 +7,11 @@ use ruff_python_ast::{Expr, Mod, PythonVersion, Stmt};
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree, HeapBytes,
-    LanguageConnection, LanguageNaming, NamedRequest, NoteRequest, NumberedReader, ObservedEntries,
-    ObservedEntryState, ParseMemoryMultiplier, ParseMemorySample, ProjectSearchScope, Relation,
-    SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
-    check_parse_memory_multiplier,
+    FactAnswer, FieldRequest, FileId, FileRows, FileTree, HeapBytes, LanguageConnection,
+    LanguageNaming, NamedRequest, NoteRequest, NumberedReader, ParseMemoryMultiplier,
+    ParseMemorySample, Relation, ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest,
+    WalkRequest, WordRequest, check_naming_routing, check_parse_memory_multiplier,
+    check_scratch_high_water_shrink,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -21,27 +21,6 @@ const WARMUP_RUNS: usize = 3;
 
 /// Number of traversals per measured window (spec decision 11).
 const WINDOW_RUNS: usize = 20;
-
-/// Empty project bridge for standalone walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
 
 /// Discard writer used as the parser-only reference sink in `paired_allocation_comparison`.
 #[derive(Default)]
@@ -176,10 +155,10 @@ where
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut called = false;
@@ -224,10 +203,10 @@ fn paired_allocation_comparison(
                 path: SourcePath::from(name.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
 
@@ -380,10 +359,10 @@ where
             path: SourcePath::from(probe.path),
             file: probe.file_id,
             source: ByteSlice::from(probe.src.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let width = CatalogService.kinds(rel).len();
@@ -463,17 +442,16 @@ fn fill_one_indent_region<R>(
 where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let walk_req = WalkRequest {
         path: SourcePath::from(probe.path),
         file: probe.file_id,
         source: ByteSlice::from(probe.src.as_bytes()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let visit = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let width = named.first().map_or(0, |decl| decl.columns.len());
@@ -487,17 +465,13 @@ where
             visit,
             &mut bufs.tree,
             &mut bufs.symbols,
-            &mut |file, syms| {
+            &mut |file, _syms| {
                 called = true;
                 bufs.sink.recycle();
                 let pooled = pooled_column_ptrs(&bufs.sink, width);
                 let req = NamedRequest {
-                    tree: file.tree,
                     relations: named,
-                    request: walk_req,
-                    project: &project,
                     words: file.named_words,
-                    symbols: syms,
                 };
                 let answers = file.facts.named(req, &mut [&mut bufs.sink]);
                 assert!(
@@ -509,12 +483,8 @@ where
                     bufs.sink.recycle();
                     let warm_pooled = pooled_column_ptrs(&bufs.sink, width);
                     let warm_req = NamedRequest {
-                        tree: file.tree,
                         relations: named,
-                        request: walk_req,
-                        project: &project,
                         words: file.named_words,
-                        symbols: syms,
                     };
                     let before_warm = dhat::HeapStats::get();
                     let warm_answers = file.facts.named(warm_req, &mut [&mut bufs.sink]);
@@ -564,10 +534,10 @@ where
             path: SourcePath::from("negative_control.py"),
             file: FileId::from(99_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut control_called = false;
@@ -800,10 +770,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             path: SourcePath::from("columns.py"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut called = false;
@@ -921,6 +891,42 @@ fn check_parse_memory_budget(language: &LanguageConnection) {
     );
 }
 
+/// Maximum retained live scratch heap bytes after walking a large file followed by a tiny file.
+const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
+
+/// Verifies the Shield C high-water scratch shrink contract and C2 naming routing contract.
+fn check_scratch_shrink_and_naming(language: &LanguageConnection) {
+    let large_source = rich_python(650);
+    let tiny_source = b"def greet(name: str) -> str:\n    return name\n";
+    let routing = check_naming_routing(
+        language,
+        SourcePath::from("routing.py"),
+        SourcePath::from("routing.unknown"),
+        ByteSlice::from(tiny_source.as_slice()),
+    );
+    assert!(
+        routing.is_ok(),
+        "python naming routing contract failed: {routing:?}"
+    );
+    let report = {
+        let _shrink_profiler = dhat::Profiler::builder().testing().build();
+        check_scratch_high_water_shrink(
+            language,
+            ScratchShrinkSample {
+                path: SourcePath::from("shrink.py"),
+                large_source: ByteSlice::from(large_source.as_bytes()),
+                tiny_source: ByteSlice::from(tiny_source.as_slice()),
+                max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
+        )
+    };
+    assert!(
+        matches!(report, Ok(ok) if usize::from(ok.large_elements) > 0),
+        "python scratch high-water shrink contract failed: {report:?}"
+    );
+}
+
 /// Runs the DHAT paired parser comparison, zero-allocation reuse, column-crossing, leak-freedom,
 /// and linear allocation scaling proofs on `language`.
 pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir: &str) {
@@ -1018,4 +1024,5 @@ pub(crate) fn allocations_of_linked(language: &LanguageConnection, manifest_dir:
     );
     drop(profiler);
     check_parse_memory_budget(language);
+    check_scratch_shrink_and_naming(language);
 }

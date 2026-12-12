@@ -256,8 +256,6 @@ where
             path: file.path,
             file: file.file,
             source: ByteSlice::from(source_bytes),
-            naming: file.naming,
-            notes,
             fields,
         };
         let mut tree = std::mem::take(&mut core.visit_tree);
@@ -275,7 +273,12 @@ where
             result: None,
         };
         let visit_res = reader.visit(
-            VisitRequest { request, words },
+            VisitRequest {
+                request,
+                naming: file.naming,
+                notes,
+                words,
+            },
             &mut tree,
             &mut symbols,
             &mut consumer,

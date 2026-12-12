@@ -54,6 +54,9 @@ pub trait Builders {
         value: std::fmt::Arguments<'_>,
     ) -> std::fmt::Result;
 
+    /// Clears `elements` and shrinks buffers that grew past their soft caps.
+    fn clear_elements(&self, elements: &mut Elements);
+
     /// Clears `elements` and `symbols` and opens a `TableBuilder` over `source`.
     fn table_builder<'a>(
         &self,

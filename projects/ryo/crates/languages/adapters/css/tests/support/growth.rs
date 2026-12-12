@@ -59,10 +59,10 @@ fn walk_all_rows(
             path: SourcePath::from("site.css"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut called = false;

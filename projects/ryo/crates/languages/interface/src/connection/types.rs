@@ -1,14 +1,11 @@
 //! Shared per-file walk, fill, and named-relation request and answer types.
 
-use super::concepts::file_project::interface::FileProject;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
 use core::fmt;
 use ryo_relations::{AbsenceCause, FileId, Missing, NameRef};
 use ryo_symbols::Dictionary;
 use ryo_table::CellKind;
-use ryo_tree::FileTree;
 
 /// Explanatory sentence attached to a partial fill report.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -183,7 +180,7 @@ pub struct FileRelation {
     pub columns: &'static [FileColumn],
 }
 
-/// Per-file parameters passed to `WalkUseCase::walk` and `NumberedReader::visit`.
+/// Per-file parameters passed to `WalkUseCase::walk`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WalkRequest<'a> {
     /// Repository-relative path of the file.
@@ -192,36 +189,22 @@ pub struct WalkRequest<'a> {
     pub file: FileId,
     /// Raw source bytes of the file.
     pub source: ByteSlice<'a>,
-    /// Whether the language was named explicitly or detected.
-    pub naming: LanguageNaming,
-    /// Whether the caller requests per-file project notes.
-    pub notes: NoteRequest,
     /// Whether the caller requests field codes on tree edges.
     pub fields: FieldRequest,
 }
 
 /// Request passed to `FactSource::named` and `Fillers::named`.
 pub struct NamedRequest<'a, 'w> {
-    /// Finished syntax tree of the open file.
-    pub tree: &'a FileTree,
     /// Surviving named schemas requested in name order.
     pub relations: &'a [&'a FileRelation],
-    /// Original walk request for the open file.
-    pub request: WalkRequest<'a>,
-    /// Project observations borrowed for this file visit.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    pub project: &'a dyn FileProject,
     /// Dedicated per-file dictionary for named relation symbol cells.
     pub words: &'w mut Dictionary,
-    /// Per-file symbol arena lent for the visit.
-    pub symbols: &'w mut Symbols,
 }
 
 impl fmt::Debug for NamedRequest<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(NamedRequest))
             .field(stringify!(relations), &self.relations)
-            .field(stringify!(request), &self.request)
             .finish_non_exhaustive()
     }
 }
@@ -229,8 +212,12 @@ impl fmt::Debug for NamedRequest<'_, '_> {
 /// Request passed to `TypedReader::visit` and `NumberedReader::visit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisitRequest<'a> {
-    /// Original walk request for the open file.
+    /// Per-file parameters forwarded to `WalkUseCase::walk`.
     pub request: WalkRequest<'a>,
+    /// Whether the language was named explicitly or detected from the path.
+    pub naming: LanguageNaming,
+    /// Whether the caller requests per-file project notes.
+    pub notes: NoteRequest,
     /// Whether the caller wants per-element token words populated.
     pub words: WordRequest,
 }

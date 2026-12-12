@@ -13,10 +13,9 @@ use crate::scan::errors::{FileRefusal, ProviderFault};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileColumn, FileCompleteness, FilePath,
-    FileProject, FileRelation, FileRows, FillCompleteness, LanguageNaming, NamedRequest,
-    NoteRequest, ObservedEntries, ObservedEntryState, ProjectSearchScope, RenderOutcome,
-    RenderRequest, SourcePath, Symbols, SyntaxCompleteness, WalkError, WalkRequest,
+    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileColumn, FileCompleteness, FileRelation,
+    FileRows, FillCompleteness, NamedRequest, RenderOutcome, RenderRequest, SyntaxCompleteness,
+    WalkError,
 };
 use ryo_operators::HostedNumber;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
@@ -26,7 +25,6 @@ use ryo_table::{
     StoredRead as _, TableFill, TableWrite as _, WorkerShare,
 };
 use ryo_tree::FileTree;
-use std::path::Path;
 
 struct StaticHost {
     shapes: Vec<Shape>,
@@ -55,22 +53,6 @@ impl HostTables for StaticHost {
         col.push(CellWord::from(u64::from(u32::from(id))));
         fill.column(col);
         Ok(())
-    }
-}
-
-struct NoopProject {
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for NoopProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
     }
 }
 
@@ -452,29 +434,13 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         "host error message must be non-empty"
     );
 
-    let tree = FileTree::default();
-    let project = NoopProject {
-        scope: ProjectSearchScope::Undeclared,
-    };
     let mut named_dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut symbols = Symbols::default();
     let reserved = ryo_table::table::service::reserved_words(CellWord::from(0_u64));
     let mut cache = WordTranslationCache::default();
     let lang = LanguageName::from("mock-lang".to_owned());
-    let walk = WalkRequest {
-        path: SourcePath::from("a.src"),
-        file: FileId::from(1_u32),
-        source: ByteSlice::from(&b"x"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
-        fields: ryo_language::FieldRequest::Unwanted,
-    };
     let ctx = NamedReadContext {
         language: &lang,
         schemas: &[&SCHEMA],
-        tree: &tree,
-        walk,
-        observe: &project,
         bounds: ExtentBounds {
             home: FileId::from(1_u32),
             elements: Count::from(0_usize),
@@ -484,7 +450,6 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     let mut mismatch = MockFacts { wrong_count: true };
     let mut state = NamedReadBuffers {
         named_words: &mut named_dict,
-        symbols: &mut symbols,
         run_words: &mut dict,
         reserved: &reserved,
         named_cache: &mut cache,

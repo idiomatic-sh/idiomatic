@@ -16,8 +16,8 @@ use ryo_language::{
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FilePackageRow, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, Fillers, FixedNames, Function, FunctionRow, IdentifierTest, Intern as _,
-    KindBits, LanguageBuild, LanguageNaming, LanguageRegistration as _, ManifestName, NO_FIELD,
-    NameText, NamedRequest, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
+    KindBits, LanguageBuild, LanguageRegistration as _, ManifestName, NO_FIELD, NameText,
+    NamedRequest, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
     ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
     ProjectRequest, ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest, Resolved,
@@ -254,7 +254,7 @@ impl WalkUseCase for DemoWalk {
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if std::path::Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
@@ -492,7 +492,7 @@ impl WalkUseCase for BetaWalk {
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if std::path::Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("beta"))

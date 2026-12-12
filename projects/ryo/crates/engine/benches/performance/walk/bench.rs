@@ -332,7 +332,7 @@ impl WalkUseCase for ScanWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Reads
     }
     fn skips(&self) -> &'static [SkippedDirectory] {

@@ -3,14 +3,11 @@
 
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
-    FactAnswer, FieldRequest, FileId, FilePath, FileProject, FileRows, FileTree, Instruments,
-    LanguageConnection, LanguageNaming, MeasurementCount, NamedRequest, NoteRequest,
-    NumberedReader, ObservedEntries, ObservedEntryState, OutcomeName, PointName,
-    ProjectSearchScope, Relation, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest,
-    WordRequest,
+    FactAnswer, FieldRequest, FileId, FileRows, FileTree, Instruments, LanguageConnection,
+    LanguageNaming, MeasurementCount, NamedRequest, NoteRequest, NumberedReader, OutcomeName,
+    PointName, Relation, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
-use std::path::Path;
 
 /// How many functions the generated module the growth check starts from has.
 const SIZE: usize = 2_500;
@@ -36,27 +33,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` for per-file benchmark walks.
-#[derive(Debug, Default)]
-struct EmptyProject {
-    /// Default undeclared search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Reusable columnar sink for benchmark fills.
@@ -167,21 +143,20 @@ fn read<R>(
 ) where
     R: NumberedReader + ?Sized,
 {
-    let project = EmptyProject::default();
     let walk_req = WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     };
     let visit = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut rows_total = 0_usize;
-    let result = reader.visit(visit, tree, symbols, &mut |file, syms| {
+    let result = reader.visit(visit, tree, symbols, &mut |file, _syms| {
         for (&rel, demand) in workload.answered.iter().zip(workload.demands.iter()) {
             out.recycle();
             let answer = file.facts.fill(rel, demand, file.fact_words, out);
@@ -194,12 +169,8 @@ fn read<R>(
         if !workload.named.is_empty() {
             out.recycle();
             let req = NamedRequest {
-                tree: file.tree,
                 relations: workload.named,
-                request: walk_req,
-                project: &project,
                 words: file.named_words,
-                symbols: syms,
             };
             let answers = file.facts.named(req, &mut [out]);
             assert!(

@@ -1,11 +1,9 @@
 //! Local fixture contract types owned by `idiomatic-sh-ryo-json` unit tests.
 
 use ryo_language::{
-    CellWord, FilePath, FileProject, Instruments, Integer, KindBits, MeasurementCount,
-    ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName, Position,
-    ProjectSearchScope, Relation, TableFill,
+    CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
+    Position, Relation, TableFill,
 };
-use std::path::Path;
 
 /// In-memory columnar sink counting pushed columns and row lengths for unit tests.
 #[derive(Debug, Default)]
@@ -36,27 +34,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` double for unit-test walks.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// One-based line and column coordinate.

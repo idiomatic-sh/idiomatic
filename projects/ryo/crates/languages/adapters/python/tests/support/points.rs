@@ -172,10 +172,10 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
             path: SourcePath::from("pkg/mod.py"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(&source[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Wanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Wanted,
         words: WordRequest::Unwanted,
     };
     let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {
@@ -226,10 +226,10 @@ fn exercise_walk_error_points(
             path: SourcePath::from("pkg/broken.py"),
             file: FileId::from(1_u32),
             source: ByteSlice::from(&b"def broken(:\n    pass\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let broken_walked = reader.visit(broken_req, tree, symbols, &mut |_file, _syms| {});
@@ -265,10 +265,10 @@ fn exercise_walk_error_points(
             path: SourcePath::from("README.md"),
             file: FileId::from(2_u32),
             source: ByteSlice::from(&b"# readme\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let unsupported = reader.visit(unsupported_req, tree, symbols, &mut |_, _| {});

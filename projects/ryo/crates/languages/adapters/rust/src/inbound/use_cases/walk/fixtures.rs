@@ -2,7 +2,7 @@
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
 use crate::domain::file_view::types::RustWalk;
-use crate::fixtures::contract::{ColumnSink, EmptyProject, QuietKit};
+use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
@@ -13,8 +13,8 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
     FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, Instruments,
-    LanguageNaming, MeasurementCount, NamedRequest, NoteRequest, OutcomeName, PointName, Relation,
-    SourcePath, SourceWords, Symbols, WalkError, WalkRequest,
+    MeasurementCount, NamedRequest, OutcomeName, PointName, Relation, SourcePath, SourceWords,
+    WalkError, WalkRequest,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -154,8 +154,6 @@ where
         path,
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.0),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
@@ -170,32 +168,24 @@ where
 }
 
 /// Visitor probing an unsupported named relation request.
-pub(crate) struct UnsupportedNamedVisitor<'a> {
-    /// Original walk request forwarded to `NamedRequest`.
-    pub(crate) request: WalkRequest<'a>,
+pub(crate) struct UnsupportedNamedVisitor {
     /// Unknown relation descriptor sent to `FactSource::named`.
     pub(crate) unknown: FileRelation,
     /// Whether `WalkError::Unsupported` was returned.
     pub(crate) unsupported: Flag,
 }
 
-impl FileVisit for UnsupportedNamedVisitor<'_> {
+impl FileVisit for UnsupportedNamedVisitor {
     fn visit<F>(&mut self, file: FileFacts<'_, F>)
     where
         F: FactSource,
     {
         let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
-        let mut symbols = Symbols::default();
-        let project = EmptyProject::default();
         let mut sink = ColumnSink::default();
         let results = file.facts.named(
             NamedRequest {
-                tree: file.tree,
                 relations: &[&self.unknown],
-                request: self.request,
-                project: &project,
                 words: &mut words,
-                symbols: &mut symbols,
             },
             &mut [&mut sink],
         );

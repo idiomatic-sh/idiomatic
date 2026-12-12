@@ -17,7 +17,7 @@ use ryo_engine::{
     ScanCounters, ScreenLanguage, SelectionNumber, SyntaxGate,
 };
 use ryo_language::{
-    Coverage, FilePath, LanguageConnection, LanguageNaming, LanguageNumber, Recognition, SourcePath,
+    Coverage, FilePath, LanguageConnection, LanguageNumber, Recognition, SourcePath,
 };
 use ryo_operators::{RuleOrdinal, StepScope};
 use ryo_plan::{BindingSlice, ContextObservation, DeclaredShape, RuleCut};
@@ -149,9 +149,7 @@ pub fn file_language_for(
         ResolvedSourceLanguage::Fixed(number) => FileLanguage::Claimed(number),
         ResolvedSourceLanguage::Recognized => {
             for (idx, connection) in connections.iter().enumerate() {
-                if connection.walk().recognizes(path, LanguageNaming::Detected)
-                    == Recognition::Reads
-                {
+                if connection.walk().recognizes(path) == Recognition::Reads {
                     let raw = u32::try_from(idx).unwrap_or(u32::MAX);
                     return FileLanguage::Claimed(LanguageNumber::from(raw));
                 }

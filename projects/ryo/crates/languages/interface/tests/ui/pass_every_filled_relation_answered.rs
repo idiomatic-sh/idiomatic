@@ -6,7 +6,7 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage, Demand,
     Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileId, FileRelation, FileRows,
     FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow,
-    KindBits, LanguageNaming, ManifestName, ManifestReader, NamedRequest, ObservedEntries,
+    KindBits, ManifestName, ManifestReader, NamedRequest, ObservedEntries,
     OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
     ProjectRequest, ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest,
     Resolved, RowWriter, Rows, SkippedDirectory, SourcePath, SourceWords, Support, Symbols,
@@ -130,7 +130,7 @@ impl WalkUseCase for CompleteLanguage {
         &[]
     }
 
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
 

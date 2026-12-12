@@ -19,12 +19,12 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
-    FileRelation, FileTreeWriter, FileVisit, Instruments, LanguageNaming, MeasurementCount,
-    OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
+    FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
+    ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
+    SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
     classify_written_fields, count_from_le_bytes, finished,
 };
 use strum::EnumCount as _;
@@ -47,6 +47,33 @@ pub(crate) struct GoScratch<S> {
     pub(crate) syntax: S,
     /// Reusable fill buffers (`line_starts`, `dotted`).
     pub(crate) fill: GoFillScratch,
+}
+
+/// Maximum line-start offset capacity retained in `GoFillScratch` across files.
+const SOFT_CAP_LINE_STARTS: usize = 4_096;
+
+/// Maximum dotted-name assembly byte capacity retained in `GoFillScratch` across files (`4 KiB`).
+const SOFT_CAP_DOTTED_BYTES: usize = 4 * 1024;
+
+impl<S: WalkScratch> WalkScratch for GoScratch<S> {
+    fn reset_after_file(&mut self) {
+        let Self {
+            syntax,
+            fill: GoFillScratch {
+                line_starts,
+                dotted,
+            },
+        } = self;
+        syntax.reset_after_file();
+        line_starts.clear();
+        if line_starts.capacity() > SOFT_CAP_LINE_STARTS {
+            line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
+        }
+        dotted.0.clear();
+        if dotted.0.capacity() > SOFT_CAP_DOTTED_BYTES {
+            dotted.0.shrink_to(SOFT_CAP_DOTTED_BYTES);
+        }
+    }
 }
 
 impl<S, N, I> WalkUseCase for GoWalk<WalkPorts<S, N, I>>
@@ -81,12 +108,8 @@ where
         &[]
     }
 
-    /// Declines a path named explicitly: only the extension or `go.mod` filename says a file is Go.
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        match naming {
-            LanguageNaming::Named => Recognition::Declines,
-            LanguageNaming::Detected => reads(path),
-        }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        reads(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -112,9 +135,6 @@ where
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if self.recognizes(request.path, request.naming) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         let file_kind = file_of(request.path);
         {
             let start = self

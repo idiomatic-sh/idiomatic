@@ -14,12 +14,12 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::JsonPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, LanguageNaming, OptionalCapability, ParseConfigurationIdentity,
-    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    UnknownName, WalkError, WalkRequest,
+    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
+    WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -30,6 +30,47 @@ pub(crate) struct WalkPorts<S, I> {
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
+}
+
+/// Maximum decoded-token map capacity retained in `JsonScratch` across files.
+const SOFT_CAP_DECODINGS: usize = 2_048;
+
+/// Maximum decoded-text byte capacity retained in `JsonScratch` across files (`16 KiB`).
+const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
+
+/// Maximum model vector capacity retained in `JsonScratch` across files.
+const SOFT_CAP_MODEL_ITEMS: usize = 4_096;
+
+/// Maximum open-construct stack capacity retained in `JsonScratch` across files.
+const SOFT_CAP_OPEN: usize = 512;
+
+/// Clears `vec` and shrinks it back to `cap` when oversized.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    vec.clear();
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+impl WalkScratch for JsonScratch {
+    fn reset_after_file(&mut self) {
+        self.decodings.places.clear();
+        if self.decodings.places.capacity() > SOFT_CAP_DECODINGS {
+            self.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
+        }
+        self.decodings.text.0.clear();
+        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        }
+        clear_and_shrink_vec(&mut self.open, Count::from(SOFT_CAP_OPEN));
+        clear_and_shrink_vec(&mut self.model.places, Count::from(SOFT_CAP_MODEL_ITEMS));
+        clear_and_shrink_vec(
+            &mut self.model.line_starts,
+            Count::from(SOFT_CAP_MODEL_ITEMS),
+        );
+    }
 }
 
 impl<S, I> WalkUseCase for JsonWalk<WalkPorts<S, I>>
@@ -142,7 +183,7 @@ where
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         reads(path)
     }
 
@@ -169,9 +210,6 @@ where
         scratch: &mut JsonScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if request.naming != LanguageNaming::Named && reads(request.path) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();

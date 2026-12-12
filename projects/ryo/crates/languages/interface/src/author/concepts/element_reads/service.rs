@@ -206,27 +206,60 @@ pub(crate) fn has_incomplete_syntax(elements: &Elements) -> SyntaxCompleteness {
     incomplete_syntax(&elements.inner().engine.diagnostics)
 }
 
-/// Resets `elements` for the next file while keeping all vector capacities.
+/// Element capacity above which `Elements` columns shrink back to `RETAIN_ELEMENTS` (hysteresis).
+const TRIGGER_ELEMENTS: usize = 131_072;
+
+/// Retained element capacity after shrinking an oversized `Elements` table.
+const RETAIN_ELEMENTS: usize = 4_096;
+
+/// Sparse auxiliary capacity above which vectors shrink back to `RETAIN_SPARSE`.
+const TRIGGER_SPARSE: usize = 4_096;
+
+/// Retained sparse auxiliary capacity after shrinking.
+const RETAIN_SPARSE: usize = 512;
+
+/// Arena byte capacity above which text/notes buffers shrink back to `RETAIN_BYTES` (`128 KiB`).
+const TRIGGER_BYTES: usize = 128 * 1024;
+
+/// Retained arena byte capacity after shrinking (`16 KiB`).
+const RETAIN_BYTES: usize = 16 * 1024;
+
+/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
+    vec.clear();
+    if vec.capacity() > usize::from(trigger) {
+        vec.shrink_to(usize::from(retain));
+    }
+}
+
+/// Resets `elements` for the next file, shrinking buffers that grew past their hysteresis trigger.
 pub(crate) fn clear_elements(elements: &mut Elements) {
+    let trigger_elem = Count::from(TRIGGER_ELEMENTS);
+    let retain_elem = Count::from(RETAIN_ELEMENTS);
+    let trigger_sparse = Count::from(TRIGGER_SPARSE);
+    let retain_sparse = Count::from(RETAIN_SPARSE);
+    let trigger_bytes = Count::from(TRIGGER_BYTES);
+    let retain_bytes = Count::from(RETAIN_BYTES);
     let inner = elements.inner_mut();
     #[cfg(test)]
     {
-        inner.engine.names.clear();
+        clear_and_shrink_vec(&mut inner.engine.names, trigger_sparse, retain_sparse);
         inner.engine.vocabulary = super::types::KindSum(0_u64);
-        inner.engine.kind_start.clear();
-        inner.engine.kind_order.clear();
-        inner.engine.field_names.clear();
+        clear_and_shrink_vec(&mut inner.engine.kind_start, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut inner.engine.kind_order, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut inner.engine.field_names, trigger_sparse, retain_sparse);
     }
     clear_flow(&mut inner.engine.flow);
-    inner.kind.values.clear();
-    inner.flags.values.clear();
-    inner.start.values.clear();
-    inner.end.values.clear();
-    inner.size.values.clear();
-    inner.parent.values.clear();
-    inner.ordinal.values.clear();
-    inner.field.values.clear();
-    inner.text.values.clear();
+    clear_and_shrink_vec(&mut inner.kind.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.flags.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.start.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.end.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.size.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.parent.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.ordinal.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.field.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.text.values, trigger_elem, retain_elem);
     let zero = Count::from(0_usize);
     inner.kind.added = zero;
     inner.flags.added = zero;
@@ -238,12 +271,16 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     inner.field.added = zero;
     inner.text.added = zero;
     inner.engine.source_order = super::types::SourceOrder::Forward;
-    inner.engine.expanded.clear();
-    inner.engine.embedded.clear();
-    inner.engine.decoded.clear();
-    inner.engine.decoded_text.as_mut_vec().clear();
-    inner.engine.open.clear();
-    inner.engine.notes.as_mut_vec().clear();
+    clear_and_shrink_vec(&mut inner.engine.expanded, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(&mut inner.engine.embedded, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(&mut inner.engine.decoded, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(
+        inner.engine.decoded_text.as_mut_vec(),
+        trigger_bytes,
+        retain_bytes,
+    );
+    clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(inner.engine.notes.as_mut_vec(), trigger_bytes, retain_bytes);
     clear_diagnostics(&mut inner.engine.diagnostics);
     inner.engine.expanded_from = None;
     inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;

@@ -1,6 +1,8 @@
 //! `NumberedWalk` constructor, `WalkEngine`, `TypedReader`, `NumberedReader`, and `token_word`.
 
-use super::constants::{EMPTY_BYTES, PROJECTIONS};
+use super::constants::{
+    EMPTY_BYTES, PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
+};
 use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::SymbolTableService;
@@ -23,7 +25,7 @@ use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest,
     WordRequest,
 };
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -37,7 +39,7 @@ use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
     NO_SYMBOL, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
 };
-use ryo_symbols::{FrozenDictionary, Intern as _, TextBytes};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
 
@@ -147,8 +149,8 @@ where
     fn projections(&self) -> &'static [Relation] {
         PROJECTIONS
     }
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        self.walk.recognizes(path, naming)
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.walk.recognizes(path)
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
         self.walk.skips()
@@ -217,7 +219,7 @@ where
             );
         }
         self.notes.as_mut_vec().clear();
-        if self.request.notes == NoteRequest::Wanted {
+        if self.notes_request == NoteRequest::Wanted {
             let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
             facts.notes(tree, source, self.notes);
             let bytes = <&[u8]>::from(self.notes.as_slice()).len();
@@ -258,10 +260,23 @@ where
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer,
     ) -> Result<(), WalkError> {
-        let VisitRequest { request, words } = visit;
+        let VisitRequest {
+            request,
+            naming,
+            notes,
+            words,
+        } = visit;
         let instruments = &self.walk.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
+
+        if naming == LanguageNaming::Detected
+            && self.walk.walk.recognizes(request.path) != Recognition::Reads
+        {
+            instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Unsupported));
+            instruments.leave(walk_start, &[]);
+            return Err(WalkError::Unsupported);
+        }
 
         let clear_start = instruments.enter(PointName::from(LanguagePoint::WalkClear));
         ryo_symbols::intern::service::clear(&mut self.fact_words);
@@ -272,23 +287,35 @@ where
         let mut writer = ryo_tree::tree_write::service::writer(tree, W::KIND_COUNT);
         instruments.leave(writer_start, &[]);
 
-        let mut lend = Lend {
-            walk: self.walk,
-            request,
-            words_request: words,
-            words: &mut self.words,
-            fact_words: &mut self.fact_words,
-            named_words: &mut self.named_words,
-            notes: &mut self.notes,
-            symbols,
-            consume,
-            elements: CountAmount::from(0_u64),
-            visits: Count::from(0_usize),
+        let (outcome, elements, visits) = {
+            let mut lend = Lend {
+                walk: self.walk,
+                notes_request: notes,
+                words_request: words,
+                words: &mut self.words,
+                fact_words: &mut self.fact_words,
+                named_words: &mut self.named_words,
+                notes: &mut self.notes,
+                symbols,
+                consume,
+                elements: CountAmount::from(0_u64),
+                visits: Count::from(0_usize),
+            };
+            let walk = &self.walk.walk;
+            let outcome = walk.walk(request, &mut writer, &mut self.scratch, &mut lend);
+            (outcome, lend.elements, lend.visits)
         };
-        let walk = &self.walk.walk;
-        let outcome = walk.walk(request, &mut writer, &mut self.scratch, &mut lend);
+
+        self.scratch.reset_after_file();
+        shrink_reader_buffers(
+            &mut self.words,
+            &mut self.notes,
+            &mut self.fact_words,
+            &mut self.named_words,
+        );
+
         let checked = match outcome {
-            Ok(()) if usize::from(lend.visits) == 0_usize => Err(WalkError::Unsupported),
+            Ok(()) if usize::from(visits) == 0_usize => Err(WalkError::Unsupported),
             other => other,
         };
         match checked {
@@ -296,7 +323,7 @@ where
                 instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
                 instruments.leave(
                     walk_start,
-                    &count_metric(CountName::from(LanguageCount::Elements), lend.elements),
+                    &count_metric(CountName::from(LanguageCount::Elements), elements),
                 );
                 Ok(())
             }
@@ -307,7 +334,7 @@ where
                 };
                 instruments.outcome(walk_point, verdict);
                 instruments.leave(walk_start, &[]);
-                Err(WalkError::Unsupported)
+                Err(error)
             }
         }
     }
@@ -350,6 +377,26 @@ where
         let mut adapter = ClosureConsumer(consume);
         TypedReader::visit(self, visit, tree, symbols, &mut adapter)
     }
+}
+
+/// Clears per-visit reader buffers and shrinks oversized allocations back to soft caps.
+fn shrink_reader_buffers(
+    words: &mut Vec<Symbol>,
+    notes: &mut Bytes,
+    fact_words: &mut Dictionary,
+    named_words: &mut Dictionary,
+) {
+    words.clear();
+    if words.capacity() > TRIGGER_WORDS {
+        words.shrink_to(RETAIN_WORDS);
+    }
+    let notes_vec = notes.as_mut_vec();
+    notes_vec.clear();
+    if notes_vec.capacity() > TRIGGER_NOTES_BYTES {
+        notes_vec.shrink_to(RETAIN_NOTES_BYTES);
+    }
+    ryo_symbols::intern::service::clear(fact_words);
+    ryo_symbols::intern::service::clear(named_words);
 }
 
 /// Extracts and interns the text of a leaf element whose kind carries text, else `NO_SYMBOL`.

@@ -22,13 +22,13 @@ use ryo_language::{
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers,
     FixedNames, Function, FunctionRow, GivenProjectInventory, Intern as _, KindBits, LanguageBuild,
-    LanguageName, LanguageNaming, LanguageRegistration as _, ManifestName, NO_FIELD, NameText,
-    NamedRequest, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
-    Relation, RenderOutcome, RenderRequest, Resolved, Rows, SkippedDirectory, SourcePath,
-    SourceWords, Symbol, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead as _,
-    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    LanguageName, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NamedRequest,
+    NumberedWalk, ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity,
+    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, RenderOutcome,
+    RenderRequest, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
+    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
@@ -1091,7 +1091,7 @@ impl WalkUseCase for MiniWalk {
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if std::path::Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mini"))
@@ -1273,7 +1273,7 @@ macro_rules! impl_named_stub_walk {
             fn named_declarations(&self) -> &'static [FileRelation] {
                 &*$named
             }
-            fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+            fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
                 Recognition::Declines
             }
             fn skips(&self) -> &'static [SkippedDirectory] {

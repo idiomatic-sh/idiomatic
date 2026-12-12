@@ -72,10 +72,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             path: SourcePath::from("docs/index.html"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut lent = 0_usize;

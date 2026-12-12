@@ -4,7 +4,7 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{
-    MarkdownFile, MarkdownScratch, MarkdownSyntax, MarkdownWalk, Modelled,
+    MarkdownFile, MarkdownScratch, MarkdownSyntax, MarkdownWalk, Modelled, PendingCarry,
 };
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::service::reads;
@@ -14,12 +14,12 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::MarkdownPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, LanguageNaming, OptionalCapability, ParseConfigurationIdentity,
-    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    UnknownName, WalkError, WalkRequest, count_from_le_bytes, finished,
+    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
+    WalkRequest, count_from_le_bytes, finished,
 };
 use strum::EnumCount as _;
 
@@ -30,6 +30,64 @@ pub(crate) struct WalkPorts<S, I> {
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
+}
+
+/// Maximum decoded-token map capacity retained in `MarkdownScratch` across files.
+const SOFT_CAP_DECODINGS: usize = 2_048;
+
+/// Maximum decoded-text byte capacity retained in `MarkdownScratch` across files (`16 KiB`).
+const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
+
+/// Maximum line-start offset capacity retained in `MarkdownScratch` across files.
+const SOFT_CAP_LINE_STARTS: usize = 4_096;
+
+/// Maximum section and stack vector capacity retained in `MarkdownScratch` across files.
+const SOFT_CAP_STACKS: usize = 512;
+
+/// Maximum scratch text byte capacity retained in `MarkdownScratch` across files (`4 KiB`).
+const SOFT_CAP_TEXT_BYTES: usize = 4 * 1024;
+
+/// Clears `vec` and shrinks it back to `cap` when oversized.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    vec.clear();
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+impl WalkScratch for MarkdownScratch {
+    fn reset_after_file(&mut self) {
+        self.decodings.places.clear();
+        if self.decodings.places.capacity() > SOFT_CAP_DECODINGS {
+            self.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
+        }
+        self.decodings.text.0.clear();
+        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        }
+        let stacks_cap = Count::from(SOFT_CAP_STACKS);
+        clear_and_shrink_vec(&mut self.walk.open, stacks_cap);
+        clear_and_shrink_vec(&mut self.walk.sections, stacks_cap);
+        clear_and_shrink_vec(&mut self.walk.numbered_open, stacks_cap);
+        clear_and_shrink_vec(&mut self.walk.definitions, stacks_cap);
+        for buf in [
+            &mut self.walk.definition_labels.0,
+            &mut self.walk.pending_text.0,
+            &mut self.text.0,
+            &mut self.target_joined.0,
+        ] {
+            buf.clear();
+            if buf.capacity() > SOFT_CAP_TEXT_BYTES {
+                buf.shrink_to(SOFT_CAP_TEXT_BYTES);
+            }
+        }
+        self.walk.pending_state = PendingCarry::Empty;
+        clear_and_shrink_vec(&mut self.sections.0, stacks_cap);
+        clear_and_shrink_vec(&mut self.target_parts, stacks_cap);
+        clear_and_shrink_vec(&mut self.line_starts, Count::from(SOFT_CAP_LINE_STARTS));
+    }
 }
 
 impl<S, I> WalkUseCase for MarkdownWalk<WalkPorts<S, I>>
@@ -142,7 +200,7 @@ where
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         reads(path)
     }
 
@@ -169,9 +227,6 @@ where
         scratch: &mut MarkdownScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if request.naming == LanguageNaming::Detected && reads(request.path) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();
         let bytes: &[u8] = request.source.into();

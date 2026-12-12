@@ -3,8 +3,8 @@
 //! projections, token words, and language metadata against `tests/frozen/`.
 
 use super::contract::{
-    Cell, EmptyProject, QuietKit, all_columns, decode_columns, load_unreachable_kinds,
-    offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
+    Cell, QuietKit, all_columns, decode_columns, load_unreachable_kinds, offset_to_point,
+    record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::tables_fake::ColumnSink;
 use ryo_language::{
@@ -435,14 +435,12 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
 /// number of digests verified.
 fn check_sample_relations(
     file: &mut ryo_language::NumberedFile<'_>,
-    syms: &mut Symbols,
     walk_req: WalkRequest<'_>,
     named: &[&ryo_language::FileRelation],
     mention_kinds: &[CellKind],
     unknowns: &[ryo_language::UnknownName],
     rel_entries: &[DigestEntry],
 ) -> usize {
-    let project = EmptyProject::default();
     let sample_rel = <&str>::from(walk_req.path);
     let bytes = <&[u8]>::from(walk_req.source);
     let mut sink = ColumnSink::default();
@@ -478,12 +476,8 @@ fn check_sample_relations(
             }
             TargetRelation::Mention => {
                 let req = NamedRequest {
-                    tree: file.tree,
                     relations: named,
-                    request: walk_req,
-                    project: &project,
                     words: file.named_words,
-                    symbols: syms,
                 };
                 let answers = file.facts.named(req, &mut [&mut sink]);
                 assert_eq!(
@@ -576,12 +570,12 @@ where
         path: SourcePath::from(sample.sample_rel),
         file: FileId::from(0_u32),
         source: ByteSlice::from(sample.bytes),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let visit = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     reader
@@ -603,7 +597,6 @@ where
             counts.completeness += 1;
             counts.digests += check_sample_relations(
                 &mut file,
-                syms,
                 walk_req,
                 env.named,
                 env.mention_kinds,
@@ -830,8 +823,7 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
             Some("recognizes") => {
                 let path = parts.get(1).copied().unwrap_or_default();
                 let want = parts.get(2).copied().unwrap_or_default() == "true";
-                let got = walk.recognizes(SourcePath::from(path), LanguageNaming::Detected)
-                    == Recognition::Reads;
+                let got = walk.recognizes(SourcePath::from(path)) == Recognition::Reads;
                 assert_eq!(got, want, "recognition mismatch for {path}");
             }
             other => {

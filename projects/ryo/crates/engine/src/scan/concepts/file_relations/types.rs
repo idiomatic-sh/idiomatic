@@ -6,7 +6,7 @@ use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FileRelation, Symbols, WalkRequest};
+use ryo_language::FileRelation;
 use ryo_operators::{FileBuffers, RelationInput};
 use ryo_relations::{
     FactForm, FileId, LanguageName, NameRef, NodeExtent, Relation, RelationName, RowScope,
@@ -14,7 +14,6 @@ use ryo_relations::{
 };
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{CellKind, Count, Half, ReservedWords, Shape, Tables};
-use ryo_tree::FileTree;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -164,8 +163,6 @@ where
 {
     /// Per-file named relation dictionary written by the language provider.
     pub named_words: &'a mut Dictionary,
-    /// Per-file symbol arena.
-    pub symbols: &'a mut Symbols,
     /// Worker run dictionary receiving interned symbols.
     pub run_words: &'a mut Dictionary,
     /// Reserved symbol-to-run translations for this group.
@@ -177,17 +174,11 @@ where
 }
 
 /// Read-only parameters for reading language-declared named relations.
-pub(crate) struct NamedReadContext<'a, O> {
+pub(crate) struct NamedReadContext<'a> {
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
     /// Surviving unique named schemas in name order.
     pub schemas: &'a [&'a FileRelation],
-    /// Finished file syntax tree.
-    pub tree: &'a FileTree,
-    /// Original walk request for this file.
-    pub walk: WalkRequest<'a>,
-    /// Read-only project observation view.
-    pub observe: &'a O,
     /// File extent bounds for cell validation.
     pub bounds: ExtentBounds,
 }

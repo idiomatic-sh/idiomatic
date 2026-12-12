@@ -43,10 +43,10 @@ pub(crate) fn run() {
             path: SourcePath::from("a.py"),
             file: FileId::from(7_u32),
             source: ByteSlice::from(&b"x = 1\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let outcome = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {

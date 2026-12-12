@@ -44,14 +44,12 @@ const REQUIRED_POINTS: [PointName; 18] = [
     point_literal(b"language.project.file_rows"),
 ];
 
-/// Builds a `WalkRequest` with `Detected` naming and `alpha beta` sample bytes.
-fn walk_req(path: &str, file: u32, notes: NoteRequest) -> WalkRequest<'_> {
+/// Builds a `WalkRequest` with `alpha beta` sample bytes.
+fn walk_req(path: &str, file: u32) -> WalkRequest<'_> {
     WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(file),
         source: ByteSlice::from(&b"alpha beta"[..]),
-        naming: LanguageNaming::Detected,
-        notes,
         fields: FieldRequest::Unwanted,
     }
 }
@@ -93,11 +91,10 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
     let comment_shape = store.prepare(&catalog_shape(Relation::Comment));
     let tag = fixture_tag();
     let tag_shape = store.prepare(&named_shape(tag));
-    let project = NoProject::undeclared();
     let (mut reader, mut tree) = (connection.walk().open(), FileTree::default());
-    let request = walk_req("src/main.fx", 1_u32, NoteRequest::Wanted);
+    let request = walk_req("src/main.fx", 1_u32);
     let mut notes = Bytes::default();
-    let mut on_file = |mut file: NumberedFile<'_>, syms: &mut Symbols| {
+    let mut on_file = |mut file: NumberedFile<'_>, _syms: &mut Symbols| {
         assert_eq!(file.words.len(), 3_usize, "token words populated");
         notes = file.notes.clone();
         let asked = FactAnswer::Answered(FillExtent::Asked);
@@ -113,12 +110,8 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
 
         let mut tag_fill = store.write_filled(&tag_shape);
         let named_req = NamedRequest {
-            tree: file.tree,
             relations: &[tag],
-            request,
-            project: &project,
             words: file.named_words,
-            symbols: syms,
         };
         let replies = file.facts.named(named_req, &mut [&mut tag_fill]);
         assert_eq!(replies, vec![Ok(FileRows::Complete)], "named fills");
@@ -128,6 +121,8 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
         .visit(
             VisitRequest {
                 request,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             },
             &mut tree,
@@ -327,20 +322,23 @@ impl NumberedConsumer for FixedCheck {
     }
 }
 
-/// Walks file `index` on `reader` with `check` under empty needs.
+/// Walks file `index` at `path` on `reader` with `check` under empty needs.
 fn visit_fixed<R>(
     reader: &mut R,
+    path: &str,
     index: u32,
     ctx: &mut (NoProject, FileTree, Symbols),
     check: &mut FixedCheck,
 ) where
     R: TypedReader,
 {
-    let req = walk_req("f.fx", index, NoteRequest::Unwanted);
+    let req = walk_req(path, index);
     reader
         .visit(
             VisitRequest {
                 request: req,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
                 words: WordRequest::Unwanted,
             },
             &mut ctx.1,
@@ -381,7 +379,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     };
 
     for index in 0_u32..3_u32 {
-        visit_fixed(&mut r_a, index, &mut ctx, &mut check_a);
-        visit_fixed(&mut r_b, index, &mut ctx, &mut check_b);
+        visit_fixed(&mut r_a, "f.fx", index, &mut ctx, &mut check_a);
+        visit_fixed(&mut r_b, "f.sec", index, &mut ctx, &mut check_b);
     }
 }

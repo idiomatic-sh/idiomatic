@@ -1,15 +1,18 @@
 //! Low-level flat-arena operations: handle decoding, intrusive child/property lists, and pooled text slicing.
 
-use super::super::constants::{LEAF_TAG, NO_INDEX};
+use super::super::constants::{
+    ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, ARENA_RETAIN_TEXT_BYTES, LEAF_TAG, NO_INDEX,
+};
 use super::super::types::{
     ChildRange, ChildSpan, DecodedIndex, FlatArena, FlatLeaf, FlatNode, FlatProp, LeafIndex,
-    NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf, SemanticNodeIndex, TextPool,
-    TextRange, TrackNodes,
+    NodeIndex, OxcWalkScratch, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf,
+    SemanticNodeIndex, TextPool, TextRange, TrackNodes,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
+use oxc_allocator::Allocator;
 use oxc_span::Span;
-use ryo_language::{NameText, PropertyId};
+use ryo_language::{Count, NameText, PropertyId};
 
 /// Converts an AST `NodeIndex` into a `PieceHandle`.
 pub(in super::super) const fn node_handle(index: NodeIndex) -> PieceHandle {
@@ -307,5 +310,80 @@ pub(in super::super) fn clear_semantic_id(arena: &mut FlatArena, node: NodeIndex
         .get_mut(usize::try_from(node.0).unwrap_or(usize::MAX))
     {
         *slot = SemanticNodeIndex(NO_INDEX);
+    }
+}
+
+/// Takes the reusable `Allocator` out of `scratch` for a fresh parse.
+#[inline]
+pub(in super::super) fn take_allocator(scratch: &mut OxcWalkScratch) -> Allocator {
+    std::mem::take(&mut scratch.allocator)
+}
+
+/// Returns `allocator` to `scratch` if within `ALLOCATOR_RETAIN_BYTES`, otherwise drops it.
+#[inline]
+pub(in super::super) fn return_allocator(scratch: &mut OxcWalkScratch, mut allocator: Allocator) {
+    if allocator.capacity() <= ALLOCATOR_RETAIN_BYTES {
+        allocator.reset();
+        scratch.allocator = allocator;
+    }
+}
+
+/// Shrinks an already-cleared `Vec` back to `cap` when its capacity exceeds `cap`.
+fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+/// Clears and shrinks temporary leaf/decoded staging scratch right after `attach_leaves`.
+pub(in super::super) fn clear_and_shrink_leaf_scratch(scratch: &mut OxcWalkScratch) {
+    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
+    scratch.decoded.clear();
+    shrink_vec(&mut scratch.decoded, items_cap);
+    scratch.raw_leaves.clear();
+    shrink_vec(&mut scratch.raw_leaves, items_cap);
+}
+
+/// Clears and shrinks `FlatArena` scratch right after `out.tree(...)` completes.
+pub(in super::super) fn clear_and_shrink_arena_scratch(scratch: &mut OxcWalkScratch) {
+    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
+    scratch.arena.nodes.clear();
+    shrink_vec(&mut scratch.arena.nodes, items_cap);
+    scratch.arena.leaves.clear();
+    shrink_vec(&mut scratch.arena.leaves, items_cap);
+    scratch.arena.properties.clear();
+    shrink_vec(&mut scratch.arena.properties, items_cap);
+    scratch.arena.text_pool.0.clear();
+    if scratch.arena.text_pool.0.capacity() > ARENA_RETAIN_TEXT_BYTES {
+        scratch.arena.text_pool.0.shrink_to(ARENA_RETAIN_TEXT_BYTES);
+    }
+    scratch.arena.decoded_ranges.clear();
+    shrink_vec(&mut scratch.arena.decoded_ranges, items_cap);
+    scratch.arena.node_ids.clear();
+    shrink_vec(&mut scratch.arena.node_ids, items_cap);
+}
+
+/// Clears and shrinks lazy-pass scratch buffers after the file's visit callback finishes.
+pub(in super::super) fn clear_and_shrink_lazy_scratch(scratch: &mut OxcWalkScratch) {
+    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
+    clear_and_shrink_arena_scratch(scratch);
+    scratch.sorted_idents.clear();
+    shrink_vec(&mut scratch.sorted_idents, items_cap);
+    scratch.flow_open.clear();
+    shrink_vec(&mut scratch.flow_open, items_cap);
+    scratch.flow_sibling.clear();
+    shrink_vec(&mut scratch.flow_sibling, items_cap);
+}
+
+impl ryo_language::WalkScratch for OxcWalkScratch {
+    fn reset_after_file(&mut self) {
+        if self.allocator.capacity() > ALLOCATOR_RETAIN_BYTES {
+            self.allocator = Allocator::default();
+        } else {
+            self.allocator.reset();
+        }
+        clear_and_shrink_leaf_scratch(self);
+        clear_and_shrink_lazy_scratch(self);
     }
 }

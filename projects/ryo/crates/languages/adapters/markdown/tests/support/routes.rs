@@ -458,8 +458,7 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
             Some("recognizes") => {
                 let path = parts.get(1).copied().unwrap_or_default();
                 let want = parts.get(2).copied().unwrap_or_default() == "true";
-                let got = walk.recognizes(SourcePath::from(path), LanguageNaming::Detected)
-                    == Recognition::Reads;
+                let got = walk.recognizes(SourcePath::from(path)) == Recognition::Reads;
                 assert_eq!(got, want, "recognizes mismatch for {path}");
             }
             other => return Err(format!("unexpected metadata.tsv record {other:?}: {line}")),
@@ -544,10 +543,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
                 path: SourcePath::from(sample_rel.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let want_comp = tables

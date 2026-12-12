@@ -3,10 +3,11 @@
 
 use crate::domain::links::types::Linked;
 use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, Bytes, FileId, FilePath, FileTree, Flag, ManifestFile, ManifestInput, ManifestItem,
     ManifestText, Missing, ProjectRequest, RelationsItem, ReportText, Repository, RootPath, Rows,
-    Symbol, SymbolTable as _, SymbolTableService, Symbols,
+    SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
 };
 
 /// What an item wrote for a repository.
@@ -171,9 +172,12 @@ impl ryo_language::FileVisit for NotesCollector<'_> {
 /// When a Python file is not walked.
 #[must_use = "caller attaches these encoded notes to a ProjectRequest"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
+    let walk = super::contracts::walk();
+    if walk.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
+        return Bytes::default();
+    }
     let mut table = FileTree::default();
     let mut scratch = crate::inbound::use_cases::walk::use_case::PythonWalkScratch::default();
-    let walk = super::contracts::walk();
     let mut out = Bytes::default();
     let mut collector = NotesCollector(&mut out);
     let walked = super::walking::walked_with(

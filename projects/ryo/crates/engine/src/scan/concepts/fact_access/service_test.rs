@@ -4,35 +4,14 @@ use super::interface::FactAccess as _;
 use super::types::NoFactSource;
 use crate::scan::service_test::fake_store::Store;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, FactAnswer, FieldRequest, FilePath, FileProject,
-    FillCompleteness, LanguageNaming, NamedRequest, NoteRequest, ObservedEntries,
-    ObservedEntryState, ProjectSearchScope, SourcePath, Symbols, SyntaxCompleteness, WalkRequest,
+    AbsenceCause, ByteSlice, Bytes, FactAnswer, FillCompleteness, NamedRequest, SyntaxCompleteness,
 };
 use ryo_operators::{Demand, RenderContext, RenderOutcome, RenderRequest};
-use ryo_relations::{FileId, Relation};
+use ryo_relations::Relation;
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::intern::service::layer;
 use ryo_table::{Position, Shape, Tables};
 use ryo_tree::FileTree;
-use std::path::Path;
-
-struct NoProject {
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for NoProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
 
 #[test]
 fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
@@ -56,26 +35,11 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
     assert_eq!(ans, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
 
     let tree = FileTree::default();
-    let mut symbols = Symbols::default();
-    let project = NoProject {
-        scope: ProjectSearchScope::default(),
-    };
     let mut fillers = [filler];
     let named = source.named(
         NamedRequest {
-            tree: &tree,
             relations: &[],
-            request: WalkRequest {
-                path: SourcePath::from("a.src"),
-                file: FileId::from(1_u32),
-                source: ByteSlice::from(&b""[..]),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Unwanted,
-            },
-            project: &project,
             words: &mut dict,
-            symbols: &mut symbols,
         },
         &mut fillers,
     );

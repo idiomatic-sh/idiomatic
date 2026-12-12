@@ -5,11 +5,11 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage,
     Dictionary, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers,
-    FixedNames, KindBits, LanguageNaming, NO_FIELD, NameText, NamedRequest, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation,
-    RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness,
-    TableFill, TextCarriage, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds,
-    WalkRequest, WalkVocabulary,
+    FixedNames, KindBits, NO_FIELD, NameText, NamedRequest, Offset, OptionalCapability,
+    ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation, RenderOutcome,
+    RenderRequest, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TableFill,
+    TextCarriage, TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use instrumentation::Off;
@@ -102,7 +102,7 @@ impl WalkUseCase for SecondWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn recognizes(&self, path: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let is_sec = Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("sec"));

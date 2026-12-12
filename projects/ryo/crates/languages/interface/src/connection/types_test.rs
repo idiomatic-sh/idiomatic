@@ -1,17 +1,15 @@
 //! Unit tests for connection value types (`FillerSentence`, `NamedRequest`, `ProjectUse`, `FillCompleteness`).
 
 use super::concepts::file_project::interface::FileProject;
-use super::types::{
-    FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
-    ProjectUse, VisitRequest, WalkRequest, WordRequest,
-};
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope, SourcePath,
 };
+use crate::connection::types::{
+    FieldRequest, FillCompleteness, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
+    ProjectUse, VisitRequest, WalkRequest, WordRequest,
+};
 use ryo_relations::FileId;
 use ryo_symbols::FrozenDictionary;
-use ryo_tree::FileTree;
 use std::path::Path;
 
 struct StubProject(ProjectSearchScope);
@@ -53,25 +51,16 @@ fn connection_types_round_trip_and_format() {
         "FillCompleteness variants are distinct"
     );
 
-    let tree = FileTree::default();
-    let project = StubProject(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut symbols = Symbols::default();
     let walk_request = WalkRequest {
         path: SourcePath::from("a.src"),
         file: FileId::from(1_u32),
         source: ByteSlice::from(&b""[..]),
-        naming: LanguageNaming::Named,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let request = NamedRequest {
-        tree: &tree,
         relations: &[],
-        request: walk_request,
-        project: &project,
         words: &mut words,
-        symbols: &mut symbols,
     };
     assert!(
         format!("{request:?}").contains("NamedRequest"),
@@ -80,10 +69,20 @@ fn connection_types_round_trip_and_format() {
 
     let visit = VisitRequest {
         request: walk_request,
+        naming: LanguageNaming::Named,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     assert!(
         format!("{visit:?}").contains("VisitRequest"),
         "VisitRequest implements Debug"
     );
+
+    let project = StubProject(ProjectSearchScope::Undeclared);
+    assert_eq!(
+        project.entry(Path::new("a.src")),
+        ObservedEntryState::Unknown
+    );
+    assert_eq!(project.entries(&[]), ObservedEntries::default());
+    assert_eq!(*project.search_scope(), ProjectSearchScope::Undeclared);
 }

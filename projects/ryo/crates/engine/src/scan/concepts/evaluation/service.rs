@@ -43,10 +43,7 @@ use crate::scan::types::{
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{
-    ByteSlice, Bytes, FieldRequest, FileProject, ManifestText, NoteRequest, SyntaxCompleteness,
-    WalkRequest,
-};
+use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
 use ryo_operators::{
     FileBuffers, NativeExtent, OperatorCatalog, PrefixPassInput, RelationInput, Run,
 };
@@ -465,24 +462,9 @@ where
             elements: Count::from(usize::from(lent_file.tree.element_count())),
             bytes: Count::from(raw_bytes.len()),
         };
-        let walk = WalkRequest {
-            path: file.path,
-            file: file.file,
-            source: ByteSlice::from(raw_bytes),
-            naming: file.naming,
-            notes: NoteRequest::Unwanted,
-            fields: if demand.needs_fields == Presence::Present {
-                FieldRequest::Wanted
-            } else {
-                FieldRequest::Unwanted
-            },
-        };
         let named_ctx = NamedReadContext {
             language: language_name,
             schemas: &demand.named,
-            tree: lent_file.tree,
-            walk,
-            observe: file.observe,
             bounds,
         };
         if let Some(&first_key) = matching_keys.first()
@@ -490,7 +472,6 @@ where
         {
             let mut buffers = NamedReadBuffers {
                 named_words: lent_file.named_words,
-                symbols: lent_file.symbols,
                 run_words: &mut first_group.dictionary,
                 reserved: &first_group.reserved,
                 named_cache: &mut first_group.named_word_cache,

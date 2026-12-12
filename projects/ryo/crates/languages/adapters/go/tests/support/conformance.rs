@@ -260,10 +260,10 @@ fn check_relation_fixtures(
                 path: SourcePath::from(shown.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
@@ -641,10 +641,10 @@ where
                     path: SourcePath::from(rel_str.as_str()),
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(raw_bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             };
             reader
@@ -798,10 +798,10 @@ fn check_corpus_suite_and_spelled(
                     path: SourcePath::from(shown.as_str()),
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Wanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
                 words: WordRequest::Wanted,
             };
             reader

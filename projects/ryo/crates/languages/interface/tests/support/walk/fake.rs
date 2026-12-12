@@ -8,13 +8,13 @@ use crate::subject::{
     Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileFacts, FileId,
     FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, FillExtent, Fillers, FixedNames, FixedWord, Function, FunctionRow,
-    Intern as _, KindBits, LanguageNaming, Missing, NO_FIELD, NameRef, NameText, NamedRequest,
-    NodeId, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition,
-    Relation, RenderOutcome, RenderRequest, ReportText, Rows, SkippedDirectory, SourcePath,
-    SourceWords, Symbol, SyntaxCompleteness, SyntaxErrorRow, TableFill, TextBytes, TextCarriage,
-    TokenLink, TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _, TreeWrite as _,
-    UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    Intern as _, KindBits, Missing, NO_FIELD, NameRef, NameText, NamedRequest, NodeId,
+    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
+    Position, ProjectSearchScope, ProjectUse, ReasonName, Recognition, Relation, RenderOutcome,
+    RenderRequest, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, SyntaxErrorRow, TableFill, TextBytes, TextCarriage, TokenLink,
+    TokenLinkColumn, TokenLinkRow, ToolMessage, TreeRead as _, TreeWrite as _, UnknownName,
+    UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_table::{Shape, ShapeColumn};
 use std::path::Path;
@@ -302,7 +302,7 @@ impl WalkUseCase for FixtureWalk {
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::literal(b"fixture-walk-v1") }
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
         fn named_declarations(&self) -> &'static [FileRelation] { fixture_named_declarations() }
-        fn recognizes(&self, path: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+        fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
             if Path::new(path.as_ref()).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fx")) {
                 Recognition::Reads
             } else {

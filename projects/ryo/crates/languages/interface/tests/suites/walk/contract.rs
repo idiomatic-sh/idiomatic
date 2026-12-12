@@ -10,7 +10,7 @@ use crate::subject::{
     NumberedFile, NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbols, TextId,
     ToolMessage, TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
-use crate::walk_fixture::{FixtureWalk, NoProject, fixture_tag, named_shape};
+use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
@@ -19,14 +19,12 @@ fn node_word(file: FileId, pos: u32) -> CellWord {
     CellWord::from(u64::from(CellsService.node_id(file, Position::from(pos))))
 }
 
-/// Builds a `WalkRequest` with `Detected` naming and unwanted notes/fields.
+/// Builds a `WalkRequest` with unwanted fields.
 fn simple_request<'a>(path: &'a str, file: u32, source: &'a [u8]) -> WalkRequest<'a> {
     WalkRequest {
         path: SourcePath::from(path),
         file: FileId::from(file),
         source: ByteSlice::from(source),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     }
 }
@@ -41,6 +39,8 @@ where
     reader.visit(
         VisitRequest {
             request: req,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
         &mut tree,
@@ -65,22 +65,16 @@ fn fill_named_tag<T, F>(
     store: &mut T,
     shape: &T::Prepared,
     file: &mut NumberedFile<'_, F>,
-    ctx: (WalkRequest<'_>, &NoProject, &mut Symbols),
     expected: FileRows,
 ) -> T::Validated
 where
     T: Tables,
     F: FactSource,
 {
-    let (request, project, symbols) = ctx;
     let mut writer = store.write_filled(shape);
     let named_req = NamedRequest {
-        tree: file.tree,
         relations: &[fixture_tag()],
-        request,
-        project,
         words: file.named_words,
-        symbols,
     };
     let replies = file.facts.named(named_req, &mut [&mut writer]);
     assert_eq!(replies, vec![Ok(expected)], "named reply");
@@ -96,10 +90,8 @@ where
     store: &'s mut T,
     /// Prepared shapes `(Function, TokenLink, SyntaxError, fixture_tag)`.
     shapes: [&'s T::Prepared; 4],
-    /// Original walk request forwarded to named fills.
+    /// Original walk request.
     request: WalkRequest<'s>,
-    /// Project handle forwarded to named fills.
-    project: &'s NoProject,
     /// Instrumentation recorder verifying `fills_are_complete` triggers zero fills.
     kit: &'s PointLog,
     /// Whether consumption ran.
@@ -156,7 +148,7 @@ where
     }
 
     /// Checks `Function`, `SyntaxError`, and `fixture_tag` rows through borrowed raw column cursors.
-    fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, F>, symbols: &mut Symbols)
+    fn verify_primary_relations<F>(&mut self, file: &mut NumberedFile<'_, F>)
     where
         F: FactSource,
     {
@@ -170,14 +162,7 @@ where
             &Demand::Exists,
             &asked,
         );
-        let ctx = (self.request, self.project, symbols);
-        let tag = fill_named_tag(
-            self.store,
-            self.shapes[3_usize],
-            file,
-            ctx,
-            FileRows::Complete,
-        );
+        let tag = fill_named_tag(self.store, self.shapes[3_usize], file, FileRows::Complete);
 
         let view = self.store.raw(&func);
         assert_eq!(view.rows(), RowCount::from(3_usize), "3 function rows");
@@ -235,7 +220,7 @@ impl<T> NumberedConsumer for OrderedRowVerifier<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, mut file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    fn consume<F>(&mut self, mut file: NumberedFile<'_, F>, _symbols: &mut Symbols)
     where
         F: FactSource,
     {
@@ -250,7 +235,7 @@ where
                 .is_empty(),
             "fills_are_complete must never eagerly trigger relation fills"
         );
-        self.verify_primary_relations(&mut file, symbols);
+        self.verify_primary_relations(&mut file);
         self.verify_token_link_modes(&mut file);
         self.verified = true;
     }
@@ -276,10 +261,6 @@ where
     store: &'s mut T,
     /// Prepared shapes `(Function, fixture_tag)`.
     shapes: [&'s T::Prepared; 2],
-    /// Original walk request.
-    request: WalkRequest<'s>,
-    /// Project double.
-    project: &'s NoProject,
     /// Whether partial evidence was observed.
     saw_partial: bool,
 }
@@ -288,7 +269,7 @@ impl<T> NumberedConsumer for PartialCheck<'_, T>
 where
     T: Tables,
 {
-    fn consume<F>(&mut self, mut file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    fn consume<F>(&mut self, mut file: NumberedFile<'_, F>, _symbols: &mut Symbols)
     where
         F: FactSource,
     {
@@ -317,8 +298,7 @@ where
         self.store.release(tbl);
 
         let partial = FileRows::Partial(ToolMessage::from("partial tag".to_owned()));
-        let ctx = (self.request, self.project, symbols);
-        let tag_slot = fill_named_tag(self.store, self.shapes[1_usize], &mut file, ctx, partial);
+        let tag_slot = fill_named_tag(self.store, self.shapes[1_usize], &mut file, partial);
         release_slots(self.store, [tag_slot]);
         self.saw_partial = true;
     }
@@ -336,13 +316,11 @@ fn numbered_adapter_matches_local_expected_rows() {
     let tag = fixture_tag();
     let tag_shape = store.prepare(&named_shape(tag));
 
-    let project = NoProject::undeclared();
     let req = simple_request("ordered.fx", 7_u32, b"one two ! three");
     let mut verifier = OrderedRowVerifier {
         store: &mut store,
         shapes: [&fn_shape, &link_shape, &diag_shape, &tag_shape],
         request: req,
-        project: &project,
         kit: &kit,
         verified: false,
     };
@@ -353,18 +331,17 @@ fn numbered_adapter_matches_local_expected_rows() {
 #[test]
 fn walk_refusals_and_partial_fills() {
     let kit = PointLog::default();
-    let project = NoProject::undeclared();
     let req = simple_request("bad.fx", 1_u32, b"one ? two");
 
     for (error, label) in [
-        (WalkError::Library, "library maps to Unsupported"),
+        (WalkError::Library, "library propagates intact"),
         (WalkError::Unsupported, "unsupported stays Unsupported"),
     ] {
         let walk = NumberedWalk::new(FixtureWalk::refusing(kit.clone(), error), kit.clone())
             .expect("refusing walk links");
         let mut reader = walk.open_typed();
         let res = visit_walk(&mut reader, req, &mut NeverConsume);
-        assert_eq!(res, Err(WalkError::Unsupported), "{label}");
+        assert_eq!(res, Err(error), "{label}");
     }
     let want = vec![outcome_literal(b"library"), outcome_literal(b"unsupported")];
     let got = kit.outcomes(point_literal(b"language.walk"));
@@ -379,8 +356,6 @@ fn walk_refusals_and_partial_fills() {
     let mut check = PartialCheck {
         store: &mut store,
         shapes: [&fn_shape, &tag_shape],
-        request: req,
-        project: &project,
         saw_partial: false,
     };
     visit_walk(&mut reader, req, &mut check).expect("partial ok");

@@ -4,12 +4,12 @@
 use super::types::{SyntaxSource, WalkBuffers};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::syntax::types::Dialect;
-use ryo_language::{FileTree, FileTreeWriter, SourceWords, WalkError};
+use ryo_language::{FileTree, FileTreeWriter, SourceWords, WalkError, WalkScratch};
 
 /// What every `syntax` adapter implements.
 pub(crate) trait SyntaxPort: Send + Sync {
     /// Per-worker reusable projection and lazy-pass scratch owned by the adapter across file walks.
-    type Scratch: Default + Send + Sync;
+    type Scratch: WalkScratch;
 
     /// Reads TypeScript text into the numbered syntax-only `FileTree` (parser + `ESTree` projection
     /// only; zero `oxc_semantic`, zero CFG, zero regex parsing).

@@ -8,17 +8,26 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
-use crate::connection::types::{
-    FileRelation, LanguageNaming, ProjectUse, Recognition, WalkRequest,
-};
+use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
 use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
 use ryo_table::Count;
 use ryo_tree::FileTreeWriter;
 
+/// Lifecycle contract for per-worker scratch buffers reused across file walks.
+///
+/// The owning wrapper (`TypedWalkReader`) calls [`reset_after_file`](Self::reset_after_file)
+/// once at the end of every file visit that reaches `walk` on both success and error paths. Implementations must
+/// clear transient per-file state and shrink oversized buffers back to bounded soft caps while
+/// preserving normal small-file capacities for warm zero-allocation reuse.
+pub trait WalkScratch: Default + Send + 'static {
+    /// Clears per-file transient state and shrinks buffers that grew past their soft caps.
+    fn reset_after_file(&mut self);
+}
+
 /// Per-file walk contract implemented by a language and linked through `link!`.
 pub trait WalkUseCase: Fillers {
     /// Per-worker scratch buffers created once per worker and reused across files.
-    type Scratch: Default + Send + 'static;
+    type Scratch: WalkScratch;
 
     /// Number of grammar kinds in this language's trees, sizing `FileTreeWriter` once per file.
     const KIND_COUNT: Count;
@@ -35,8 +44,8 @@ pub trait WalkUseCase: Fillers {
     /// Language-declared file-scope named relations.
     fn named_declarations(&self) -> &'static [FileRelation];
 
-    /// Reports whether this language reads `path` under the given naming mode.
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition;
+    /// Reports whether this language recognizes `path` by its path, filename, or extension.
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
 
     /// Directories never entered when scanning a repository for this language.
     fn skips(&self) -> &'static [SkippedDirectory];

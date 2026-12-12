@@ -53,10 +53,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             path: SourcePath::from("main.ts"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(&b"export const a: number = 1;\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     reader

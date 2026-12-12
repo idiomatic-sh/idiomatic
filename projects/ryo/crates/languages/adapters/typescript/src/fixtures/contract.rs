@@ -144,10 +144,10 @@ where
             path,
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.0.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut summary = Reading::default();

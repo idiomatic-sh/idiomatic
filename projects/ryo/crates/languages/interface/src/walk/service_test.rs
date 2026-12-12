@@ -132,7 +132,7 @@ impl WalkUseCase for CountingWalk {
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { NO_CONFIGURATION }
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
-        fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition { Recognition::Reads }
+        fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Reads }
         fn skips(&self) -> &'static [SkippedDirectory] { &[] }
         fn source_words(&self) -> SourceWords { SourceWords::Undeclared }
         fn unknown_reasons(&self) -> &'static [UnknownName] { &[] }
@@ -269,14 +269,14 @@ fn visit_parses_once_per_file() {
         path: SourcePath::from("file.src"),
         file: FileId::from(1_u32),
         source: ByteSlice::from(&b"hello"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Wanted,
         fields: FieldRequest::Unwanted,
     };
     let (mut filled_errors, mut seen_words, mut seen_notes) = (0_usize, 0_usize, Vec::new());
     let result = reader.visit(
         VisitRequest {
             request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
             words: WordRequest::Wanted,
         },
         &mut tree,
@@ -354,14 +354,14 @@ fn word_request_controls_token_word_population() {
         path: SourcePath::from("file.src"),
         file: FileId::from(2_u32),
         source: ByteSlice::from(&b"hello"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     };
     let mut wanted_words = 0_usize;
     let first = reader.visit(
         VisitRequest {
             request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         },
         &mut tree,
@@ -377,6 +377,8 @@ fn word_request_controls_token_word_population() {
     let second = reader.visit(
         VisitRequest {
             request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
         &mut tree,

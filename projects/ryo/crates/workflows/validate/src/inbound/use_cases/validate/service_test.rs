@@ -5,8 +5,8 @@ use super::errors::ValidateError;
 use super::service::{attributed_origin, merge_named_declarations};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,
-    KindBits, LanguageBuild, LanguageConnection, LanguageNaming, ManifestName, NameRef,
-    NumberedFile, NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
+    KindBits, LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile,
+    NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
     ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
     Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
@@ -58,7 +58,7 @@ impl WalkEngine for DeclaringWalk {
     fn projections(&self) -> &'static [Relation] {
         &[]
     }
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
