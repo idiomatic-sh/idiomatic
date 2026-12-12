@@ -1,6 +1,6 @@
 //! Replay the `corpus/memory` outbound adapter across all four corpora and provide shared corpus fixture helpers.
 
-use crate::corpus_walk::{ExpectedWalk, Source, Walk, verify_walk, walk};
+use crate::corpus_walk::{ExpectedFile, ExpectedWalk, Source, Walk, verify_walk, walk};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope, RootPath};
 use ryo_plan::{RuleId, WrittenText};
@@ -336,7 +336,11 @@ where
                 files: fixture
                     .files
                     .iter()
-                    .map(|file| (file.path.clone(), file.bytes()))
+                    .map(|file| ExpectedFile {
+                        path: file.path.clone(),
+                        bytes: file.bytes(),
+                        metadata: None,
+                    })
                     .collect(),
                 missing: "file not found in memory corpus".to_owned(),
                 summary: expected,
