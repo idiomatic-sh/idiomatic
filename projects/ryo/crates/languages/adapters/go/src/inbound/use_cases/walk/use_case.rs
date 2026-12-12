@@ -5,7 +5,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile, WalkedTree};
+use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::types::GoFileKind;
 use crate::domain::language::{interface::Language as _, service::LanguageService};
@@ -13,8 +13,7 @@ use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::roles::service::RolesService;
+use crate::domain::roles::{interface::ClassifyRoles as _, types::RoleClassifier};
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -26,8 +25,7 @@ use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
     ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
-    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, classify_written_fields,
-    count_from_le_bytes,
+    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
@@ -46,6 +44,8 @@ pub(crate) struct WalkPorts<S, N, I>
 where
     I: Instruments,
 {
+    /// Assigns grammar roles once the complete tree is available.
+    pub(crate) fields: RoleClassifier<I>,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Parser for module manifests.
@@ -174,32 +174,25 @@ where
             self.ports.instruments.leave(start, &[]);
         }
         // A role is read from the siblings, those after the element too: it is given once the tree is written.
-        let source = request.source;
-        let file_id = request.file;
         {
             let start = self
                 .ports
                 .instruments
                 .enter(PointName::from(GoPoint::WalkTree));
-            let classified = std::cell::Cell::new(0_u64);
-            if request.fields == FieldRequest::Wanted {
-                classify_written_fields(tree, |table, at| {
-                    classified.set(classified.get().saturating_add(1_u64));
-                    RolesService.role_of(
-                        &WalkedTree {
-                            table,
-                            source,
-                            file: file_id,
-                        },
-                        at,
-                    )
-                });
-            }
+            let classified = if request.fields == FieldRequest::Wanted {
+                self.ports
+                    .fields
+                    .classify(tree, request.source, request.file)
+            } else {
+                Count::from(0_usize)
+            };
             self.ports.instruments.leave(
                 start,
                 &[MeasurementCount {
                     name: CountName::from(COUNT_ELEMENTS),
-                    value: classified.get().into(),
+                    value: u64::try_from(usize::from(classified))
+                        .unwrap_or(u64::MAX)
+                        .into(),
                 }],
             );
         }

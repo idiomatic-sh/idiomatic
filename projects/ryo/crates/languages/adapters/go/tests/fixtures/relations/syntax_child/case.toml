@@ -1,0 +1,31 @@
+corpus_revision = "1c56ec5a01131fe9eed002b2b86c0556c07b76ca"
+engine_revision = "1c56ec5a01131fe9eed002b2b86c0556c07b76ca"
+producer = "Provider syntax-child conformance source and independently authored ordered field rows."
+
+[[files]]
+path = "input.go"
+roles = ["input"]
+sha256 = "3fe9d4ba1c8043aa5008b564f6566eb9d473c60b68f809976248a361e5f7cb62"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "004b0125ba7f92f5a28788fab3092bc742909c536e5e60174e7d2924c908da2f"
+
+[components]
+"fields.classify" = "src/domain/roles/service.rs"
+
+[operations]
+"fields.classify" = 1
+
+[entry_clocks]
+"fields.classify" = "ryo_go::domain::roles::service::RoleClassifier.classify"
+
+[expected_outputs]
+"fields.classify" = ["decoded-rows"]
+
+[[points]]
+operation = "fields.classify"
+point = "ryo_go::domain::roles::service::RoleClassifier.classify"
+calls = 1
+counts = {}

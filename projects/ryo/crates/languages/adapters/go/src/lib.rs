@@ -13,6 +13,7 @@ use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
+use crate::domain::roles::{interface::Roles as _, service::RolesService};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -58,6 +59,7 @@ where
 {
     GoWalk {
         ports: WalkPorts {
+            fields: RolesService.classifier(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             modfile: domain::modfile::service::ModfileService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
