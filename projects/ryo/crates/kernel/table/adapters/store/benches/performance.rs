@@ -36,6 +36,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<tables::AssembleReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::MaterializeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::PostingsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::transformations::DistinctReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::transformations::TranslateReplay>(&subject_dir)?;
     suite.finish()
 }
 

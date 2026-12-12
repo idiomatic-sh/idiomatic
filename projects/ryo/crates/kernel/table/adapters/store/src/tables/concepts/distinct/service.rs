@@ -10,6 +10,7 @@ use crate::tables::concepts::worker_table::types::{
     FilledInner, TableStorage, WorkerContext, WorkerTable,
 };
 use crate::tables::constants::NULL_WORD;
+use crate::tables::types::StorePoint;
 use core::cmp::Ordering;
 use instrumentation::Instruments;
 use ryo_table::table::service::{columns, run_word};
@@ -65,6 +66,22 @@ impl<P, I> DistinctService<P, I> {
 }
 
 impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
+    /// Deduplicate one worker table, preserving original order and the all-distinct fast path.
+    pub(crate) fn distinct(&self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {
+        let rows_in = table.row_count();
+        let start = self
+            .context
+            .instruments
+            .enter(StorePoint::TablesDistinct.into());
+        let result = match table.inner() {
+            Some(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
+            None => table,
+        };
+        let rows_out = result.row_count();
+        self.context.rooms.leave_rows(start, rows_in, rows_out);
+        result
+    }
+
     /// Deduplicates rows of `storage` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
     /// Returns `None` (zero heap allocations) when every row is already distinct.
     #[must_use = "discarding the deduplicated table drops its pooled columns"]
