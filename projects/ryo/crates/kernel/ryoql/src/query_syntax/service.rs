@@ -11,6 +11,7 @@ use crate::query_tokens::service::{
 };
 use crate::query_tokens::types::{StepIdentified, StepName};
 use crate::syntax::constants::{Keyword, Mark};
+use instrumentation::Instruments;
 use winnow::stream::LocatingSlice;
 
 use ryo_operators::{AliasName, SourceAlias};
@@ -18,9 +19,23 @@ use ryo_table::ColumnName;
 use winnow::ascii::{multispace0, multispace1};
 use winnow::combinator::{alt, cut_err, delimited, opt, preceded, separated, terminated};
 use winnow::prelude::*;
-/// The right side of a `let`: a `select` statement or an operation's call.
-pub(crate) fn expression(input: &mut LocatingSlice<&'_ str>) -> ModalResult<Expression> {
-    alt((select.map(Expression::Select), call.map(Expression::Call))).parse_next(input)
+/// Read the right-hand side of a step.
+pub(crate) struct ExpressionReader<'i, I> {
+    /// Instruments supplied by the syntax reader.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> ExpressionReader<'i, I> {
+    /// Borrow the syntax reader's instruments for this document.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+    /// The right side of a `let`: a `select` statement or an operation's call.
+    pub(crate) fn expression(&self, input: &mut LocatingSlice<&'_ str>) -> ModalResult<Expression> {
+        let point = concat!(module_path!(), stringify!(::expression)).into();
+        self.instruments.measure(point, || {
+            alt((select.map(Expression::Select), call.map(Expression::Call))).parse_next(input)
+        })
+    }
 }
 
 /// `select columns from source join source on a = b where filters`.

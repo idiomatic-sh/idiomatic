@@ -13,6 +13,7 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
 [components]
+"ryoql.expression" = "src/query_syntax/service.rs"
 "ryoql.emit-line" = "src/program_line/service.rs"
 "ryoql.identities" = "src/program/service.rs"
 "ryoql.root-program" = "src/program_text/service.rs"
@@ -31,6 +32,7 @@ findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.expression" = 1
 "ryoql.emit-line" = 1
 "ryoql.identities" = 1
 "ryoql.root-program" = 1
@@ -273,7 +275,7 @@ counts = {}
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "8b92fc56622aebc0554a259d51072ca2d3b08fe1ac89e1155267a29914a74cce"
+sha256 = "30601a2f86448b3d931ea2be840edfedecb649e70c097376181398a1d4dbf72d"
 
 [[points]]
 operation = "ryoql.binding"
@@ -1960,7 +1962,128 @@ point = "ryo_ryoql::program_line::service::emit_line"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "ryoql.expression"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 240
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 491
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 491
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 5
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::query_syntax::service::expression"
+calls = 246
+counts = {}
+
 [expected_outputs]
+"ryoql.expression" = ["written-call-expression"]
 "ryoql.emit-line" = ["written-emit-subject-key-range"]
 "ryoql.identities" = ["step-identities"]
 "ryoql.root-program" = ["parsed-roots", "step-names-and-source-offsets"]

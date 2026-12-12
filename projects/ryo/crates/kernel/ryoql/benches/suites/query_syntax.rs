@@ -51,3 +51,57 @@ impl<I: Instruments> ReplayCase<I> for QuerySyntaxReplay<I> {
         );
     }
 }
+
+/// Read exactly one call expression and compare all written arguments and offsets.
+pub(crate) struct ExpressionReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for ExpressionReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.expression");
+    type Prepared = super::syntax::ReadInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = (
+        &'a ryo_ryoql::QuerySourceId,
+        Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>,
+    );
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::syntax::written_call(
+            capture,
+            kit.at_point("ryo_ryoql::query_syntax::service::expression"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::syntax::ReadReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_ryoql::syntax::service::{
+            argument_name_text, operation_name_text, written_literal_text,
+        };
+        let mut rows = Vec::new();
+        if let Ok(program) = actual.1
+            && let [step] = program.steps.as_slice()
+            && let ryo_ryoql::Expression::Call(call) = &step.expression
+        {
+            let mut fields = vec![
+                String::from("written-call"),
+                <&str>::from(operation_name_text(&call.name)).to_owned(),
+            ];
+            for arg in &call.arguments {
+                fields.push(<&str>::from(argument_name_text(&arg.name)).to_owned());
+                if let ryo_ryoql::ArgumentValue::Text(text) = &arg.value {
+                    fields.push(<&str>::from(written_literal_text(text)).to_owned());
+                } else {
+                    fields.push(String::from("non-text argument"));
+                }
+            }
+            fields.push(usize::from(call.span.start).to_string());
+            fields.push(usize::from(call.span.end).to_string());
+            rows.push(fields.join("\t"));
+        }
+        super::check::matches_rows(checks, "written-call-expression", expected, &rows);
+    }
+}

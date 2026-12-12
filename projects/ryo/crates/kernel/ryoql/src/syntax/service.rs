@@ -265,11 +265,14 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         let start = self
             .instruments
             .enter(PointName::from(RyoqlPoint::SyntaxFragment));
-        let result = crate::program_text::service::fragment_program
-            .parse(LocatingSlice::new(<&str>::from(text)))
-            .map_err(|error| crate::program_text::service::unreadable(&error))
-            .and_then(crate::program_text::service::desugar_fragment)
-            .map_err(|error| locate_syntax_error(source_id, error));
+        let result = (|cursor: &mut LocatingSlice<&str>| {
+            crate::program_text::service::ProgramReader::new(&self.instruments)
+                .fragment_program(cursor)
+        })
+        .parse(LocatingSlice::new(<&str>::from(text)))
+        .map_err(|error| crate::program_text::service::unreadable(&error))
+        .and_then(crate::program_text::service::desugar_fragment)
+        .map_err(|error| locate_syntax_error(source_id, error));
         self.instruments.leave(start, &[]);
         result
     }

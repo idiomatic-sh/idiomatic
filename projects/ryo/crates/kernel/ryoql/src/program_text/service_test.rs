@@ -56,9 +56,12 @@ fn an_or_with_nothing_after_it_is_unreadable() {
 fn fragment_document_reads_typed_signature_nested_import_and_return() {
     use winnow::stream::LocatingSlice;
 
-    let parsed = crate::program_text::service::fragment_program
-        .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
-        .expect("fragment has a signature and result");
+    let parsed = (|cursor: &mut LocatingSlice<&str>| {
+        crate::program_text::service::ProgramReader::new(&instrumentation::Off)
+            .fragment_program(cursor)
+    })
+    .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
+    .expect("fragment has a signature and result");
     assert_eq!(parsed.imports.len(), 1);
     assert_eq!(
         crate::program::service::spelling(&parsed.imports[0].alias),

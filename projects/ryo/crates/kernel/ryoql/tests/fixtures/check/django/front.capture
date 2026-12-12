@@ -811,3 +811,4 @@ input-columns	invalid observation inputs: observation input `observed` has a bla
 invocation	invoke	shared/filter	0	33
 invocation	invoke	shared/filter	45	87
 bound-call	nodes	syntax-tree	hits	syntax-tree	module
+written-call	keep	nodes	syntax-tree	wanted	module	45	87

@@ -1,7 +1,7 @@
 //! Read complete root and fragment documents with their written steps and identities.
 use crate::program::service::{ProgramIds, assign_step_identities, owned, spelling};
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
-use crate::program_line::service::{FragmentLine, LineReader, ProgramLine, fragment_line};
+use crate::program_line::service::{FragmentLine, LineReader, ProgramLine};
 use crate::query_syntax::types::{
     ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter, Join, JoinKey,
     Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
@@ -106,62 +106,64 @@ impl<'i, I: Instruments> ProgramReader<'i, I> {
             }
         })
     }
-}
-
-/// A fragment module document: signature, steps and the one returned step.
-pub(crate) fn fragment_program(input: &mut LocatingSlice<&'_ str>) -> ModalResult<FragmentProgram> {
-    let mut imports = Vec::new();
-    let mut inputs = Vec::new();
-    let mut parameters = Vec::new();
-    let mut output = None;
-    let mut output_span = None;
-    let mut steps = Vec::new();
-    let mut result = None;
-    loop {
-        multispace0.void().parse_next(input)?;
-        if opt(eof).parse_next(input)?.is_some() {
-            break;
-        }
-        match fragment_line.parse_next(input)? {
-            FragmentLine::Import(value) => imports.push(value),
-            FragmentLine::Input(value) => inputs.push(value),
-            FragmentLine::Parameter(value) => parameters.push(value),
-            FragmentLine::Output {
-                signature: value,
-                span,
-            } => {
-                if output.replace(value).is_some() || output_span.replace(span).is_some() {
-                    return Err(winnow::error::ErrMode::Cut(
-                        winnow::error::ContextError::new(),
-                    ));
+    /// A fragment module document: signature, steps and the one returned step.
+    pub(crate) fn fragment_program(
+        &self,
+        input: &mut LocatingSlice<&'_ str>,
+    ) -> ModalResult<FragmentProgram> {
+        let mut imports = Vec::new();
+        let mut inputs = Vec::new();
+        let mut parameters = Vec::new();
+        let mut output = None;
+        let mut output_span = None;
+        let mut steps = Vec::new();
+        let mut result = None;
+        loop {
+            multispace0.void().parse_next(input)?;
+            if opt(eof).parse_next(input)?.is_some() {
+                break;
+            }
+            match LineReader::new(self.instruments).fragment_line(input)? {
+                FragmentLine::Import(value) => imports.push(value),
+                FragmentLine::Input(value) => inputs.push(value),
+                FragmentLine::Parameter(value) => parameters.push(value),
+                FragmentLine::Output {
+                    signature: value,
+                    span,
+                } => {
+                    if output.replace(value).is_some() || output_span.replace(span).is_some() {
+                        return Err(winnow::error::ErrMode::Cut(
+                            winnow::error::ContextError::new(),
+                        ));
+                    }
+                }
+                FragmentLine::Step(value) => steps.push(value),
+                FragmentLine::Return(value) => {
+                    if result.replace(value).is_some() {
+                        return Err(winnow::error::ErrMode::Cut(
+                            winnow::error::ContextError::new(),
+                        ));
+                    }
                 }
             }
-            FragmentLine::Step(value) => steps.push(value),
-            FragmentLine::Return(value) => {
-                if result.replace(value).is_some() {
-                    return Err(winnow::error::ErrMode::Cut(
-                        winnow::error::ContextError::new(),
-                    ));
-                }
+        }
+        match (output, output_span, result) {
+            (Some(output), Some(output_span), Some(mut result)) => {
+                assign_step_identities(&mut steps, &mut result.step);
+                Ok(FragmentProgram {
+                    imports,
+                    inputs,
+                    parameters,
+                    output,
+                    output_span,
+                    steps,
+                    result,
+                })
             }
+            (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => Err(
+                winnow::error::ErrMode::Cut(winnow::error::ContextError::new()),
+            ),
         }
-    }
-    match (output, output_span, result) {
-        (Some(output), Some(output_span), Some(mut result)) => {
-            assign_step_identities(&mut steps, &mut result.step);
-            Ok(FragmentProgram {
-                imports,
-                inputs,
-                parameters,
-                output,
-                output_span,
-                steps,
-                result,
-            })
-        }
-        (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => Err(
-            winnow::error::ErrMode::Cut(winnow::error::ContextError::new()),
-        ),
     }
 }
 

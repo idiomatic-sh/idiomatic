@@ -224,3 +224,25 @@ impl<I: Instruments> ReplayCase<I> for ReadReplay<I> {
         SyntaxReplay::<I>::verify(expected, vec![actual], checks);
     }
 }
+
+/// Restore the one-step call document and its independently recorded written arguments.
+pub(crate) fn written_call(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<ReadInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    let expected: Vec<_> = text(capture, "front.capture")?
+        .lines()
+        .filter(|line| line.starts_with("written-call\t"))
+        .map(str::to_owned)
+        .collect();
+    if expected.len() != 1 {
+        return Err(ReplayError::new("expected one written call"));
+    }
+    Ok(Preparation {
+        prepared: ReadInput {
+            parser: SyntaxService::new(kit),
+            request: crate::fixtures::invocation(capture)?,
+        },
+        expected,
+    })
+}

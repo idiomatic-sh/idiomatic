@@ -22,9 +22,11 @@ fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
 fn step_line_reports_the_original_span_and_emits_the_written_name() {
     use winnow::{Parser as _, stream::LocatingSlice};
     let text = "let rows=project(from=items);";
-    let row = super::service::step_line
-        .parse(LocatingSlice::new(text))
-        .expect("valid step");
+    let row = (|cursor: &mut LocatingSlice<&str>| {
+        super::service::LineReader::new(&instrumentation::Off).step_line(cursor)
+    })
+    .parse(LocatingSlice::new(text))
+    .expect("valid step");
     assert_eq!(row.name.0.to_string(), "rows");
     assert_eq!(row.span, crate::cases::span(0, text.len()));
 }

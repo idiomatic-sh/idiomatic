@@ -337,3 +337,28 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
         );
     }
 }
+
+#[test]
+fn expression_balances_both_alternatives_and_a_refusal() {
+    use winnow::stream::LocatingSlice;
+    let kit = instrumentation::recording::Recorder::default();
+    let reader = super::service::ExpressionReader::new(&kit);
+    assert!(matches!(
+        reader.expression(&mut LocatingSlice::new("select * from rows")),
+        Ok(Expression::Select(_))
+    ));
+    assert!(matches!(
+        reader.expression(&mut LocatingSlice::new("keep()")),
+        Ok(Expression::Call(_))
+    ));
+    assert!(matches!(
+        reader.expression(&mut LocatingSlice::new("keep(")),
+        Err(winnow::error::ErrMode::Backtrack(_))
+    ));
+    let snapshot = kit.snapshot().expect("balanced expressions");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_ryoql::query_syntax::service::expression"].calls,
+        3
+    );
+}

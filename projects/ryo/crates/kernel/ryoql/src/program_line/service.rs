@@ -3,7 +3,7 @@ use crate::program::types::{
     FragmentInput, FragmentReturn, ImportDeclaration, LetStep, ParameterDeclaration,
     RelationSignature, SignatureColumn, WrittenEmit, WrittenObservation,
 };
-use crate::query_syntax::service::expression;
+use crate::query_syntax::service::ExpressionReader;
 use crate::query_tokens::service::token_span;
 use crate::query_tokens::service::{keyword, name_or_string, string, word};
 use crate::query_tokens::types::QuerySpan;
@@ -50,19 +50,6 @@ pub(crate) enum FragmentLine {
     Step(LetStep),
     /// The returned module step.
     Return(FragmentReturn),
-}
-
-/// Parses one import, signature, declaration, step, or return line in a module.
-pub(crate) fn fragment_line(input: &mut LocatingSlice<&'_ str>) -> ModalResult<FragmentLine> {
-    alt((
-        import_line.map(FragmentLine::Import),
-        fragment_input_line.map(FragmentLine::Input),
-        parameter_line.map(FragmentLine::Parameter),
-        fragment_output_line,
-        step_line.map(FragmentLine::Step),
-        fragment_return_line.map(FragmentLine::Return),
-    ))
-    .parse_next(input)
 }
 
 /// `input candidates: relation<id: node, file: file, span: span>;`.
@@ -225,28 +212,6 @@ pub(crate) fn parameter_line(
     })
 }
 
-/// `let name = expression;`.
-pub(crate) fn step_line(input: &mut LocatingSlice<&'_ str>) -> ModalResult<LetStep> {
-    let ((name, expression), span) = delimited(
-        (keyword(Keyword::Let), multispace1),
-        (
-            terminated(word, (multispace0, '=', multispace0)),
-            expression,
-        ),
-        (multispace0, ';'),
-    )
-    .with_span()
-    .parse_next(input)?;
-    Ok(LetStep {
-        name: StepName(
-            crate::program::service::owned::<crate::syntax::types::StepSpelling>(name.0.into()),
-            StepIdentified::Unassigned,
-        ),
-        expression,
-        span: token_span(span),
-    })
-}
-
 /// Read the declarations of a program or fragment.
 pub(crate) struct LineReader<'i, I> {
     /// Instruments supplied by the syntax reader.
@@ -302,9 +267,47 @@ impl<'i, I: Instruments> LineReader<'i, I> {
         alt((
             import_line.map(ProgramLine::Import),
             parameter_line.map(ProgramLine::Parameter),
-            step_line.map(ProgramLine::Step),
+            (|cursor: &mut LocatingSlice<&str>| self.step_line(cursor)).map(ProgramLine::Step),
             observe_line.map(ProgramLine::Observe),
             (|cursor: &mut LocatingSlice<&str>| self.emit_line(cursor)).map(ProgramLine::Emit),
+        ))
+        .parse_next(input)
+    }
+    /// `let name = expression;`.
+    pub(crate) fn step_line(&self, input: &mut LocatingSlice<&'_ str>) -> ModalResult<LetStep> {
+        let ((name, expression), span) = delimited(
+            (keyword(Keyword::Let), multispace1),
+            (
+                terminated(word, (multispace0, '=', multispace0)),
+                |cursor: &mut LocatingSlice<&str>| {
+                    ExpressionReader::new(self.instruments).expression(cursor)
+                },
+            ),
+            (multispace0, ';'),
+        )
+        .with_span()
+        .parse_next(input)?;
+        Ok(LetStep {
+            name: StepName(
+                crate::program::service::owned::<crate::syntax::types::StepSpelling>(name.0.into()),
+                StepIdentified::Unassigned,
+            ),
+            expression,
+            span: token_span(span),
+        })
+    }
+    /// Parses one import, signature, declaration, step, or return line in a module.
+    pub(crate) fn fragment_line(
+        &self,
+        input: &mut LocatingSlice<&'_ str>,
+    ) -> ModalResult<FragmentLine> {
+        alt((
+            import_line.map(FragmentLine::Import),
+            fragment_input_line.map(FragmentLine::Input),
+            parameter_line.map(FragmentLine::Parameter),
+            fragment_output_line,
+            (|cursor: &mut LocatingSlice<&str>| self.step_line(cursor)).map(FragmentLine::Step),
+            fragment_return_line.map(FragmentLine::Return),
         ))
         .parse_next(input)
     }

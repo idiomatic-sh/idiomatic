@@ -77,38 +77,42 @@ fn misread(name: &str, text: &str) -> usize {
             .parse(LocatingSlice::new(text))
             .map_or(1, |_| 0)
     }
+    let lines = crate::program_line::service::LineReader::new(&instrumentation::Off);
+    let documents = crate::program_text::service::ProgramReader::new(&instrumentation::Off);
+    let expressions = crate::query_syntax::service::ExpressionReader::new(&instrumentation::Off);
     match name {
         "program" => whole(
-            |input: &mut LocatingSlice<&str>| {
-                crate::program_text::service::ProgramReader::new(&instrumentation::Off)
-                    .program(input)
-            },
+            |input: &mut LocatingSlice<&str>| documents.program(input),
             text,
         ),
-        "fragment_program" => whole(crate::program_text::service::fragment_program, text),
-        "fragment_line" => whole(crate::program_line::service::fragment_line, text),
+        "fragment_program" => whole(
+            |input: &mut LocatingSlice<&str>| documents.fragment_program(input),
+            text,
+        ),
+        "fragment_line" => whole(
+            |input: &mut LocatingSlice<&str>| lines.fragment_line(input),
+            text,
+        ),
         "fragment_input_line" => whole(crate::program_line::service::fragment_input_line, text),
         "fragment_output_line" => whole(crate::program_line::service::fragment_output_line, text),
         "relation_signature" => whole(crate::program_line::service::relation_signature, text),
         "fragment_return_line" => whole(crate::program_line::service::fragment_return_line, text),
-        "line" => whole(
-            |input: &mut LocatingSlice<&str>| {
-                crate::program_line::service::LineReader::new(&instrumentation::Off).line(input)
-            },
-            text,
-        ),
+        "line" => whole(|input: &mut LocatingSlice<&str>| lines.line(input), text),
         "import_line" => whole(crate::program_line::service::import_line, text),
         "parameter_line" => whole(crate::program_line::service::parameter_line, text),
-        "step_line" => whole(crate::program_line::service::step_line, text),
+        "step_line" => whole(
+            |input: &mut LocatingSlice<&str>| lines.step_line(input),
+            text,
+        ),
         "emit_line" => whole(
-            |input: &mut LocatingSlice<&str>| {
-                crate::program_line::service::LineReader::new(&instrumentation::Off)
-                    .emit_line(input)
-            },
+            |input: &mut LocatingSlice<&str>| lines.emit_line(input),
             text,
         ),
         "observe_line" => whole(crate::program_line::service::observe_line, text),
-        "expression" => whole(crate::query_syntax::service::expression, text),
+        "expression" => whole(
+            |input: &mut LocatingSlice<&str>| expressions.expression(input),
+            text,
+        ),
         "select" => whole(crate::query_syntax::service::select, text),
         "select_column" => whole(crate::query_syntax::service::select_column, text),
         "source" => whole(crate::query_syntax::service::source, text),
