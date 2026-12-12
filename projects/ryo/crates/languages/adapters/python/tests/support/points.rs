@@ -51,7 +51,7 @@ struct PointLog {
 
 impl PointLog {
     /// Checks parser ownership and conditional lexical recovery on the most recent walk.
-    fn assert_parser_passes(&self, recovery: usize) {
+    fn assert_parser_passes(&self, recovery: usize, semantic: usize) {
         let guard = match self.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -71,6 +71,22 @@ impl PointLog {
             (
                 "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete",
                 recovery,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives",
+                semantic,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope",
+                semantic,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations",
+                semantic,
+            ),
+            (
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations",
+                semantic,
             ),
         ] {
             let seen = guard
@@ -245,7 +261,7 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
         log.total_count("strings") >= 1_u64,
         "expected strings count >= 1"
     );
-    log.assert_parser_passes(0);
+    log.assert_parser_passes(0, 1);
     log.assert_balanced_and_reset("happy walk");
     exercise_walk_error_points(&mut *reader, &mut tree, &mut symbols, log);
 }
@@ -294,7 +310,7 @@ fn exercise_walk_error_points(
         1_usize,
         "parse-error walk should leave WalkFinished once"
     );
-    log.assert_parser_passes(1);
+    log.assert_parser_passes(1, 0);
     log.assert_balanced_and_reset("parse-error walk");
 
     // Error path 2: Unsupported file returns Err(WalkError::Unsupported) before entering any span.

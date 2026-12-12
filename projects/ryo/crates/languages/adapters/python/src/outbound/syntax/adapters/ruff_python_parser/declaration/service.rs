@@ -7,11 +7,9 @@ use super::super::constants::{
     NONLOCAL_GLOBAL_CONFLICT, NONLOCAL_PARAMETER, PATTERN_BINDINGS_MISMATCH,
 };
 use super::super::scopes::service::{ScopeKind, ScopeState, VisitorState};
-use super::super::types::{BoundName, FutureAnnotations, SemanticSyntaxDiagnostic};
+use super::super::types::{BoundName, SemanticSyntaxDiagnostic};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_pattern, walk_stmt};
-use ruff_python_ast::{
-    Expr, Mod, Pattern, PythonVersion, Stmt, StmtAnnAssign, StmtGlobal, StmtNonlocal,
-};
+use ruff_python_ast::{Expr, Pattern, Stmt, StmtAnnAssign, StmtGlobal, StmtNonlocal};
 use ruff_text_size::Ranged as _;
 use ryo_language::NameText;
 use std::collections::HashSet;
@@ -358,30 +356,39 @@ impl<'a> Visitor<'a> for ComprehensionTargets {
     }
 }
 
-/// Report Python syntax constraints that preserve a complete parsed AST.
-pub(crate) fn semantic_syntax_errors(
-    module: &Mod,
-    target_version: PythonVersion,
-    future_annotations: FutureAnnotations,
-) -> Vec<SemanticSyntaxDiagnostic> {
-    let Mod::Module(module) = module else {
-        return Vec::new();
-    };
-    let mut visitor = VisitorState {
-        scopes: vec![ScopeState::indexed(ScopeKind::Module, None, &module.body)],
-        comprehensions: Vec::new(),
-        errors: Vec::new(),
-    };
-    for statement in &module.body {
-        visitor.visit_stmt(statement);
+/// Validates binding rules using the module scope and nested lexical scopes.
+pub(in super::super) trait DeclarationCheck {
+    /// Validates binding rules using the module scope and nested lexical scopes.
+    fn declarations(
+        &self,
+        module: &ruff_python_ast::ModModule,
+        scope: ScopeState,
+    ) -> Vec<SemanticSyntaxDiagnostic>;
+}
+
+impl<I: ryo_language::Instruments> DeclarationCheck for super::super::types::RuffPasses<I> {
+    fn declarations(
+        &self,
+        module: &ruff_python_ast::ModModule,
+        scope: ScopeState,
+    ) -> Vec<SemanticSyntaxDiagnostic> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.declarations)
+            )));
+        let mut visitor = VisitorState {
+            scopes: vec![scope],
+            comprehensions: Vec::new(),
+            errors: Vec::new(),
+        };
+        for statement in &module.body {
+            visitor.visit_stmt(statement);
+        }
+        let answer = visitor.errors;
+        self.instruments.leave(mark, &[]);
+        answer
     }
-    let mut errors = visitor.errors;
-    errors.extend(
-        super::super::annotation::service::annotation_named_expression_syntax_errors(
-            module,
-            target_version,
-            future_annotations,
-        ),
-    );
-    errors
 }

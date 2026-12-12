@@ -246,6 +246,11 @@ impl RowProvider for Provider {
         ryo_python::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if (selection, file) == (Relation::SyntaxError, Some("semantic_diagnostics/input.py")) {
+            let mut rows = super::relations::semantic_diagnostics_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         let mut rows = catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
@@ -280,6 +285,12 @@ impl RowProvider for Provider {
 
 /// Replays parser passes through public relation reads.
 fn register_syntax(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        FutureErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives" => ("ruff.directives", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
+        ScopesErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope" => ("ruff.module_scope", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
+        DeclarationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations" => ("ruff.declarations", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
+        AnnotationErrors as SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations" => ("ruff.annotations", "semantic_diagnostics", "input.txt", "semantic_diagnostics/input.py"),
+    );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxError at "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete" => ("ruff.lexical", "syntax_error", "input.py"),
     );

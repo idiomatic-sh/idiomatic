@@ -153,19 +153,43 @@ impl<'a> Visitor<'a> for AnnotationVisitor {
     }
 }
 
-/// Emit assignment-expression syntax constraints for deferred and generic annotations.
-pub(crate) fn annotation_named_expression_syntax_errors(
-    module: &ruff_python_ast::ModModule,
-    target_version: PythonVersion,
-    future_annotations: FutureAnnotations,
-) -> Vec<SemanticSyntaxDiagnostic> {
-    let mut visitor = AnnotationVisitor {
-        future_annotations,
-        deferred_runtime_annotations: DeferredAnnotations(target_version > PythonVersion::PY313),
-        ..AnnotationVisitor::default()
-    };
-    for statement in &module.body {
-        visitor.visit_stmt(statement);
+/// Checks named expressions in annotations under the active Python version.
+pub(in super::super) trait AnnotationCheck {
+    /// Checks named expressions in annotations under the active Python version.
+    fn annotations(
+        &self,
+        module: &ruff_python_ast::ModModule,
+        target_version: PythonVersion,
+        future_annotations: FutureAnnotations,
+    ) -> Vec<SemanticSyntaxDiagnostic>;
+}
+
+impl<I: ryo_language::Instruments> AnnotationCheck for super::super::types::RuffPasses<I> {
+    fn annotations(
+        &self,
+        module: &ruff_python_ast::ModModule,
+        target_version: PythonVersion,
+        future_annotations: FutureAnnotations,
+    ) -> Vec<SemanticSyntaxDiagnostic> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.annotations)
+            )));
+        let mut visitor = AnnotationVisitor {
+            future_annotations,
+            deferred_runtime_annotations: DeferredAnnotations(
+                target_version > PythonVersion::PY313,
+            ),
+            ..AnnotationVisitor::default()
+        };
+        for statement in &module.body {
+            visitor.visit_stmt(statement);
+        }
+        let answer = visitor.errors;
+        self.instruments.leave(mark, &[]);
+        answer
     }
-    visitor.errors
 }

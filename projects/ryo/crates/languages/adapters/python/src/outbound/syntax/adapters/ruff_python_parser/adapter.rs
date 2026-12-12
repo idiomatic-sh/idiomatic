@@ -45,7 +45,6 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRuffPythonParserAdapter<
                 stringify!(SyntaxRuffPythonParserAdapter.read)
             )));
         let input = super::walk::service::WalkInput {
-            settings: self.passes.settings,
             text,
             source_kind: options.source_kind,
             emit_fields: options.emit_fields,

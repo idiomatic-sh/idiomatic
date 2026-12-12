@@ -1,16 +1,19 @@
 //! Walk native source into the engine's node table: parse it, run the walker over its tree, report what the library and the
 //! language said of the file, and lend the walked tree while the parse lives.
+use super::super::annotation::service::AnnotationCheck as _;
 use super::super::constants::{
     INVALID_UTF8, NOT_UTF8, PARSER_ERROR, RETAINED_WALK_NODE_CAP, UNSUPPORTED_SYNTAX,
 };
-use super::super::declaration::service::semantic_syntax_errors;
+use super::super::declaration::service::DeclarationCheck as _;
 use super::super::embedded::service::embedded;
-use super::super::future::service::module_future_annotations;
+use super::super::future::service::FutureImportsCheck as _;
 use super::super::lexical::service::LexicalRecovery as _;
 use super::super::lexical::service::{offset, readable};
 use super::super::options::service::options;
+use super::super::scopes::service::ModuleScope as _;
 use super::super::types::{
-    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, Readable, TokenIndex, Walker,
+    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, FutureDirectives, Readable, TokenIndex,
+    Walker,
 };
 use super::super::writer::service::ModuleWriter as _;
 use crate::domain::model::types::BindingAnnotationTiming;
@@ -20,7 +23,6 @@ use crate::domain::node::types::{
     StringSite, WalkBuffers, Walked, WalkedAst, WalkedTree, Wholeness,
 };
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource};
-use crate::settings::parser_settings::value::PythonParserSettings;
 use ruff_python_ast::{Mod, ModExpression};
 use ruff_python_parser::parse_unchecked;
 use ruff_text_size::TextRange;
@@ -80,8 +82,6 @@ const fn parse_impact(lexical: SyntaxCompleteness) -> TreeImpact {
 
 /// Immutable per-file inputs passed into `visit_parsed`.
 pub(crate) struct WalkInput<'a> {
-    /// Parser target settings.
-    pub(crate) settings: PythonParserSettings,
     /// Raw source bytes.
     pub(crate) text: SyntaxSource<'a>,
     /// Python vs stub source kind.
@@ -135,90 +135,6 @@ fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
     } else {
         buf.clear();
         buf
-    }
-}
-
-/// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into `builder`.
-fn emit_diagnostics(
-    input: &WalkInput<'_>,
-    builder: &mut FileTreeWriter<'_>,
-    parsed: &ruff_python_parser::Parsed<Mod>,
-    future_annotations: FutureAnnotations,
-    future_errors: Vec<super::super::types::SemanticSyntaxDiagnostic>,
-    refused: &[super::super::types::ParserRefusal],
-    lexical: SyntaxCompleteness,
-) {
-    let WalkInput {
-        settings,
-        source_kind,
-        ..
-    } = *input;
-    for error in parsed.errors() {
-        let message = error.error.to_string();
-        report(
-            builder,
-            DiagnosticMetadata {
-                phase: DiagnosticPhase::Parse,
-                impact: parse_impact(lexical),
-                code: PARSER_ERROR,
-            },
-            NameText::from(message.as_str()),
-            error.location,
-        );
-    }
-    for error in parsed.unsupported_syntax_errors() {
-        let message = error.to_string();
-        report(
-            builder,
-            DiagnosticMetadata {
-                phase: DiagnosticPhase::Validation,
-                impact: TreeImpact::Preserved,
-                code: UNSUPPORTED_SYNTAX,
-            },
-            NameText::from(message.as_str()),
-            error.range,
-        );
-    }
-    let mut semantic = if parsed.errors().is_empty() {
-        semantic_syntax_errors(
-            parsed.syntax(),
-            options(source_kind, settings).target_version(),
-            future_annotations,
-        )
-    } else {
-        Vec::new()
-    };
-    semantic.extend(future_errors);
-    for error in semantic {
-        report(
-            builder,
-            DiagnosticMetadata {
-                phase: error.phase,
-                impact: error.impact,
-                code: error.code,
-            },
-            NameText::from(error.message.0.as_str()),
-            error.range,
-        );
-    }
-    for refusal in refused {
-        let metadata = if refusal.metadata.impact == TreeImpact::Incomplete
-            && refusal.metadata.phase == DiagnosticPhase::Parse
-        {
-            DiagnosticMetadata {
-                phase: refusal.metadata.phase,
-                impact: parse_impact(lexical),
-                code: refusal.metadata.code,
-            }
-        } else {
-            refusal.metadata
-        };
-        report(
-            builder,
-            metadata,
-            NameText::from(refusal.said.0.as_str()),
-            refusal.at,
-        );
     }
 }
 
@@ -287,6 +203,85 @@ fn module_walker<'b, 'w, 't>(
 }
 
 impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
+    /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into `builder`.
+    fn emit_diagnostics(
+        &self,
+        source_kind: PythonSourceKind,
+        builder: &mut FileTreeWriter<'_>,
+        parsed: &ruff_python_parser::Parsed<Mod>,
+        future: FutureDirectives,
+        refused: &[super::super::types::ParserRefusal],
+        lexical: SyntaxCompleteness,
+    ) {
+        for error in parsed.errors() {
+            let message = error.error.to_string();
+            report(
+                builder,
+                DiagnosticMetadata {
+                    phase: DiagnosticPhase::Parse,
+                    impact: parse_impact(lexical),
+                    code: PARSER_ERROR,
+                },
+                NameText::from(message.as_str()),
+                error.location,
+            );
+        }
+        for error in parsed.unsupported_syntax_errors() {
+            let message = error.to_string();
+            report(
+                builder,
+                DiagnosticMetadata {
+                    phase: DiagnosticPhase::Validation,
+                    impact: TreeImpact::Preserved,
+                    code: UNSUPPORTED_SYNTAX,
+                },
+                NameText::from(message.as_str()),
+                error.range,
+            );
+        }
+        let mut semantic = Vec::new();
+        if parsed.errors().is_empty()
+            && let Mod::Module(module) = parsed.syntax()
+        {
+            let target = options(source_kind, self.settings).target_version();
+            let scope = self.module_scope(module);
+            semantic = self.declarations(module, scope);
+            semantic.extend(self.annotations(module, target, future.annotations));
+        }
+        semantic.extend(future.errors);
+        for error in semantic {
+            report(
+                builder,
+                DiagnosticMetadata {
+                    phase: error.phase,
+                    impact: error.impact,
+                    code: error.code,
+                },
+                NameText::from(error.message.0.as_str()),
+                error.range,
+            );
+        }
+        for refusal in refused {
+            let metadata = if refusal.metadata.impact == TreeImpact::Incomplete
+                && refusal.metadata.phase == DiagnosticPhase::Parse
+            {
+                DiagnosticMetadata {
+                    phase: refusal.metadata.phase,
+                    impact: parse_impact(lexical),
+                    code: refusal.metadata.code,
+                }
+            } else {
+                refusal.metadata
+            };
+            report(
+                builder,
+                metadata,
+                NameText::from(refusal.said.0.as_str()),
+                refusal.at,
+            );
+        }
+    }
+
     /// Parses the complete module under the configured target version.
     fn parse_module(
         &self,
@@ -460,14 +455,17 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
         } else {
             SyntaxAcceptance::Rejected
         });
-        let mut future_errors = Vec::new();
-        let future_annotations = if parsed.errors().is_empty()
+        let future = if parsed.errors().is_empty()
             && let Mod::Module(module) = parsed.syntax()
         {
-            module_future_annotations(module, &mut future_errors)
+            self.directives(module)
         } else {
-            FutureAnnotations(false)
+            FutureDirectives {
+                annotations: FutureAnnotations(false),
+                errors: Vec::new(),
+            }
         };
+        let future_annotations = future.annotations;
         let ModuleWalkSetup {
             mut walker,
             segments,
@@ -501,12 +499,11 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
             &refused,
             unreadable,
         );
-        emit_diagnostics(
-            input,
+        self.emit_diagnostics(
+            source_kind,
             walked_builder,
             parsed,
-            future_annotations,
-            future_errors,
+            future,
             &refused,
             completeness.lexical,
         );

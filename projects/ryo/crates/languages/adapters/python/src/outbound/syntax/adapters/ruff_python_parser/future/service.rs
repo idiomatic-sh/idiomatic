@@ -212,3 +212,35 @@ pub(crate) fn unknown_futures(
             }
         })
 }
+
+/// Checks module directives before walking any annotations.
+pub(in super::super) trait FutureImportsCheck {
+    /// Checks module directives before walking any annotations.
+    fn directives(
+        &self,
+        module: &ruff_python_ast::ModModule,
+    ) -> super::super::types::FutureDirectives;
+}
+
+impl<I: ryo_language::Instruments> FutureImportsCheck for super::super::types::RuffPasses<I> {
+    fn directives(
+        &self,
+        module: &ruff_python_ast::ModModule,
+    ) -> super::super::types::FutureDirectives {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.directives)
+            )));
+        let mut errors = Vec::new();
+        let annotations = module_future_annotations(module, &mut errors);
+        let answer = super::super::types::FutureDirectives {
+            annotations,
+            errors,
+        };
+        self.instruments.leave(mark, &[]);
+        answer
+    }
+}

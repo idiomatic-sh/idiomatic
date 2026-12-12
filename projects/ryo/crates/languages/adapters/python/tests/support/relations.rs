@@ -12,6 +12,10 @@ macro_rules! fixture_module {
     };
 }
 
+fixture_module!(
+    semantic_diagnostics,
+    "../fixtures/relations/semantic_diagnostics/expected.rs"
+);
 fixture_module!(annotates, "../fixtures/relations/annotates/expected.rs");
 fixture_module!(
     annotation_evaluation,
@@ -278,4 +282,10 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
 #[must_use = "returns expected decoded rows for indent-region"]
 pub(crate) fn indent_region_expected() -> Expected {
     indent_region::expected()
+}
+
+/// Returns the diagnostics of the module containing conflicting declarations.
+#[must_use = "returns the semantic diagnostic rows"]
+pub(super) fn semantic_diagnostics_expected() -> Expected {
+    semantic_diagnostics::expected()
 }

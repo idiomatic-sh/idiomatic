@@ -214,3 +214,24 @@ impl VisitorState {
         }
     }
 }
+
+/// Indexes global declarations for the whole module.
+pub(in super::super) trait ModuleScope {
+    /// Indexes global declarations for the whole module.
+    fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState;
+}
+
+impl<I: ryo_language::Instruments> ModuleScope for super::super::types::RuffPasses<I> {
+    fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RuffPasses.module_scope)
+            )));
+        let answer = ScopeState::indexed(ScopeKind::Module, None, &module.body);
+        self.instruments.leave(mark, &[]);
+        answer
+    }
+}

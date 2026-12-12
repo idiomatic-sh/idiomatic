@@ -242,3 +242,11 @@ pub(super) struct RuffPasses<I> {
     #[cfg(test)]
     pub(super) file_parses: std::sync::atomic::AtomicUsize,
 }
+
+/// Module-prefix directives and diagnostics, checked before visiting declarations.
+pub(super) struct FutureDirectives {
+    /// Valid postponed annotation mode for this module.
+    pub(super) annotations: FutureAnnotations,
+    /// Invalid imports, appended after other semantic diagnostics.
+    pub(super) errors: Vec<SemanticSyntaxDiagnostic>,
+}
