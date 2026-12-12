@@ -496,9 +496,40 @@ pub(crate) fn compute_static_partition_entry(
     })
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PartitionPlanning for Owner
+{
+    fn precompute_partition_subgraphs(
+        &self,
+        program: &PreparedProgram,
+    ) -> rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::precompute_partition_subgraphs)).into();
+        let start = kit.enter(point);
+        let entries = discover_partitions(program);
+        kit.leave(
+            start,
+            &[
+                instrumentation::MeasurementCount {
+                    name: crate::prepare::constants::ROWS_IN.into(),
+                    value: u64::try_from(program.as_ref().nodes.len())
+                        .unwrap_or(u64::MAX)
+                        .into(),
+                },
+                instrumentation::MeasurementCount {
+                    name: crate::prepare::constants::ROWS_OUT.into(),
+                    value: u64::try_from(entries.len()).unwrap_or(u64::MAX).into(),
+                },
+            ],
+        );
+        entries
+    }
+}
+
 /// Precompute static closed partition-keyed subgraph entries once at `prepare` time for every
 /// two-source `Select` equijoin partner and `Antijoin` right producer in `program`.
-pub(crate) fn precompute_partition_subgraphs(
+fn discover_partitions(
     program: &PreparedProgram,
 ) -> rustc_hash::FxHashMap<PartitionTarget, StaticPartitionEntry> {
     use crate::kernels::concepts::recipe::types::BoundOperation;

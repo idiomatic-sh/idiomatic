@@ -114,24 +114,25 @@ impl SelectGraph {
         ))
     }
     /// Install the graph including the downstream antijoin that makes the join distinct.
-    pub(crate) fn bind<I>(&self, kit: I) -> Result<builder::Work<I>, op::OperatorFault>
+    pub(crate) fn bind<I>(
+        &self,
+        kit: I,
+        node_source: op::PlanInput<'_>,
+    ) -> Result<builder::Work<I>, op::OperatorFault>
     where
         I: Instruments,
     {
         let (nodes_shape, nodes_table) = self.nodes.clone();
         let (calls_shape, calls_table) = self.calls.clone();
         let [step0, step1, step2] = select_calls(self.kind_filter);
-        let step0_inputs = [op::PlanInput::Supplied(0.into())];
+        let step0_inputs = [node_source];
         let step1_inputs = [
             op::PlanInput::Node(0.into()),
             op::PlanInput::Supplied(1.into()),
         ];
-        let step2_inputs = [
-            op::PlanInput::Supplied(0.into()),
-            op::PlanInput::Node(1.into()),
-        ];
+        let step2_inputs = [node_source, op::PlanInput::Node(1.into())];
         let mut logical = op::prepare::service::logical_program();
-        op::prepare::service::input(&mut logical, op::PlanInput::Supplied(0.into()), nodes_shape);
+        op::prepare::service::input(&mut logical, node_source, nodes_shape);
         op::prepare::service::input(&mut logical, op::PlanInput::Supplied(1.into()), calls_shape);
         let _node0 = op::prepare::service::node(
             &mut logical,
@@ -214,7 +215,9 @@ impl<I: Instruments> ReplayCase<I> for SelectReplay {
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (input, expected) = SelectGraph::decode(capture, <Self as ReplayCase<I>>::OPERATION)?;
-        let prepared = input.bind(kit).map_err(crate::suites::err)?;
+        let prepared = input
+            .bind(kit, op::PlanInput::Supplied(0.into()))
+            .map_err(crate::suites::err)?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

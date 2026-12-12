@@ -254,3 +254,9 @@ operation = "prepare-union"
 point = "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata"
 calls = 1
 counts = { rows_in = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs"
+calls = 1
+counts = { rows_in = 1, rows_out = 0 }

@@ -415,11 +415,11 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
     {
         use crate::prepare::concepts::binding::interface::GraphBinding as _;
         use crate::prepare::concepts::demands::interface::DemandCollection as _;
+        use crate::prepare::concepts::subgraph::interface::PartitionPlanning as _;
         let mut graph = self.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
         self.collect_demands(&mut graph, logical, &admission_faults)?;
-        let partition_subgraphs =
-            crate::prepare::concepts::subgraph::service::precompute_partition_subgraphs(&graph);
+        let partition_subgraphs = self.precompute_partition_subgraphs(&graph);
         graph.as_mut().partition_subgraphs = partition_subgraphs;
         crate::prepare::concepts::subgraph::service::propagate_probe_reachability(&mut graph);
         let prefix = crate::prepare::concepts::prefix::service::compile_program(

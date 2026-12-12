@@ -1,5 +1,6 @@
 //! Verify static closed partition-keyed subgraph precomputation at prepare time.
-use super::service::{compute_static_partition_entry, precompute_partition_subgraphs};
+use super::interface::PartitionPlanning as _;
+use super::service::compute_static_partition_entry;
 use crate::operator_catalog::concepts::arguments::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     SortDirection,
@@ -18,7 +19,15 @@ use ryo_table::{CellKind, Shape, ShapeColumn};
 #[test]
 fn empty_program_has_no_precomputed_partition_subgraphs() {
     let program = PreparedProgram::default();
-    assert!(precompute_partition_subgraphs(&program).is_empty());
+    let kit = instrumentation::recording::Recorder::default();
+    let planner = PrepareService::new(test_worker::kernels(kit.clone()), kit.clone());
+    assert!(planner.precompute_partition_subgraphs(&program).is_empty());
+    let snapshot = kit.snapshot().expect("empty plan closes");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let measured = &points["ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs"];
+    assert_eq!(measured.calls, 1);
+    assert_eq!(measured.counts["rows_in"], 0);
+    assert_eq!(measured.counts["rows_out"], 0);
     assert!(compute_static_partition_entry(&program, 0.into(), 0.into()).is_none());
 }
 
