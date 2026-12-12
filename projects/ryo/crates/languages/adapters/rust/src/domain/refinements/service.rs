@@ -16,8 +16,6 @@ use super::collections::refinements::macro_::item::MacroItem;
 use super::collections::refinements::macro_rules::item::MacroRulesItem;
 use super::collections::refinements::method::item::MethodItem;
 use super::collections::refinements::module::item::ModuleItem;
-use super::collections::refinements::positional::item::PositionalItem;
-use super::collections::refinements::receiver::item::ReceiverItem;
 use super::collections::refinements::static_::item::StaticItem;
 use super::collections::refinements::struct_::item::StructItem;
 use super::collections::refinements::trait_::item::TraitItem;
@@ -27,7 +25,6 @@ use super::collections::refinements::type_parameter::item::TypeParameterItem;
 use super::collections::refinements::union::item::UnionItem;
 use super::collections::refinements::use_::item::UseItem;
 use super::collections::refinements::variable::item::VariableItem;
-use super::collections::refinements::variadic::item::VariadicItem;
 use super::collections::refinements::variant::item::VariantItem;
 use crate::domain::refinements::types::Declared;
 
@@ -62,24 +59,6 @@ fn refinement_name(declared: Declared) -> ryo_language::NameText<'static> {
     })
 }
 
-/// What a parameter is in Rust's own words: the receiver of a method.
-#[must_use = "discarding the returned value drops computed data"]
-fn receiver_name() -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(ReceiverItem::TEXT)
-}
-
-/// What a parameter is in Rust's own words: one passed by position.
-#[must_use = "discarding the returned value drops computed data"]
-fn positional_name() -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(PositionalItem::TEXT)
-}
-
-/// What a parameter is in Rust's own words: the C-variadic `...` that takes the arguments left over.
-#[must_use = "discarding the returned value drops computed data"]
-fn variadic_name() -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(VariadicItem::TEXT)
-}
-
 /// Stateless service implementing `Refinements`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RefinementsService;
@@ -87,17 +66,5 @@ pub(crate) struct RefinementsService;
 impl super::interface::Refinements for RefinementsService {
     fn refinement_name(&self, declared: Declared) -> ryo_language::NameText<'static> {
         refinement_name(declared)
-    }
-
-    fn receiver_name(&self) -> ryo_language::NameText<'static> {
-        receiver_name()
-    }
-
-    fn positional_name(&self) -> ryo_language::NameText<'static> {
-        positional_name()
-    }
-
-    fn variadic_name(&self) -> ryo_language::NameText<'static> {
-        variadic_name()
     }
 }

@@ -12,8 +12,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::refinements::interface::Refinements as _;
-use crate::domain::refinements::service::RefinementsService;
+use crate::domain::refinements::constants::{POSITIONAL, RECEIVER, VARIADIC};
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
 use crate::domain::scopes::types::Namelessness;
@@ -25,7 +24,7 @@ use crate::domain::syntax::types::{Kind, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     AnnotatesRow, AssignsRow, Cells as _, Dictionary, ElementReads as _, Integer, NameText,
-    ParameterKind, ParameterRow, Rows, Tree,
+    ParameterRow, Rows, Tree,
 };
 
 /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
@@ -346,11 +345,12 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
             for (index, parameter) in BindingsService.parameters_of(&tree, list).enumerate() {
                 let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
                 if kind(&tree, parameter) == Kind::Node(Node::SelfParam) {
-                    let refinement = interned(&tree, symbols, RefinementsService.receiver_name());
+                    let (param_kind, refinement_name) = RECEIVER;
+                    let refinement = interned(&tree, symbols, NameText::from(refinement_name));
                     let name = interned(&tree, symbols, NameText::from(SELF_VALUE));
                     rows.write(ParameterRow {
                         id: ryo_language::CellsService.node_id(tree.file, parameter),
-                        kind: ParameterKind::Receiver,
+                        kind: param_kind,
                         refinement: FileViewService.cell(refinement, symbols, tree.source, words),
                         name: FileViewService.cell(name, symbols, tree.source, words),
                         ordinal,
@@ -365,16 +365,10 @@ impl<I: ryo_language::Instruments> super::interface::WriteBindings for BindingWr
                     let bound = BindingsService.binding_of(&tree, parameter);
                     let (param_kind, refinement_name) =
                         match BindingsService.spread(&tree, parameter) {
-                            BindingSpread::Rest => (
-                                ParameterKind::VariadicPositional,
-                                RefinementsService.variadic_name(),
-                            ),
-                            BindingSpread::One => (
-                                ParameterKind::Positional,
-                                RefinementsService.positional_name(),
-                            ),
+                            BindingSpread::Rest => VARIADIC,
+                            BindingSpread::One => POSITIONAL,
                         };
-                    let refinement = interned(&tree, symbols, refinement_name);
+                    let refinement = interned(&tree, symbols, NameText::from(refinement_name));
                     rows.write(ParameterRow {
                         id: ryo_language::CellsService.node_id(tree.file, bound.id),
                         kind: param_kind,

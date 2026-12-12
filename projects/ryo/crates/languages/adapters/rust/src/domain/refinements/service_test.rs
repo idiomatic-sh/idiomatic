@@ -1,5 +1,6 @@
 //! The `refinements` service's cases, on values alone: the word each declaration and each kind of parameter is carried as.
 
+use super::constants::{POSITIONAL, RECEIVER, VARIADIC};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::refinements::interface::Refinements as _;
 use crate::domain::refinements::service::RefinementsService;
@@ -10,7 +11,7 @@ use crate::domain::refinements::types::Declared;
 enum Scenario {
     /// The word of every kind of declaration, in the order of `Declared`.
     Declarations,
-    /// The word of a receiver, then of a parameter passed by position.
+    /// The shared kind and Rust spelling of each parameter.
     Parameters,
 }
 
@@ -49,13 +50,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "const-parameter",
             "use",
             "extern-crate",
+            "impl",
+            "label",
         ]),
     },
     Case {
-        name: CaseName("a_parameter_is_a_receiver_or_positional"),
+        name: CaseName("each_parameter_pairs_its_shared_kind_with_its_rust_spelling"),
         word: Word::Succeeds,
         input: || Scenario::Parameters,
-        expect: Expect::Value(&["receiver", "positional"]),
+        expect: Expect::Value(&[
+            "receiver",
+            "receiver",
+            "positional",
+            "positional",
+            "variadic-positional",
+            "variadic",
+        ]),
     },
 ];
 
@@ -84,14 +94,16 @@ fn subject(scenario: Input) -> Value {
             Declared::ConstParameter,
             Declared::Use,
             Declared::ExternCrate,
+            Declared::Implementation,
+            Declared::Label,
         ]
         .into_iter()
         .map(|declared| <&str>::from(RefinementsService.refinement_name(declared)))
         .collect(),
-        Scenario::Parameters => vec![
-            <&str>::from(RefinementsService.receiver_name()),
-            <&str>::from(RefinementsService.positional_name()),
-        ],
+        Scenario::Parameters => [RECEIVER, POSITIONAL, VARIADIC]
+            .into_iter()
+            .flat_map(|(kind, word)| [<&str>::from(kind), word])
+            .collect(),
     };
     Box::leak(words.into_boxed_slice())
 }
