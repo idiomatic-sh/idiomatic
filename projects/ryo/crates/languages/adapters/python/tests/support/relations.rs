@@ -13,6 +13,7 @@ macro_rules! fixture_module {
 }
 
 fixture_module!(format_specs, "../fixtures/format_specs/expected.rs");
+fixture_module!(terminal_branch, "../fixtures/terminal_branch/expected.rs");
 fixture_module!(number_keys, "../fixtures/number_keys/expected.rs");
 fixture_module!(percent, "../fixtures/percent/expected.rs");
 fixture_module!(mutations, "../fixtures/mutations/expected.rs");
@@ -320,4 +321,9 @@ pub(super) fn percent_error_expected() -> Expected {
 /// The complete `ConstantKey` answer for the `number_keys` fixture.
 pub(super) fn number_keys_expected() -> Expected {
     number_keys::expected()
+}
+
+/// The complete `FunctionTerminal` answer for the `terminal_branch` fixture.
+pub(super) fn terminal_branch_expected() -> Expected {
+    terminal_branch::expected()
 }

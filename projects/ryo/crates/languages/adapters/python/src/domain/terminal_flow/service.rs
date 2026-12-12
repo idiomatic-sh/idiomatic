@@ -4,10 +4,18 @@ use super::interface::TerminalFlow;
 use crate::domain::terminal_flow::types::{Returns, TerminalOutcome};
 
 /// The `terminal_flow` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TerminalFlowService;
-
-impl TerminalFlow for TerminalFlowService {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TerminalFlowService<'i, I> {
+    /// Borrowed for the complete statement fold.
+    instruments: &'i I,
+}
+impl<'i, I> TerminalFlowService<'i, I> {
+    /// Use the worker that requested this function's outcome.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: ryo_language::Instruments> TerminalFlow for TerminalFlowService<'_, I> {
     fn has_return(&self, value: TerminalOutcome) -> Returns {
         Returns(matches!(
             value,
@@ -37,18 +45,25 @@ impl TerminalFlow for TerminalFlowService {
         use crate::domain::terminal_flow::types::TerminalOutcome::{
             ConditionalReturn, Implicit, None, Raise, RaiseOrReturn, Return,
         };
-        match (left, right) {
-            (None, other) | (other, None) => other,
-            (Implicit, Implicit | Raise) | (Raise, Implicit) => Implicit,
-            (Implicit, Return | RaiseOrReturn | ConditionalReturn)
-            | (Return | RaiseOrReturn | ConditionalReturn, Implicit)
-            | (ConditionalReturn, ConditionalReturn) => ConditionalReturn,
-            (Raise, ConditionalReturn | Return)
-            | (ConditionalReturn | Return, Raise)
-            | (RaiseOrReturn, _)
-            | (_, RaiseOrReturn) => RaiseOrReturn,
-            (Return, ConditionalReturn | Return) | (ConditionalReturn, Return) => Return,
-            (Raise, Raise) => Raise,
-        }
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TerminalFlowService.branch)
+            )),
+            || match (left, right) {
+                (None, other) | (other, None) => other,
+                (Implicit, Implicit | Raise) | (Raise, Implicit) => Implicit,
+                (Implicit, Return | RaiseOrReturn | ConditionalReturn)
+                | (Return | RaiseOrReturn | ConditionalReturn, Implicit)
+                | (ConditionalReturn, ConditionalReturn) => ConditionalReturn,
+                (Raise, ConditionalReturn | Return)
+                | (ConditionalReturn | Return, Raise)
+                | (RaiseOrReturn, _)
+                | (_, RaiseOrReturn) => RaiseOrReturn,
+                (Return, ConditionalReturn | Return) | (ConditionalReturn, Return) => Return,
+                (Raise, Raise) => Raise,
+            },
+        )
     }
 }

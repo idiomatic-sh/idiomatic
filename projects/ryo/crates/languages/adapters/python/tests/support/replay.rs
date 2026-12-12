@@ -293,6 +293,11 @@ impl RowProvider for Provider {
             super::conformance::normalize_rows(selection, &mut rows);
             return Ok(rows);
         }
+        if (selection, file) == (Relation::FunctionTerminal, Some("terminal_branch/input.py")) {
+            let mut rows = super::relations::terminal_branch_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
             let mut rows = super::relations::format_specs_expected().rows;
             super::conformance::normalize_rows(selection, &mut rows);
@@ -844,6 +849,9 @@ fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayErro
     suite.run::<ryo_replay::rows::CapturedRows<IntegralFloat>>(
         fixtures.join("number_keys/case.toml"),
     )?;
+    suite.run::<ryo_replay::rows::CapturedRows<TerminalBranch>>(
+        fixtures.join("terminal_branch/case.toml"),
+    )?;
     ryo_replay::vocabulary_case!(
         suite,
         fixtures.join("vocabulary/case.toml"),
@@ -912,4 +920,20 @@ impl ryo_replay::rows::RowSelection for IntegralFloat {
     const SHOWN: &'static str = "number_keys/input.py";
     const GROUPED: bool = true;
     const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/number_keys/expected.rs");
+}
+
+/// One `FunctionTerminal` request selecting the `terminal_branch` pass.
+struct TerminalBranch;
+
+impl ryo_replay::rows::RowSelection for TerminalBranch {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("terminal.branch");
+    const ENTRY_POINT: Option<&'static str> =
+        Some("ryo_python::domain::terminal_flow::service::TerminalFlowService.branch");
+    const SELECTION: Relation = Relation::FunctionTerminal;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "terminal_branch/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] =
+        include_bytes!("../fixtures/terminal_branch/expected.rs");
 }
