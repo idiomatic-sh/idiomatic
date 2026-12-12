@@ -1,17 +1,84 @@
-//! Implementation of `StringLiterals`: finds readable string literal tokens.
+//! Write decoded strings with their owners and import roles.
 
 use super::interface::StringLiterals;
+use crate::domain::fact_extraction::interface::FactExtraction as _;
+use crate::domain::fact_extraction::service::FactExtractionService;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, is_inside, kind, parent};
+use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::service::ScopesService;
+use crate::domain::syntax::service::{child, end, is_inside, kind, kind_bits, parent, start};
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
+use ryo_language::{
+    ByteSpan, Cells as _, CellsService, Decoded as _, DecodedService, DecodedText,
+    ElementReads as _, StringLiteralRow, SymbolTable as _, SymbolTableService,
+};
 use ryo_language::{Position, Tree};
 
-/// Stateless service implementing `StringLiterals`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct StringLiteralsService;
+/// Reads string literal rows for one requested file.
+#[derive(Debug)]
+pub(crate) struct StringLiteralsService<'i, I> {
+    /// Kit selected when linking the provider.
+    instruments: &'i I,
+}
 
-impl StringLiterals for StringLiteralsService {
+impl<'i, I> StringLiteralsService<'i, I> {
+    /// Borrow the worker kit for a requested file batch.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> StringLiterals for StringLiteralsService<'_, I> {
+    fn string_literal_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<StringLiteralRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StringLiteralsService.string_literal_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::Literal)),
+            kind_bits(Kind::Token(Token::String)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            let Some(string) = self.string_token(&tree, at) else {
+                continue;
+            };
+            let DecodedText::Text(decoded) = DecodedService.decoded_at(tree.elements, string)
+            else {
+                continue;
+            };
+            let value = SymbolTableService.intern_derived(symbols, tree.source, decoded);
+            let owner = ScopesService.owner(&tree, at);
+            rows.write(StringLiteralRow {
+                occurrence: CellsService.node_id(tree.file, at),
+                owner: FileViewService.cell(owner, symbols, tree.source, words),
+                value: FileViewService.cell(value, symbols, tree.source, words),
+                file: tree.file,
+                span: ByteSpan {
+                    start: start(&tree, at),
+                    end: end(&tree, at),
+                },
+                import: FactExtractionService.specifier(&tree, at),
+            });
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+
     fn string_token(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
         let written = kind(tree, at);
         if written == Kind::Node(Node::Literal) {

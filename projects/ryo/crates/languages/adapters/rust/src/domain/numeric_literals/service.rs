@@ -1,26 +1,89 @@
-//! Implementation of `NumericLiterals`: reads stored literal properties and decodes numeric tokens.
+//! Write stored numbers in syntax order and report unread numbers.
 
 use super::constants::{
-    BASES, DECIMAL, F32_SUFFIX, F64_SUFFIX, FLOAT_NUMBER, INTEGER_SUFFIXES, NUMERIC_KIND,
-    NUMERIC_VALUE, WRITTEN_DIGITS_CAPACITY,
+    BASES, DECIMAL, F32_SUFFIX, F64_SUFFIX, FLOAT_NUMBER, INTEGER_SUFFIXES, WRITTEN_DIGITS_CAPACITY,
 };
 use super::interface::NumericLiterals;
 use super::types::{
-    DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, LiteralNumber, Notation, NumberValue, Radix,
+    DecimalEnd, DecodedNumber, DigitsEnd, IntegerValue, LiteralNumber, Notation, NumberValue,
+    NumberWriter, Radix,
 };
-use crate::domain::syntax::service::{child, end, start};
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
+use crate::domain::syntax::service::{child, end, kind_bits, start};
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::domain::tokens::types::Token;
+use ryo_language::{
+    ByteSpan, Cells as _, CellsService, ElementReads as _, Missing, NumericLiteralRow, ReportText,
+    SymbolTable as _, SymbolTableService,
+};
 use ryo_language::{
     Decoded as _, DecodedService, DecodedText, Flag, FloatBits, NameText, Position, Tree,
 };
 use std::borrow::Cow;
 
-/// Stateless service implementing `NumericLiterals`.
+/// Pure decoder shared by the syntax adapter and file reader.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NumericLiteralsService;
 
+impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumberWriter<'_, I> {
+    fn numeric_literal_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<NumericLiteralRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NumberWriter.numeric_literal_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let literal_kind = kind_bits(Kind::Node(Node::Literal));
+        for at in FileViewService.visited(tree.elements, VisitScope::WithExpansions) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != literal_kind {
+                continue;
+            }
+            match NumericLiteralsService.stored(&tree, at) {
+                LiteralNumber::NotNumeric => {}
+                LiteralNumber::Unread => {
+                    rows.partial(ReportText::from(NUMBER_UNREAD), Missing::Any);
+                }
+                LiteralNumber::Known { kind, value, exact } => {
+                    let kind_sym = SymbolTableService.intern_derived(symbols, tree.source, kind);
+                    let value_sym = SymbolTableService.intern_derived(symbols, tree.source, value);
+                    rows.write(NumericLiteralRow {
+                        id: CellsService.node_id(tree.file, at),
+                        kind: FileViewService.cell(kind_sym, symbols, tree.source, words),
+                        value: FileViewService.cell(value_sym, symbols, tree.source, words),
+                        exact_digits: exact,
+                        file: tree.file,
+                        span: ByteSpan {
+                            start: start(&tree, at),
+                            end: end(&tree, at),
+                        },
+                    });
+                }
+            }
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+}
+
 impl NumericLiterals for NumericLiteralsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = NumberWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        NumberWriter { instruments }
+    }
+
     fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a> {
         let number = [Token::IntNumber, Token::FloatNumber]
             .into_iter()

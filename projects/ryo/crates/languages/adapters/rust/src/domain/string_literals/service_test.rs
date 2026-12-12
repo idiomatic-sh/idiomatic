@@ -48,7 +48,10 @@ fn subject(scenario: Scenario) -> &'static str {
             let found = ElementReadsService
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Literal))
-                .and_then(|at| StringLiteralsService.string_token(&tree, at))
+                .and_then(|at| {
+                    StringLiteralsService::new(&crate::fixtures::contract::QuietKit)
+                        .string_token(&tree, at)
+                })
                 .is_some_and(|tok| kind(&tree, tok) == Kind::Token(Token::String));
             if found { "string" } else { "none" }
         }

@@ -236,6 +236,8 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         Visibility at "ryo_rust::domain::visibilities::service::VisibilitiesService.visibility_rows" => ("rows.visibility", "visibility", "input.rs"),
         StaticImport at "ryo_rust::domain::imports::service::ImportsService.static_import_rows" => ("rows.static_import", "static_import", "input.rs"),
         Resolves at "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows" => ("rows.resolves", "resolves", "input.rs"),
+        NumericLiteral at "ryo_rust::domain::numeric_literals::service::NumberWriter.numeric_literal_rows" => ("rows.numeric_literal", "numeric_literal", "input.rs"),
+        StringLiteral at "ryo_rust::domain::string_literals::service::StringLiteralsService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.rs"),
     );
     Ok(())
 }

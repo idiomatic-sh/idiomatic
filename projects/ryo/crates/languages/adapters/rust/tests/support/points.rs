@@ -143,6 +143,7 @@ where
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_declaration_batches()?;
+    check_literal_batches()?;
     check_reference_batches()?;
     let log = PointLog::default();
     let linked =
@@ -387,6 +388,29 @@ fn check_declaration_batches() -> Result<(), String> {
                 [1, 1, 2, 1],
             ),
             ("fn run() {}", [0; 4]),
+        ],
+    )
+}
+
+/// Exercise repeated literal requests with and without matching syntax.
+fn check_literal_batches() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::NumericLiteral,
+            "ryo_rust::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem.fill",
+            "ryo_rust::domain::numeric_literals::service::NumberWriter.numeric_literal_rows",
+        ),
+        (
+            Relation::StringLiteral,
+            "ryo_rust::domain::relations::collections::relations::string_literal::item::StringLiteralItem.fill",
+            "ryo_rust::domain::string_literals::service::StringLiteralsService.string_literal_rows",
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [
+            (r#"fn run() { consume(123, 4.5, "ok", ""); }"#, [2, 2]),
+            ("fn run() {}", [0; 2]),
         ],
     )
 }

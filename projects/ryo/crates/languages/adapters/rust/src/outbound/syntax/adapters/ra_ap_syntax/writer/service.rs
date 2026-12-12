@@ -8,12 +8,11 @@ use super::super::types::{
     Cursor, Expansion, HeldMacro, MacroName, Open, RustPasses, RustText, Step, StringLiteral,
     Walker,
 };
-use crate::domain::numeric_literals::constants::{
-    FLOAT_NUMBER, INTEGER_NUMBER, NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE,
-};
+use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
 use crate::domain::numeric_literals::interface::NumericLiterals as _;
 use crate::domain::numeric_literals::service::NumericLiteralsService;
 use crate::domain::numeric_literals::types::NumberValue;
+use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::LexemeText;
 use crate::outbound::syntax::interface::Output;
