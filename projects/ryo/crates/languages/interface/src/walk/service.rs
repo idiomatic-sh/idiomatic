@@ -5,6 +5,46 @@ impl super::interface::WalkScratch for () {
     fn reset_after_file(&mut self) {}
 }
 
+/// Select the declared fill arm for a key supplied by the reader.
+#[derive(Debug)]
+pub struct FillKeyService<'i, I: instrumentation::Instruments> {
+    /// Worker that requested the keyed relation.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> FillKeyService<'i, I> {
+    /// Borrow the worker for this dispatch.
+    #[must_use = "use the bound service to select a keyed fill"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Return the one-based arm ordinal for this column, or zero for an undeclared column.
+    #[inline]
+    #[must_use = "the ordinal selects which provider arm can fill this request"]
+    pub fn key_ordinal(
+        &self,
+        declared: &[crate::Column],
+        requested: crate::Column,
+    ) -> crate::Count {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FillKeyService.key_ordinal)
+            )),
+            || {
+                crate::Count::from(
+                    declared
+                        .iter()
+                        .position(|column| *column == requested)
+                        .map_or(0_usize, |index| index + 1_usize),
+                )
+            },
+        )
+    }
+}
+
 /// Declares how a language fills one catalog relation from its per-file state.
 ///
 /// An optional instrument parameter on the item, as in `Item<I> => Relation, walk(Walk<I>)`,
@@ -103,24 +143,28 @@ macro_rules! fills {
                 key: $crate::CellWord,
                 rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
+                let selected = $crate::walk::service::FillKeyService::new(instruments)
+                    .key_ordinal(<Self as $crate::KeyedFillItem>::KEYS, column);
                 $(
-                    if column == $column {
-                        // Resolve the typed key inventory at compile time. The actual
-                        // matching production arm contributes its own one-based slot.
+                    // Resolve the selector slot and provider metrics at compile time.
+                    let inventory = const {
                         const ACTIVE: $crate::Column = $column;
-                        let inventory = const {
-                            let mut keys = <Self as $crate::KeyedFillItem>::KEYS;
-                            let mut count = 0_u64;
-                            let mut ordinal = 0_u64;
-                            while let [head, tail @ ..] = keys {
-                                count += 1;
-                                if let ACTIVE = *head {
-                                    ordinal = count;
-                                }
-                                keys = tail;
+                        let declared = <Self as $crate::KeyedFillItem>::KEYS;
+                        let mut keys = declared;
+                        let mut count = 0_u64;
+                        let mut ordinal = 0_u64;
+                        let mut slot = 0_usize;
+                        while let [head, tail @ ..] = keys {
+                            count += 1;
+                            if let ACTIVE = *head {
+                                ordinal = count;
+                                slot = declared.len() - tail.len();
                             }
-                            (count, ordinal)
-                        };
+                            keys = tail;
+                        }
+                        (count, ordinal, slot)
+                    };
+                    if <usize as ::core::convert::From<_>>::from(selected) == inventory.2 {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
                         return instruments.measure_with_counts(
                             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),

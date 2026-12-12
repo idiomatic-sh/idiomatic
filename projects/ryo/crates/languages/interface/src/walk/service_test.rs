@@ -569,3 +569,120 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     assert!(std::ptr::eq(original.project(), linked.project()));
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
+    use crate::{Column, TokenLinkColumn};
+    let source = Column::TokenLink(TokenLinkColumn::Source);
+    let target = Column::TokenLink(TokenLinkColumn::Target);
+    let selector = super::service::FillKeyService::new(&Off);
+    assert_eq!(
+        usize::from(selector.key_ordinal(&[source, target], target)),
+        2
+    );
+    assert_eq!(
+        usize::from(selector.key_ordinal(&[target, source], target)),
+        1
+    );
+    assert_eq!(usize::from(selector.key_ordinal(&[source], target)), 0);
+    assert_eq!(usize::from(selector.key_ordinal(&[], source)), 0);
+}
+
+struct MultiArmLinks;
+
+crate::fills! {
+    MultiArmLinks => crate::TokenLink, walk(CountingWalk) |_file, _words, _rows| {}
+    key(crate::Column::TokenLink(crate::TokenLinkColumn::Source)) |file, _words, key, _rows| {
+        assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
+        file.file = FileId::from(1_u32);
+    }
+    key(crate::Column::TokenLink(crate::TokenLinkColumn::Target)) |file, _words, key, _rows| {
+        assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
+        file.file = FileId::from(2_u32);
+    }
+}
+
+#[derive(Clone)]
+struct KeyDispatchProbe {
+    step: Arc<AtomicUsize>,
+    ordinal: u64,
+}
+
+impl Instruments for KeyDispatchProbe {
+    type Start = ();
+    fn enter(&self, point: instrumentation::PointName) {
+        assert_eq!(
+            self.step.fetch_add(1, Ordering::SeqCst),
+            2,
+            "provider begins after selection"
+        );
+        assert_eq!(
+            point,
+            instrumentation::PointName::from(concat!(module_path!(), "::MultiArmLinks.fill_key"))
+        );
+    }
+    fn leave(&self, (): Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        assert_eq!(self.step.fetch_add(1, Ordering::SeqCst), 3);
+        let [count, ordinal] = counts else {
+            panic!("expected arm count and ordinal")
+        };
+        assert_eq!(u64::from(count.value), 2);
+        assert_eq!(u64::from(ordinal.value), self.ordinal);
+    }
+    fn outcome(&self, _point: instrumentation::PointName, _outcome: instrumentation::OutcomeName) {}
+    fn measure_leaf<T>(
+        &self,
+        point: instrumentation::PointName,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        assert_eq!(
+            point,
+            instrumentation::PointName::from(
+                "ryo_language::walk::service::FillKeyService.key_ordinal"
+            )
+        );
+        assert_eq!(self.step.fetch_add(1, Ordering::SeqCst), 0, "one dispatch");
+        let answer = operation();
+        assert_eq!(
+            self.step.fetch_add(1, Ordering::SeqCst),
+            1,
+            "the selector excludes provider work"
+        );
+        answer
+    }
+}
+
+#[test]
+fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
+    use crate::{CellWord, Column, KeyedFillItem as _, TokenLinkColumn};
+    let tree = FileTree::default();
+    let mut words = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
+    for (column, ordinal) in [
+        (TokenLinkColumn::Source, 1_u32),
+        (TokenLinkColumn::Target, 2_u32),
+        (TokenLinkColumn::LinkKind, 0_u32),
+    ] {
+        let mut file = CountingState {
+            tree: &tree,
+            file: FileId::from(0_u32),
+        };
+        let kit = KeyDispatchProbe {
+            step: Arc::default(),
+            ordinal: u64::from(ordinal),
+        };
+        MultiArmLinks::fill_key(
+            &kit,
+            &mut file,
+            &mut words,
+            Column::TokenLink(column),
+            CellWord::from(0x0000_0002_0000_0007_u64),
+            &mut rows,
+        );
+        assert_eq!(file.file, FileId::from(ordinal));
+        assert_eq!(
+            kit.step.load(Ordering::SeqCst),
+            if ordinal == 0 { 2 } else { 4 }
+        );
+    }
+}

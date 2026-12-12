@@ -30,6 +30,9 @@ mod numbered_fake;
 mod store_table;
 /// Replay cases and Divan workloads for language services.
 mod suites;
+/// Worker-bound walk and contract requests.
+#[path = "../tests/support/walk/builder.rs"]
+mod walk_requests;
 
 use divan::Bencher;
 use ryo_replay::{ReplayError, Suite};
@@ -128,6 +131,10 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<connection::ColumnReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::WalkReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::VocabularyReplay>(&subject_dir)?;
+    suite.run::<walk_requests::KeyReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/walk/keyed_fill/case.toml"),
+    )?;
     suite.run_corpus_matrix::<walk::TokenWordsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::NumberedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<project::ProjectReplay>(&subject_dir)?;
