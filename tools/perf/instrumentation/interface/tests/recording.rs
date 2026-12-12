@@ -168,3 +168,18 @@ fn an_outcome_can_be_recorded_without_a_span() {
     assert!(point.counts.is_empty());
     assert_eq!(point.outcomes, BTreeMap::from([("skipped", 1)]));
 }
+
+#[test]
+fn fallible_calls_record_one_outcome_and_keep_their_results() {
+    let kit = Recorder::default();
+    for result in [Ok(17), Err("unread")] {
+        assert_eq!(kit.measure_result(FILE, || result), result);
+    }
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&thread::current().id()].points["scan.file"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(
+        point.outcomes,
+        BTreeMap::from([("Succeeded", 1), ("Failed", 1)])
+    );
+}

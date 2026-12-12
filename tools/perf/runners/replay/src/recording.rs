@@ -77,14 +77,11 @@ impl ComponentKit {
         recording.boundary.as_ref().and_then(|scope| scope.owner)
             == Some(std::thread::current().id())
     }
-}
 
-impl Instruments for ComponentKit {
-    type Start = Option<RecordingStart>;
-
-    fn enter(&self, point: PointName) -> Self::Start {
+    /// Register a named dispatch without treating enclosing services as item calls.
+    fn begin(&self, point: PointName) -> bool {
         if !self.active(point) {
-            return None;
+            return false;
         }
         if self.1.is_some() {
             // A named span is a single dispatch too. The recorder checks completion
@@ -98,7 +95,30 @@ impl Instruments for ComponentKit {
             scope.calls += 1;
             scope.point = Some(point);
         }
+        true
+    }
+}
+
+impl Instruments for ComponentKit {
+    type Start = Option<RecordingStart>;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        if !self.begin(point) {
+            return None;
+        }
         Some(self.0.enter(point))
+    }
+
+    fn measure_result<T, E>(
+        &self,
+        point: PointName,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        if self.begin(point) {
+            self.0.measure_result(point, operation)
+        } else {
+            operation()
+        }
     }
 
     fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {

@@ -122,3 +122,36 @@ fn a_successful_path_query_with_the_wrong_role_fails() {
     CapturedPath::<Classify>::verify(&"configuration".to_owned(), actual, &mut checks);
     assert!(checks.finish().is_err());
 }
+
+#[test]
+fn a_fallible_service_and_its_item_can_be_selected_independently() {
+    use instrumentation::Instruments as _;
+    for selected in ["service", "item"] {
+        let recorder = crate::RecordingKit::default();
+        let kit = if selected == "service" {
+            recorder.at_point("service")
+        } else {
+            recorder.component()
+        };
+        let call = || {
+            kit.measure_result("service".into(), || {
+                kit.measure("item".into(), || Err::<(), _>("invalid input"))
+            })
+        };
+        assert_eq!(call(), Err("invalid input"));
+        let snapshot = recorder.observations().expect("one completed call");
+        assert!(snapshot.component_elapsed.is_some());
+        assert_eq!(snapshot.first_entry, Some(file!()));
+        assert_eq!(snapshot.points.len(), 1);
+        let point = &snapshot.points[&crate::artifacts::RecordedName(selected.into())];
+        assert_eq!(point.counts.calls.0, 1);
+        assert_eq!(
+            point.counts.outcomes.len(),
+            usize::from(selected == "service")
+        );
+        recorder.begin_sample();
+        assert!(call().is_err());
+        assert!(call().is_err());
+        assert!(recorder.observations().is_err());
+    }
+}

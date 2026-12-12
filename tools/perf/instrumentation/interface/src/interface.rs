@@ -16,6 +16,31 @@ pub trait Instruments: Clone + Send + Sync + 'static {
         self.measure_with_counts(point, &[], operation)
     }
 
+    /// Measure a fallible call and report one `Succeeded` or `Failed` outcome.
+    ///
+    /// # Errors
+    /// Returns the original error when the operation fails.
+    #[track_caller]
+    #[inline]
+    fn measure_result<T, E>(
+        &self,
+        point: PointName,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.measure(point, || {
+            let result = operation();
+            self.outcome(
+                point,
+                if result.is_ok() {
+                    const { crate::outcome_literal(b"Succeeded") }
+                } else {
+                    const { crate::outcome_literal(b"Failed") }
+                },
+            );
+            result
+        })
+    }
+
     /// Measure a synchronous operation with counters known at its production call site.
     #[track_caller]
     #[inline]
