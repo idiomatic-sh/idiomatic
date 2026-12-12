@@ -22,6 +22,8 @@ let unit1 = select * from paths where glob_any(file, "{src/*_test.rs,**/src/*_te
 let unit2 = select * from paths where glob_any(file, "{src/*/*_test.rs,**/src/*/*_test.rs}") and glob_any(arguments, "{?../../tests/support/*.rs?,?../../tests/support/*/*.rs?}") and not glob_any(arguments, "?../../tests/support/*..*");
 let unit3 = select * from paths where glob_any(file, "{src/*/*/*_test.rs,**/src/*/*/*_test.rs}") and glob_any(arguments, "{?../../../tests/support/*.rs?,?../../../tests/support/*/*.rs?}") and not glob_any(arguments, "?../../../tests/support/*..*");
 
+let port-fixtures = select * from paths where matches(file, "(?:^|/)src/outbound/[a-zA-Z0-9_]+/fixtures[.]rs$") and matches(arguments, "^\x22[.][.]/[.][.]/[.][.]/tests/support/[a-zA-Z0-9_]+/[a-zA-Z0-9_]+[.]rs\x22$");
+
 let k1 = project(from=tests-sibling, columns=["occurrence"]);
 let k2 = project(from=tests-nested, columns=["occurrence"]);
 let k3 = project(from=bdd-acceptance, columns=["occurrence"]);
@@ -49,7 +51,9 @@ let u9 = union(left=u8, right=k10);
 let u10 = union(left=u9, right=k11);
 let u11 = union(left=u10, right=k12);
 let u12 = union(left=u11, right=k13);
-let kept = union(left=u12, right=k14);
+let u13 = union(left=u12, right=k14);
+let port-support = project(from=port-fixtures, columns=["occurrence"]);
+let kept = union(left=u13, right=port-support);
 
 let refused = antijoin(left=paths, right=kept, left-on=["occurrence"], right-on=["occurrence"]);
 emit refused subject "file" key("span");
@@ -204,4 +208,47 @@ then.findings = [
   { path = 'tests/contracts.rs', line = 3 },
   { path = 'tests/bdd.rs', line = 1 },
   { path = 'engine_test/worker_test.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'adapter-shares-own-observer'
+scenario = 'A port test fixture and a bench may share an observer owned by the same crate.'
+given.files.'src/outbound/report/fixtures.rs' = '''
+#[path = "../../../tests/support/report/events.rs"]
+mod events;
+'''
+
+[[scenarios]]
+id = 'adapter-observer-escape'
+scenario = 'A port factory, wrong depth or traversal outside test support cannot import the observer.'
+given.files.'src/outbound/report/factory.rs' = '''
+#[path = "../../../tests/support/report/events.rs"]
+mod events;
+'''
+given.files.'src/outbound/report/fixtures.rs' = '''
+#[path = "../../../../tests/support/report/events.rs"]
+mod wrong_depth;
+#[path = "../../../tests/support/../report/events.rs"]
+mod escape;
+'''
+then.findings = [
+  { path = 'src/outbound/report/factory.rs', line = 1 },
+  { path = 'src/outbound/report/fixtures.rs', line = 1 },
+  { path = 'src/outbound/report/fixtures.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'port-observer-exact-depth'
+scenario = 'Nested source or destination directories fall outside the port support convention.'
+given.files.'src/outbound/report/nested/fixtures.rs' = '''
+#[path = "../../../tests/support/report/events.rs"]
+mod events;
+'''
+given.files.'src/outbound/report/fixtures.rs' = '''
+#[path = "../../../tests/support/report/nested/events.rs"]
+mod events;
+'''
+then.findings = [
+  { path = 'src/outbound/report/nested/fixtures.rs', line = 1 },
+  { path = 'src/outbound/report/fixtures.rs', line = 1 },
 ]
