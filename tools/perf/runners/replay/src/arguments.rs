@@ -128,3 +128,28 @@ pub fn selected_from_args(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> 
         )
     })
 }
+
+/// Answer libtest discovery for a harness-free conformance binary.
+/// Plain `--list` belongs to the replay CLI. Discovery must never run the suite.
+///
+/// # Errors
+/// Returns a write failure if the test name cannot reach the runner.
+pub fn list_conformance(
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    mut output: impl std::io::Write,
+) -> std::io::Result<bool> {
+    let args: Vec<_> = args.into_iter().collect();
+    let mut flags = args.iter().map(AsRef::as_ref);
+    if flags.next() != Some(OsStr::new("--list"))
+        || flags.next() != Some(OsStr::new("--format"))
+        || flags.next() != Some(OsStr::new("terse"))
+    {
+        return Ok(false);
+    }
+    match (flags.next(), flags.next()) {
+        (None, _) => writeln!(output, "conformance: test")?,
+        (Some(flag), None) if flag == "--ignored" => {}
+        _ => return Ok(false),
+    }
+    Ok(true)
+}

@@ -5,10 +5,13 @@
 /// Test support owned by this provider.
 mod support;
 
-fn main() {
+fn main() -> std::io::Result<()> {
+    if ryo_replay::list_conformance(std::env::args_os().skip(1), std::io::stdout())? {
+        return Ok(());
+    }
     if ryo_replay::selected_from_args(std::env::args_os().skip(1)) {
         support::run("replay", None, env!("CARGO_MANIFEST_DIR"));
-        return;
+        return Ok(());
     }
     let language = ryo_python::linked(support::QuietKit);
     assert!(
@@ -19,4 +22,5 @@ fn main() {
     if let Ok(language) = language {
         support::run("conformance", Some(&language), env!("CARGO_MANIFEST_DIR"));
     }
+    Ok(())
 }
