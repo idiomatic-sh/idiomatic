@@ -101,6 +101,13 @@ sha256 = "d42f76617153cb8face3616f83997d113bb6a78d9538ca1488a6065af56b5b43"
 "manifest.source_dependency" = 1
 "manifest.workspace_member" = 1
 
+[entry_clocks]
+"manifest.file_package" = "ryo_go::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+"manifest.manifest_diagnostic" = "ryo_go::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+"manifest.package_dependency" = "ryo_go::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+"manifest.source_dependency" = "ryo_go::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+"manifest.workspace_member" = "ryo_go::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+
 [[points]]
 operation = "manifest.file_package"
 point = "ryo_go::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"

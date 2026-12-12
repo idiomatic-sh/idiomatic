@@ -98,6 +98,14 @@ sha256 = "61515911418512327d0c3b0928dcc63e3ce48f243255df375d9f7f61489833cb"
 "manifest.package_dependency" = 1
 "manifest.workspace_member" = 1
 
+[entry_clocks]
+"manifest.analyzed_source" = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
+"manifest.file_package" = "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read"
+"manifest.source_dependency" = "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read"
+"manifest.manifest_diagnostic" = "ryo_rust::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+"manifest.package_dependency" = "ryo_rust::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+"manifest.workspace_member" = "ryo_rust::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+
 [[points]]
 operation = "manifest.analyzed_source"
 point = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
