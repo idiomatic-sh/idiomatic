@@ -117,7 +117,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
     ProjectContract::new(NativeProjectPorts {
         manifest: toml(QuietKit),
         matching: globset(QuietKit),
-        scheduler: job_scheduler(),
+        scheduler: job_scheduler(QuietKit),
         conditions: cargo_platform(QuietKit),
         notes: postcard(QuietKit),
         instruments: QuietKit,

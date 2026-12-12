@@ -50,6 +50,20 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         |out| out.rows.is_empty() && out.partials.is_empty(),
         "Cargo.toml",
     );
+    // One incomplete note stops linking after the first batch. Any later spread would be
+    // another scheduler dispatch and invalidate the recorded clock.
+    ryo_replay::note_read_case!(@select
+        suite,
+        root,
+        Provider,
+        "project.schedule",
+        "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run",
+        "src/lib.rs",
+        "truncated.bin",
+        super::tables_fake::Collect,
+        |out| out.rows.is_empty() && out.partials.is_empty(),
+        "Cargo.toml",
+    );
     ryo_replay::note_case!(
         suite,
         root,

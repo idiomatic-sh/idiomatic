@@ -1,21 +1,22 @@
 //! The rayon adapter of the job scheduling port: the port's contract rows run through it, then the cases specific to it.
 
-use super::adapter::JobSchedulingRayonAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::job_scheduling::factory::rayon as scheduler;
 use crate::outbound::job_scheduling::fixtures::contract::check;
 use crate::outbound::job_scheduling::interface::JobSchedulingPort as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a row of the cases asks of the adapter: how many threads the pool it is called inside has.
 type Input = usize;
-/// Whether every job ran on a worker of that pool.
+/// Whether all jobs ran on that pool and returned indexed results in input order.
 type Value = bool;
 /// Running jobs is never refused.
 type Failure = ();
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("the_jobs_run_on_the_pool_the_caller_runs_on"),
+    name: CaseName("the_callers_pool_returns_indexed_results_in_input_order"),
     word: Word::Succeeds,
     input: || 2,
     expect: Expect::Value(true),
@@ -28,18 +29,20 @@ fn subject(threads: Input) -> Value {
     };
     let inside = AtomicBool::new(true);
     let items: Vec<u32> = (0..16_u32).collect();
-    pool.install(|| {
-        let _results = JobSchedulingRayonAdapter.run(&items, &|_, _| {
-            if rayon::current_thread_index().is_none_or(|index| index >= threads) {
+    let adapter = scheduler(QuietKit);
+    let results = pool.install(|| {
+        adapter.run(&items, &|index, item| {
+            if rayon::current_thread_index().is_none_or(|worker| worker >= threads) {
                 inside.store(false, Ordering::Relaxed);
             }
-        });
+            (usize::from(index), *item)
+        })
     });
-    inside.load(Ordering::Relaxed)
+    inside.load(Ordering::Relaxed) && results.into_iter().eq(items.into_iter().enumerate())
 }
 
 #[test]
 fn succeeds() {
-    check(&JobSchedulingRayonAdapter);
+    check(&scheduler(QuietKit));
     run(CASES, Word::Succeeds, |threads| Ok(subject(threads)));
 }
