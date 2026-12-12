@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.prose" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.prose"
+point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
+calls = 1
+counts = {}

@@ -12,10 +12,10 @@ use crate::domain::walked_prose::service::WalkedProseService;
 use ryo_language::{Flag, NameText, StringLiteral, StringLiteralRow, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem => StringLiteral, walk(MarkdownWalk) |file, words, rows| {
+    StringLiteralItem<I> => StringLiteral, walk(MarkdownWalk<(), I>) |file, words, rows| {
         let syntax = file.syntax;
         for held in [Node::InlineCode, Node::Code] {
             for &id in syntax.table.ids_of_kind(kind_bits(Kind::Node(held))) {

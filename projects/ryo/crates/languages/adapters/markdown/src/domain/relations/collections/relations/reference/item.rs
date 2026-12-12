@@ -12,10 +12,10 @@ use crate::domain::walked_model::service::WalkedModelService;
 use ryo_language::{NameText, Reference, ReferenceRow, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct ReferenceItem;
+pub(crate) struct ReferenceItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem => Reference, walk(MarkdownWalk) |file, words, rows| {
+    ReferenceItem<I> => Reference, walk(MarkdownWalk<(), I>) |file, words, rows| {
         let SectionedFile {
             sections,
             syntax,

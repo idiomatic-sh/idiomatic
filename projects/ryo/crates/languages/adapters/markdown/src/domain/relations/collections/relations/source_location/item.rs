@@ -8,7 +8,7 @@ use ryo_language::{
 };
 
 /// Fills the `source_location` rows of one Markdown file from its file tree.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(std::marker::PhantomData<I>);
 
 /// One-based line and zero-based byte column resolved from line-start offsets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(MarkdownWalk) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, walk(MarkdownWalk<(), I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);

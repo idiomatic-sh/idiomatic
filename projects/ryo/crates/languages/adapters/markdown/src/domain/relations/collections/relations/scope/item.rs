@@ -13,10 +13,10 @@ use crate::domain::walked_model::service::WalkedModelService;
 use ryo_language::{ByteSpan, Scope, ScopeRow, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct ScopeItem;
+pub(crate) struct ScopeItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ScopeItem => Scope, walk(MarkdownWalk) |file, _words, rows| {
+    ScopeItem<I> => Scope, walk(MarkdownWalk<(), I>) |file, _words, rows| {
         let SectionedFile {
             sections,
             syntax,

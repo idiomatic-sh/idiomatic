@@ -17,10 +17,10 @@ use crate::domain::walked_prose::service::WalkedProseService;
 use ryo_language::{DeclarationKind, Defines, DefinesRow, NameText, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct DefinesItem;
+pub(crate) struct DefinesItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    DefinesItem => Defines, walk(MarkdownWalk) |file, words, rows| {
+    DefinesItem<I> => Defines, walk(MarkdownWalk<(), I>) |file, words, rows| {
         let SectionedFile {
             sections,
             syntax,

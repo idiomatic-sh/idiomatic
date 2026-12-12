@@ -15,10 +15,10 @@ use crate::domain::walked_prose::service::WalkedProseService;
 use ryo_language::{NameText, Prose, ProseRow, TreeRead as _};
 
 /// The item the engine's fill of the relation is registered on.
-pub(crate) struct ProseItem;
+pub(crate) struct ProseItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ProseItem => Prose, walk(MarkdownWalk) |file, words, rows| {
+    ProseItem<I> => Prose, walk(MarkdownWalk<(), I>) |file, words, rows| {
         let SectionedFile {
             sections,
             syntax,

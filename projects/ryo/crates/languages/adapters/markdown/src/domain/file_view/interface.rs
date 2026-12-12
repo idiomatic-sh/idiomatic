@@ -68,12 +68,12 @@ pub(crate) trait FileView {
 }
 
 /// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile {
+pub(crate) trait OpenFile: Sized {
     /// Commit the syntax tree and bind the file's reusable side tables.
     fn open<'f>(
-        &self,
+        &'f self,
         writer: &'f mut ryo_language::FileTreeWriter<'_>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
-    ) -> MarkdownFile<'f>;
+    ) -> MarkdownFile<'f, Self>;
 }

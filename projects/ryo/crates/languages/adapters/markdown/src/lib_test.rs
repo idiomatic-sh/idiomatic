@@ -213,10 +213,14 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             );
             let _proj = crate::fixtures::contracts::project();
             let answer = crate::fixtures::reading::reading::<
-                crate::domain::relations::collections::relations::comment::item::CommentItem,
+                crate::domain::relations::collections::relations::comment::item::CommentItem<
+                    QuietKit,
+                >,
             >("<!-- a -->\n");
             crate::domain::relations::collections::relations::fixtures::contract::check::<
-                crate::domain::relations::collections::relations::comment::item::CommentItem,
+                crate::domain::relations::collections::relations::comment::item::CommentItem<
+                    QuietKit,
+                >,
             >(&answer);
             Ok(if fixtures.relations.len() == 12 {
                 "12"

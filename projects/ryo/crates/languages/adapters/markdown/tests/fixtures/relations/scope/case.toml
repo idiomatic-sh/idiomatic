@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "f62a9daff1d07671f7fd31ee29a7d29f022130da39067d62856b4cd98cb5d82c"
 
 [components]
+"sections.settle" = "src/domain/walked_model/service.rs"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
+"sections.settle" = 1
 "fill.scope" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"sections.settle" = ["decoded-rows"]
 "fill.scope" = ["decoded-rows"]
+
+[entry_clocks]
+"sections.settle" = "ryo_markdown::domain::walked_model::service::FileViews.settle"
+
+[[points]]
+operation = "sections.settle"
+point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
+calls = 1
+counts = {}

@@ -4,6 +4,11 @@ use super::super::interface::WalkedModel as _;
 use super::WalkedModelService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{Decodings, MarkdownSyntax, WalkBuffers};
+use crate::domain::file_view::{
+    interface::FileView as _,
+    service::FileViewService,
+    types::{MarkdownFile, Modelled},
+};
 use crate::domain::model::types::{Scoped, Sections};
 use crate::outbound::syntax::factory::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxPort as _;
@@ -57,7 +62,25 @@ fn subject(text: Input) -> Value {
         decodings: &decodings,
     };
     let mut sections = Sections::default();
-    WalkedModelService.settle(&syntax, &mut sections);
+    let views = CountedReader {
+        reader: FileViewService.opener(crate::fixtures::contract::QuietKit),
+        calls: std::cell::Cell::new(0),
+    };
+    let mut file = MarkdownFile {
+        views: &views,
+        syntax,
+        modelled: Modelled::Waiting,
+        line_starts: &mut Vec::new(),
+        sections: &mut sections,
+        text: &mut crate::domain::file_view::types::RowText::default(),
+        target_joined: &mut crate::domain::file_view::types::JoinedTarget::default(),
+        target_parts: &mut Vec::new(),
+    };
+    assert_eq!(views.calls.get(), 0);
+    let _first = WalkedModelService.sectioned(&mut file);
+    assert_eq!(views.calls.get(), 1);
+    let _again = WalkedModelService.sectioned(&mut file);
+    assert_eq!(views.calls.get(), 1);
     let root_scope = match WalkedModelService.scoped(&syntax, &sections, Position::from(0_u32)) {
         Scoped::Document => "doc",
         Scoped::Section(_) => "sec",
@@ -74,4 +97,19 @@ fn subject(text: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |text| Ok(subject(text)));
+}
+
+/// Delegates to the production reader and observes whether repeat fills use the cache.
+struct CountedReader<R> {
+    reader: R,
+    calls: std::cell::Cell<usize>,
+}
+
+impl<R: crate::domain::walked_model::interface::SettleSections>
+    crate::domain::walked_model::interface::SettleSections for CountedReader<R>
+{
+    fn settle(&self, syntax: &MarkdownSyntax<'_>, sections: &mut Sections) {
+        self.calls.set(self.calls.get() + 1);
+        self.reader.settle(syntax, sections);
+    }
 }

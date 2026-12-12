@@ -1,9 +1,10 @@
 //! The `walked_model` service: works out the sections of a walked file from its headings, the section that holds
 //! an element, and what a construct of the file defines, with no IO and no ports.
 
-use super::interface::WalkedModel;
+use super::interface::{SettleSections, WalkedModel};
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::FileViews;
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, Modelled, SectionedFile};
 use crate::domain::labels::types::{Defined, HtmlText, LabelText};
 use crate::domain::model::interface::Model as _;
@@ -18,10 +19,13 @@ use ryo_language::{Cells as _, CellsService, NodeId, Position, TreeRead as _};
 pub(crate) struct WalkedModelService;
 
 impl WalkedModel for WalkedModelService {
-    fn sectioned<'a>(&self, file: &'a mut MarkdownFile<'_>) -> SectionedFile<'a> {
+    fn sectioned<'a, V>(&self, file: &'a mut MarkdownFile<'_, V>) -> SectionedFile<'a>
+    where
+        V: SettleSections,
+    {
         let syntax = file.syntax;
         if file.modelled == Modelled::Waiting {
-            self.settle(&syntax, file.sections);
+            file.views.settle(&syntax, file.sections);
             file.modelled = Modelled::Done;
         }
         SectionedFile {
@@ -30,44 +34,6 @@ impl WalkedModel for WalkedModelService {
             text: &mut *file.text,
             target_joined: &mut *file.target_joined,
             target_parts: &mut *file.target_parts,
-        }
-    }
-
-    fn settle(&self, syntax: &MarkdownSyntax<'_>, sections: &mut Sections) {
-        sections.0.clear();
-        let document_end = FileViewService.span_at(syntax, Position::from(0_u32)).end;
-        let nodes = u32::try_from(usize::from(syntax.table.node_count())).unwrap_or(u32::MAX);
-        for id in 0..nodes {
-            let at = Position::from(id);
-            let Some(level) = FileViewService.level_of(syntax, at) else {
-                continue;
-            };
-            let start = FileViewService.span_at(syntax, at).start;
-            // The sections still open are the last one and those that hold it; those as deep as this heading or deeper end where it starts.
-            let mut open = sections.0.len().checked_sub(1).map(SectionPlace);
-            while let Some(place) = open {
-                let Some(section) = sections.0.get_mut(place.0) else {
-                    break;
-                };
-                if section.level < level {
-                    break;
-                }
-                section.end = start;
-                open = match section.up {
-                    Up::Section(above) => Some(above),
-                    Up::Document => None,
-                };
-            }
-            let parent = open
-                .and_then(|place| sections.0.get(place.0))
-                .map_or(Position::from(0_u32), |section| section.heading);
-            sections.0.push(Section {
-                heading: at,
-                parent,
-                end: document_end,
-                level,
-                up: open.map_or(Up::Document, Up::Section),
-            });
         }
     }
 
@@ -146,3 +112,51 @@ impl WalkedModel for WalkedModelService {
 #[cfg(test)]
 #[path = "service_test.rs"]
 mod tests;
+
+impl<I: ryo_language::Instruments> SettleSections for FileViews<I> {
+    fn settle(&self, syntax: &MarkdownSyntax<'_>, sections: &mut Sections) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViews.settle)
+            )));
+        sections.0.clear();
+        let document_end = FileViewService.span_at(syntax, Position::from(0_u32)).end;
+        let nodes = u32::try_from(usize::from(syntax.table.node_count())).unwrap_or(u32::MAX);
+        for id in 0..nodes {
+            let at = Position::from(id);
+            let Some(level) = FileViewService.level_of(syntax, at) else {
+                continue;
+            };
+            let start = FileViewService.span_at(syntax, at).start;
+            // The sections still open are the last one and those that hold it; those as deep as this heading or deeper end where it starts.
+            let mut open = sections.0.len().checked_sub(1).map(SectionPlace);
+            while let Some(place) = open {
+                let Some(section) = sections.0.get_mut(place.0) else {
+                    break;
+                };
+                if section.level < level {
+                    break;
+                }
+                section.end = start;
+                open = match section.up {
+                    Up::Section(above) => Some(above),
+                    Up::Document => None,
+                };
+            }
+            let parent = open
+                .and_then(|place| sections.0.get(place.0))
+                .map_or(Position::from(0_u32), |section| section.heading);
+            sections.0.push(Section {
+                heading: at,
+                parent,
+                end: document_end,
+                level,
+                up: open.map_or(Up::Document, Up::Section),
+            });
+        }
+        self.instruments.leave(mark, &[]);
+    }
+}

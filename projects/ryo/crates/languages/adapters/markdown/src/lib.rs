@@ -17,14 +17,14 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Builds the concrete Markdown walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> MarkdownWalk<WalkPorts<impl SyntaxPort, I>>
+fn build_walk<I>(instruments: I) -> MarkdownWalk<WalkPorts<impl SyntaxPort, I>, I>
 where
     I: Instruments,
 {
     MarkdownWalk {
+        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            views: FileViewService.opener(instruments.clone()),
             syntax: pulldown_cmark(instruments.clone()),
             instruments,
         },

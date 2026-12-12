@@ -193,16 +193,17 @@ mod tests;
 
 impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
     fn open<'f>(
-        &self,
+        &'f self,
         writer: &'f mut ryo_language::FileTreeWriter<'_>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
-    ) -> MarkdownFile<'f> {
+    ) -> MarkdownFile<'f, Self> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::MarkdownPoint::WalkFinished,
         ));
         let table = ryo_language::finished(writer);
         let view = MarkdownFile {
+            views: self,
             syntax: MarkdownSyntax {
                 table,
                 text: request.source,

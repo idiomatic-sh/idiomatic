@@ -3,7 +3,7 @@
 //! vocabulary Markdown states for the whole run (its kinds and fields).
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{MarkdownFile, MarkdownWalk};
+use crate::domain::file_view::types::{FileViews, MarkdownFile, MarkdownWalk};
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, defines::item::DefinesItem, prose::item::ProseItem,
@@ -27,7 +27,7 @@ macro_rules! written {
         $(
             fn $module(
                 instruments: &impl ryo_language::Instruments,
-                file: &mut MarkdownFile<'_>,
+                file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
@@ -49,7 +49,7 @@ macro_rules! absent {
         $(
             fn $module(
                 _instruments: &impl ryo_language::Instruments,
-                _file: &mut MarkdownFile<'_>,
+                _file: &mut Self::File<'_>,
                 _words: &mut Dictionary,
                 _demand: &Demand,
                 _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
@@ -60,26 +60,27 @@ macro_rules! absent {
     };
 }
 
-impl<P> Fillers for MarkdownWalk<P>
+impl<P, I> Fillers for MarkdownWalk<P, I>
 where
     P: Send + Sync + 'static,
+    I: ryo_language::Instruments,
 {
     type File<'f>
-        = MarkdownFile<'f>
+        = MarkdownFile<'f, FileViews<I>>
     where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
 
     written! {
-        comment: Comment => CommentItem;
-        defines: Defines => DefinesItem;
-        prose: Prose => ProseItem;
-        reference: Reference => ReferenceItem;
-        scope: Scope => ScopeItem;
-        source_location: SourceLocation => SourceLocationItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        comment: Comment => CommentItem<I>;
+        defines: Defines => DefinesItem<I>;
+        prose: Prose => ProseItem<I>;
+        reference: Reference => ReferenceItem<I>;
+        scope: Scope => ScopeItem<I>;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     absent! {
@@ -155,7 +156,7 @@ where
         workspace_member: WorkspaceMember => NotYetRead;
     }
 
-    fn completeness(file: &MarkdownFile<'_>) -> FileCompleteness {
+    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
         let whole = if usize::from(file.syntax.table.syntax_error_count()) == 0 {
             SyntaxCompleteness::Complete
         } else {
@@ -257,7 +258,7 @@ where
         }
     }
 
-    fn fills_are_complete(file: &MarkdownFile<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
         if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {
@@ -266,7 +267,7 @@ where
     }
 
     fn named(
-        _file: &mut MarkdownFile<'_>,
+        _file: &mut Self::File<'_>,
         request: NamedRequest<'_, '_>,
         // ignore: idiomatic.arch/no-dyn-trait - Fillers::named upstream trait signature takes &mut [&mut dyn TableFill]
         _out: &mut [&mut dyn TableFill],
@@ -279,7 +280,7 @@ where
     }
 
     fn notes(
-        _file: &mut MarkdownFile<'_>,
+        _file: &mut Self::File<'_>,
         _tree: &FileTree,
         _bytes: ByteSlice<'_>,
         _out: &mut Bytes,

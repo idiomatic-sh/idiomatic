@@ -7,9 +7,11 @@ use ryo_language::{ByteSlice, Count, FileId, FileTree, Offset, SourcePath};
 use std::collections::HashMap;
 
 /// The Markdown language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
-/// the language with none (`MarkdownWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MarkdownWalk<P = ()> {
+/// the language with none (`MarkdownWalk<(), I>`), and the same fillers serve the walk an edge composes over its ports.
+#[derive(Debug)]
+pub(crate) struct MarkdownWalk<P, I> {
+    /// Bound file operations shared across visits.
+    pub(crate) views: FileViews<I>,
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -100,7 +102,9 @@ pub(crate) struct MarkdownSyntax<'f> {
 /// One walked file as the fillers read it: its syntax in place, its sections worked out on demand,
 /// and reusable per-worker row, target-resolution, and line-start buffers.
 #[derive(Debug)]
-pub(crate) struct MarkdownFile<'f> {
+pub(crate) struct MarkdownFile<'f, V> {
+    /// Borrowed file operations for computing the model on first demand.
+    pub(crate) views: &'f V,
     /// The file tree and the text.
     pub(crate) syntax: MarkdownSyntax<'f>,
     /// The sections, lent from the worker's buffers.
