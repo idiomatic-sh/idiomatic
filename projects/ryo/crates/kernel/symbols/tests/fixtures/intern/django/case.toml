@@ -27,9 +27,11 @@ sha256 = "7ad1a6c965f019d0cbdb2c91ac0e5064b87516c0fc2d5351cbce5d1bc6083171"
 [components]
 "symbols.intern.insert" = "src/intern/service.rs"
 "symbols.lookup.hit" = "src/lookup/service.rs"
+"symbols.history.publish" = "src/history/service.rs"
 [operations]
 "symbols.intern.insert" = 1
 "symbols.lookup.hit" = 1
+"symbols.history.publish" = 1
 "symbols.intern" = 11075
 "symbols.lookup" = 1218
 "symbols.snapshot" = 44
@@ -46,9 +48,16 @@ point = "symbols.find"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "symbols.history.publish"
+point = "symbols.history.publish"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "symbols.intern" = ["assigned-ids", "spelling-roundtrip"]
 "symbols.lookup" = ["lookup-replies"]
 "symbols.snapshot" = ["sibling-membership", "sibling-assigned-ids", "sibling-spellings", "snapshot-id-limits", "snapshot-membership", "snapshot-spellings", "first-insert-count"]
 "symbols.intern.insert" = ["inserted-id", "inserted-spelling", "inserted-membership"]
 "symbols.lookup.hit" = ["found-id", "found-spelling"]
+"symbols.history.publish" = ["published-membership", "published-spelling", "newest-membership", "retained-prefix"]

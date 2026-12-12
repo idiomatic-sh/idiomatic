@@ -69,7 +69,7 @@ where
             let text: &str = name.into();
             let _id = base_words.intern(TextBytes::from(text.as_bytes()));
         }
-        let base = ryo_symbols::intern::service::freeze(base_words);
+        let base = base_words.freeze();
         instruments.leave(freeze_start, &[]);
 
         Ok(Self {

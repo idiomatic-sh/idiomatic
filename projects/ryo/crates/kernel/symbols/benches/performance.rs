@@ -84,6 +84,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<history::HistoryReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<intern::InsertReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<lookup::FindReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<history::PublishReplay>(&subject_dir)?;
     suite.finish()
 }
 

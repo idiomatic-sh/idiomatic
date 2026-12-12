@@ -280,8 +280,29 @@ impl std::fmt::Debug for CollisionId {
     }
 }
 
+impl<I: instrumentation::Instruments> super::interface::History
+    for crate::intern::types::Dictionary<I>
+{
+    fn publish_history(
+        &self,
+        prior: &FragmentHistory,
+        part: &Arc<SymbolSlots>,
+        line: WriterLine,
+        fingerprint: impl Fn(&SymbolSlots, TextId) -> SpellingHash,
+    ) -> FragmentHistory {
+        let publish = || publish_history(prior, part, line, fingerprint);
+        match &self.instruments {
+            Some(kit) => kit.measure(
+                crate::intern::types::DictionaryPoint::Publish.into(),
+                publish,
+            ),
+            None => publish(),
+        }
+    }
+}
+
 /// Add a formerly packed suffix to the membership and ID directories.
-pub(crate) fn publish_history(
+fn publish_history(
     prior: &FragmentHistory,
     part: &Arc<SymbolSlots>,
     line: WriterLine,

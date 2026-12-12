@@ -390,3 +390,38 @@ fn two_packed_segments() -> FrozenDictionary {
     let _right = second.intern(b"pair right".as_slice().into());
     freeze(second)
 }
+
+#[test]
+fn repeated_share_publishes_the_history_once_and_keeps_the_parent_isolated() {
+    use crate::{Dictionary, Lookup as _, TextLookup};
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut words = Dictionary::new(&two_packed_segments(), recorder.clone());
+    let first = words.intern(b"old-tail-first".as_slice().into());
+    let second = words.intern(b"old-tail-second".as_slice().into());
+    let parent = words.share();
+    let newest = words.intern(b"newest-entry".as_slice().into());
+    for _ in 0_u8..2 {
+        let child = words.share();
+        assert_eq!(
+            child.find(b"old-tail-first".as_slice().into()),
+            TextLookup::Found(first)
+        );
+        assert_eq!(
+            child.find(b"old-tail-second".as_slice().into()),
+            TextLookup::Found(second)
+        );
+        assert_eq!(
+            child.find(b"newest-entry".as_slice().into()),
+            TextLookup::Found(newest)
+        );
+        assert_eq!(
+            parent.find(b"newest-entry".as_slice().into()),
+            TextLookup::Missing
+        );
+    }
+    let snapshot = recorder.snapshot().expect("closed spans");
+    assert_eq!(
+        snapshot.threads[&std::thread::current().id()].points["symbols.history.publish"].calls,
+        1
+    );
+}

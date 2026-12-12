@@ -4,7 +4,7 @@ use super::types::{
     Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
     ReadPrefix, SlotEndOffset, SlotOperation,
 };
-use crate::history::{service::publish_history, types::WriterLine};
+use crate::history::{interface::History as _, types::WriterLine};
 use crate::lookup::interface::Lookup as _;
 use crate::lookup::service::short_key;
 use crate::lookup::service::{
@@ -24,6 +24,7 @@ impl From<DictionaryPoint> for instrumentation::PointName {
         use instrumentation::point_literal;
         match value {
             DictionaryPoint::Intern => const { point_literal(super::constants::INTERN) },
+            DictionaryPoint::Publish => const { point_literal(super::constants::PUBLISH) },
             DictionaryPoint::Find => const { point_literal(super::constants::FIND) },
         }
     }
@@ -39,6 +40,115 @@ where
         let mut layer = writable(base.clone(), ReadPrefix::Base);
         layer.instruments = Some(instruments);
         layer
+    }
+    /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
+    #[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
+    pub fn share(&self) -> FrozenDictionary {
+        let prefix = read_prefix(&self.base, &self.prefix);
+        match &self.own {
+            Some(own) if boundary_count(&own.boundaries).0 > 1 => self.published(prefix, own),
+            _ => prefix.clone(),
+        }
+    }
+
+    /// Return the one existing observable snapshot for this suffix.
+    fn published(&self, prefix: &FrozenDictionary, own: &Arc<SymbolSlots>) -> FrozenDictionary {
+        let mut first = None;
+        let cell = own.view.0.get_or_init(|| {
+            let view = self.snapshot(prefix, Arc::clone(own));
+            first = Some(view.clone());
+            std::sync::Mutex::new(Some(view))
+        });
+        first.unwrap_or_else(|| {
+            cell.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| self.snapshot(prefix, Arc::clone(own)))
+                .clone()
+        })
+    }
+
+    /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
+    #[must_use = "freezing consumes the dictionary, so keep the returned snapshot to read its IDs"]
+    pub fn freeze(mut self) -> FrozenDictionary {
+        let prefix = read_prefix(&self.base, &self.prefix);
+        match self.own.take() {
+            None => prefix.clone(),
+            Some(slots) => take_published(&slots).unwrap_or_else(|| self.snapshot(prefix, slots)),
+        }
+    }
+
+    /// Keep the newest suffix packed. The first share of a populated worker over one packed seed
+    /// retains both indexes directly; it never scans either one's entries.
+    fn snapshot(&self, prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionary {
+        if boundary_count(&own.boundaries).0 <= 1 {
+            return prefix.clone();
+        }
+        let (seed, history) = match prefix.0.as_ref() {
+            SymbolSnapshot::Empty => {
+                return FrozenDictionary(
+                    Arc::new(SymbolSnapshot::Packed(own)),
+                    SnapshotId::default(),
+                );
+            }
+            SymbolSnapshot::Packed(seed) if ordinary_count(&own.ordinary).0 > 1 => {
+                let count = segment_end(&own);
+                return FrozenDictionary(
+                    Arc::new(SymbolSnapshot::Paired {
+                        first: Arc::clone(seed),
+                        second: own,
+                        count,
+                    }),
+                    SnapshotId::default(),
+                );
+            }
+            SymbolSnapshot::Packed(_) | SymbolSnapshot::Paired { .. } => {
+                (prefix, FragmentHistory::default())
+            }
+            SymbolSnapshot::Persistent {
+                seed,
+                history,
+                publication,
+                tail,
+                ..
+            } => {
+                let history = match publication {
+                    TailPublication::Direct(claim) => {
+                        let line = if claim.set(()).is_ok() {
+                            WriterLine::Continue
+                        } else {
+                            WriterLine::Fork
+                        };
+                        self.publish_history(history, tail, line, indexed_hash)
+                    }
+                    TailPublication::Shared(sealed) => {
+                        let mut writer = None;
+                        let indexed = sealed.get_or_init(|| {
+                            let mut indexed = self.publish_history(
+                                history,
+                                tail,
+                                WriterLine::Continue,
+                                indexed_hash,
+                            );
+                            // Only the child that indexed the packed tail can append to its pages.
+                            writer = indexed.family.take();
+                            Box::new(indexed)
+                        });
+                        let mut next = indexed.as_ref().clone();
+                        if writer.is_none() {
+                            // The first child can already be publishing IDs beyond this parent.
+                            next.members.ceiling = next
+                                .members
+                                .ceiling
+                                .min(VisibleSlots(u64::from(prefix.count())));
+                        }
+                        next.family = writer;
+                        next
+                    }
+                };
+                (seed, history)
+            }
+        };
+        persistent(seed.clone(), history, own)
     }
 }
 
@@ -123,28 +233,8 @@ pub fn seeded(words: &FrozenDictionary) -> Dictionary {
 
 /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
 #[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
-pub fn share<I>(dictionary: &Dictionary<I>) -> FrozenDictionary {
-    let prefix = read_prefix(&dictionary.base, &dictionary.prefix);
-    match &dictionary.own {
-        Some(own) if boundary_count(&own.boundaries).0 > 1 => published(prefix, own),
-        _ => prefix.clone(),
-    }
-}
-
-/// Return the one existing observable snapshot for this suffix.
-fn published(prefix: &FrozenDictionary, own: &Arc<SymbolSlots>) -> FrozenDictionary {
-    let mut first = None;
-    let cell = own.view.0.get_or_init(|| {
-        let view = snapshot(prefix, Arc::clone(own));
-        first = Some(view.clone());
-        std::sync::Mutex::new(Some(view))
-    });
-    first.unwrap_or_else(|| {
-        cell.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert_with(|| snapshot(prefix, Arc::clone(own)))
-            .clone()
-    })
+pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
+    dictionary.share()
 }
 
 /// Move the cached view out before the writer releases its suffix. Immutable readers
@@ -162,79 +252,8 @@ impl<I> Drop for Dictionary<I> {
 
 /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
 #[must_use = "freezing consumes the dictionary, so keep the returned snapshot to read its IDs"]
-pub fn freeze<I>(mut dictionary: Dictionary<I>) -> FrozenDictionary {
-    let prefix = read_prefix(&dictionary.base, &dictionary.prefix);
-    match dictionary.own.take() {
-        None => prefix.clone(),
-        Some(slots) => take_published(&slots).unwrap_or_else(|| snapshot(prefix, slots)),
-    }
-}
-
-/// Keep the newest suffix packed. The first share of a populated worker over one packed seed
-/// retains both indexes directly; it never scans either one's entries.
-fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionary {
-    if boundary_count(&own.boundaries).0 <= 1 {
-        return prefix.clone();
-    }
-    let (seed, history) = match prefix.0.as_ref() {
-        SymbolSnapshot::Empty => {
-            return FrozenDictionary(Arc::new(SymbolSnapshot::Packed(own)), SnapshotId::default());
-        }
-        SymbolSnapshot::Packed(seed) if ordinary_count(&own.ordinary).0 > 1 => {
-            let count = segment_end(&own);
-            return FrozenDictionary(
-                Arc::new(SymbolSnapshot::Paired {
-                    first: Arc::clone(seed),
-                    second: own,
-                    count,
-                }),
-                SnapshotId::default(),
-            );
-        }
-        SymbolSnapshot::Packed(_) | SymbolSnapshot::Paired { .. } => {
-            (prefix, FragmentHistory::default())
-        }
-        SymbolSnapshot::Persistent {
-            seed,
-            history,
-            publication,
-            tail,
-            ..
-        } => {
-            let history = match publication {
-                TailPublication::Direct(claim) => {
-                    let line = if claim.set(()).is_ok() {
-                        WriterLine::Continue
-                    } else {
-                        WriterLine::Fork
-                    };
-                    publish_history(history, tail, line, indexed_hash)
-                }
-                TailPublication::Shared(sealed) => {
-                    let mut writer = None;
-                    let indexed = sealed.get_or_init(|| {
-                        let mut indexed =
-                            publish_history(history, tail, WriterLine::Continue, indexed_hash);
-                        // Only the child that indexed the packed tail can append to its pages.
-                        writer = indexed.family.take();
-                        Box::new(indexed)
-                    });
-                    let mut next = indexed.as_ref().clone();
-                    if writer.is_none() {
-                        // The first child can already be publishing IDs beyond this parent.
-                        next.members.ceiling = next
-                            .members
-                            .ceiling
-                            .min(VisibleSlots(u64::from(prefix.count())));
-                    }
-                    next.family = writer;
-                    next
-                }
-            };
-            (seed, history)
-        }
-    };
-    persistent(seed.clone(), history, own)
+pub fn freeze(dictionary: Dictionary) -> FrozenDictionary {
+    dictionary.freeze()
 }
 
 /// Check the combined slot number before mutating any buffer.

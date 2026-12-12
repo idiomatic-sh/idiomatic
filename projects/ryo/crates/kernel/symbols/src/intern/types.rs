@@ -87,4 +87,6 @@ pub(crate) enum DictionaryPoint {
     Intern,
     /// Read an ordinary ID without mutation.
     Find,
+    /// Publish a packed tail into the immutable history.
+    Publish,
 }

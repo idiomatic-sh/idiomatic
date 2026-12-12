@@ -305,3 +305,109 @@ pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
             }
         });
 }
+
+/// Index a shared suffix while publishing a child of a retained snapshot.
+pub(crate) struct PublishReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PublishReplay {
+    const OPERATION: OperationId = OperationId::new("symbols.history.publish");
+    type Prepared = (Dictionary<ryo_replay::ComponentKit>, FrozenDictionary);
+    type Expected = (Vec<Call>, Call);
+    type Output<'a> = (FrozenDictionary, &'a FrozenDictionary);
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(ReplayError::new("expected one history publication"));
+        }
+        let captured = restore(capture)?;
+        let mut words = Dictionary::new(
+            &service::freeze(captured.words),
+            kit.at_point("symbols.history.publish"),
+        );
+        let mut next = captured.initial;
+        let mut inserted = Vec::new();
+        for call in captured.calls {
+            if u64::from(u32::from(call.expected)) == next {
+                inserted.push(call);
+                next += 1;
+                if inserted.len() == 4 {
+                    break;
+                }
+            }
+        }
+        if inserted.len() != 4 {
+            return Err(ReplayError::new("need four captured insertions"));
+        }
+        let newest = inserted
+            .pop()
+            .ok_or_else(|| ReplayError::new("missing child spelling"))?;
+        for (index, call) in inserted.iter().enumerate() {
+            if index == 1 {
+                let _seed = words.share();
+            }
+            if words.intern(call.spelling.as_ref().into()) != call.expected {
+                return Err(ReplayError::new("wrong parent slot"));
+            }
+        }
+        let retained = words.share();
+        if words.intern(newest.spelling.as_ref().into()) != newest.expected {
+            return Err(ReplayError::new("wrong child slot"));
+        }
+        Ok(Preparation {
+            prepared: (words, retained),
+            expected: (inserted, newest),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        (state.0.share(), &state.1)
+    }
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: Self::Output<'a>,
+        checks: &mut ryo_replay::OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let found = |view: &FrozenDictionary, call: &Call| {
+            view.find(call.spelling.as_ref().into()) == TextLookup::Found(call.expected)
+        };
+        let spelled = |view: &FrozenDictionary, call: &Call| {
+            <&[u8]>::from(view.text(call.expected)) == call.spelling.as_ref()
+        };
+        checks.check(
+            "published-membership",
+            expected
+                .0
+                .iter()
+                .all(|call| found(&actual.0, call))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong historical ID")),
+        );
+        checks.check(
+            "published-spelling",
+            expected
+                .0
+                .iter()
+                .all(|call| spelled(&actual.0, call))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong historical spelling")),
+        );
+        checks.check(
+            "newest-membership",
+            (found(&actual.0, &expected.1) && spelled(&actual.0, &expected.1))
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong newest suffix")),
+        );
+        checks.check(
+            "retained-prefix",
+            (expected
+                .0
+                .iter()
+                .all(|call| found(actual.1, call) && spelled(actual.1, call))
+                && actual.1.find(expected.1.spelling.as_ref().into()) == TextLookup::Missing)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("changed retained view")),
+        );
+    }
+}
