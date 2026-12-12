@@ -625,7 +625,7 @@ pub(crate) fn run() {
     exercise_writers(&language, &log);
     exercise_expression_passes(&language, &log);
     exercise_keyed_writers(&language, &log);
-    exercise_literal_writers(&language, &log);
+    exercise_file_writers(&language, &log);
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",
@@ -1027,11 +1027,8 @@ fn keyed_writers() -> [(Relation, ryo_language::Column, &'static str); 6] {
     ]
 }
 
-/// One writer per demand, including files without a matching literal.
-fn exercise_literal_writers(language: &ryo_language::LanguageConnection, log: &PointLog) {
-    let mut reader = language.walk().open();
-    let mut tree = FileTree::default();
-    let mut symbols = Symbols::default();
+/// One writer per demand, including files without matching syntax.
+fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &PointLog) {
     let writers = [
         (
             Relation::BytesLiteral,
@@ -1050,16 +1047,56 @@ fn exercise_literal_writers(language: &ryo_language::LanguageConnection, log: &P
             "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows",
         ),
     ];
-    for (source, expected) in [
+    exercise_batches(
+        language,
+        log,
+        writers,
+        [
+            (
+                "first = b'a'\nsecond = b'b'\ntext = 's'\nmessage = f'pre{first}post'\n",
+                [2, 2, 2, 3],
+            ),
+            ("pass\n", [0, 0, 0, 0]),
+        ],
+    );
+    let names = [
         (
-            "first = b'a'\nsecond = b'b'\ntext = 's'\nmessage = f'pre{first}post'\n",
-            [2, 2, 2, 3],
+            Relation::CallArgument,
+            "ryo_python::domain::name_facts::service::CallArgumentWriter.call_argument_rows",
         ),
-        ("pass\n", [0, 0, 0, 0]),
-    ] {
+        (
+            Relation::StandardLibraryImport,
+            "ryo_python::domain::standard_library::service::StandardImportWriter.standard_library_import_rows",
+        ),
+    ];
+    exercise_batches(
+        language,
+        log,
+        names,
+        [
+            (
+                "import os.path, sys, not_in_stdlib\nf(value, arg=2)\n",
+                [2, 2],
+            ),
+            ("pass\n", [0, 0]),
+        ],
+    );
+}
+
+/// Repeated demands return identical rows and use one writer span per call.
+fn exercise_batches<const N: usize>(
+    language: &ryo_language::LanguageConnection,
+    log: &PointLog,
+    writers: [(Relation, &'static str); N],
+    cases: [(&str, [usize; N]); 2],
+) {
+    let mut reader = language.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    for (source, expected) in cases {
         let request = VisitRequest {
             request: WalkRequest {
-                path: SourcePath::from("literals.py"),
+                path: SourcePath::from("writers.py"),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source.as_bytes()),
                 fields: FieldRequest::Wanted,
@@ -1100,8 +1137,8 @@ fn exercise_literal_writers(language: &ryo_language::LanguageConnection, log: &P
                 );
             }
         });
-        assert_eq!(walked, Ok(()), "literal walk for {source}");
+        assert_eq!(walked, Ok(()), "batch walk for {source}");
         assert_eq!(visits, 1, "one file for {source}");
-        log.assert_balanced_and_reset("literal writers");
+        log.assert_balanced_and_reset("row writers");
     }
 }

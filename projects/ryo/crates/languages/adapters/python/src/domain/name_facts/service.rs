@@ -14,8 +14,10 @@ use crate::domain::node::service::NodeService;
 use crate::domain::unresolved_names::constants::DOT;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 
-use crate::domain::node::types::SyntaxFile;
-use ruff_python_ast::{AnyNodeRef, Expr, Parameter};
+use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
+use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Parameter};
 use ruff_text_size::Ranged as _;
 use ryo_language::{Integer, NameText, Offset, ParameterKind, Position, TreeRead as _};
 
@@ -39,6 +41,15 @@ const fn place(
 pub(crate) struct NameFactsService;
 
 impl NameFacts for NameFactsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::CallArgumentWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::CallArgumentWriter { instruments }
+    }
+
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness {
         if let Expr::Name(name) = expression {
             dotted_name.0.push_str(name.id.as_str());
@@ -260,5 +271,57 @@ impl NameFacts for NameFactsService {
             .position(|each| NodeService.id_of(each) == Some(id))
             .unwrap_or(0);
         Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX))
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteNameFacts
+    for super::types::CallArgumentWriter<'_, I>
+{
+    fn call_argument_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+    ) {
+        /// One row of the relation.
+        type Row = <ryo_language::CallArgument as ryo_language::RelationsItem>::Row;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(CallArgumentWriter.call_argument_rows)
+            )));
+        for Numbered { id, node } in
+            NodeService.semantic_nodes_of_kind(syntax, Kind::Node(Node::Call))
+        {
+            let AnyNodeRef::ExprCall(call) = node else {
+                continue;
+            };
+            for (position, argument) in call.arguments.iter_source_order().enumerate() {
+                let expression = match argument {
+                    ArgOrKeyword::Arg(expression) => expression,
+                    ArgOrKeyword::Keyword(keyword) => &keyword.value,
+                };
+                let Some(place) = NodeService.id_of(expression) else {
+                    continue;
+                };
+                let at = NodeService.table_id(syntax.tree.segments, place);
+                rows.write(Row {
+                    call: NodeService.node_cell(syntax, id),
+                    position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                    expression: NodeService.node_cell(syntax, at),
+                    passes: NameFactsService
+                        .passed(expression)
+                        .map_or(ryo_language::NO_SYMBOL, |name| {
+                            NodeService.word(words, name)
+                        }),
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, at),
+                });
+            }
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

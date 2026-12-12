@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "ae5847733f6e85cc161d9b82bee2cacaad57c9b1c895e5a86b3a85fcc11cf2b0"
 
 [components]
+"rows.call_argument" = "src/domain/name_facts/service.rs"
 "fill.call_argument" = "src/domain/relations/collections/relations/call_argument/item.rs"
 
 [operations]
+"rows.call_argument" = 1
 "fill.call_argument" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.call_argument" = ["decoded-rows"]
 "fill.call_argument" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.call_argument" = "ryo_python::domain::name_facts::service::CallArgumentWriter.call_argument_rows"
+
+[[points]]
+operation = "rows.call_argument"
+point = "ryo_python::domain::name_facts::service::CallArgumentWriter.call_argument_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.call_argument"
+point = "ryo_python::domain::name_facts::service::CallArgumentWriter.call_argument_rows"
+calls = 1
+counts = {}

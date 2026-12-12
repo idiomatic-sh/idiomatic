@@ -10,6 +10,14 @@ use ryo_language::{Integer, NameText, Position};
 
 /// The `name_facts` concept interface.
 pub(crate) trait NameFacts {
+    /// Batch writer bound to the requesting worker.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNameFacts;
+
+    /// Borrow the kit once for a complete file request.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Writes the dotted name a name or an attribute chain writes after what `dotted_name` holds; says whether the expression is one.
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness;
 
@@ -47,4 +55,15 @@ pub(crate) trait NameFacts {
     /// The place of the decorator at `id` among the decorators of its definition, from zero.
     #[must_use = "returns a value that should be used by the caller"]
     fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer;
+}
+
+/// Stream the requested facts in syntax order.
+pub(crate) trait WriteNameFacts {
+    /// Emit the complete result of one file request.
+    fn call_argument_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+    );
 }

@@ -3,12 +3,30 @@
 use super::constants;
 use super::interface::StandardLibrary;
 use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
+use crate::domain::model::types::TextBuffer;
+use crate::domain::name_facts::interface::NameFacts as _;
+use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::node::interface::Node as _;
+use crate::domain::node::service::NodeService;
+use crate::domain::node::types::Numbered;
+use crate::domain::node::types::SyntaxFile;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
 
 /// The `standard_library` concept's implementation.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct StandardLibraryService;
 
 impl StandardLibrary for StandardLibraryService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::StandardImportWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::StandardImportWriter { instruments }
+    }
+
     fn contains(
         &self,
         target: TargetVersion,
@@ -35,5 +53,47 @@ impl StandardLibrary for StandardLibraryService {
         } else {
             StandardLibraryMembership::Other
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteStandardLibrary
+    for super::types::StandardImportWriter<'_, I>
+{
+    fn standard_library_import_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        target: TargetVersion,
+        names: &mut TextBuffer,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StandardLibraryImportRow>,
+    ) {
+        /// One row of the relation.
+        type Row = <ryo_language::StandardLibraryImport as ryo_language::RelationsItem>::Row;
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StandardImportWriter.standard_library_import_rows)
+            )));
+        for Numbered { id, .. } in NodeService.nodes_of_kind(syntax, Kind::Node(Node::Alias)) {
+            let Some(found) = NameFactsService.imported(syntax, id, names) else {
+                continue;
+            };
+            match StandardLibraryService.contains(target, ModulePath(<&str>::from(found.target))) {
+                StandardLibraryMembership::Standard => rows.write(Row {
+                    occurrence: NodeService.node_cell(syntax, id),
+                    target: NodeService.word(words, found.target),
+                    file: syntax.file,
+                }),
+                StandardLibraryMembership::Other => {}
+                StandardLibraryMembership::UnverifiedRelease => rows.partial(
+                    ryo_language::ReportText::from(constants::UNVERIFIED_CATALOG),
+                    ryo_language::Missing::Any,
+                ),
+            }
+        }
+
+        self.instruments.leave(mark, &[]);
     }
 }

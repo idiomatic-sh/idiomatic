@@ -31,3 +31,10 @@ pub(crate) enum StandardLibraryMembership {
     /// `CPython` did not publish this catalog for the selected release.
     UnverifiedRelease,
 }
+
+/// Writes one batch with the worker's instruments.
+#[derive(Debug)]
+pub(crate) struct StandardImportWriter<'i, I> {
+    /// Kit selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}
