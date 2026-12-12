@@ -2,7 +2,6 @@
 //! named-relation dispatch (`indent-region`), scalar rendering, notes serialization, and vocabulary.
 
 use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::indent_region::service::IndentRegionService;
@@ -30,7 +29,7 @@ use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
 use crate::inbound::use_cases::walk::readers::format_specification::composition::FormatSpecificationReader;
 use crate::inbound::use_cases::walk::readers::literal_expression::composition::LiteralExpressionReader;
 use crate::inbound::use_cases::walk::readers::raw_format::composition::RawFormatReader;
-use crate::inbound::use_cases::walk::use_case::{WalkPorts, fixed_names};
+use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts, fixed_names};
 use crate::outbound::brace_format::interface::BraceFormatSyntaxPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionSyntaxPort;
@@ -554,7 +553,7 @@ where
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut PythonWalkFile<'_, N, B, F, L>,
+        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, B, F, L>,
         request: RenderRequest<'_>,
         words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
@@ -574,7 +573,7 @@ where
     L: LiteralExpressionSyntaxPort,
 {
     type File<'f>
-        = PythonWalkFile<'f, N, B, F, L>
+        = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L>
     where
         Self: 'f;
 
@@ -738,8 +737,8 @@ where
     fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
         let notes = file.notes;
         with_python_file(file, |target| {
-            let note = FactNotesService.noted_walk(&target.syntax, tree, bytes);
-            notes.write(&note, out);
+            let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
+            notes.codec.write(&note, out);
         });
     }
 

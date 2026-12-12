@@ -11,9 +11,19 @@ use crate::domain::syntax::service::{decoded_at, end_at, kind_bits, nodes, start
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Offset, Position, TreeRead as _};
 
-/// Stateless service implementing `FactNotes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FactNotesService;
+/// Extracts file import facts with the provider's measuring kit.
+#[derive(Debug)]
+pub(crate) struct FactNotesService<I> {
+    /// Instruments chosen when linking the provider.
+    instruments: I,
+}
+
+impl<I> FactNotesService<I> {
+    /// Bind extraction to the provider's instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
 fn import_of(tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
@@ -44,14 +54,23 @@ fn spelled(tree: &WalkedTree<'_>, start: Offset, end: Offset) -> ImportSpelling 
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl FactNotes for FactNotesService {
+impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
     fn noted(&self, tree: &WalkedTree<'_>) -> Note {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FactNotesService.noted)
+            )));
         let imports = tree
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::ImportSpec)))
             .iter()
             .filter_map(|at| import_of(tree, *at))
             .collect();
-        Note { imports }
+        let note = Note { imports };
+        self.instruments.leave(start, &[]);
+        note
     }
 }

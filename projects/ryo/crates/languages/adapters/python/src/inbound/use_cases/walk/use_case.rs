@@ -91,14 +91,23 @@ pub(crate) fn source_kind(path: SourcePath<'_>) -> PythonSourceKind {
     }
 }
 
+/// Collaborators lent together when a walk is asked for project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, I> {
+    /// Extract the imports from the file view.
+    pub(crate) facts: crate::domain::fact_notes::service::FactNotesService<I>,
+    /// Serialize those facts into the project note.
+    pub(crate) codec: N,
+}
+
 /// The ports the walk calls, which the edge injects.
 pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// The settings the files are read under.
     pub(crate) settings: PythonParserSettings,
     /// The parser adapter.
     pub(crate) syntax: S,
-    /// The per-file notes codec, composed once at link time.
-    pub(crate) notes: N,
+    /// The per-file note collaborators, composed once at link time.
+    pub(crate) notes: WalkNotes<N, I>,
     /// The measuring kit.
     pub(crate) instruments: I,
     /// The brace-format parser adapter.

@@ -35,12 +35,29 @@ fn ident_spelling<'a>(
     ryo_language::NameText::from(<&str>::from(text).get(start..end).unwrap_or_default())
 }
 
-/// The `fact_notes` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FactNotesService;
+/// Extracts file import facts with the provider's measuring kit.
+#[derive(Debug)]
+pub(crate) struct FactNotesService<I> {
+    /// Instruments chosen when linking the provider.
+    instruments: I,
+}
 
-impl FactNotes for FactNotesService {
+impl<I> FactNotesService<I> {
+    /// Bind extraction to the provider's instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
     fn noted_walk(&self, syntax: &SyntaxFile<'_>, table: &FileTree, source: ByteSlice<'_>) -> Note {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FactNotesService.noted_walk)
+            )));
         let text = syntax.text;
         let mut imports = Vec::new();
         let mut written_module = String::new();
@@ -86,6 +103,8 @@ impl FactNotes for FactNotesService {
             }
         }
         imports.sort_by_key(|note| u32::from(note.start));
-        Note { imports }
+        let note = Note { imports };
+        self.instruments.leave(start, &[]);
+        note
     }
 }

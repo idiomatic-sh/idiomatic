@@ -409,5 +409,13 @@ fn note_cases(suite: &mut Suite<std::io::Stdout>, root: &Path) -> Result<(), Rep
         "input.py",
         "ryo_python::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
     );
+    ryo_replay::note_case!(
+        suite,
+        root,
+        Provider,
+        "input.py",
+        "notes.extract",
+        "ryo_python::domain::fact_notes::service::FactNotesService.noted_walk"
+    );
     Ok(())
 }

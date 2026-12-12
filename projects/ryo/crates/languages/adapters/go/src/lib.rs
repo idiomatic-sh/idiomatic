@@ -9,10 +9,12 @@ mod types;
 
 pub use types::GoPoint;
 
+use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
@@ -57,7 +59,10 @@ where
         ports: WalkPorts {
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(instruments.clone()),
-            notes: postcard(instruments.clone()),
+            notes: WalkNotes {
+                facts: FactNotesService::new(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
             instruments,
         },
     }

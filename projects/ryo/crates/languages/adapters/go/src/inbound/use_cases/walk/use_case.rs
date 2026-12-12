@@ -31,6 +31,15 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// Collaborators lent together when a walk is asked for project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, I> {
+    /// Extract the imports from the file view.
+    pub(crate) facts: crate::domain::fact_notes::service::FactNotesService<I>,
+    /// Serialize those facts into the project note.
+    pub(crate) codec: N,
+}
+
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
 pub(crate) struct WalkPorts<S, N, I>
@@ -41,8 +50,8 @@ where
     pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Per-file project notes codec, composed once at link time.
-    pub(crate) notes: N,
+    /// Per-file project note collaborators, composed once at link time.
+    pub(crate) notes: WalkNotes<N, I>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }
