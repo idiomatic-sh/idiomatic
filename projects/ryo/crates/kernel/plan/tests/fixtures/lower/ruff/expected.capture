@@ -42,3 +42,4 @@ CONSTANT-ROW	columns=word,key	cells=bin-expr,first
 CONSTANT-ROW	columns=word,key	cells=other,second
 TYPED-SELECT	steps=1	headings=id,file,span
 TYPED-PROJECT	steps=2	headings=span,file
+TYPED-CONDITION	refusal=KindMismatch

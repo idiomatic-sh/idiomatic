@@ -4,7 +4,7 @@ use crate::lower::types::WrittenText;
 use crate::typing::concepts::checks::service::{
     alias_text, kinds_equal_compatible, resolve_col_ref,
 };
-use crate::typing::concepts::conditions::service::{check_conditions, type_applied, type_operand};
+use crate::typing::concepts::conditions::service::{ConditionTypes, type_applied, type_operand};
 use crate::typing::concepts::resolve::service::{
     find_step, resolve_relation_step, resolve_source, step_identity,
 };
@@ -33,12 +33,17 @@ use ryo_table::{CellKind, ColumnName};
 pub(crate) struct SelectTypes<I> {
     /// Shared with the typing service.
     instruments: I,
+    /// Check all filters of a select against its resolved inputs.
+    conditions: ConditionTypes<I>,
 }
 
 impl<I: Instruments> SelectTypes<I> {
     /// Bind type checking to the selected instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            conditions: ConditionTypes::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Type a `Select` expression (single source or 2-way `Join`).
@@ -53,7 +58,13 @@ impl<I: Instruments> SelectTypes<I> {
             let left = resolve_source(state, &select.from)?;
             match &select.join {
                 Joining::Alone => {
-                    check_conditions(state, &select.filters, &left.fields, &[], &[])?;
+                    self.conditions.check_conditions(
+                        state,
+                        &select.filters,
+                        &left.fields,
+                        &[],
+                        &[],
+                    )?;
                     let fields = project_select(state, &select.columns, &left.fields, &[], &[])?;
                     let native_edges = if left.native_edges == NativeEdges::Native
                         && matches!(select.columns, Columns::Every)
@@ -96,23 +107,12 @@ impl<I: Instruments> SelectTypes<I> {
                     }
                     let mut has_anchored_key = false;
                     let mut has_span_key = false;
+                    let resolve = |column| {
+                        resolve_col_ref(state.span, column, &combined, &sides, &known_aliases)
+                    };
                     for key in &join.on {
-                        let left_col = resolve_col_ref(
-                            state.span,
-                            &key.left,
-                            &combined,
-                            &sides,
-                            &known_aliases,
-                        )?;
-                        let right_col = resolve_col_ref(
-                            state.span,
-                            &key.right,
-                            &combined,
-                            &sides,
-                            &known_aliases,
-                        )?;
-                        let l_kind = left_col.kind;
-                        let r_kind = right_col.kind;
+                        let l_kind = resolve(&key.left)?.kind;
+                        let r_kind = resolve(&key.right)?.kind;
                         if kinds_equal_compatible(l_kind, r_kind) == KindCompat::Incompatible {
                             return Err(TypingError::KindMismatch { span: state.span });
                         }
@@ -127,7 +127,13 @@ impl<I: Instruments> SelectTypes<I> {
                     if cross_input && has_span_key && !has_anchored_key {
                         return Err(TypingError::CrossFileSpanKey { span: state.span });
                     }
-                    check_conditions(state, &select.filters, &combined, &sides, &known_aliases)?;
+                    self.conditions.check_conditions(
+                        state,
+                        &select.filters,
+                        &combined,
+                        &sides,
+                        &known_aliases,
+                    )?;
                     let fields =
                         project_select(state, &select.columns, &combined, &sides, &known_aliases)?;
                     let scope = if left.scope == StepScope::PerFile

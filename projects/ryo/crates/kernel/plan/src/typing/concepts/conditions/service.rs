@@ -12,6 +12,7 @@ use crate::typing::types::{
     Article, ColumnKey, JoinSideAlias, KindCompat, OperandKind, OperandMatch, SideColumn,
     TypingState,
 };
+use instrumentation::Instruments;
 use ryo_operators::SourceAlias;
 use ryo_relations::Vocabulary;
 use ryo_relations::description::types::ColumnDescription;
@@ -21,8 +22,40 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, Count};
 
-/// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
-pub(crate) fn check_conditions(
+/// Check all filters of a select against its resolved inputs.
+#[derive(Debug)]
+pub(crate) struct ConditionTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> ConditionTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
+    pub(crate) fn check_conditions(
+        &self,
+        state: &TypingState<'_>,
+        conditions: &[Condition],
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<(), TypingError> {
+        if conditions.is_empty() {
+            return Ok(());
+        }
+        let point = concat!(module_path!(), stringify!(::check_conditions)).into();
+        self.instruments.measure(point, || {
+            check_branch(state, conditions, fields, sides, known_aliases)
+        })
+    }
+}
+
+/// Check a conjunction, recursively handling alternatives within the same observation.
+fn check_branch(
     state: &TypingState<'_>,
     conditions: &[Condition],
     fields: &[ColumnDescription],
@@ -39,7 +72,7 @@ pub(crate) fn check_conditions(
             }
             Condition::Any(branches) => {
                 for branch in branches {
-                    check_conditions(state, branch, fields, sides, known_aliases)?;
+                    check_branch(state, branch, fields, sides, known_aliases)?;
                 }
             }
         }

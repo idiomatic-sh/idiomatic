@@ -335,3 +335,41 @@ impl ReplayCase<ryo_replay::RecordingKit> for CallTypesReplay {
         verify_typed("typed-call", "TYPED-PROJECT", expected, &actual, checks);
     }
 }
+
+/// Check refusal for comparing a symbolic kind to a number.
+pub(crate) struct ConditionTypesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for ConditionTypesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.condition");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/mismatch.ryoql",
+            "TYPED-CONDITION\t",
+            kit.at_point("ryo_plan::typing::concepts::conditions::service::check_conditions"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let row = match actual {
+            Err(fault) if matches!(fault.error, ryo_plan::TypingError::KindMismatch { .. }) => {
+                String::from("TYPED-CONDITION\trefusal=KindMismatch")
+            }
+            Err(fault) => format!("unexpected refusal: {}", fault.error),
+            Ok(_) => String::from("unexpected success"),
+        };
+        matches_rows(checks, "condition-refusal", expected, &[row]);
+    }
+}

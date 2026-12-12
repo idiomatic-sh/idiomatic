@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.condition" = "src/typing/concepts/conditions/service.rs"
 "plan.typing.call" = "src/typing/concepts/calls/service.rs"
 "plan.typing.select" = "src/typing/concepts/select/service.rs"
 "plan.expansion.fragment-scope" = "src/expansion/concepts/statements/service.rs"
@@ -61,6 +62,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.condition" = 1
 "plan.typing.call" = 1
 "plan.typing.select" = 1
 "plan.expansion.fragment-scope" = 1
@@ -160,6 +162,11 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
 
+[[files]]
+path = "controls/mismatch.ryoql"
+roles = ["input"]
+sha256 = "cdac3353eba2dfda46b1d8823fe79fc3cf905f2064ce49ace2a179d8b63ad791"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -248,7 +255,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "b8fd97cb7b26b9a8915cbf32508753238b82367e00e26684fb7992f558ff92b9"
+sha256 = "3d54cd9ff6b8163302fefb2810cd7bc4d24f8c8742083641f52a2f93c5ac7c43"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1577,7 +1584,32 @@ point = "ryo_plan::typing::concepts::calls::service::type_call"
 calls = 110
 counts = {}
 
+[[points]]
+operation = "plan.typing.condition"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 73
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 74
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::conditions::service::check_conditions"
+calls = 74
+counts = {}
+
 [expected_outputs]
+"plan.typing.condition" = ["condition-refusal"]
 "plan.typing.call" = ["typed-call"]
 "plan.typing.select" = ["select-headings"]
 "plan.expansion.fragment-scope" = ["fragment-scan"]
