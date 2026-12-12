@@ -271,6 +271,13 @@ run = ["python3", "../../ci/scripts/checks/component_replays.py"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "component-timings"
+# Linux same-runner clocks; the independent correctness gate also runs on macOS and Windows.
+groups = ["pr-test", "pr-main"]
+run = ["python3", "../../ci/scripts/checks/component_timings.py"]
+timeout-seconds = 7200
+
+[[tools]]
 id = "memory-allocation"
 groups = ["memory", "pr", "pr-test"]
 # Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
