@@ -31,6 +31,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<tables::TablesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::PackReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<tables::ShortPackReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::WorkerReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::FinishReplay>(&subject_dir)?;
     suite.finish()
 }
 

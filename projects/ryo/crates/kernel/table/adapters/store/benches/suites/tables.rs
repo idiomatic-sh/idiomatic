@@ -394,32 +394,100 @@ type MeasuredStore = Store<ColumnPoolService<ComponentKit>, ComponentKit>;
 /// Worker-owned handle to captured rows.
 type MeasuredTable = WorkerTable<ColumnPoolService<ComponentKit>, ComponentKit>;
 
+/// Worker factory and the captured input sequence, before any thread-local storage is opened.
+type SourceRows = (
+    Stores<ColumnPoolService<ComponentKit>, ComponentKit>,
+    Vec<u64>,
+);
+
+/// Decode once, retaining the original keys separately from the rows written to the worker.
+fn source_rows(
+    capture: &Capture,
+    operation: OperationId,
+    kit: ComponentKit,
+) -> Result<SourceRows, ReplayError> {
+    check_operation_count(capture, operation, 1)?;
+    let fixture: TablesFixture = decode_capture(capture)?;
+    let keys = fixture.index.keys;
+    if keys.is_empty() || u32::try_from(keys.len()).is_err() {
+        return Err(ReplayError::new(
+            "expected a nonempty addressable key column",
+        ));
+    }
+    Ok((Stores::new(ColumnPoolService::new(kit.clone()), kit), keys))
+}
+
+/// Exercise the production worker lifecycle and retain its finished table for independent reading.
+fn write_rows((factory, keys): &SourceRows) -> (MeasuredStore, MeasuredTable) {
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let step = store.prepare(&file_word_shape());
+    let mut writer = store.write(&step, RowCount::from(keys.len()));
+    for &key in keys {
+        writer.row(&[CellWord::from(1_u64), CellWord::from(key)]);
+    }
+    (store, writer.finish())
+}
+
 /// Prepare a fresh worker with the captured row sequence outside the selected operation.
 fn captured_table(
     capture: &Capture,
     operation: OperationId,
     kit: ComponentKit,
 ) -> Result<Preparation<(MeasuredStore, MeasuredTable), Vec<u64>>, ReplayError> {
-    check_operation_count(capture, operation, 1)?;
-    let fixture: TablesFixture = decode_capture(capture)?;
-    let keys = fixture.index.keys;
-    if keys.is_empty() {
-        return Err(ReplayError::new("empty captured key column"));
-    }
-    let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit);
-    let mut store = factory.worker(WorkerShare(Count::from(1)));
-    let step = store.prepare(&file_word_shape());
-    let mut writer = store.write(&step, RowCount::from(keys.len()));
-    for &key in &keys {
-        writer.row(&[CellWord::from(1_u64), CellWord::from(key)]);
-    }
+    let source = source_rows(capture, operation, kit)?;
     Ok(Preparation {
-        prepared: (store, writer.finish()),
-        expected: keys,
+        prepared: write_rows(&source),
+        expected: source.1,
     })
 }
 
+/// Select exactly one lifecycle call, with every finished row checked after recording.
+macro_rules! write_case {
+    ($name:ident,$point:literal) => {
+        #[doc=concat!("Replay one production ",$point," call with captured worker rows.")]
+        pub(crate) struct $name;
+        impl ReplayCase<RecordingKit> for $name {
+            const OPERATION: OperationId = OperationId::new($point);
+            type Prepared = SourceRows;
+            type Expected = Vec<u64>;
+            type Output<'a> = (MeasuredStore, MeasuredTable);
+            fn prepare(
+                capture: &Capture,
+                kit: RecordingKit,
+            ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+                let prepared = source_rows(capture, Self::OPERATION, kit.at_point($point))?;
+                Ok(Preparation {
+                    expected: prepared.1.clone(),
+                    prepared,
+                })
+            }
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                write_rows(state)
+            }
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                verify_rows(expected, Some(&actual.0.read(&actual.1)), checks);
+            }
+        }
+    };
+}
+write_case!(WorkerReplay, "store.factory.worker");
+write_case!(FinishReplay, "store.writer.finish");
+
 /// Check every row of both columns against the capture, independently of its selected probes.
+fn verify_rows<R>(expected: &[u64], actual: Option<&R>, checks: &mut OracleChecks)
+where
+    R: StoredRead,
+{
+    verify_file_rows(1_u64, expected, actual, checks);
+}
+
+/// Verify each stored key and its expected file after a constant replacement.
 fn verify_file_rows<R>(file: u64, expected: &[u64], actual: Option<&R>, checks: &mut OracleChecks)
 where
     R: StoredRead,
