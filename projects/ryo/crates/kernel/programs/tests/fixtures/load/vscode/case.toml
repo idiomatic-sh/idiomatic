@@ -14,6 +14,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "programs.bind" = "programs.bind"
 
 [components]
+"programs.classify-bindings" = "src/bind/concepts/classification/service.rs"
 "programs.publish-bindings" = "src/bind/concepts/merge/service.rs"
 "programs.admit-candidates" = "src/load/concepts/admission/service.rs"
 "programs.assemble" = "src/load/concepts/assembly/service.rs"
@@ -23,6 +24,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "programs.bind" = "src/bind/service.rs"
 
 [operations]
+"programs.classify-bindings" = 1
 "programs.publish-bindings" = 1
 "programs.admit-candidates" = 1
 "programs.assemble" = 1
@@ -173,7 +175,20 @@ point = "ryo_programs::bind::concepts::merge::service::publish_entries"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "programs.bind"
+point = "ryo_programs::bind::concepts::classification::service::classify_bindings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "programs.classify-bindings"
+point = "ryo_programs::bind::concepts::classification::service::classify_bindings"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"programs.classify-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]
 "programs.publish-bindings" = ["bind-summary", "bind-rules", "bind-inputs"]
 "programs.admit-candidates" = ["load-summary", "load-admitted-rules"]
 "programs.assemble" = ["load-summary", "load-admitted-rules"]

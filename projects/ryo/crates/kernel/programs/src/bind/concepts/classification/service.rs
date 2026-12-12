@@ -1,14 +1,25 @@
-//! Pure file-step input classification and ordinary input resolution helpers.
+//! File-step input classification and ordinary input resolution helpers.
 
-use super::types::{BindStepReach, CatalogFacts, FilledCandidate};
-use crate::bind::concepts::merge::service::{engine_supply, relation_index, step_phase};
-use crate::bind::concepts::merge::types::{EngineSupply, StepPhase};
-use crate::bind::types::{BindLanguage, InputSource, TreeNeed};
-use crate::load::service::compact_step_call;
-use crate::load::types::{CompactCatalog, CompactPlannedRule, RuleRefusal, Supply};
+use super::types::{
+    BindAccum, BindStepReach, CatalogFacts, ClassifiedBindings, FilledCandidate, PreparedAttempt,
+    TailTreeSplit,
+};
+use crate::bind::concepts::merge::service::{
+    effective_cut, engine_supply, intern_crossings, relation_index, step_phase,
+};
+use crate::bind::concepts::merge::types::{BindingSlot, EngineSupply, StepPhase};
+use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
+use crate::load::service::{PlannedEntry, compact_step_call, load_refusal, planned_rule};
+use crate::load::types::{
+    CompactCatalog, CompactPlannedRule, Programs, ProgramsPoint, RuleRefusal, Supply,
+};
 use ryo_operators::{HostedNumber, OperatorCall, RelationInput, StepNumber};
-use ryo_plan::{CrossingBound, NodeDemand, RelationSource, RuleCut, WorkerRule};
-use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
+use ryo_plan::{
+    BindingSlice, CrossingBound, NodeDemand, RelationSource, RuleCut, RuleEmit, RuleSlice,
+    WorkerRule,
+};
+use ryo_relations::{Catalog, FactForm, Relation, RelationName, RowScope, TreeReading};
+use ryo_symbols::Intern;
 use ryo_table::Count;
 
 /// Stack capacity for inline step-reach classification before falling back to reusable heap buffers.
@@ -16,7 +27,7 @@ const INLINE_REACH_STEPS: usize = 32_usize;
 
 /// Whether one tree capability is required by a binding's file steps.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NeedState {
+enum NeedState {
     /// Not needed by any selected file step.
     Unneeded,
     /// Needed by at least one selected file step.
@@ -25,31 +36,31 @@ pub(crate) enum NeedState {
 
 /// Tree capability flags accumulated for a subset of file steps.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TreeFlags {
+struct TreeFlags {
     /// Whether any base step requires node fields.
-    pub fields: NeedState,
+    fields: NeedState,
     /// Whether any step renders syntax text.
-    pub render: NeedState,
+    render: NeedState,
     /// Whether any base step requires token or node words.
-    pub words: NeedState,
+    words: NeedState,
 }
 
 /// Accumulator for one binding's file-step classification.
-pub(crate) struct StepScan {
+struct StepScan {
     /// Filled relation candidates across all selected file steps, tagged with gate vs tail reach.
-    pub filled: Vec<FilledCandidate>,
+    filled: Vec<FilledCandidate>,
     /// Declared relation names read.
-    pub declared: Vec<RelationName>,
+    declared: Vec<RelationName>,
     /// Hosted relation numbers read.
-    pub hosted: Vec<HostedNumber>,
+    hosted: Vec<HostedNumber>,
     /// Tree capability needs across all selected file steps.
-    pub all_tree: TreeFlags,
+    all_tree: TreeFlags,
     /// Tree capability needs on gate-required file steps.
-    pub gate_tree: TreeFlags,
+    gate_tree: TreeFlags,
 }
 
 /// Outcome of inspecting a base step before any catalog lookup.
-pub(crate) enum BaseScanAction {
+enum BaseScanAction {
     /// Base was completely handled (hosted, given, observation, or declared).
     Handled,
     /// Base names a built-in catalog relation requiring catalog facts.
@@ -66,7 +77,7 @@ const fn empty_tree_flags() -> TreeFlags {
 }
 
 /// Construct an empty [`StepScan`] accumulator.
-pub(crate) fn new_step_scan() -> StepScan {
+fn new_step_scan() -> StepScan {
     StepScan {
         filled: Vec::new(),
         declared: Vec::new(),
@@ -149,7 +160,7 @@ fn for_each_demand_step(demand: &NodeDemand, visit: &mut impl FnMut(StepNumber))
 }
 
 /// Stack-first gate-vs-tail reachability result for up to 32 steps with heap fallback.
-pub(crate) enum StepReachMap<'a> {
+enum StepReachMap<'a> {
     /// Inline stack storage covering rules up to 32 steps with zero heap allocations.
     Inline {
         /// Per-step reachability slots.
@@ -164,7 +175,7 @@ pub(crate) enum StepReachMap<'a> {
 impl StepReachMap<'_> {
     /// Returns the classified reach of `step_index`, defaulting to [`BindStepReach::Tail`].
     #[must_use = "Inspect the step reach to classify gate vs tail reads."]
-    pub(crate) fn get(&self, step_index: Count) -> BindStepReach {
+    fn get(&self, step_index: Count) -> BindStepReach {
         let idx = usize::from(step_index);
         match self {
             Self::Inline { slots, len } => slots
@@ -249,7 +260,7 @@ fn classify_step_reach_inline(
 /// Walks backward from file-phase roots strictly along `Gate`-required inputs, classifying every
 /// local step as [`BindStepReach::Gate`] or [`BindStepReach::Tail`] with zero heap allocations
 /// for rules up to 32 steps and reusable `reach`/`stack` buffers for larger rules.
-pub(crate) fn classify_step_reach_into<'a>(
+fn classify_step_reach_into<'a>(
     plan: &CompactCatalog,
     planned: &CompactPlannedRule,
     worker: &WorkerRule,
@@ -303,7 +314,7 @@ pub(crate) fn classify_step_reach_into<'a>(
 }
 
 /// Build canonical deduplicated tree needs from scanned flags with exact capacity (0 alloc when empty).
-pub(crate) fn collect_tree_flags(flags: TreeFlags) -> Box<[TreeNeed]> {
+fn collect_tree_flags(flags: TreeFlags) -> Box<[TreeNeed]> {
     let count = usize::from(flags.fields == NeedState::Needed)
         + usize::from(flags.render == NeedState::Needed)
         + usize::from(flags.words == NeedState::Needed);
@@ -321,7 +332,7 @@ pub(crate) fn collect_tree_flags(flags: TreeFlags) -> Box<[TreeNeed]> {
 }
 
 /// Computes tail-only tree needs (`all` minus `gate`) in canonical order.
-pub(crate) fn collect_tail_tree_needs(all: &[TreeNeed], gate: &[TreeNeed]) -> Box<[TreeNeed]> {
+fn collect_tail_tree_needs(all: &[TreeNeed], gate: &[TreeNeed]) -> Box<[TreeNeed]> {
     all.iter()
         .copied()
         .filter(|need| !gate.contains(need))
@@ -354,23 +365,23 @@ fn push_filled_candidate(
 
 /// Descriptor of one ordinary catalog base step passed into [`classify_catalog_base`].
 #[derive(Clone, Copy)]
-pub(crate) struct CatalogBaseSpec<'a> {
+struct CatalogBaseSpec<'a> {
     /// Catalog scope, tree reading, and fact form metadata.
-    pub facts: &'a CatalogFacts,
+    facts: &'a CatalogFacts,
     /// Active bind language (claimed or unclaimed).
-    pub language: BindLanguage<'a>,
+    language: BindLanguage<'a>,
     /// Lowered relation input ordinal.
-    pub input: RelationInput,
+    input: RelationInput,
     /// Built-in catalog relation.
-    pub relation: Relation,
+    relation: Relation,
     /// Relation name for refusal messages.
-    pub name: &'a RelationName,
+    name: &'a RelationName,
     /// Whether this base step lies on a gate-required or deferred tail path.
-    pub reach: BindStepReach,
+    reach: BindStepReach,
 }
 
 /// Classify one ordinary unaliased catalog base against its catalog facts and language supplies.
-pub(crate) fn classify_catalog_base(
+fn classify_catalog_base(
     spec: CatalogBaseSpec<'_>,
     inputs: &mut [InputSource],
     scan: &mut StepScan,
@@ -440,7 +451,7 @@ pub(crate) fn classify_catalog_base(
 }
 
 /// Handle non-catalog base sources (hosted, given, observation, declared) or request catalog lookup.
-pub(crate) fn scan_non_catalog_base_step(
+fn scan_non_catalog_base_step(
     plan: &CompactCatalog,
     worker: &WorkerRule,
     input: RelationInput,
@@ -475,5 +486,301 @@ pub(crate) fn scan_non_catalog_base_step(
             Ok(BaseScanAction::Handled)
         }
         RelationSource::Catalog(relation) => Ok(BaseScanAction::NeedsCatalog(relation)),
+    }
+}
+
+/// Classifies a binding batch against one installed relations catalog.
+#[derive(Debug)]
+pub(crate) struct BindingClassifier<C, I> {
+    /// Catalog resolving built-in relation facts.
+    catalog: C,
+    /// Recorder shared by the enclosing binding service.
+    instruments: I,
+}
+impl<C: Catalog, I: instrumentation::Instruments> BindingClassifier<C, I> {
+    /// Bind a catalog and recorder at construction.
+    pub(crate) const fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
+    }
+    /// Look up catalog facts for one built-in relation via `&self.catalog`.
+    fn catalog_facts(&self, relation: Relation) -> CatalogFacts {
+        CatalogFacts {
+            scope: self.catalog.scope_of(relation),
+            reading: self.catalog.tree_reading(relation),
+            form: self.catalog.fact_form(relation),
+        }
+    }
+
+    /// Scan the selected file steps of one binding and classify its inputs into gate vs tail paths.
+    fn scan_binding_steps(
+        &self,
+        plan: &CompactCatalog,
+        planned: &CompactPlannedRule,
+        worker: &WorkerRule,
+        cut: &RuleCut,
+        language: BindLanguage<'_>,
+        accum: &mut BindAccum<'_>,
+    ) -> Result<StepScan, RuleRefusal> {
+        let RuleEmit::Written(emit_info) = &planned.emit else {
+            return Err(RuleRefusal::Plan(ryo_plan::PlanError::MissingEmit));
+        };
+        let reach_map = classify_step_reach_into(
+            plan,
+            planned,
+            worker,
+            cut,
+            emit_info.step,
+            &mut accum.reach_buf,
+            &mut accum.stack_buf,
+        );
+        let inputs = &mut accum.inputs;
+        let mut scan = new_step_scan();
+        for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+            if step_phase(planned, cut, worker.slice, Count::from(step_index)) != StepPhase::File {
+                continue;
+            }
+            let Some(call) = compact_step_call(plan, pool_idx) else {
+                continue;
+            };
+            let reach = reach_map.get(Count::from(step_index));
+            match call {
+                OperatorCall::RenderSyntax(_) | OperatorCall::FitsRendered(_) => {
+                    scan.all_tree.render = NeedState::Needed;
+                    if reach == BindStepReach::Gate {
+                        scan.gate_tree.render = NeedState::Needed;
+                    }
+                }
+                OperatorCall::Base(input) => {
+                    if let BaseScanAction::NeedsCatalog(relation) =
+                        scan_non_catalog_base_step(plan, worker, *input, inputs, &mut scan)?
+                    {
+                        let input_index = usize::from(relation_index(*input));
+                        let Some(plan_rel) = plan.relations.get(input_index) else {
+                            return Err(RuleRefusal::NoEngineSchema);
+                        };
+                        let facts = self.catalog_facts(relation);
+                        if facts.scope == RowScope::Project
+                            && worker.slice == BindingSlice::FileSlice
+                            && let RuleSlice::Sliced(file_slice) = &planned.slice
+                            && file_slice.relations.contains(&relation)
+                        {
+                            if let Some(slot) = inputs.get_mut(input_index) {
+                                *slot = InputSource::Project(plan_rel.name.clone());
+                            }
+                            continue;
+                        }
+                        classify_catalog_base(
+                            CatalogBaseSpec {
+                                facts: &facts,
+                                language,
+                                input: *input,
+                                relation,
+                                name: &plan_rel.name,
+                                reach,
+                            },
+                            inputs,
+                            &mut scan,
+                        )?;
+                    }
+                }
+                OperatorCall::Antijoin(_)
+                | OperatorCall::AsOf(_)
+                | OperatorCall::Axis(_)
+                | OperatorCall::Capture(_)
+                | OperatorCall::Closure(_)
+                | OperatorCall::Cycles(_)
+                | OperatorCall::Difference(_)
+                | OperatorCall::Extend(_)
+                | OperatorCall::Follow(_)
+                | OperatorCall::GroupCount(_)
+                | OperatorCall::GroupDigest(_)
+                | OperatorCall::GroupMax(_)
+                | OperatorCall::GroupMin(_)
+                | OperatorCall::GroupOrdinal(_)
+                | OperatorCall::Intersection(_)
+                | OperatorCall::Order(_)
+                | OperatorCall::OrderedDfs(_)
+                | OperatorCall::OrderedMatch(_)
+                | OperatorCall::Prefixes(_)
+                | OperatorCall::Project(_)
+                | OperatorCall::Rank(_)
+                | OperatorCall::Replace(_)
+                | OperatorCall::Rows(_)
+                | OperatorCall::Select(_)
+                | OperatorCall::SourceMatches(_)
+                | OperatorCall::SpanBetween(_)
+                | OperatorCall::SpanBounds(_)
+                | OperatorCall::SubtreeClass(_)
+                | OperatorCall::Union(_)
+                | OperatorCall::Words(_)
+                | OperatorCall::Worklist(_) => {}
+            }
+        }
+        Ok(scan)
+    }
+
+    /// Classify a single requested binding before merging surviving bindings.
+    fn classify_binding<'a>(
+        &self,
+        programs: &'a Programs,
+        worker: &WorkerRule,
+        language: BindLanguage<'_>,
+        words: &mut impl Intern,
+        accum: &mut BindAccum<'a>,
+    ) -> Result<PreparedAttempt, RuleRefusal> {
+        if let Some(refusal) = load_refusal(programs, worker.rule) {
+            return Err(refusal.clone());
+        }
+        let Some(PlannedEntry {
+            plan,
+            rule: planned,
+        }) = planned_rule(programs, worker.rule)
+        else {
+            return Err(RuleRefusal::NoEngineSchema);
+        };
+        if accum.merge_plan.is_none() {
+            accum.merge_plan = Some(plan);
+            accum
+                .inputs
+                .resize(plan.relations.len(), InputSource::Absent);
+        }
+        let RuleEmit::Written(emit_info) = &planned.emit else {
+            return Err(RuleRefusal::Plan(ryo_plan::PlanError::MissingEmit));
+        };
+        if worker.slice == BindingSlice::FileSlice && !matches!(planned.slice, RuleSlice::Sliced(_))
+        {
+            return Err(RuleRefusal::NoEngineSchema);
+        }
+        let cut = effective_cut(planned, worker.slice);
+        let scan = self.scan_binding_steps(plan, planned, worker, &cut, language, accum)?;
+        let tree = collect_tree_flags(scan.all_tree);
+        let tail_tree_split = if scan.all_tree == scan.gate_tree {
+            None
+        } else {
+            let gate_tree = collect_tree_flags(scan.gate_tree);
+            let tail_tree = collect_tail_tree_needs(&tree, &gate_tree);
+            Some(TailTreeSplit {
+                gate_tree,
+                tail_tree,
+            })
+        };
+        let crossings = intern_crossings(&cut, words);
+        Ok(PreparedAttempt {
+            rule: worker.rule,
+            binding: worker.binding,
+            cut,
+            emit: emit_info.clone(),
+            filled: scan.filled,
+            declared: scan.declared,
+            tree,
+            tail_tree_split,
+            hosted: scan.hosted,
+            crossings,
+        })
+    }
+
+    /// Populate `inputs` for ordinary relations not visited in file steps (including project-scope catalog inputs).
+    fn fill_remaining_ordinary_inputs(
+        &self,
+        plan: &CompactCatalog,
+        language: BindLanguage<'_>,
+        inputs: &mut [InputSource],
+    ) {
+        for (index, relation) in plan.relations.iter().enumerate() {
+            let Some(slot) = inputs.get_mut(index) else {
+                continue;
+            };
+            if !matches!(slot, InputSource::Absent) {
+                continue;
+            }
+            match relation.source {
+                RelationSource::Hosted(number) => *slot = InputSource::Hosted(number),
+                RelationSource::Declared => {
+                    if let BindLanguage::Claimed(linked) = language
+                        && linked
+                            .declares
+                            .iter()
+                            .any(|declared| declared.name == relation.name)
+                    {
+                        *slot = InputSource::Named(relation.name.clone());
+                    }
+                }
+                RelationSource::Catalog(rel) => {
+                    if self.catalog.scope_of(rel) == RowScope::Project {
+                        *slot = InputSource::Project(relation.name.clone());
+                    }
+                }
+                RelationSource::Observation(_) => {}
+            }
+        }
+    }
+
+    /// Partition the complete request into attempts and ordered refusals.
+    pub(crate) fn classify_bindings<'a>(
+        &self,
+        programs: &'a Programs,
+        request: &BindRequest<'_>,
+        words: &mut impl Intern,
+    ) -> ClassifiedBindings<'a> {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::classify_bindings)).into(),
+            || {
+                let active_plan = programs.as_ref().catalogs.first();
+                let relation_count = active_plan.map_or(0, |plan| plan.relations.len());
+                let mut accum = BindAccum {
+                    merge_plan: active_plan,
+                    inputs: vec![InputSource::Absent; relation_count],
+                    reach_buf: Vec::new(),
+                    stack_buf: Vec::new(),
+                };
+                let mut slots = Vec::with_capacity(request.bindings.len());
+                let mut attempts: Vec<PreparedAttempt> = Vec::new();
+                let mut merge_rules: Vec<WorkerRule> = Vec::new();
+
+                for worker in request.bindings {
+                    let rule_start = self.instruments.enter(ProgramsPoint::BindRule.into());
+                    match self.classify_binding(
+                        programs,
+                        worker,
+                        request.language,
+                        words,
+                        &mut accum,
+                    ) {
+                        Ok(attempt) => {
+                            let dense = Count::from(attempts.len());
+                            attempts.push(attempt);
+                            merge_rules.push(worker.clone());
+                            slots.push(BindingSlot::Attempted {
+                                dense,
+                                rule: worker.rule,
+                                binding: worker.binding,
+                            });
+                        }
+                        Err(refusal) => {
+                            slots.push(BindingSlot::Refused {
+                                rule: worker.rule,
+                                binding: worker.binding,
+                                refusal,
+                            });
+                        }
+                    }
+                    self.instruments.leave(rule_start, &[]);
+                }
+
+                if let Some(plan) = accum.merge_plan {
+                    self.fill_remaining_ordinary_inputs(plan, request.language, &mut accum.inputs);
+                }
+
+                ClassifiedBindings {
+                    accum,
+                    slots,
+                    attempts,
+                    merge_rules,
+                }
+            },
+        )
     }
 }

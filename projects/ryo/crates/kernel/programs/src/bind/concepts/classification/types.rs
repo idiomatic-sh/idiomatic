@@ -1,9 +1,10 @@
 //! Intermediate records produced while classifying selected file-phase inputs.
 
+use crate::bind::concepts::merge::types::BindingSlot;
 use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
 use crate::load::types::CompactCatalog;
 use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal, StepNumber};
-use ryo_plan::{BindingNumber, PlanEmit, RuleCut};
+use ryo_plan::{BindingNumber, PlanEmit, RuleCut, WorkerRule};
 use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
 
 /// Whether a local file step lies on a gate-required path or a deferred tail-only path.
@@ -78,4 +79,16 @@ pub(crate) struct BindAccum<'a> {
     pub reach_buf: Vec<BindStepReach>,
     /// Reusable DFS work stack for step-reach classification across bindings.
     pub stack_buf: Vec<StepNumber>,
+}
+
+/// Ordered slots paired with the dense workers that still require preparation.
+pub(crate) struct ClassifiedBindings<'a> {
+    /// Catalog and inputs selected by the complete binding pass.
+    pub accum: BindAccum<'a>,
+    /// Original order, including refused workers.
+    pub slots: Vec<BindingSlot>,
+    /// Metadata for each worker accepted for preparation.
+    pub attempts: Vec<PreparedAttempt>,
+    /// Workers submitted to the merger in the same order as attempts.
+    pub merge_rules: Vec<WorkerRule>,
 }

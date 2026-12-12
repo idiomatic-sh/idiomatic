@@ -285,3 +285,13 @@ impl BindTarget for PublishBindings {
         kit.at_point("ryo_programs::bind::concepts::merge::service::publish_entries")
     }
 }
+
+/// Measure classification for a complete binding request.
+pub(crate) struct ClassifyBindings;
+impl BindTarget for ClassifyBindings {
+    const OPERATION: OperationId = OperationId::new("programs.classify-bindings");
+    type Kit = ryo_replay::ComponentKit;
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit {
+        kit.at_point("ryo_programs::bind::concepts::classification::service::classify_bindings")
+    }
+}

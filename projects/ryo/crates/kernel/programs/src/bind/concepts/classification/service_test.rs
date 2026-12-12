@@ -522,3 +522,40 @@ fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
     );
     assert_eq!(gate.tail_tree, &[TreeNeed::Words]);
 }
+
+#[test]
+fn classify_bindings_retains_missing_rules_without_submitting_workers() {
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = super::service::BindingClassifier::new(CatalogService, kit.clone());
+    let programs = build_programs(Vec::new(), Vec::new());
+    let workers = [ordinary_worker(
+        RuleOrdinal::from(42_u32),
+        BindingNumber(0.into()),
+    )];
+    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let classified = owner.classify_bindings(
+        &programs,
+        &BindRequest {
+            language: BindLanguage::Unclaimed,
+            bindings: &workers,
+            kind_words: &[],
+        },
+        &mut words,
+    );
+    assert_eq!(classified.merge_rules.len(), 0);
+    assert_eq!(classified.attempts.len(), 0);
+    assert!(matches!(
+        classified.slots.as_slice(),
+        [crate::bind::concepts::merge::types::BindingSlot::Refused {
+            refusal: crate::load::types::RuleRefusal::NoEngineSchema,
+            ..
+        }]
+    ));
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_programs::bind::concepts::classification::service::classify_bindings"].calls,
+        1
+    );
+    assert_eq!(points["programs.bind.rule"].calls, 1);
+}
