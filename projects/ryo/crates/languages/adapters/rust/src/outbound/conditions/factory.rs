@@ -5,6 +5,11 @@
 
 /// The `cargo-platform` conditions adapter.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn cargo_platform() -> impl crate::outbound::conditions::interface::ConditionsPort {
-    super::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter
+pub(crate) fn cargo_platform<I>(
+    instruments: I,
+) -> impl crate::outbound::conditions::interface::ConditionsPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter { instruments }
 }

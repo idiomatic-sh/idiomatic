@@ -1,8 +1,9 @@
 //! The `cargo-platform` adapter of the conditions port: the port's contract rows run through it, then the cases specific to it.
 
-use super::adapter::ConditionsCargoPlatformAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::rust_targets::types::Platform;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::conditions::factory::cargo_platform;
 use crate::outbound::conditions::fixtures::contract::check;
 use crate::outbound::conditions::interface::ConditionsPort as _;
 
@@ -30,15 +31,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(platform: Input) -> Value {
     // The answer is leaked: a row compares it with text that lives for the whole run.
-    Box::leak(
-        ConditionsCargoPlatformAdapter
-            .show(&Platform(platform.into()))
-            .0,
-    )
+    Box::leak(cargo_platform(QuietKit).show(&Platform(platform.into())).0)
 }
 
 #[test]
 fn succeeds() {
-    check(&ConditionsCargoPlatformAdapter);
+    check(&cargo_platform(QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

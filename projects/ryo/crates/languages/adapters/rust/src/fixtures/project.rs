@@ -347,9 +347,9 @@ pub(crate) fn use_case(
     ProjectContract::new(FakeProjectPorts {
         manifest: toml(QuietKit),
         files,
-        matching: globset(),
+        matching: globset(QuietKit),
         scheduler: JobSchedulingFake,
-        conditions: cargo_platform(),
+        conditions: cargo_platform(QuietKit),
         notes: postcard(QuietKit),
         instruments: QuietKit,
     })

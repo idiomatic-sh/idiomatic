@@ -143,6 +143,12 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read" as "parser.toml.valid";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
             "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read" as "parser.toml.invalid";
+        PackageDependency, "package_dependency", "packages",
+            "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show" as "project.platform";
+        WorkspaceMember, "glob-members", "glob",
+            "ryo_rust::outbound::pattern_matching::adapters::globset::adapter::PatternMatchingGlobsetAdapter.match_batch" as "project.match_batch";
+        ManifestDiagnostic, "missing-member", "missing-member",
+            "ryo_rust::outbound::repository::adapters::native::adapter::RepositoryNativeAdapter.text" as "project.repository_text";
     );
     Ok(())
 }

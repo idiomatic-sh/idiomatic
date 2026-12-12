@@ -58,8 +58,10 @@ fn written() -> tempfile::TempDir {
 
 fn subject(scenario: Input) -> Value {
     let root = written();
-    let adapter =
-        RepositoryNativeAdapter::new(RootPath::from(root.path().to_string_lossy().into_owned()));
+    let adapter = RepositoryNativeAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        RootPath::from(root.path().to_string_lossy().into_owned()),
+    );
     match scenario {
         Scenario::Binary => Answer::Text(
             PathsService
@@ -135,8 +137,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     let root = written();
-    check(&native(RootPath::from(
-        root.path().to_string_lossy().into_owned(),
-    )));
+    check(&native(
+        crate::fixtures::contract::QuietKit,
+        RootPath::from(root.path().to_string_lossy().into_owned()),
+    ));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

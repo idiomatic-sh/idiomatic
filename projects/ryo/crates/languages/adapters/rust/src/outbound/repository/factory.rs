@@ -7,8 +7,12 @@ use ryo_language::RootPath;
 
 /// The `native` repository adapter: the files of the machine below `root`, the root of the run's repository.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn native(
+pub(crate) fn native<I>(
+    instruments: I,
     root: RootPath,
-) -> impl crate::outbound::repository::interface::RepositoryPort {
-    super::adapters::native::adapter::RepositoryNativeAdapter::new(root)
+) -> impl crate::outbound::repository::interface::RepositoryPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::native::adapter::RepositoryNativeAdapter::new(instruments, root)
 }
