@@ -47,6 +47,7 @@ use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::evaluate::interface::OutputInstallation as _;
 use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
 use crate::run::concepts::inputs::interface::InputResolution as _;
 use crate::run::concepts::inputs::service::{
@@ -1767,7 +1768,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         )?;
         if usize::from(run.buffers.as_ref().store.read(&filtered_source).rows()) == 0 {
             run.buffers.as_mut().store.release(filtered_source);
-            crate::run::service::install(
+            self.install(
                 run.buffers,
                 entry.entry_id,
                 NodeTable::Empty,
@@ -1793,7 +1794,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 }
             }
         };
-        crate::run::service::install(run.buffers, entry.entry_id, installed, StepScope::PerFile);
+        self.install(run.buffers, entry.entry_id, installed, StepScope::PerFile);
         crate::run::service::counted(run.buffers, entry.entry_id);
         probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,

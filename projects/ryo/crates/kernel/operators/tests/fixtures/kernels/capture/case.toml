@@ -87,3 +87,10 @@ point = "ryo_operators::run::concepts::writers::service::finish_lazy"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "capture"
+point = "ryo_operators::run::service::install"
+calls = 1
+counts = {}
+outcomes = { FirstWrite = 1 }

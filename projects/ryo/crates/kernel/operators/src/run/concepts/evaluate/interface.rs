@@ -1,0 +1,18 @@
+//! Persist completed outputs in their declared scope.
+use crate::prepare::types::{PlanNodeId, StepScope};
+use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use ryo_table::Tables;
+
+/// Store a worker result in its request or file frame.
+pub(crate) trait OutputInstallation {
+    /// Keep the node result in its declared scope.
+    /// Overwriting an already-populated slot (e.g. a worklist re-seed) advances `known_epoch` in O(1).
+    fn install<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        node: PlanNodeId,
+        value: NodeTable<TableHandle<S::Table>>,
+        scope: StepScope,
+    ) where
+        S: Tables;
+}

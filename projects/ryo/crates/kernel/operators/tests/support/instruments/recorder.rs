@@ -235,6 +235,7 @@ fn original_function_file_points() {
                 "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs",
                 "ryo_operators::run::concepts::inputs::service::resolve_input",
                 "ryo_operators::run::concepts::writers::service::finish_lazy",
+                "ryo_operators::run::service::install",
             ])
             .collect::<Vec<_>>()
     );

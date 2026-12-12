@@ -1,4 +1,5 @@
 //! Demand-driven node evaluation and worker recipe caching.
+use super::interface::OutputInstallation;
 use crate::kernels::concepts::recipe::types::PreparedStep;
 use crate::kernels::interface::Kernels;
 use crate::operator_catalog::errors::OperatorFault;
@@ -9,7 +10,7 @@ use crate::run::concepts::inputs::service::{
 use crate::run::concepts::prefix::interface::PrefixExecution as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
-use crate::run::service::{counted, install, instruments_of, kernels_of, rows, stops_of, table};
+use crate::run::service::{counted, instruments_of, kernels_of, rows, stops_of, table};
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, TableHandle};
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
@@ -134,15 +135,6 @@ fn rows_out_count(count: RowCount) -> [MeasurementCount; 1] {
     }]
 }
 
-/// Record a gated empty result in `buffers` and increment run counts.
-fn install_empty_counted<S>(buffers: &mut FileBuffers<S>, node: PlanNodeId, lifetime: StepScope)
-where
-    S: Tables,
-{
-    install(buffers, node, NodeTable::Empty, lifetime);
-    counted(buffers, node);
-}
-
 /// Finalize a completed kernel evaluation by installing its output and updating run counts.
 fn commit_output<D, S, P, R>(
     run: crate::kernels::types::Evaluation<'_, D, S, P, R>,
@@ -151,13 +143,14 @@ fn commit_output<D, S, P, R>(
     answer: Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
+    D: OutputInstallation,
     S: Tables,
 {
     answer?;
     if matches!(run.output, NodeTable::Absent) {
         return Err(OperatorFault::NotRun);
     }
-    install(run.buffers, node, run.output, lifetime);
+    run.driver.install(run.buffers, node, run.output, lifetime);
     counted(run.buffers, node);
     Ok(())
 }
@@ -280,14 +273,14 @@ macro_rules! evaluate_demanded {
             if stops_of($self).stopped($program, $node, $buffers, $inputs, $resources)
                 == StopAnswer::Empty
             {
-                install($buffers, $node, NodeTable::Empty, lifetime);
+                $self.install($buffers, $node, NodeTable::Empty, lifetime);
                 return Ok(());
             }
             if excluded.is_none()
                 && let Some(output) =
                     $self.try_materialize($program, $node, $buffers, $inputs, $resources)?
             {
-                install($buffers, $node, output, lifetime);
+                $self.install($buffers, $node, output, lifetime);
                 counted($buffers, $node);
                 return Ok(());
             }
@@ -319,7 +312,8 @@ macro_rules! evaluate_demanded {
                     $self.run($program, producer, $buffers, $inputs, $resources)?;
                     match table($buffers, producer) {
                         NodeTable::Empty => {
-                            install_empty_counted($buffers, $node, lifetime);
+                            $self.install($buffers, $node, NodeTable::Empty, lifetime);
+                            counted($buffers, $node);
                             return Ok(());
                         }
                         NodeTable::Absent => return Err(OperatorFault::NotRun),
@@ -329,7 +323,8 @@ macro_rules! evaluate_demanded {
                     }
                 };
                 if usize::from(reader.rows()) == 0 {
-                    install_empty_counted($buffers, $node, lifetime);
+                    $self.install($buffers, $node, NodeTable::Empty, lifetime);
+                    counted($buffers, $node);
                     return Ok(());
                 }
                 Some(reader)

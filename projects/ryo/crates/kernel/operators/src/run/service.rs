@@ -457,6 +457,8 @@ where
     buffers.as_mut().store.release(value);
 }
 
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::run::schema::SlotReplacement;
 use instrumentation::Instruments;
 
 impl<S: Tables> PackTables for FileBuffers<S> {
@@ -488,10 +490,7 @@ pub struct RunService<K, T, I> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K, T, I: Instruments>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for RunService<K, T, I>
-{
+impl<K, T, I: Instruments> OperationInstruments for RunService<K, T, I> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
@@ -614,52 +613,52 @@ fn clear_constants<S>(
     }
 }
 
-/// Keep the node result in its declared scope.
-/// Overwriting an already-populated slot (e.g. a worklist re-seed) advances `known_epoch` in O(1).
-pub(crate) fn install<S>(
-    buffers: &mut FileBuffers<S>,
-    node: PlanNodeId,
-    value: NodeTable<TableHandle<S::Table>>,
-    scope: StepScope,
-) where
-    S: Tables,
+impl<Owner: OperationInstruments> crate::run::concepts::evaluate::interface::OutputInstallation
+    for Owner
 {
-    let state = buffers.as_mut();
-    let overwritten = match scope {
-        StepScope::CrossFile => {
-            replace_constant(&mut state.store, &mut state.constants, node, value)
-        }
-        StepScope::PerFile => {
-            #[cfg(debug_assertions)]
-            if matches!(state.coloring, FrameColoring::Colored(_)) {
-                debug_assert!(
-                    !state.released_nodes.contains(&node),
-                    "writing PlanNodeId({node:?}) after static release in same file"
-                );
-            }
-            let slot = frame_slot_of(&state.coloring, &state.protected, node);
-            replace_frame(
-                &mut state.store,
-                &mut state.frame,
-                &mut state.frame_dirty,
-                slot,
-                node,
-                value,
-            )
-        }
-    };
-    if overwritten == SlotReplacement::Overwritten {
-        clear_known(&mut state.known, &mut state.known_epoch);
-    }
-}
+    fn install<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        node: PlanNodeId,
+        value: NodeTable<TableHandle<S::Table>>,
+        scope: StepScope,
+    ) where
+        S: Tables,
+    {
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::install)).into();
+        let start = kit.enter(point);
 
-/// Whether replacing a memo slot overwrote an existing populated entry.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlotReplacement {
-    /// Slot was previously `Absent` for this node (first population in this file/request).
-    FirstWrite,
-    /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
-    Overwritten,
+        let state = buffers.as_mut();
+        let overwritten = match scope {
+            StepScope::CrossFile => {
+                replace_constant(&mut state.store, &mut state.constants, node, value)
+            }
+            StepScope::PerFile => {
+                #[cfg(debug_assertions)]
+                if matches!(state.coloring, FrameColoring::Colored(_)) {
+                    debug_assert!(
+                        !state.released_nodes.contains(&node),
+                        "writing PlanNodeId({node:?}) after static release in same file"
+                    );
+                }
+                let slot = frame_slot_of(&state.coloring, &state.protected, node);
+                replace_frame(
+                    &mut state.store,
+                    &mut state.frame,
+                    &mut state.frame_dirty,
+                    slot,
+                    node,
+                    value,
+                )
+            }
+        };
+        if overwritten == SlotReplacement::Overwritten {
+            clear_known(&mut state.known, &mut state.known_epoch);
+        }
+        kit.outcome(point, overwritten.into());
+        kit.leave(start, &[]);
+    }
 }
 
 /// Replace one file-local frame entry at physical `slot` and record it in `dirty` at most once per file.
