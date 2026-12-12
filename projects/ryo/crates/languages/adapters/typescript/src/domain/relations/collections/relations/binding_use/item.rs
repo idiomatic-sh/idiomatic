@@ -33,7 +33,7 @@ ryo_language::fills! {
             };
             let index = BindingsService.indexed(file, &file.model.bindings);
             let candidates = BindingsService.candidates(file, &index, at);
-            let certainty = BindingsService.certainty(file, &mut words, candidates);
+            let certainty = BindingsService.certainty(&mut words, candidates);
             for candidate in candidates {
                 rows.write(Row {
                     reference: FileViewService.node_cell(file, at),

@@ -29,7 +29,7 @@ ryo_language::fills! {
                 file: file.file,
                 span: FileViewService.span_at(file, at),
                 kind: word,
-                text: ProloguesService.argument(file, &mut words),
+                text: ProloguesService.argument(&mut words),
             });
         }
     }
