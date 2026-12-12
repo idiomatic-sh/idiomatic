@@ -12,6 +12,7 @@ fn bound_programs_from_and_as_ref_preserve_state() {
         inputs: vec![InputSource::Absent],
         refusals: BTreeMap::new(),
         bound_rules: Vec::new(),
+        tail_splits: Vec::new(),
         bound_index: BTreeMap::new(),
         by_rule: BTreeMap::new(),
     };

@@ -117,7 +117,7 @@ where
          distinct_pairs={} skipped={} evaluated={} productive={} empty={} refused={} \
          prep={ZERO_TIME} read_parse={ZERO_TIME} first={ZERO_TIME} second={ZERO_TIME} \
          project={ZERO_TIME} assembly={ZERO_TIME} admission={ZERO_TIME} \
-         bound_proofs={ZERO_TIME} literal_positions={} certified_pairs={} \
+         bound_proofs={} literal_positions={} certified_pairs={} \
          requirement_programs={} requirement_bindings={} visit_projects={}",
         usize::from(totals.calls),
         usize::from(totals.requests),
@@ -133,6 +133,7 @@ where
         usize::from(latest.productive),
         usize::from(latest.empty),
         usize::from(latest.refused_files),
+        usize::from(latest.bound_proofs),
         usize::from(latest.literal_positions),
         usize::from(latest.certified),
         usize::from(latest.requirement_programs),

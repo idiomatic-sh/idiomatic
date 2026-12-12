@@ -551,6 +551,8 @@ pub(super) struct BatchCounters {
     pub(super) requirement_programs: Count,
     /// Prepared requirement bindings counted during `ScanWorkers::share`.
     pub(super) requirement_bindings: Count,
+    /// Certified exact witness roots proved during `ScanWorkers::share`.
+    pub(super) bound_proofs: Count,
     /// Cache read/publish failure reasons surfaced into `RoundTally::reasons`.
     pub(super) cache_reasons: BTreeMap<SessionFailureReason, Count>,
 }

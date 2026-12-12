@@ -2,9 +2,18 @@
 
 use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
 use crate::load::types::CompactCatalog;
-use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal};
+use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, PlanEmit, RuleCut};
 use ryo_relations::{FactForm, Relation, RelationName, RowScope, TreeReading};
+
+/// Whether a local file step lies on a gate-required path or a deferred tail-only path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BindStepReach {
+    /// Step is required along the `Gate` chain feeding `emit` or a split crossing.
+    Gate,
+    /// Step is only reachable through non-gate inputs (such as an `Antijoin`/`Difference` RHS).
+    Tail,
+}
 
 /// Catalog metadata queried for one base relation during binding classification.
 pub(crate) struct CatalogFacts {
@@ -17,11 +26,22 @@ pub(crate) struct CatalogFacts {
 }
 
 /// Candidate filled catalog relation collected before demand extraction from the merged plan.
+#[derive(Clone, Copy)]
 pub(crate) struct FilledCandidate {
     /// Lowered relation input slot for matching `InputDemand.input`.
     pub input: RelationInput,
     /// Built-in catalog relation.
     pub relation: Relation,
+    /// Whether this relation is needed on a gate-required path or only on a deferred tail path.
+    pub reach: BindStepReach,
+}
+
+/// Optional gate-vs-tail tree-need split allocated only when tail tree needs are non-empty.
+pub(crate) struct TailTreeSplit {
+    /// Tree needs on gate-required file paths.
+    pub gate_tree: Box<[TreeNeed]>,
+    /// Tree needs read only on deferred tail file paths.
+    pub tail_tree: Box<[TreeNeed]>,
 }
 
 /// Surviving binding awaiting merged `Lower::logical` + `Prepare::prepare`.
@@ -34,12 +54,14 @@ pub(crate) struct PreparedAttempt {
     pub cut: RuleCut,
     /// Emit descriptor from the lowered rule.
     pub emit: PlanEmit,
-    /// Filled catalog relations selected during file steps.
+    /// Filled catalog relations selected during file steps, each tagged with its gate vs tail reach.
     pub filled: Vec<FilledCandidate>,
     /// Language-declared relations selected during file steps.
     pub declared: Vec<RelationName>,
     /// Canonical tree needs of selected file steps.
     pub tree: Box<[TreeNeed]>,
+    /// Optional gate-vs-tail tree-need split (absent when `gate_tree == tree`).
+    pub tail_tree_split: Option<TailTreeSplit>,
     /// Hosted declarations read during selected file steps.
     pub hosted: Vec<HostedNumber>,
     /// Crossing filter keys interned into the lent owner dictionary.
@@ -52,4 +74,8 @@ pub(crate) struct BindAccum<'a> {
     pub merge_plan: Option<&'a CompactCatalog>,
     /// Classified ordinary inputs indexed by relation input.
     pub inputs: Vec<InputSource>,
+    /// Reusable step-reach classification buffer across bindings.
+    pub reach_buf: Vec<BindStepReach>,
+    /// Reusable DFS work stack for step-reach classification across bindings.
+    pub stack_buf: Vec<StepNumber>,
 }

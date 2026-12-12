@@ -87,7 +87,7 @@ fn build_local_programs() -> ryo_programs::Programs {
         0_u32,
         &["span"],
     );
-    // Rule 1 (B4 Option A): filtering Select over Function runs through operators (never certified).
+    // Rule 1 (C3a): exhaustively-captured filtering Select over unique-key Function certifies ExactCandidate.
     let rule_select = local_planned_rule(
         1_u32,
         vec![
@@ -182,7 +182,7 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             ProjectNotes::Unwanted,
         );
         res_alpha.status.expect("alpha scan ok");
-        assert_eq!(res_alpha.counters.certified, RuleCount::from(1_u64));
+        assert_eq!(res_alpha.counters.certified, RuleCount::from(2_u64));
         assert_rows(&answers_alpha.rules[0].answer, 2_usize, "certified rule 0");
         assert_rows(&answers_alpha.rules[1].answer, 1_usize, "select rule 1");
         assert!(matches!(

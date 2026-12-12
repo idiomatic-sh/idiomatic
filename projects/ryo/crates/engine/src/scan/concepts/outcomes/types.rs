@@ -167,6 +167,8 @@ pub struct OpenCounters {
     pub requirement_bindings: Count,
     /// Requirement programs inserted on cache misses.
     pub requirement_programs: Count,
+    /// Certified exact witness roots proved during screen preparation.
+    pub bound_proofs: Count,
 }
 
 /// Accumulated per-file counters returned by `Scan::scan` on both `Ok` and `Err` statuses.

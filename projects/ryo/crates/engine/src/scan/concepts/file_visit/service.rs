@@ -475,6 +475,7 @@ where
         let mut cut_bindings: FxHashSet<BindingPlace> = FxHashSet::default();
         let mut total_bindings = 0_usize;
         let mut total_programs = 0_usize;
+        let mut total_bound_proofs = 0_usize;
 
         for target in inputs.targets {
             let _inserted = target_languages.insert(target.language);
@@ -493,6 +494,7 @@ where
                 if let Some(group) = self.prepare_group(key, &places, &inputs, &snapshot) {
                     total_bindings += usize::from(group.requirement_bindings);
                     total_programs += usize::from(group.requirement_programs);
+                    total_bound_proofs += usize::from(group.screens.certified_roots());
                     cut_bindings.extend(group.cut_places.iter().copied());
                     let _old = groups.insert(key, group);
                 }
@@ -512,6 +514,7 @@ where
             open_counters: OpenCounters {
                 requirement_bindings: Count::from(total_bindings),
                 requirement_programs: Count::from(total_programs),
+                bound_proofs: Count::from(total_bound_proofs),
             },
         }
     }
@@ -792,8 +795,16 @@ fn accumulate_binding_demand<H>(
             // Declared relation is unknown to all registered languages; nothing to materialize.
         }
     }
-    for &need in reads
-        .tree
+    for &need in &reads.tree {
+        match need {
+            TreeNeed::Fields => accum.demand.needs_fields = Presence::Present,
+            TreeNeed::Render => accum.demand.needs_native = Presence::Present,
+            TreeNeed::Words => {}
+        }
+    }
+    let gate_tree = ryo_programs::gate_reads(&group.bound, binding_num)
+        .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
+    for &need in gate_tree
         .iter()
         .chain(group.screens.tree_needs(binding_num).iter())
     {

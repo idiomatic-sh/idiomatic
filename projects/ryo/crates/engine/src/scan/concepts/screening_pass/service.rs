@@ -15,7 +15,9 @@ use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ScanScratch, ScanScratchCore,
 };
-use crate::scan::concepts::upfront_fill::service::{fill_group_upfront, sync_group_fact_cache};
+use crate::scan::concepts::upfront_fill::service::{
+    fill_group_upfront, fill_surviving_tail_engine_and_project, sync_group_fact_cache,
+};
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
 use crate::screen::interface::Screen;
@@ -27,10 +29,11 @@ use ryo_language::{
 };
 use ryo_operators::FieldWords;
 use ryo_plan::{BindingNumber, RuleCut};
+use ryo_programs::TreeNeed;
 use ryo_relations::{LanguageName, NO_SYMBOL};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes, TextId};
 use ryo_table::{Count, Tables};
-use ryo_tree::{FileTree, Locate, TreeRead as _};
+use ryo_tree::{FileTree, Locate, Presence, TreeRead as _};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -66,6 +69,27 @@ impl ScreenedFile {
     #[must_use = "Inspect screened verdicts to skip, certify, or evaluate each binding."]
     pub(crate) fn rules(&self) -> &[ScreenedRule] {
         self.as_ref()
+    }
+}
+
+/// Builds an [`UpfrontFillContext`] for either pre-checks upfront fills or post-checks tail fills.
+fn build_fill_ctx<'a, P, O>(
+    catalog: &'a crate::scan::concepts::file_relations::types::CatalogSnapshot,
+    group: &'a PreparedGroup,
+    entries: &'a [GroupRuleEntry],
+    binding_nums: &'a [BindingNumber],
+    verdicts: &'a [Verdict],
+    ctx: &'a GroupScreenContext<'a, P, O>,
+) -> UpfrontFillContext<'a, P, O> {
+    UpfrontFillContext {
+        catalog,
+        group,
+        entries,
+        binding_nums,
+        verdicts,
+        language_name: ctx.language_name,
+        source_bytes: Count::from(<&[u8]>::from(ctx.source_bytes).len()),
+        file: ctx.file,
     }
 }
 
@@ -309,12 +333,31 @@ where
         }
     }
 
+    /// Reports whether any active binding in `group` requires projected position words on its
+    /// gate-required path or compiled screen clauses/proofs.
+    fn group_needs_position_words(group: &PreparedGroup, entries: &[GroupRuleEntry]) -> Presence {
+        let needed = entries.iter().any(|entry| {
+            let gate_needs_words = ryo_programs::gate_reads(&group.bound, entry.binding)
+                .is_ok_and(|gate| gate.gate_tree.contains(&TreeNeed::Words));
+            gate_needs_words
+                || group
+                    .screens
+                    .tree_needs(entry.binding)
+                    .contains(&TreeNeed::Words)
+        });
+        if needed {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+
     /// Resets the per-group fact cache and refreshes per-file field and position word projections.
-    fn prepare_group_projections<S, P, O, F>(
+    fn prepare_group_projections<S, F>(
         &self,
         catalog_len: Count,
         group: &PreparedGroup,
-        ctx: &GroupScreenContext<'_, P, O>,
+        words_source: Option<FileBytes<'_>>,
         worker_group: &mut GroupWorkerState<S>,
         lend: &FileLend<'_, '_, F>,
         proj_bufs: &mut GroupProjectionBuffers<'_>,
@@ -338,12 +381,16 @@ where
             &mut worker_group.dictionary,
             proj_bufs.file_field_words,
         );
-        self.project_position_words(
-            lend,
-            ctx.source_bytes,
-            &mut worker_group.dictionary,
-            proj_bufs.position_words,
-        );
+        if let Some(source_bytes) = words_source {
+            self.project_position_words(
+                lend,
+                source_bytes,
+                &mut worker_group.dictionary,
+                proj_bufs.position_words,
+            );
+        } else {
+            proj_bufs.position_words.clear();
+        }
         vocab
     }
 
@@ -496,14 +543,16 @@ where
         };
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
         let mut verdicts = vec![Verdict::Run; binding_nums.len()];
+        let words_source = (Self::group_needs_position_words(group, entries) == Presence::Present)
+            .then_some(ctx.source_bytes);
         let vocab = {
             let Some(worker_group) = core.groups.get_mut(&key) else {
                 return;
             };
-            self.prepare_group_projections::<S, P, O, F>(
+            self.prepare_group_projections::<S, F>(
                 Count::from(catalog.all.len()),
                 group,
-                ctx,
+                words_source,
                 worker_group,
                 lend,
                 &mut GroupProjectionBuffers {
@@ -557,16 +606,7 @@ where
             FileLend::Lent(num_file) => Some(num_file),
             FileLend::NotLent => None,
         };
-        let fill_ctx = UpfrontFillContext {
-            catalog,
-            group,
-            entries,
-            binding_nums: &binding_nums,
-            verdicts: &verdicts,
-            language_name: ctx.language_name,
-            source_bytes: Count::from(<&[u8]>::from(ctx.source_bytes).len()),
-            file: ctx.file,
-        };
+        let fill_ctx = build_fill_ctx(catalog, group, entries, &binding_nums, &verdicts, ctx);
         fill_group_upfront(&fill_ctx, lent_file, worker_group);
         self.instruments.leave(fill_start, &[]);
 
@@ -578,6 +618,8 @@ where
             worker_group,
             &mut verdicts,
         );
+        let post_fill_ctx = build_fill_ctx(catalog, group, entries, &binding_nums, &verdicts, ctx);
+        fill_surviving_tail_engine_and_project(&post_fill_ctx, worker_group);
         core.last_distinct_pairs = Count::from(
             usize::from(core.last_distinct_pairs)
                 .saturating_add(usize::from(counts.distinct_pairs)),

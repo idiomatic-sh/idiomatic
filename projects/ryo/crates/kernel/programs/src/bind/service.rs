@@ -3,15 +3,18 @@
 use super::interface::Bind;
 use super::types::{
     BindEntry, BindLanguage, BindRequest, BoundCrossing, BoundEmit, BoundPrograms, BoundRule,
-    BoundState, InputSource, RuleReads,
+    BoundState, GateReads, InputSource, RuleReads, TailSplit,
 };
 use crate::bind::concepts::classification::service::{
-    BaseScanAction, NeedState, StepScan, classify_catalog_base, collect_tree_needs, new_step_scan,
+    BaseScanAction, CatalogBaseSpec, NeedState, StepScan, classify_catalog_base,
+    classify_step_reach_into, collect_tail_tree_needs, collect_tree_flags, new_step_scan,
     scan_non_catalog_base_step,
 };
-use crate::bind::concepts::classification::types::{BindAccum, CatalogFacts, PreparedAttempt};
+use crate::bind::concepts::classification::types::{
+    BindAccum, BindStepReach, CatalogFacts, PreparedAttempt, TailTreeSplit,
+};
 use crate::bind::concepts::merge::service::{
-    effective_cut, intern_crossings, publish_entries, relation_index, step_phase,
+    PublishedEntry, effective_cut, intern_crossings, publish_entries, relation_index, step_phase,
 };
 use crate::bind::concepts::merge::types::{BindingSlot, MergedBuild, StepPhase};
 use crate::load::service::{
@@ -86,7 +89,7 @@ impl<E: BindEnv> BindService<E> {
         }
     }
 
-    /// Scan the selected file steps of one binding and classify its inputs.
+    /// Scan the selected file steps of one binding and classify its inputs into gate vs tail paths.
     fn scan_binding_steps(
         &self,
         plan: &CompactCatalog,
@@ -94,8 +97,21 @@ impl<E: BindEnv> BindService<E> {
         worker: &WorkerRule,
         cut: &RuleCut,
         language: BindLanguage<'_>,
-        inputs: &mut [InputSource],
+        accum: &mut BindAccum<'_>,
     ) -> Result<StepScan, RuleRefusal> {
+        let RuleEmit::Written(emit_info) = &planned.emit else {
+            return Err(RuleRefusal::Plan(ryo_plan::PlanError::MissingEmit));
+        };
+        let reach_map = classify_step_reach_into(
+            plan,
+            planned,
+            worker,
+            cut,
+            emit_info.step,
+            &mut accum.reach_buf,
+            &mut accum.stack_buf,
+        );
+        let inputs = &mut accum.inputs;
         let mut scan = new_step_scan();
         for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
             if step_phase(planned, cut, worker.slice, Count::from(step_index)) != StepPhase::File {
@@ -104,9 +120,13 @@ impl<E: BindEnv> BindService<E> {
             let Some(call) = compact_step_call(plan, pool_idx) else {
                 continue;
             };
+            let reach = reach_map.get(Count::from(step_index));
             match call {
                 OperatorCall::RenderSyntax(_) | OperatorCall::FitsRendered(_) => {
-                    scan.render = NeedState::Needed;
+                    scan.all_tree.render = NeedState::Needed;
+                    if reach == BindStepReach::Gate {
+                        scan.gate_tree.render = NeedState::Needed;
+                    }
                 }
                 OperatorCall::Base(input) => {
                     if let BaseScanAction::NeedsCatalog(relation) =
@@ -128,11 +148,14 @@ impl<E: BindEnv> BindService<E> {
                             continue;
                         }
                         classify_catalog_base(
-                            &facts,
-                            language,
-                            *input,
-                            relation,
-                            &plan_rel.name,
+                            CatalogBaseSpec {
+                                facts: &facts,
+                                language,
+                                input: *input,
+                                relation,
+                                name: &plan_rel.name,
+                                reach,
+                            },
                             inputs,
                             &mut scan,
                         )?;
@@ -207,9 +230,18 @@ impl<E: BindEnv> BindService<E> {
             return Err(RuleRefusal::NoEngineSchema);
         }
         let cut = effective_cut(planned, worker.slice);
-        let scan =
-            self.scan_binding_steps(plan, planned, worker, &cut, language, &mut accum.inputs)?;
-        let tree = collect_tree_needs(&scan);
+        let scan = self.scan_binding_steps(plan, planned, worker, &cut, language, accum)?;
+        let tree = collect_tree_flags(scan.all_tree);
+        let tail_tree_split = if scan.all_tree == scan.gate_tree {
+            None
+        } else {
+            let gate_tree = collect_tree_flags(scan.gate_tree);
+            let tail_tree = collect_tail_tree_needs(&tree, &gate_tree);
+            Some(TailTreeSplit {
+                gate_tree,
+                tail_tree,
+            })
+        };
         let crossings = intern_crossings(&cut, words);
         Ok(PreparedAttempt {
             rule: worker.rule,
@@ -219,6 +251,7 @@ impl<E: BindEnv> BindService<E> {
             filled: scan.filled,
             declared: scan.declared,
             tree,
+            tail_tree_split,
             hosted: scan.hosted,
             crossings,
         })
@@ -322,6 +355,8 @@ impl<E: BindEnv> Bind for BindService<E> {
         let mut accum = BindAccum {
             merge_plan: active_plan,
             inputs: vec![InputSource::Absent; relation_count],
+            reach_buf: Vec::new(),
+            stack_buf: Vec::new(),
         };
         let mut slots = Vec::with_capacity(request.bindings.len());
         let mut attempts: Vec<PreparedAttempt> = Vec::new();
@@ -374,15 +409,15 @@ impl<E: BindEnv> Bind for BindService<E> {
             }
         };
 
-        let entries = publish_entries(
+        let published = publish_entries(
             slots,
             attempts,
             &build.prepared,
             &build.nodes,
             build.dense_ordinals.as_deref(),
         );
-        for entry in &entries {
-            let outcome = if entry.result.is_ok() {
+        for item in &published {
+            let outcome = if item.entry.result.is_ok() {
                 ProgramsOutcome::Accepted.into()
             } else {
                 ProgramsOutcome::Refused.into()
@@ -390,12 +425,16 @@ impl<E: BindEnv> Bind for BindService<E> {
             self.instruments
                 .outcome(ProgramsPoint::BindRule.into(), outcome);
         }
-        let accepted_count =
-            Count::from(entries.iter().filter(|entry| entry.result.is_ok()).count());
+        let accepted_count = Count::from(
+            published
+                .iter()
+                .filter(|item| item.entry.result.is_ok())
+                .count(),
+        );
         let final_plan = build
             .prepared
             .unwrap_or_else(|_| Arc::new(PreparedProgram::default()));
-        let bound = bound_programs_shared(final_plan, build.nodes, accum.inputs, entries);
+        let bound = bound_programs_shared(final_plan, build.nodes, accum.inputs, published);
         self.instruments.leave(
             bind_start,
             &row_counts(Count::from(request.bindings.len()), accepted_count),
@@ -507,30 +546,50 @@ pub fn bound_programs(
     inputs: Vec<InputSource>,
     bindings: Vec<BindEntry>,
 ) -> BoundPrograms {
-    bound_programs_shared(Arc::new(plan), nodes, inputs, bindings)
+    let published = bindings
+        .into_iter()
+        .map(|entry| PublishedEntry {
+            entry,
+            tail_split: None,
+        })
+        .collect();
+    bound_programs_shared(Arc::new(plan), nodes, inputs, published)
 }
 
-/// Internal constructor accepting a shared `Arc<PreparedProgram>`.
+/// Internal constructor accepting a shared `Arc<PreparedProgram>` and optional sparse gate-vs-tail splits.
 fn bound_programs_shared(
     plan: Arc<PreparedProgram>,
     nodes: StepNodes,
     inputs: Vec<InputSource>,
-    bindings: Vec<BindEntry>,
+    bindings: Vec<PublishedEntry>,
 ) -> BoundPrograms {
     let mut refusals = BTreeMap::new();
     let mut bound_rules = Vec::new();
+    let mut tail_splits = Vec::new();
     let mut bound_index = BTreeMap::new();
     let mut grouped: BTreeMap<RuleOrdinal, Vec<BindingNumber>> = BTreeMap::new();
-    for entry in bindings {
-        match entry.result {
+    for item in bindings {
+        match item.entry.result {
             Ok(rule) => {
                 let pos = Count::from(bound_rules.len());
                 bound_rules.push(rule);
-                let _prev = bound_index.insert(entry.binding, pos);
-                grouped.entry(entry.rule).or_default().push(entry.binding);
+                if let Some(split) = item.tail_split {
+                    tail_splits.push(TailSplit {
+                        position: pos,
+                        gate_filled: split.gate_filled,
+                        tail_filled: split.tail_filled,
+                        gate_tree: split.gate_tree,
+                        tail_tree: split.tail_tree,
+                    });
+                }
+                let _prev = bound_index.insert(item.entry.binding, pos);
+                grouped
+                    .entry(item.entry.rule)
+                    .or_default()
+                    .push(item.entry.binding);
             }
             Err(refusal) => {
-                let _prev = refusals.insert(entry.binding, refusal);
+                let _prev = refusals.insert(item.entry.binding, refusal);
             }
         }
     }
@@ -544,6 +603,7 @@ fn bound_programs_shared(
         inputs,
         refusals,
         bound_rules,
+        tail_splits,
         bound_index,
         by_rule,
     })
@@ -612,6 +672,44 @@ pub fn reads(
     let state = bound_programs.as_ref();
     if let Some(&position) = state.bound_index.get(&binding) {
         return Ok(&std::ops::Index::index(&state.bound_rules, usize::from(position)).reads);
+    }
+    Err(std::ops::Index::index(&state.refusals, &binding))
+}
+
+/// Lends the binding's gate-required versus tail-only read partition or its retained refusal.
+///
+/// # Errors
+///
+/// Returns the retained [`RuleRefusal`] when this binding was refused at load or bind time.
+///
+/// # Panics
+///
+/// Panics if `binding` was not part of `bound_programs`.
+pub fn gate_reads(
+    bound_programs: &BoundPrograms,
+    binding: BindingNumber,
+) -> Result<GateReads<'_>, &RuleRefusal> {
+    let state = bound_programs.as_ref();
+    if let Some(&position) = state.bound_index.get(&binding) {
+        if let Ok(idx) = state
+            .tail_splits
+            .binary_search_by_key(&position, |split| split.position)
+            && let Some(split) = state.tail_splits.get(idx)
+        {
+            return Ok(GateReads {
+                gate_filled: &split.gate_filled,
+                tail_filled: &split.tail_filled,
+                gate_tree: &split.gate_tree,
+                tail_tree: &split.tail_tree,
+            });
+        }
+        let reads = &std::ops::Index::index(&state.bound_rules, usize::from(position)).reads;
+        return Ok(GateReads {
+            gate_filled: &reads.filled,
+            tail_filled: &[],
+            gate_tree: &reads.tree,
+            tail_tree: &[],
+        });
     }
     Err(std::ops::Index::index(&state.refusals, &binding))
 }

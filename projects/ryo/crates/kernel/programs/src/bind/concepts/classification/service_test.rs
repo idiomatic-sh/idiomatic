@@ -1,7 +1,7 @@
 //! Unit tests for file-step input classification, tree needs, and unclaimed/refusal semantics.
 
 use crate::bind::interface::Bind as _;
-use crate::bind::service::{BindEnv, BindService, bindings, emit, input, node, reads};
+use crate::bind::service::{BindEnv, BindService, bindings, emit, gate_reads, input, node, reads};
 use crate::bind::types::{BindLanguage, BindRequest, InputSource, TreeNeed};
 use crate::cases::{
     MockLower, MockPrepare, base, bind_with, build_programs, catalog_rel, local_rule, lock,
@@ -438,4 +438,87 @@ fn file_slice_accepts_sliced_project_catalog_relation_as_project_input() {
         input(&bound, RelationInput::from(0_u32)),
         InputSource::Project(RelationName::from("module-identity".to_owned()))
     );
+}
+
+#[test]
+fn tail_antijoin_partitions_gate_versus_tail_filled_and_tree_reads() {
+    use ryo_operators::AntijoinArguments;
+
+    let ord = RuleOrdinal::from(0_u32);
+    let b0 = BindingNumber(Count::from(0_usize));
+    let loaded = build_programs(
+        vec![
+            catalog_rel(Relation::Function),
+            catalog_rel(Relation::SyntaxTree),
+            catalog_rel(Relation::Comment),
+            catalog_rel(Relation::FilesystemLine),
+        ],
+        vec![local_rule(
+            ord,
+            vec![
+                base(0), // step 0: Function (gate)
+                base(1), // step 1: SyntaxTree (tail-only -> Words)
+                base(2), // step 2: Comment (tail-only -> filled)
+                base(3), // step 3: FilesystemLine (tail-only -> engine filled)
+                OperatorCall::Antijoin(AntijoinArguments {
+                    left: StepNumber::from(0_usize),
+                    right: StepNumber::from(2_usize),
+                    left_on: vec![ColumnName::from("id".to_owned())],
+                    right_on: vec![ColumnName::from("id".to_owned())],
+                }),
+            ],
+            4,
+        )],
+    );
+    let lang = sample_language();
+    let workers = [ordinary_worker(ord, b0)];
+    let bound = bind_with(
+        &loaded,
+        BindLanguage::Claimed(&lang),
+        &workers,
+        MockPrepare::default(),
+    );
+    let all_reads = reads(&bound, b0).expect("binding succeeds");
+    let gate = gate_reads(&bound, b0).expect("gate_reads succeeds");
+
+    // Full reads still cover every file step (for walker needs and partial-read checks).
+    assert!(
+        all_reads
+            .filled
+            .iter()
+            .any(|read| read.relation == Relation::Function)
+    );
+    assert!(
+        all_reads
+            .filled
+            .iter()
+            .any(|read| read.relation == Relation::Comment)
+    );
+    assert!(
+        all_reads
+            .filled
+            .iter()
+            .any(|read| read.relation == Relation::FilesystemLine)
+    );
+    assert!(all_reads.tree.contains(&TreeNeed::Words));
+
+    // Gate partition includes ONLY Function; tail-only Comment, FilesystemLine, and Words are deferred!
+    assert_eq!(gate.gate_filled.len(), 1_usize);
+    assert_eq!(gate.gate_filled[0].relation, Relation::Function);
+    assert!(
+        gate.tail_filled
+            .iter()
+            .any(|read| read.relation == Relation::Comment)
+    );
+    assert!(
+        gate.tail_filled
+            .iter()
+            .any(|read| read.relation == Relation::FilesystemLine)
+    );
+    assert!(
+        gate.gate_tree.is_empty(),
+        "tail-only SyntaxTree read must not leak into gate_tree: {:?}",
+        gate.gate_tree
+    );
+    assert_eq!(gate.tail_tree, &[TreeNeed::Words]);
 }

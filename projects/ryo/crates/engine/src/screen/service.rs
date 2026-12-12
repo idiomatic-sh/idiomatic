@@ -151,6 +151,63 @@ fn io_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
     ]
 }
 
+/// Collects per-binding tree needs combining `gate_tree`, clause needs, and exact-certificate word demand.
+fn collect_binding_tree_needs(
+    program: &WitnessProgram,
+    bound: &BoundPrograms,
+    witness_bindings: &[AdmittedBinding],
+    extra_tree_needs: &FxHashMap<BindingNumber, Vec<TreeNeed>>,
+) -> FxHashMap<BindingNumber, Box<[TreeNeed]>> {
+    let mut tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>> =
+        FxHashMap::with_capacity_and_hasher(witness_bindings.len(), rustc_hash::FxBuildHasher);
+    for item in witness_bindings {
+        let Ok(gate) = ryo_programs::gate_reads(bound, item.binding) else {
+            continue;
+        };
+        let mut need_fields = false;
+        let mut need_render = false;
+        let mut need_words = false;
+        let mut record = |need: TreeNeed| match need {
+            TreeNeed::Fields => need_fields = true,
+            TreeNeed::Render => need_render = true,
+            TreeNeed::Words => need_words = true,
+        };
+        for &need in gate.gate_tree {
+            record(need);
+        }
+        if let Some(extra) = extra_tree_needs.get(&item.binding) {
+            for &need in extra {
+                record(need);
+            }
+        }
+        if !need_words
+            && program.by_binding.get(&item.binding).is_some_and(|plan| {
+                plan.roots.iter().any(|root_idx| {
+                    program
+                        .exact
+                        .binary_search_by_key(root_idx, |cert| cert.root)
+                        .is_ok()
+                })
+            })
+        {
+            need_words = true;
+        }
+        let count = usize::from(need_fields) + usize::from(need_render) + usize::from(need_words);
+        let mut merged = Vec::with_capacity(count);
+        if need_fields {
+            merged.push(TreeNeed::Fields);
+        }
+        if need_render {
+            merged.push(TreeNeed::Render);
+        }
+        if need_words {
+            merged.push(TreeNeed::Words);
+        }
+        let _old = tree_needs.insert(item.binding, merged.into_boxed_slice());
+    }
+    tree_needs
+}
+
 impl<E: ScreenEnv> Screen for ScreenService<E> {
     fn prepare_screens(
         &self,
@@ -232,23 +289,15 @@ impl<E: ScreenEnv> Screen for ScreenService<E> {
         let rows_start = self
             .instruments
             .enter(ScreenPoint::PrepareRowsAndSkips.into());
-        let asked_first = self.compiler.collect_asked_first(&program);
-        let mut tree_needs: FxHashMap<BindingNumber, Box<[TreeNeed]>> = FxHashMap::default();
-        for item in &witness_bindings {
-            let Ok(reads) = ryo_programs::reads(bound, item.binding) else {
-                continue;
-            };
-            let mut merged = BTreeSet::new();
-            for &need in &reads.tree {
-                let _inserted = merged.insert(need);
-            }
-            if let Some(extra) = prepared_clauses.extra_tree_needs.get(&item.binding) {
-                for &need in extra {
-                    let _inserted = merged.insert(need);
-                }
-            }
-            let _old = tree_needs.insert(item.binding, merged.into_iter().collect());
-        }
+        let asked_first = self
+            .compiler
+            .collect_asked_first(&program, bound, &witness_bindings);
+        let tree_needs = collect_binding_tree_needs(
+            &program,
+            bound,
+            &witness_bindings,
+            &prepared_clauses.extra_tree_needs,
+        );
         let rows_counts = out_count(Count::from(program.roots.len()));
         self.instruments.leave(rows_start, &rows_counts);
 
@@ -512,6 +561,12 @@ impl Screens {
     #[must_use = "Read the requirement_programs count into owner preparation counters."]
     pub fn requirement_programs(&self) -> Count {
         self.requirement_programs
+    }
+
+    /// Number of exact root certificates proved during this preparation.
+    #[must_use = "Read the certified_roots count into owner preparation bound_proofs counters."]
+    pub fn certified_roots(&self) -> Count {
+        Count::from(self.program.exact.len())
     }
 
     /// Runs the built-in contents pass directly so external `Clauses` strategies can delegate to it.

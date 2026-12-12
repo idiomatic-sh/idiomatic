@@ -70,10 +70,10 @@ pub(crate) fn build_upfront_relation_index(
     let mut eligible_set = BTreeSet::new();
     for dense_idx in 0_usize..count {
         let binding_num = BindingNumber(Count::from(dense_idx));
-        let Ok(reads) = ryo_programs::reads(bound, binding_num) else {
+        let Ok(gate) = ryo_programs::gate_reads(bound, binding_num) else {
             continue;
         };
-        for filled in &reads.filled {
+        for filled in gate.gate_filled {
             if is_upfront_relation(catalog, walk, filled.relation) == Presence::Present {
                 let _inserted = eligible_set.insert(filled.relation);
             }
@@ -92,11 +92,11 @@ pub(crate) fn build_upfront_relation_index(
     let mut bits = vec![UpfrontMaskWord(0_u64); count.saturating_mul(words_per_binding)];
     for dense_idx in 0_usize..count {
         let binding_num = BindingNumber(Count::from(dense_idx));
-        let Ok(reads) = ryo_programs::reads(bound, binding_num) else {
+        let Ok(gate) = ryo_programs::gate_reads(bound, binding_num) else {
             continue;
         };
         let base = dense_idx.saturating_mul(words_per_binding);
-        for filled in &reads.filled {
+        for filled in gate.gate_filled {
             if let Ok(pos) = relations.binary_search(&filled.relation)
                 && let Some(slot) = bits.get_mut(base.saturating_add(pos / 64_usize))
             {
@@ -188,10 +188,10 @@ pub(crate) fn collect_upfront_relations(
         if verdict == Verdict::Skip {
             continue;
         }
-        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
+        let Ok(gate) = ryo_programs::gate_reads(&group.bound, binding_num) else {
             continue;
         };
-        for filled in &reads.filled {
+        for filled in gate.gate_filled {
             let rel = filled.relation;
             if is_upfront_relation(catalog, &group.walk, rel) == Presence::Present
                 && seen.insert(rel)
@@ -367,6 +367,91 @@ pub(crate) fn sync_group_fact_cache<S, H>(
     let _old = groups.insert(target_key, target);
 }
 
+/// Populates one engine filesystem relation into `worker_group.fact_cache` if not already filled.
+fn fill_engine_if_absent<S, P, O>(
+    ctx: &UpfrontFillContext<'_, P, O>,
+    rel: Relation,
+    engine_kind: EngineRelationKind,
+    worker_group: &mut GroupWorkerState<S>,
+) where
+    S: Tables,
+{
+    let ord = ctx.catalog.number_of(rel);
+    if worker_group
+        .fact_cache
+        .slot(ord)
+        .and_then(OnceCell::get)
+        .is_some()
+    {
+        return;
+    }
+    let res = fill_engine_relation(
+        ctx.catalog,
+        EngineFillRequest {
+            kind: engine_kind,
+            relation: rel,
+            file_id: ctx.file.file,
+            read: ctx.file.read,
+            executable: ctx.file.executable,
+        },
+        &mut worker_group.buffers,
+        &mut worker_group.dictionary,
+    );
+    if engine_kind == EngineRelationKind::Line {
+        worker_group.lines_interned = Presence::Present;
+    }
+    if let Some(part) = res.partial {
+        worker_group.fact_cache.record_partial(rel, part);
+    }
+    if let Some(cell) = worker_group.fact_cache.slot(ord) {
+        let _set = cell.set(RelationSlot::Table(res.table));
+    }
+}
+
+/// Fills deferred tail-only engine or project-witness relations after `Screen::checks` ONLY for
+/// bindings that survived with `Verdict::Run` or `Verdict::Absent`.
+///
+/// Language-provided catalog relations remain lazy inside `PlanInputs::fill` and are never
+/// filled here.
+pub(crate) fn fill_surviving_tail_engine_and_project<S, P, O>(
+    ctx: &UpfrontFillContext<'_, P, O>,
+    worker_group: &mut GroupWorkerState<S>,
+) where
+    S: Tables,
+    P: ProjectTables,
+{
+    let mut seen: FxHashSet<Relation> = FxHashSet::default();
+    for (&verdict, &binding_num) in ctx.verdicts.iter().zip(ctx.binding_nums.iter()) {
+        if !matches!(verdict, Verdict::Run | Verdict::Absent) {
+            continue;
+        }
+        let Ok(gate) = ryo_programs::gate_reads(&ctx.group.bound, binding_num) else {
+            continue;
+        };
+        for filled in gate.tail_filled {
+            let rel = filled.relation;
+            if !seen.insert(rel) {
+                continue;
+            }
+            if let Some(engine_kind) = ctx.catalog.engine_kind(rel) {
+                fill_engine_if_absent(ctx, rel, engine_kind, worker_group);
+            } else if ctx.catalog.scope_of(rel) == RowScope::Project {
+                let ord = ctx.catalog.number_of(rel);
+                if worker_group
+                    .fact_cache
+                    .slot(ord)
+                    .and_then(OnceCell::get)
+                    .is_none()
+                {
+                    fill_project_witness(ctx.catalog, rel, ctx.entries, ctx.file, worker_group);
+                }
+            } else {
+                // Provider-filled tail relations fill lazily on first operator demand.
+            }
+        }
+    }
+}
+
 /// Fills all up-front engine, project witness, and language-provided catalog relations for one group.
 pub(crate) fn fill_group_upfront<S, P, O, F>(
     ctx: &UpfrontFillContext<'_, P, O>,
@@ -381,36 +466,7 @@ pub(crate) fn fill_group_upfront<S, P, O, F>(
     let mut provider_fills = Vec::new();
     for rel in upfront {
         if let Some(engine_kind) = ctx.catalog.engine_kind(rel) {
-            let ord = ctx.catalog.number_of(rel);
-            if worker_group
-                .fact_cache
-                .slot(ord)
-                .and_then(OnceCell::get)
-                .is_some()
-            {
-                continue;
-            }
-            let res = fill_engine_relation(
-                ctx.catalog,
-                EngineFillRequest {
-                    kind: engine_kind,
-                    relation: rel,
-                    file_id: ctx.file.file,
-                    read: ctx.file.read,
-                    executable: ctx.file.executable,
-                },
-                &mut worker_group.buffers,
-                &mut worker_group.dictionary,
-            );
-            if engine_kind == EngineRelationKind::Line {
-                worker_group.lines_interned = Presence::Present;
-            }
-            if let Some(part) = res.partial {
-                worker_group.fact_cache.record_partial(rel, part);
-            }
-            if let Some(cell) = worker_group.fact_cache.slot(ord) {
-                let _set = cell.set(RelationSlot::Table(res.table));
-            }
+            fill_engine_if_absent(ctx, rel, engine_kind, worker_group);
         } else if ctx.catalog.scope_of(rel) == RowScope::Project {
             fill_project_witness(ctx.catalog, rel, ctx.entries, ctx.file, worker_group);
         } else {

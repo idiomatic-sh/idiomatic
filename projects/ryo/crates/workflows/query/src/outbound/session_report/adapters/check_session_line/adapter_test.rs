@@ -64,6 +64,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
             productive: Count::from(2_usize),
             refused_files: Count::from(1_usize),
             refused: Count::from(2_usize),
+            bound_proofs: Count::from(7_usize),
             literal_positions: Count::from(11_usize),
             distinct_pairs: Count::from(12_usize),
             certified: Count::from(3_usize),
@@ -103,6 +104,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         total_rounds * 2_usize
     )));
     assert!(text.contains("prep=0.000000"));
+    assert!(text.contains("bound_proofs=7 "));
     assert!(text.contains("visit_projects=15"));
 
     let mut via_adapter = Vec::new();

@@ -266,15 +266,16 @@ fn compact_planned_rule_slice_phases() {
             text: KeyBytes::from(TextBytes::from(&b"k"[..])),
         }],
     );
+    let file_slice = RuleSlice::Sliced(FileSlice {
+        relations: vec![Relation::PackageDependency],
+        steps: vec![StepScope::PerFile, StepScope::PerFile],
+    });
     let compact_planned = crate::load::types::CompactPlannedRule {
         rule: ord,
         step_indices: Box::new([0_u32, 1_u32].map(crate::load::types::PoolStepIndex)),
         emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
         cut: split_cut.clone(),
-        slice: RuleSlice::Sliced(FileSlice {
-            relations: vec![Relation::PackageDependency],
-            steps: vec![StepScope::PerFile, StepScope::PerFile],
-        }),
+        slice: file_slice.clone(),
         scopes: vec![StepScope::PerFile, StepScope::CrossFile],
     };
     assert!(matches!(
@@ -311,15 +312,16 @@ fn bound_plan_shares_equal_steps() {
             text: KeyBytes::from(TextBytes::from(&b"k"[..])),
         }],
     );
+    let file_slice = RuleSlice::Sliced(FileSlice {
+        relations: vec![Relation::PackageDependency],
+        steps: vec![StepScope::PerFile, StepScope::PerFile],
+    });
     let planned = PlannedRule {
         rule: ord,
         steps: vec![base(0), base(1)],
         emit: RuleEmit::Written(simple_emit(StepNumber::from(1_usize))),
-        cut: split_cut.clone(),
-        slice: RuleSlice::Sliced(FileSlice {
-            relations: vec![Relation::PackageDependency],
-            steps: vec![StepScope::PerFile, StepScope::PerFile],
-        }),
+        cut: split_cut,
+        slice: file_slice,
         scopes: vec![StepScope::PerFile, StepScope::CrossFile],
     };
     let loaded = build_programs(
@@ -330,7 +332,7 @@ fn bound_plan_shares_equal_steps() {
         vec![planned],
     );
     let lower = MockLower::empty();
-    let [b_ord, b_lay] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
+    let [b_ord, b_lay] = [0_usize, 1].map(|idx| BindingNumber(Count::from(idx)));
     let lang = sample_language();
     let workers = [
         ordinary_worker(ord, b_ord),
@@ -345,36 +347,25 @@ fn bound_plan_shares_equal_steps() {
         },
     ];
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let bound =
-        BindService::<TestEnv>::new(lower.clone(), MockPrepare::default(), CatalogService, Off)
-            .bind(
-                &loaded,
-                BindRequest {
-                    language: BindLanguage::Claimed(&lang),
-                    bindings: &workers,
-                    kind_words: &[],
-                },
-                &mut words,
-            );
+    let binder =
+        BindService::<TestEnv>::new(lower.clone(), MockPrepare::default(), CatalogService, Off);
+    let req = BindRequest {
+        language: BindLanguage::Claimed(&lang),
+        bindings: &workers,
+        kind_words: &[],
+    };
+    let bound = binder.bind(&loaded, req, &mut words);
+    let (s0, s1) = (StepNumber::from(0_usize), StepNumber::from(1_usize));
     assert_eq!(bindings(&bound, ord), &[b_ord, b_lay]);
-    assert_eq!(
-        node(&bound, b_ord, StepNumber::from(0_usize)),
-        node(&bound, b_lay, StepNumber::from(0_usize))
-    );
-    assert_ne!(
-        node(&bound, b_ord, StepNumber::from(1_usize)),
-        node(&bound, b_lay, StepNumber::from(1_usize))
-    );
+    assert_eq!(node(&bound, b_ord, s0), node(&bound, b_lay, s0));
+    assert_ne!(node(&bound, b_ord, s1), node(&bound, b_lay, s1));
     assert!(
         matches!(cut(&bound, b_ord), RuleCut::Split(_)) && !crossings(&bound, b_ord).is_empty()
     );
     assert!(
         matches!(cut(&bound, b_lay), RuleCut::FileLocal) && crossings(&bound, b_lay).is_empty()
     );
-    assert_eq!(
-        emit(&bound, b_lay).node,
-        node(&bound, b_lay, StepNumber::from(1_usize))
-    );
+    assert_eq!(emit(&bound, b_lay).node, node(&bound, b_lay, s1));
     assert_eq!(
         lock(&lower.logical_calls)[0][1].given[0].alias,
         BaseAlias::from(7_u32)

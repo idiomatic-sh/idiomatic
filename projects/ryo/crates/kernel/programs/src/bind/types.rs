@@ -42,6 +42,34 @@ pub struct RuleReads {
     pub hosted: Box<[HostedNumber]>,
 }
 
+/// Partition of a binding's file reads into gate-required primary paths vs deferred tail-only paths.
+#[derive(Clone, Copy, Debug)]
+pub struct GateReads<'a> {
+    /// Filled catalog relations on gate-required paths (must be populated before emission is possible).
+    pub gate_filled: &'a [FilledRead],
+    /// Filled catalog relations read only on non-gate (e.g., `Antijoin`/`Difference` RHS) paths.
+    pub tail_filled: &'a [FilledRead],
+    /// Tree needs on gate-required paths.
+    pub gate_tree: &'a [TreeNeed],
+    /// Tree needs read only on non-gate (deferred tail) paths.
+    pub tail_tree: &'a [TreeNeed],
+}
+
+/// Owned gate-vs-tail read split stored sparsely only for bindings that actually defer tail reads.
+#[derive(Clone, Debug)]
+pub(crate) struct TailSplit {
+    /// Index into `BoundState::bound_rules` (sorted ascending for binary search).
+    pub position: Count,
+    /// Filled catalog relations on gate-required paths.
+    pub gate_filled: Box<[FilledRead]>,
+    /// Filled catalog relations read only on deferred tail paths.
+    pub tail_filled: Box<[FilledRead]>,
+    /// Tree needs on gate-required paths.
+    pub gate_tree: Box<[TreeNeed]>,
+    /// Tree needs read only on deferred tail paths.
+    pub tail_tree: Box<[TreeNeed]>,
+}
+
 /// One filled relation a rule reads.
 #[derive(Clone, Debug)]
 pub struct FilledRead {
@@ -154,6 +182,8 @@ pub(crate) struct BoundState {
     pub refusals: BTreeMap<BindingNumber, RuleRefusal>,
     /// Successful bound rules indexed by `bound_index`.
     pub bound_rules: Vec<BoundRule>,
+    /// Sparse gate-vs-tail read splits sorted by `position` (empty when no binding defers tail reads).
+    pub tail_splits: Vec<TailSplit>,
     /// Actual binding number to position in `bound_rules`.
     pub bound_index: BTreeMap<BindingNumber, Count>,
     /// Load ordinal to successful binding numbers in attempt order.
