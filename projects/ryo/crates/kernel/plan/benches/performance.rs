@@ -89,6 +89,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::lower::WidenReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::lower::NormalizeSelectReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::passes::ProbeAnalysisReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::passes::AxisExistsReplay>(&subject_dir)?;
     suite.finish()
 }
 

@@ -1,9 +1,9 @@
 //! Unit tests for downstream column-use reachability and axis exists marking.
 
-use crate::cases::single_pack;
+use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
-use crate::passes::concepts::axis_marks::service::{column_use, mark_axes};
+use crate::passes::concepts::axis_marks::service::{AxisMarks, column_use};
 use crate::passes::concepts::axis_marks::types::ColumnUse;
 use crate::passes::concepts::expressions::types::ColumnTarget;
 use crate::passes::concepts::reachability::types::Worked;
@@ -40,7 +40,13 @@ fn mark_axes_marks_ancestor_axis_when_related_is_unused() {
         ),
         ColumnUse::Unused
     );
-    let count = mark_axes(&mut expanded.steps);
+    let log = TestEventLog::default();
+    let owner = AxisMarks::new(log.clone());
+    let point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    let count = owner.mark_axes(&mut expanded.steps);
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(count.0, 1);
     assert!(matches!(
         calls(&expanded.steps)[axis_idx],

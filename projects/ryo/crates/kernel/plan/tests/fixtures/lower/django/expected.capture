@@ -29,3 +29,5 @@ KEY-SCAN	source=0	alias=$0	columns=id	kind=module
 WIDENED	columns=id,file,span
 DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=module
 DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=module
+AXIS	direction=Ancestor	exists=Marked
+AXIS	direction=Descendant	exists=Unmarked

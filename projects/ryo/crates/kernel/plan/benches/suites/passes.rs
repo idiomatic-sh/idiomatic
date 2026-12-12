@@ -492,3 +492,59 @@ impl ReplayCase<ryo_replay::RecordingKit> for ProbeAnalysisReplay {
         SemijoinsReplay::verify(expected, actual, checks);
     }
 }
+
+/// Restore an unmarked graph from a captured control query.
+fn control_passes(
+    capture: &Capture,
+    path: &str,
+    prefix: &str,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<PassesInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    let inputs = crate::suites::kind_check::control_inputs(capture, path)?;
+    let captured = capture_steps(&inputs)?;
+    Ok(Preparation {
+        prepared: PassesInput {
+            passes: PassesService::new(kit),
+            steps: captured.pack,
+        },
+        expected: expected_lines(capture, prefix)?,
+    })
+}
+
+/// Discarded ancestor identities permit existence tests. Returned descendants require all rows.
+pub(crate) struct AxisExistsReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for AxisExistsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.passes.axis-exists");
+    type Prepared = PassesInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = &'a Steps;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        control_passes(
+            capture,
+            "controls/axes.ryoql",
+            "AXIS\t",
+            kit.at_point("ryo_plan::passes::concepts::axis_marks::service::mark_axes"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        run_passes(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        for call in calls(actual) {
+            if let OperatorCall::Axis(axis) = call {
+                found.push(format!(
+                    "AXIS\tdirection={:?}\texists={:?}",
+                    axis.direction, axis.exists
+                ));
+            }
+        }
+        matches_rows(checks, "related-column-use", expected, &found);
+    }
+}

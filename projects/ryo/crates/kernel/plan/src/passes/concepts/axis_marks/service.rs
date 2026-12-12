@@ -11,6 +11,7 @@ use crate::passes::concepts::expressions::types::{ColumnTarget, MarkCount, Menti
 use crate::passes::concepts::reachability::service::{multiplicity_view, row_behavior};
 use crate::passes::concepts::reachability::types::{MultiplicityView, RowBehavior, Worked};
 use crate::passes::constants::RELATED_COLUMN;
+use instrumentation::Instruments;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
@@ -191,51 +192,67 @@ pub(crate) fn pushdown_axis_domains(steps: &mut Steps) -> MarkCount {
     MarkCount(patches.len())
 }
 
-/// Mark every eligible axis step whose `related` column is never read with `ExistsMark::Marked`.
-pub(crate) fn mark_axes(steps: &mut Steps) -> MarkCount {
-    let all_calls = calls(steps);
-    let mut blind_memo = vec![Worked::Open; all_calls.len()];
-    let mut used_memo = vec![Worked::Open; all_calls.len()];
-    let marks: Vec<StepNumber> = all_calls
-        .iter()
-        .enumerate()
-        .filter_map(|(place, step)| {
-            let OperatorCall::Axis(axis) = step else {
-                return None;
-            };
-            let direction = axis.direction;
-            if !matches!(
-                direction,
-                Direction::Ancestor | Direction::Descendant | Direction::NearestAncestor
-            ) {
-                return None;
-            }
-            let step_number = StepNumber::from(place);
-            if column_use(
-                steps,
-                &mut used_memo,
-                step_number,
-                ColumnTarget(RELATED_COLUMN),
-            ) == ColumnUse::Used
-            {
-                return None;
-            }
-            let admitted = multiplicity_view(steps, &mut blind_memo, step_number)
-                == MultiplicityView::Blind
-                || direction == Direction::NearestAncestor;
-            admitted.then_some(step_number)
-        })
-        .collect();
-    for &step_number in &marks {
-        if let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(step_number)) {
-            let mut next = *axis;
-            next.exists = ExistsMark::Marked;
-            let call = OperatorCall::Axis(next);
-            let next_inputs = step_inputs(steps, step_number);
-            replace(steps, step_number, call, next_inputs);
-        }
+/// Reduce eligible axis traversals to existence tests.
+#[derive(Debug)]
+pub(crate) struct AxisMarks<I> {
+    /// Shared with the pass sequence.
+    instruments: I,
+}
+impl<I: Instruments> AxisMarks<I> {
+    /// Bind the adapter once per planner.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    MarkCount(marks.len())
+
+    /// Mark every eligible axis step whose `related` column is never read with `ExistsMark::Marked`.
+    pub(crate) fn mark_axes(&self, steps: &mut Steps) -> MarkCount {
+        let point = concat!(module_path!(), stringify!(::mark_axes)).into();
+        self.instruments.measure(point, || {
+            let all_calls = calls(steps);
+            let mut blind_memo = vec![Worked::Open; all_calls.len()];
+            let mut used_memo = vec![Worked::Open; all_calls.len()];
+            let marks: Vec<StepNumber> = all_calls
+                .iter()
+                .enumerate()
+                .filter_map(|(place, step)| {
+                    let OperatorCall::Axis(axis) = step else {
+                        return None;
+                    };
+                    let direction = axis.direction;
+                    if !matches!(
+                        direction,
+                        Direction::Ancestor | Direction::Descendant | Direction::NearestAncestor
+                    ) {
+                        return None;
+                    }
+                    let step_number = StepNumber::from(place);
+                    if column_use(
+                        steps,
+                        &mut used_memo,
+                        step_number,
+                        ColumnTarget(RELATED_COLUMN),
+                    ) == ColumnUse::Used
+                    {
+                        return None;
+                    }
+                    let admitted = multiplicity_view(steps, &mut blind_memo, step_number)
+                        == MultiplicityView::Blind
+                        || direction == Direction::NearestAncestor;
+                    admitted.then_some(step_number)
+                })
+                .collect();
+            for &step_number in &marks {
+                if let Some(OperatorCall::Axis(axis)) = calls(steps).get(usize::from(step_number)) {
+                    let mut next = *axis;
+                    next.exists = ExistsMark::Marked;
+                    let call = OperatorCall::Axis(next);
+                    let next_inputs = step_inputs(steps, step_number);
+                    replace(steps, step_number, call, next_inputs);
+                }
+            }
+            MarkCount(marks.len())
+        })
+    }
 }
 
 /// Classify whether any consumer of `step` reads `column`.

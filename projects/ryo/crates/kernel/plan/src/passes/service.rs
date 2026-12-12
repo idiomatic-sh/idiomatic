@@ -2,7 +2,7 @@
 
 use crate::expansion::types::Steps;
 use crate::lower::constants::PlanPoint;
-use crate::passes::concepts::axis_marks::service::{mark_axes, pushdown_axis_domains};
+use crate::passes::concepts::axis_marks::service::{AxisMarks, pushdown_axis_domains};
 use crate::passes::concepts::expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::service::{
     SelectMarks, flatten_unions, mark_counts, mark_pushdowns,
@@ -15,6 +15,8 @@ use instrumentation::Instruments;
 pub struct PassesService<I> {
     /// Measuring adapter injected at construction.
     instruments: I,
+    /// Reduce traversals whose related column is unused.
+    axes: AxisMarks<I>,
     /// Owns the analysis and replacement of semijoin candidates.
     selects: SelectMarks<I>,
 }
@@ -27,6 +29,7 @@ impl<I> PassesService<I> {
         I: Instruments,
     {
         Self {
+            axes: AxisMarks::new(instruments.clone()),
             selects: SelectMarks::new(instruments.clone()),
             instruments,
         }
@@ -47,7 +50,7 @@ impl<I: Instruments> Passes for PassesService<I> {
 
         let axis_start = self.instruments.enter(PlanPoint::PassAxes.into());
         let marked_axes = MarkCount(
-            pushdown_axis_domains(steps).0 + mark_axes(steps).0 + mark_pushdowns(steps).0,
+            pushdown_axis_domains(steps).0 + self.axes.mark_axes(steps).0 + mark_pushdowns(steps).0,
         );
         self.instruments.leave(axis_start, &[marked_axes.into()]);
     }

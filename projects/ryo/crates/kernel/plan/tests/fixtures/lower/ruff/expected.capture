@@ -30,3 +30,5 @@ KEY-SCAN	source=0	alias=$0	columns=id	kind=bin-expr
 WIDENED	columns=id,file,span
 DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=bin-expr
 DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=bin-expr
+AXIS	direction=Ancestor	exists=Marked
+AXIS	direction=Descendant	exists=Unmarked

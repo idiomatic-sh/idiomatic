@@ -13,6 +13,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.passes.axis-exists" = "src/passes/concepts/axis_marks/service.rs"
 "plan.passes.probe-analysis" = "src/passes/concepts/reachability/service.rs"
 "plan.normalize-select" = "src/lower/concepts/canonical/service.rs"
 "plan.widen" = "src/lower/concepts/cse/service.rs"
@@ -46,6 +47,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.passes.axis-exists" = 1
 "plan.passes.probe-analysis" = 1
 "plan.normalize-select" = 1
 "plan.widen" = 1
@@ -131,6 +133,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
 
+# Only the descendant identity survives projection into the emitted rows.
+[[files]]
+path = "controls/axes.ryoql"
+roles = ["input"]
+sha256 = "a6b23a175186424d6a70c67a407ad6b9b5d6a9942b9a25ded65c89e5257f121c"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -150,7 +158,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "d1480ac67b6b528bdf726747bf88452001c0dd965aff5433075e39a0c1eeba68"
+sha256 = "6c692a26ea670e8c0b5e91156c26ac7c56a8aa445622f6f59516a2009dca4299"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -961,8 +969,51 @@ point = "ryo_plan::passes::concepts::reachability::service::find_probes"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.passes.axis-exists"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.passes"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::passes::concepts::axis_marks::service::mark_axes"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "plan.normalize-select" = ["written-scan", "normalized-scan"]
+"plan.passes.axis-exists" = ["related-column-use"]
 "plan.passes.probe-analysis" = ["archived-mark-counts", "semijoin-probe-sides"]
 "plan.widen" = ["widened-scans"]
 # The measured worker graph uses each captured binding once.
