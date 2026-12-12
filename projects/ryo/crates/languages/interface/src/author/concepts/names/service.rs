@@ -26,6 +26,39 @@ impl NameStart {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NamesService;
 
+/// Complete a composite name on the worker that requested its spelling.
+#[derive(Debug)]
+pub struct NameCompletionService<'i, I: instrumentation::Instruments> {
+    /// Borrowed from the current writer.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> NameCompletionService<'i, I> {
+    /// Bind composite name completion to this worker.
+    #[must_use = "use the bound service to complete the pending name"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Intern the pending text or reuse its existing symbol and release the duplicate bytes.
+    #[must_use = "the symbol identifies the completed spelling"]
+    pub fn end_name(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        from: NameStart,
+    ) -> Symbol {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NameCompletionService.end_name)
+            )),
+            || NamesService.end_name(symbols, source, from),
+        )
+    }
+}
+
 impl Names for NamesService {
     fn begin_name(&self, symbols: &Symbols) -> NameStart {
         let len = <&[u8]>::from(symbols.engine().derived.as_slice()).len();

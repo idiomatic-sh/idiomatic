@@ -225,11 +225,15 @@ fn push_tokens(tree: &Tree<'_>, symbols: &mut Symbols, at: Position, gap: &mut G
     }
 }
 
-/// The name of the text of the element at `at` as written, collapsing trivia to single spaces.
-pub(crate) fn collapsed(tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Symbol {
+/// Stage the spelling at `at` for the caller to finish, collapsing trivia to single spaces.
+pub(crate) fn stage_collapsed(
+    tree: &Tree<'_>,
+    symbols: &mut Symbols,
+    at: Position,
+) -> ryo_language::NameStart {
     let begun = NamesService.begin_name(symbols);
     push_tokens(tree, symbols, at, &mut Gap::Start);
-    NamesService.end_name(symbols, tree.source, begun)
+    begun
 }
 
 /// Whether an ancestor of the element at `at` is of `wanted` kind.

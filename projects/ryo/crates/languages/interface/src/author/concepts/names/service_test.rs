@@ -68,11 +68,28 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
         Offset::from(3_u32),
         Offset::from(5_u32),
     );
-    let made = NamesService.end_name(&mut symbols, source, start);
+    let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
+    let names = super::service::NameCompletionService::new(&kit);
+    let made = names.end_name(&mut symbols, source, start);
 
     let second_start = NamesService.begin_name(&symbols);
     NamesService.push_text(&mut symbols, NameText::from("ab.cd"));
-    let again = NamesService.end_name(&mut symbols, source, second_start);
+    let again = names.end_name(&mut symbols, source, second_start);
+    assert_eq!(
+        <&[u8]>::from(NamesService.derived_of(&symbols).as_slice()),
+        b"ab.cd",
+        "duplicate name releases only the staged suffix"
+    );
+    let point = instrumentation::PointName::from(
+        "ryo_language::author::concepts::names::service::NameCompletionService.end_name",
+    );
+    assert_eq!(
+        *kit.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [point, point],
+        "both insert and reuse reach the requesting worker"
+    );
 
     assert_eq!(
         SymbolTableService.text_of(&symbols, source, made),

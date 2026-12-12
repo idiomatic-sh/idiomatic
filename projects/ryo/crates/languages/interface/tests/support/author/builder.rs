@@ -276,6 +276,106 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
     }
 }
 
+use ryo_language::NameStart;
+use ryo_language::author::concepts::names::service::NameCompletionService;
+
+/// Complete a staged composite name after two prior internings.
+pub(crate) struct CompleteNameReplay;
+
+impl ReplayCase<RecordingKit> for CompleteNameReplay {
+    const OPERATION: OperationId = OperationId::new("language.names.complete");
+    type Prepared = (Symbols, [u8; 5], NameStart, ComponentKit);
+    type Expected = ([u8; 2], Vec<u8>, Vec<u8>);
+    type Output<'a> = (Symbol, &'a Symbols, &'a [u8]);
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let mut symbols = Symbols::default();
+        let source: [u8; 5] = capture.file("source.txt")?.try_into().map_err(|error| {
+            ReplayError::new(format!(
+                "expected two two-byte pieces and separator {error}"
+            ))
+        })?;
+        let bytes = ByteSlice::from(source.as_slice());
+        for member in ["prefix.txt", "existing.txt"] {
+            let word = std::str::from_utf8(capture.file(member)?)
+                .map_err(|error| ReplayError::new(error.to_string()))?;
+            let _prior =
+                SymbolTableService.intern_derived(&mut symbols, bytes, NameText::from(word));
+        }
+        let from = NamesService.begin_name(&symbols);
+        NamesService.push_span(
+            &mut symbols,
+            bytes,
+            Offset::from(0_u32),
+            Offset::from(2_u32),
+        );
+        NamesService.push_text(&mut symbols, NameText::from("."));
+        NamesService.push_span(
+            &mut symbols,
+            bytes,
+            Offset::from(3_u32),
+            Offset::from(5_u32),
+        );
+        let state = capture
+            .file("result.bin")?
+            .try_into()
+            .map_err(|error| ReplayError::new(format!("symbol and count {error}")))?;
+        let kit = kit.at_point(
+            "ryo_language::author::concepts::names::service::NameCompletionService.end_name",
+        );
+        Ok(Preparation {
+            prepared: (symbols, source, from, kit),
+            expected: (
+                state,
+                capture.file("spelling.txt")?.to_vec(),
+                capture.file("retained.txt")?.to_vec(),
+            ),
+        })
+    }
+
+    fn run((symbols, source, from, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let symbol = NameCompletionService::new(kit).end_name(
+            symbols,
+            ByteSlice::from(source.as_slice()),
+            *from,
+        );
+        (symbol, symbols, source.as_slice())
+    }
+    fn verify<'a>(
+        (state, expected, retained): &Self::Expected,
+        (symbol, symbols, source): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let [slot, count] = *state;
+        checks.check(
+            "symbol-and-count",
+            (symbol == Symbol::from(u32::from(slot))
+                && usize::from(NamesService.name_count(symbols)) == usize::from(count))
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("duplicate spelling must reuse the second symbol")),
+        );
+        let spelling = SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol);
+        checks.check(
+            "spelling",
+            matches!(spelling,SymbolText::Text(text) if <&str>::from(text).as_bytes()==expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("wrong spelling after completion")),
+        );
+        checks.check(
+            "retained-bytes",
+            (<&[u8]>::from(NamesService.derived_of(symbols).as_slice()) == retained)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new("staging bytes not restored")),
+        );
+    }
+}
+
 /// Only adoption is timed. The subsequent write exposes the parent and next child ordinal.
 pub(crate) struct AdoptionReplay;
 

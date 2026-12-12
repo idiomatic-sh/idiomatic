@@ -9,9 +9,10 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use ryo_language::{ByteSpan, Cells as _, CellsService, ElementReads as _, VisibilityRow};
 
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, collapsed, end, kind, kind_bits, parent, start};
+use crate::domain::syntax::service::{child, end, kind, kind_bits, parent, stage_collapsed, start};
 use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
+use ryo_language::author::concepts::names::service::NameCompletionService;
 
 /// The declarations the visibility at `at` is written on, each by the node its `defines` row is known by: the item, field or variant
 /// that holds it, or, for a `use`, each name its tree binds.
@@ -91,13 +92,15 @@ impl<I: ryo_language::Instruments> super::interface::Visibilities for Visibiliti
                 stringify!(VisibilitiesService.visibility_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
+        let names = NameCompletionService::new(self.instruments);
         let vis_kind = kind_bits(Kind::Node(Node::Visibility));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ryo_language::ElementReadsService.kind_at(tree.elements, at) != vis_kind {
                 continue;
             }
             for declaration in self.visible(&tree, at) {
-                let text = collapsed(&tree, symbols, at);
+                let from = stage_collapsed(&tree, symbols, at);
+                let text = names.end_name(symbols, tree.source, from);
                 rows.write(VisibilityRow {
                     occurrence: CellsService.node_id(tree.file, at),
                     declaration: CellsService.node_id(tree.file, declaration),
