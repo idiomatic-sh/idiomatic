@@ -1,12 +1,15 @@
-//! The `scopes` service: free functions named by verb that say what encloses an element, with no
-//! IO and no ports. The file's module, a nested module, an `impl`, a trait and a function are scopes; what no scope encloses belongs to
-//! the file's module.
+//! Read Rust scopes and stream their rows in syntax order.
 
+use super::interface::Scopes;
 use super::types::Namelessness;
+use super::types::ScopeWriter;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{ancestors, child, kind};
+use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, named, start};
 use crate::domain::syntax::types::Kind;
-use ryo_language::Tree;
+use ryo_language::{Cells as _, Dictionary, ElementReads as _, FunctionRow, Rows, ScopeRow, Tree};
 
 use super::constants::FILE_OWNER;
 
@@ -57,7 +60,16 @@ fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Nameless
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ScopesService;
 
-impl super::interface::Scopes for ScopesService {
+impl Scopes for ScopesService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = ScopeWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ScopeWriter { instruments }
+    }
+
     #[cfg(test)]
     fn enclosing_function(
         &self,
@@ -81,5 +93,78 @@ impl super::interface::Scopes for ScopesService {
 
     fn is_nameless_function(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
         is_nameless_function(tree, at)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter<'_, I> {
+    fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ScopeWriter.scope_rows)
+            )));
+        let FileParts { tree, .. } = file;
+        let wanted = [
+            kind_bits(Kind::Node(Node::SourceFile)),
+            kind_bits(Kind::Node(Node::Module)),
+            kind_bits(Kind::Node(Node::Impl)),
+            kind_bits(Kind::Node(Node::Trait)),
+            kind_bits(Kind::Node(Node::Fn)),
+        ];
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&ryo_language::ElementReadsService.kind_at(tree.elements, at)) {
+                continue;
+            }
+            if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
+                continue;
+            }
+            let enclosing = ScopesService.enclosing_scope(&tree, at);
+            rows.write(ScopeRow {
+                parent: ryo_language::CellsService.node_id(tree.file, enclosing),
+                child: ryo_language::CellsService.node_id(tree.file, at),
+                file: tree.file,
+                span: ryo_language::ByteSpan {
+                    start: start(&tree, at),
+                    end: end(&tree, at),
+                },
+            });
+        }
+        self.instruments.leave(start_point, &[]);
+    }
+    fn function_rows(
+        &self,
+        file: FileParts<'_>,
+        words: &mut Dictionary,
+        rows: &mut impl Rows<FunctionRow>,
+    ) {
+        let start_point = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ScopeWriter.function_rows)
+            )));
+        let FileParts { tree, symbols, .. } = file;
+        let fn_kind = kind_bits(Kind::Node(Node::Fn));
+        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
+            if ryo_language::ElementReadsService.kind_at(tree.elements, at) != fn_kind {
+                continue;
+            }
+            let Some(name) = named(&tree, at) else {
+                continue;
+            };
+            rows.write(FunctionRow {
+                id: ryo_language::CellsService.node_id(tree.file, at),
+                name: FileViewService.cell(name, symbols, tree.source, words),
+                file: tree.file,
+                span: ryo_language::ByteSpan {
+                    start: start(&tree, at),
+                    end: end(&tree, at),
+                },
+            });
+        }
+        self.instruments.leave(start_point, &[]);
     }
 }

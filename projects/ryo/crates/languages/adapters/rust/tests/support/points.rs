@@ -144,6 +144,7 @@ where
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_declaration_batches()?;
     check_literal_batches()?;
+    check_scope_batches()?;
     check_reference_batches()?;
     let log = PointLog::default();
     let linked =
@@ -412,5 +413,25 @@ fn check_literal_batches() -> Result<(), String> {
             (r#"fn run() { consume(123, 4.5, "ok", ""); }"#, [2, 2]),
             ("fn run() {}", [0; 2]),
         ],
+    )
+}
+
+/// Exercise repeated scope requests with populated and empty files.
+fn check_scope_batches() -> Result<(), String> {
+    let writers = [
+        (
+            Relation::Scope,
+            "ryo_rust::domain::relations::collections::relations::scope::item::ScopeItem.fill",
+            "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows",
+        ),
+        (
+            Relation::Function,
+            "ryo_rust::domain::relations::collections::relations::function::item::FunctionItem.fill",
+            "ryo_rust::domain::scopes::service::ScopeWriter.function_rows",
+        ),
+    ];
+    check_writer_batches(
+        writers,
+        [("mod demo { fn run() {} }", [3, 1]), ("", [1, 0])],
     )
 }

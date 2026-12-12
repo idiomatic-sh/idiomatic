@@ -238,6 +238,8 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         Resolves at "ryo_rust::domain::resolutions::service::ResolutionsService.resolves_rows" => ("rows.resolves", "resolves", "input.rs"),
         NumericLiteral at "ryo_rust::domain::numeric_literals::service::NumberWriter.numeric_literal_rows" => ("rows.numeric_literal", "numeric_literal", "input.rs"),
         StringLiteral at "ryo_rust::domain::string_literals::service::StringLiteralsService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.rs"),
+        Scope at "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.rs"),
+        Function at "ryo_rust::domain::scopes::service::ScopeWriter.function_rows" => ("rows.function", "function", "input.rs"),
     );
     Ok(())
 }
