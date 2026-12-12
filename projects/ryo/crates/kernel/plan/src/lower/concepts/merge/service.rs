@@ -1,5 +1,6 @@
 //! Merge worker rules into one logical graph, interning nodes and recording emits.
 
+use crate::expansion::concepts::state::service::remap_call;
 use crate::expansion::types::Steps;
 use crate::lower::concepts::bases::service::BaseInputs;
 use crate::lower::concepts::bases::types::{
@@ -7,8 +8,9 @@ use crate::lower::concepts::bases::types::{
     ResolvedWorkerBase,
 };
 use crate::lower::concepts::canonical::service::{
-    canonicalize_call_for_key, canonicalize_stored_call,
+    canonicalize_expr, canonicalize_select_in_place, select_has_canonical_aliases,
 };
+use crate::lower::concepts::canonical::types::UnwrittenMode;
 use crate::lower::concepts::cse::service::{ScanWidening, build_wrapper_projection};
 use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
@@ -21,11 +23,14 @@ use crate::lower::types::{BindingSlice, Plan, PlannedRule, RuleEmit, WorkerRule}
 use crate::partition::types::{RuleCut, RuleSlice};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_operators::compare::service::expression;
 use ryo_operators::{
-    InputNumber, OperatorCall, OperatorCatalog, PlanNodeId, RuleOrdinal, StepNumber, StepScope,
+    InputNumber, OperatorCall, OperatorCatalog, PlanNodeId, RowCondition, RuleOrdinal, StepNumber,
+    StepScope,
 };
 use ryo_relations::Catalog;
 use ryo_table::NameText;
+use ryo_tree::Presence;
 use std::collections::BTreeMap;
 
 /// Construct an empty [`LogicalBuilder`].
@@ -270,7 +275,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> LogicalMerge<C, O, I> {
     }
 
     /// Reports whether `rules` contain at least two `Select` steps eligible for cross-rule widening.
-    fn has_multiple_selects(plan: &Plan, rules: &[WorkerRule]) -> ryo_tree::Presence {
+    fn has_multiple_selects(plan: &Plan, rules: &[WorkerRule]) -> Presence {
         let mut select_steps: usize = 0;
         for worker_rule in rules {
             let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
@@ -283,12 +288,12 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> LogicalMerge<C, O, I> {
                 if matches!(step_call, OperatorCall::Select(_)) {
                     select_steps += 1;
                     if select_steps >= 2 {
-                        return ryo_tree::Presence::Present;
+                        return Presence::Present;
                     }
                 }
             }
         }
-        ryo_tree::Presence::Absent
+        Presence::Absent
     }
 
     /// Build the merged logical graph for `rules` over `plan`.
@@ -300,7 +305,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> LogicalMerge<C, O, I> {
         let point = concat!(module_path!(), stringify!(::build_logical_plan)).into();
         self.instruments.measure(point, || {
             let (mut rule_metas, widen_plan) =
-                if Self::has_multiple_selects(plan, rules) == ryo_tree::Presence::Present {
+                if Self::has_multiple_selects(plan, rules) == Presence::Present {
                     let metas = self.collect_widened_rule_metas(plan, rules);
                     let widen = self.widening.build_widen_plan(plan, rules, &metas);
                     (metas, widen)
@@ -415,4 +420,39 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> LogicalMerge<C, O, I> {
 
         finish_worker_rule(builder, dense_ordinal, worker_rule, planned, local_nodes);
     }
+}
+
+/// Build an alpha-normalized, predicate-canonicalized [`OperatorCall`] for [`MergedNodeKey`].
+pub(crate) fn canonicalize_call_for_key(call: &OperatorCall) -> OperatorCall {
+    let mut remapped = remap_call(call, |_| StepNumber::from(0_usize));
+    let OperatorCall::Select(select) = &mut remapped else {
+        return remapped;
+    };
+    if select_has_canonical_aliases(select) == Presence::Present {
+        return remapped;
+    }
+    canonicalize_select_in_place(select, UnwrittenMode::NormalizeForKey);
+    remapped
+}
+
+/// If `call` is a `Select` whose condition simplifies under predicate canonicalization, return an
+/// owned copy preserving the rule's real source aliases so downstream execution benefits too.
+fn canonicalize_stored_call(call: &OperatorCall) -> Option<OperatorCall> {
+    let OperatorCall::Select(select) = call else {
+        return None;
+    };
+    if select_has_canonical_aliases(select) == Presence::Present {
+        return None;
+    }
+    let RowCondition::Tested(cond) = &select.condition else {
+        return None;
+    };
+    let orig = expression(cond);
+    let canon = canonicalize_expr(orig);
+    if canon == *orig {
+        return None;
+    }
+    let mut updated = select.clone();
+    updated.condition = RowCondition::Tested(canon.into());
+    Some(OperatorCall::Select(updated))
 }

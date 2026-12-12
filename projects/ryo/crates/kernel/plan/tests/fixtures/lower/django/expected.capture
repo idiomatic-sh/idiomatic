@@ -10,7 +10,7 @@ RELATION	5	filesystem.read-failure	catalog
 LOGICAL	rules=2	nodes=231	mapped_steps=231
 JUDGE	LOG009	steps=229	headings=id,file,span
 JUDGE	E902	steps=2	headings=file,detail,span
-PASSES	steps=238	probed=16	filtered=0	counted=0	exists=0
+PASSES	steps=238	probed=16	filtered=0	counted=0	exists=0	selects=130
 PARTITION	0	LOG009	cut=file-local	slice=unsliced	scopes=226:3
 PARTITION	1	E902	cut=file-local	slice=unsliced	scopes=2:0
 EXPANSION	rules=2	unplanned=0	relations=6	total_rule_steps=231
@@ -27,3 +27,5 @@ SCAN	source=0	alias=$0	columns=id,file,span	kind=module
 SHARED	columns=id,file,span	predicate=shared
 KEY-SCAN	source=0	alias=$0	columns=id	kind=module
 WIDENED	columns=id,file,span
+DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=module
+DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=module

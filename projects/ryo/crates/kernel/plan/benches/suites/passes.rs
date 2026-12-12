@@ -195,6 +195,7 @@ where
 /// Verify pass marks summary against the captured `PASSES` oracle row.
 fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: &mut OracleChecks) {
     let step_calls = calls(actual);
+    let mut selects = 0_usize;
     let mut probed = 0_usize;
     let mut filtered = 0_usize;
     let mut counted = 0_usize;
@@ -202,6 +203,7 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
     for call in step_calls {
         match call {
             OperatorCall::Select(select) => {
+                selects += 1;
                 match select.probe {
                     ProbeMark::Probed(_) => probed += 1_usize,
                     ProbeMark::Filtered(_) => filtered += 1_usize,
@@ -251,7 +253,7 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
         }
     }
     let found = vec![format!(
-        "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}",
+        "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}\tselects={selects}",
         step_calls.len(),
     )];
     matches_rows(checks, check_name, expected, &found);

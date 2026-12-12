@@ -1,18 +1,18 @@
 //! Predicate canonicalization and source-alias alpha-normalization for cross-rule CSE.
 
-use crate::expansion::concepts::state::service::remap_call;
 use crate::lower::concepts::canonical::types::{
     ColTextDisjunct, ColTextGroup, ExprRank, UnwrittenMode,
 };
+use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ExpressionColumn, ExpressionPair, FunctionCall,
-    LiteralText, OperatorCall, PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison,
-    RowCondition, SelectArguments, SelectItem, SelectedColumns, SourceAlias, StepNumber,
+    LiteralText, PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
+    SelectArguments, SelectItem, SelectedColumns, SourceAlias,
 };
-use ryo_table::{ColumnName, Count};
+use ryo_table::{ColumnName, Count, Shape};
 use ryo_tree::Presence;
 use std::cmp::Ordering;
 
@@ -762,37 +762,31 @@ pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments, mode: U
     }
 }
 
-/// Build an alpha-normalized, predicate-canonicalized [`OperatorCall`] for [`MergedNodeKey`].
-pub(crate) fn canonicalize_call_for_key(call: &OperatorCall) -> OperatorCall {
-    let mut remapped = remap_call(call, |_| StepNumber::from(0_usize));
-    let OperatorCall::Select(select) = &mut remapped else {
-        return remapped;
-    };
-    if select_has_canonical_aliases(select) == Presence::Present {
-        return remapped;
-    }
-    canonicalize_select_in_place(select, UnwrittenMode::NormalizeForKey);
-    remapped
+/// Resolve unwritten source aliases and normalize predicates before interning.
+#[derive(Debug)]
+pub(crate) struct SelectNormalization<I> {
+    /// Shared with the step interner.
+    instruments: I,
 }
 
-/// If `call` is a `Select` whose condition simplifies under predicate canonicalization, return an
-/// owned copy preserving the rule's real source aliases so downstream execution benefits too.
-pub(crate) fn canonicalize_stored_call(call: &OperatorCall) -> Option<OperatorCall> {
-    let OperatorCall::Select(select) = call else {
-        return None;
-    };
-    if select_has_canonical_aliases(select) == Presence::Present {
-        return None;
+impl<I: Instruments> SelectNormalization<I> {
+    /// Bind the measuring adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let RowCondition::Tested(cond) = &select.condition else {
-        return None;
-    };
-    let orig = expression(cond);
-    let canon = canonicalize_expr(orig);
-    if canon == *orig {
-        return None;
+
+    /// Normalize each select against the shape of its sole source when available.
+    pub(crate) fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]) {
+        let point = concat!(module_path!(), stringify!(::normalize_select)).into();
+        self.instruments.measure(point, || {
+            let mode = if let [src] = select.sources.as_slice()
+                && let Some(shape) = shapes.get(usize::from(src.step))
+            {
+                UnwrittenMode::CheckedShape(shape)
+            } else {
+                UnwrittenMode::PreserveAll
+            };
+            canonicalize_select_in_place(select, mode);
+        });
     }
-    let mut updated = select.clone();
-    updated.condition = RowCondition::Tested(canon.into());
-    Some(OperatorCall::Select(updated))
 }

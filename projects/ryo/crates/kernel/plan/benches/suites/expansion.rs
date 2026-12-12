@@ -315,6 +315,7 @@ pub(crate) fn partition_rows(plan: &Plan, rule_ids: &[String]) -> Vec<String> {
 
 /// The unique id allows the helper to disappear. Columns must name the base and share one alias.
 pub(crate) fn verify_scan(
+    check_name: &str,
     prefix: &str,
     expected: &[String],
     steps: &[ryo_operators::OperatorCall],
@@ -359,7 +360,7 @@ pub(crate) fn verify_scan(
             ));
         }
     }
-    matches_rows(checks, "normalized-scan", expected, &found);
+    matches_rows(checks, check_name, expected, &found);
 }
 
 /// Equal select payloads must share the same interned storage.

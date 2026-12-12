@@ -1,12 +1,13 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 
+use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::lower::concepts::bases::types::OwnedInput;
 use crate::lower::concepts::canonical::service::{
-    canonicalize_call_for_key, canonicalize_expr, canonicalize_select_in_place,
+    SelectNormalization, canonicalize_expr, canonicalize_select_in_place,
 };
 use crate::lower::concepts::canonical::types::UnwrittenMode;
 use crate::lower::concepts::merge::service::{
-    finish_logical_builder, intern_merged_node, new_logical_builder,
+    canonicalize_call_for_key, finish_logical_builder, intern_merged_node, new_logical_builder,
 };
 use ryo_operators::{
     AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall,
@@ -172,7 +173,13 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
     };
 
     let mut preserve_copy = select.clone();
-    canonicalize_select_in_place(&mut select, UnwrittenMode::CheckedShape(&source_shape));
+    let log = TestEventLog::default();
+    let owner = SelectNormalization::new(log.clone());
+    let point = "ryo_plan::lower::concepts::canonical::service::normalize_select";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    owner.normalize_select(&mut select, std::slice::from_ref(&source_shape));
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
 
     let canon_zero = SourceAlias::Written(AliasName::from("$0".to_owned()));
     assert_eq!(select.sources[0].alias, canon_zero);

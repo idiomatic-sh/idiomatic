@@ -1,8 +1,7 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
 
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
-use crate::lower::concepts::canonical::service::canonicalize_select_in_place;
-use crate::lower::concepts::canonical::types::UnwrittenMode;
+use crate::lower::concepts::canonical::service::SelectNormalization;
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
 use crate::lower::constants::{
     CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
@@ -24,14 +23,19 @@ use ryo_table::{Count, Shape};
 /// Intern literals and normalize select aliases for a batch of steps.
 #[derive(Debug)]
 pub(crate) struct StepInterner<I> {
+    /// Normalize select aliases and predicates before interning their storage.
+    normalization: SelectNormalization<I>,
     /// Shared with the enclosing lowering service.
     instruments: I,
 }
 
 impl<I: Instruments> StepInterner<I> {
     /// Bind the adapter once at construction.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            normalization: SelectNormalization::new(instruments.clone()),
+            instruments,
+        }
     }
 
     /// Intern `Capture` separators and shared literal payloads across `steps`.
@@ -54,14 +58,7 @@ impl<I: Instruments> StepInterner<I> {
                     }
                     OperatorCall::Rows(rows) => intern_set(&mut shared.rows, rows),
                     OperatorCall::Select(select) => {
-                        let mode = if let [src] = select.sources.as_slice()
-                            && let Some(shape) = shapes.get(usize::from(src.step))
-                        {
-                            UnwrittenMode::CheckedShape(shape)
-                        } else {
-                            UnwrittenMode::PreserveAll
-                        };
-                        canonicalize_select_in_place(select, mode);
+                        self.normalization.normalize_select(select, shapes);
                         if let RowCondition::Tested(cond) = &mut select.condition {
                             intern_set(&mut shared.conditions, cond);
                         }

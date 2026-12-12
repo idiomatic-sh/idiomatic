@@ -11,7 +11,7 @@ RELATION	6	semantic-child	catalog
 LOGICAL	rules=2	nodes=170	mapped_steps=265
 JUDGE	self_assignment	steps=159	headings=id,file,span
 JUDGE	deprecated_cfg_attr	steps=106	headings=id,file,span
-PASSES	steps=180	probed=25	filtered=2	counted=0	exists=0
+PASSES	steps=180	probed=25	filtered=2	counted=0	exists=0	selects=108
 PARTITION	0	self_assignment	cut=file-local	slice=unsliced	scopes=159:0
 PARTITION	1	deprecated_cfg_attr	cut=file-local	slice=unsliced	scopes=106:0
 EXPANSION	rules=2	unplanned=0	relations=7	total_rule_steps=265
@@ -28,3 +28,5 @@ SCAN	source=0	alias=$0	columns=id,file,span	kind=bin-expr
 SHARED	columns=id,file,span	predicate=shared
 KEY-SCAN	source=0	alias=$0	columns=id	kind=bin-expr
 WIDENED	columns=id,file,span
+DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=bin-expr
+DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=bin-expr

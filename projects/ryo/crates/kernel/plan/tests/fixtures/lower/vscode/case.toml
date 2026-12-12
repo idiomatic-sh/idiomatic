@@ -13,6 +13,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.normalize-select" = "src/lower/concepts/canonical/service.rs"
 "plan.widen" = "src/lower/concepts/cse/service.rs"
 "plan.logical" = "src/lower/service.rs"
 "plan.worker-merge" = "src/lower/concepts/merge/service.rs"
@@ -44,6 +45,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.normalize-select" = 1
 "plan.widen" = 1
 "plan.worker-merge" = 1
 "plan.base-keys" = 1
@@ -150,7 +152,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "d0f17171f1b393b6014b0d02201871caeb63d0f4f6c4af82a779c09f61685500"
+sha256 = "056ba7f13c622f8c2330a7e15d27f69b3249c8a04ee6aaa8acc358b7ad805917"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -852,7 +854,35 @@ point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
 calls = 1
 counts = {}
 
+# LowerService marks one expanded pack before normalize_pack and rule splitting.
+# PASSES counts those marked selects. No split in this corpus triggers renormalization.
+# Kind checking drives two lowerings. Worker graph merging is a separate operation.
+[[points]]
+operation = "plan.normalize-select"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 112
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 112
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::lower::concepts::canonical::service::normalize_select"
+calls = 224
+counts = {}
+
 [expected_outputs]
+"plan.normalize-select" = ["written-scan", "normalized-scan"]
 "plan.widen" = ["widened-scans"]
 # The measured worker graph uses each captured binding once.
 "plan.worker-merge" = ["logical-merged-nodes"]

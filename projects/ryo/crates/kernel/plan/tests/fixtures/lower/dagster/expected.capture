@@ -12,7 +12,7 @@ RELATION	7	manifest-diagnostic	catalog
 LOGICAL	rules=2	nodes=237	mapped_steps=237
 JUDGE	LOG015	steps=235	headings=id,file,span
 JUDGE	RUF200	steps=2	headings=file,span
-PASSES	steps=245	probed=18	filtered=0	counted=0	exists=0
+PASSES	steps=245	probed=18	filtered=0	counted=0	exists=0	selects=135
 PARTITION	0	LOG015	cut=file-local	slice=unsliced	scopes=232:3
 PARTITION	1	RUF200	cut=project-only	slice=unsliced	scopes=0:2
 EXPANSION	rules=2	unplanned=0	relations=8	total_rule_steps=237
@@ -29,3 +29,5 @@ SCAN	source=0	alias=$0	columns=id,file,span	kind=call
 SHARED	columns=id,file,span	predicate=shared
 KEY-SCAN	source=0	alias=$0	columns=id	kind=call
 WIDENED	columns=id,file,span
+DIRECT-INPUT	source=0	alias=d	columns=id,file,span	kind=call
+DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=call

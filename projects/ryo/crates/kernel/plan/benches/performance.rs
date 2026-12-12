@@ -67,11 +67,11 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite
         .run_corpus_matrix::<suites::lower::JudgeReplay<suites::lower::QueryPack>>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::ExpandPackReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::lower::PartitionRuleReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::PartitionRuleReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::lower::CheckKindsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::kind_check::UnknownKindReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::lower::ClassifyScopesReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::lower::RuleCutReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::ClassifyScopesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::partition::RuleCutReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::DependencyCutReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::ProjectCrossingReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::partition::KeyedDemandReplay>(&subject_dir)?;
@@ -87,6 +87,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::lower::BaseKeysReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::lower::WorkerMergeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::lower::WidenReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::lower::NormalizeSelectReplay>(&subject_dir)?;
     suite.finish()
 }
 

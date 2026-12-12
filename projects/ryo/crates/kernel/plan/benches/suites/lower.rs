@@ -417,7 +417,7 @@ pub(crate) struct PrimaryExpected {
 }
 
 /// Restore inputs and independent archive rows for the primary workload.
-fn prepare_primary(
+pub(crate) fn prepare_primary(
     capture: &Capture,
     kit: ryo_replay::ComponentKit,
 ) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, PrimaryExpected>, ReplayError> {
@@ -438,7 +438,7 @@ fn prepare_primary(
 }
 
 /// Check the primary workload outside the measured call.
-fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: &mut OracleChecks) {
+pub(crate) fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: &mut OracleChecks) {
     let partition = crate::suites::expansion::partition_rows(actual, &expected.rule_ids);
     let rules: Vec<_> = lower_rows(actual, &expected.rule_ids)
         .into_iter()
@@ -446,32 +446,6 @@ fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: &mut Oracle
         .collect();
     matches_rows(checks, "primary-rule", &expected.rule, &rules);
     matches_rows(checks, "primary-partition", &expected.partition, &partition);
-}
-
-/// Cut the primary rule into per-file and cross-file work.
-pub(crate) struct PartitionRuleReplay;
-
-impl ReplayCase<ryo_replay::RecordingKit> for PartitionRuleReplay {
-    const OPERATION: OperationId = OperationId::new("plan.partition-rule");
-    type Prepared = LowerInput<ryo_replay::ComponentKit>;
-    type Expected = PrimaryExpected;
-    type Output<'a> = Plan;
-
-    fn prepare(
-        capture: &Capture,
-        kit: ryo_replay::RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_primary(capture, kit.at_point("plan.partition"))
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        LowerReplay::<ryo_replay::ComponentKit>::run(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        verify_primary(expected, &actual, checks);
-    }
 }
 
 /// Check every syntax kind in the primary rule against its linked vocabulary.
@@ -500,75 +474,15 @@ impl ReplayCase<ryo_replay::RecordingKit> for CheckKindsReplay {
     }
 }
 
-/// Classify ordinary step locality and convert it to worker scopes.
-pub(crate) struct ClassifyScopesReplay;
-
-impl ReplayCase<ryo_replay::RecordingKit> for ClassifyScopesReplay {
-    const OPERATION: OperationId = OperationId::new("plan.classify-scopes");
-    type Prepared = LowerInput<ryo_replay::ComponentKit>;
-    type Expected = PrimaryExpected;
-    type Output<'a> = Plan;
-
-    fn prepare(
-        capture: &Capture,
-        kit: ryo_replay::RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_primary(
-            capture,
-            kit.at_point("ryo_plan::partition::concepts::locality::service::classify_scopes"),
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        LowerReplay::<ryo_replay::ComponentKit>::run(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        verify_primary(expected, &actual, checks);
-    }
-}
-
-/// Determine the cut and the dependencies that cross the file boundary.
-pub(crate) struct RuleCutReplay;
-
-impl ReplayCase<ryo_replay::RecordingKit> for RuleCutReplay {
-    const OPERATION: OperationId = OperationId::new("plan.rule-cut");
-    type Prepared = LowerInput<ryo_replay::ComponentKit>;
-    type Expected = PrimaryExpected;
-    type Output<'a> = Plan;
-
-    fn prepare(
-        capture: &Capture,
-        kit: ryo_replay::RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        prepare_primary(
-            capture,
-            kit.at_point("ryo_plan::partition::concepts::crossings::service::compute_rule_cut"),
-        )
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        LowerReplay::<ryo_replay::ComponentKit>::run(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        verify_primary(expected, &actual, checks);
-    }
-}
-
 /// Lower one scan through an unfiltered projection with renamed columns.
 fn prepare_scan(
     capture: &Capture,
+    path: &str,
     kit: ryo_replay::ComponentKit,
 ) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
     Ok(Preparation {
         prepared: LowerInput {
-            inputs: crate::suites::kind_check::control_inputs(
-                capture,
-                "controls/projection.ryoql",
-            )?,
+            inputs: crate::suites::kind_check::control_inputs(capture, path)?,
             service: service(kit),
         },
         expected: expected_lines(capture, "SCAN\t")?,
@@ -589,6 +503,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for BaseProjectionsReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         prepare_scan(
             capture,
+            "controls/projection.ryoql",
             kit.at_point("ryo_plan::lower::concepts::unfold::service::unfold_base_projections"),
         )
     }
@@ -603,7 +518,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for BaseProjectionsReplay {
             [rule] => rule.steps.as_slice(),
             _ => &[],
         };
-        verify_scan("SCAN", expected, steps, checks);
+        verify_scan("normalized-scan", "SCAN", expected, steps, checks);
     }
 }
 
@@ -679,7 +594,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for BaseKeysReplay {
             [rule] => rule.steps.get(..2).unwrap_or_default(),
             _ => &[],
         };
-        verify_scan("KEY-SCAN", expected, steps, checks);
+        verify_scan("normalized-scan", "KEY-SCAN", expected, steps, checks);
     }
 }
 
@@ -793,5 +708,58 @@ impl ReplayCase<ryo_replay::RecordingKit> for WidenReplay {
         Self::Prepared: 'a,
     {
         crate::suites::expansion::verify_widening(expected, &actual, checks);
+    }
+}
+
+/// Normalize one explicitly aliased scan of the captured syntax kind.
+pub(crate) struct NormalizeSelectReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
+    const OPERATION: OperationId = OperationId::new("plan.normalize-select");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = (ryo_plan::expansion::types::Steps, Vec<String>, Vec<String>);
+    type Output<'a> = Plan;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use ryo_plan::passes::interface::Passes as _;
+        let inputs = crate::suites::kind_check::control_inputs(capture, "controls/direct.ryoql")?;
+        let mut before = crate::suites::passes::capture_steps(&inputs)?.pack;
+        ryo_plan::passes::service::PassesService::new(Off).mark(&mut before);
+        Ok(Preparation {
+            prepared: LowerInput {
+                inputs,
+                service: service(
+                    kit.at_point("ryo_plan::lower::concepts::canonical::service::normalize_select"),
+                ),
+            },
+            expected: (
+                before,
+                expected_lines(capture, "DIRECT-INPUT\t")?,
+                expected_lines(capture, "DIRECT-OUTPUT\t")?,
+            ),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let steps = match actual.rules.as_slice() {
+            [rule] => rule.steps.as_slice(),
+            _ => &[],
+        };
+        let (before, input, output) = expected;
+        verify_scan(
+            "written-scan",
+            "DIRECT-INPUT",
+            input,
+            ryo_plan::expansion::service::calls(before),
+            checks,
+        );
+        verify_scan("normalized-scan", "DIRECT-OUTPUT", output, steps, checks);
     }
 }
