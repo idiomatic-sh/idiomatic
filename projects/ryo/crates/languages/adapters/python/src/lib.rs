@@ -134,6 +134,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        manifests: inbound::use_cases::project::use_case::PythonManifests,
         instruments: instruments,
     )
 }
@@ -189,6 +190,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        manifests: inbound::use_cases::project::use_case::PythonManifests,
         instruments: instruments,
         register: registrar,
     )

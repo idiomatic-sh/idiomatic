@@ -1,0 +1,4 @@
+[File("app.py"), Name("lib_one"), Name("lib_one"), Name("present"), Name("package")]
+[File("app.py"), Name("lib_one"), Name("lib_one.workers"), Name("present"), Name("module")]
+[File("app.py"), Name("requests"), Name("requests"), Name("absent"), Name("absent")]
+partials []

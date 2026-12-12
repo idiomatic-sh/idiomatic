@@ -1,0 +1,171 @@
+corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
+producer = "Linked project conformance fixtures and decoded answers recorded before manifest instrumentation."
+
+[[files]]
+path = "analyzed_source.txt"
+roles = ["expected"]
+sha256 = "a710bb7034ea6f9a97998d87a9e9ced5dc309c2a958b87fe419796d2950fdcde"
+
+[[files]]
+path = "file_package.txt"
+roles = ["expected"]
+sha256 = "2485603221009f0ba5dedafbb51f08a95eaa161ee09ca9162fe7aa1f8fcbc87e"
+
+[[files]]
+path = "invalid-project/pyproject.toml"
+roles = ["input"]
+sha256 = "35aabe8756c093a901f0c8b9af0b7780e55b7f8bce1c2714140f623eb94de84f"
+
+[[files]]
+path = "manifest_diagnostic.txt"
+roles = ["expected"]
+sha256 = "96cabb1a87b3790d48552772cb13e22cc66f64342b4bca87c880550d26fa6ac5"
+
+[[files]]
+path = "module_identity.txt"
+roles = ["expected"]
+sha256 = "ee064218537a7cc5e77e721324f409ef75672e9079a5c24a18cf83bf874d5220"
+
+[[files]]
+path = "package_dependency.txt"
+roles = ["expected"]
+sha256 = "cb3dc6b0a989ef2f99a27a762a1f2ab9f516598eea2b5661efec1201897a55ec"
+
+[[files]]
+path = "project_namespace_membership.txt"
+roles = ["expected"]
+sha256 = "30bf77fd1636c18a9a05a192977f8645e93fb35f297f460f1c84528430f7e64f"
+
+[[files]]
+path = "source_dependency.txt"
+roles = ["expected"]
+sha256 = "6c6ede720899dc34fc4930d8427a407b81490c12775e2fe089ecfc63bcae945d"
+
+[[files]]
+path = "workspace/README.md"
+roles = ["input"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+[[files]]
+path = "workspace/app.py"
+roles = ["input"]
+sha256 = "a2f3dc4652a3d7f60a19345981328cf0179bf9db60905af01fe7d1bb81d79a23"
+
+[[files]]
+path = "workspace/packages/lib.two/pyproject.toml"
+roles = ["input"]
+sha256 = "3976ef456e549d22bc0f1a4bf0a25f7c97d69cb46cda94dbd230d5b110c1ae88"
+
+[[files]]
+path = "workspace/packages/lib_one/pyproject.toml"
+roles = ["input"]
+sha256 = "d905d102a59a106cc2c1ac881921c76971cce1e64c8f97a9468b04737a0d319c"
+
+[[files]]
+path = "workspace/packages/lib_one/src/lib_one/__init__.py"
+roles = ["input"]
+sha256 = "1bf7ba1c6474882e67a311526620f954743b32ae41cb23636f842624676a11d9"
+
+[[files]]
+path = "workspace/packages/lib_one/src/lib_one/workers.py"
+roles = ["input"]
+sha256 = "a40c04aa22c369fa354406d31613f110878d800e33ddd428e124b513762b3635"
+
+[[files]]
+path = "workspace/packages/skip/pyproject.toml"
+roles = ["input"]
+sha256 = "f8f4a6747e04f7930048925b3e79be0ece2f023ddfcf0f3fb0e67cb55041b766"
+
+[[files]]
+path = "workspace/pyproject.toml"
+roles = ["input"]
+sha256 = "5f25fb75d73450a5cad0a807b608f6515d595d2134c8116f0537004ecaf5f694"
+
+[[files]]
+path = "workspace/requirements.txt"
+roles = ["input"]
+sha256 = "2f492efe6e4e9ca4b144e8a38fb5f24c7195570f2fcced1ef82240e7a37180f8"
+
+[[files]]
+path = "workspace_member.txt"
+roles = ["expected"]
+sha256 = "cd7bf492ca56aa70354bf2a9ddd1e9f47555be5077c3226ffda6cac6ec701be0"
+
+[components]
+"manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
+"manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
+"manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
+"manifest.module_identity" = "src/domain/manifests/collections/manifests/module_identity/item.rs"
+"manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
+"manifest.project_namespace_membership" = "src/domain/manifests/collections/manifests/project_namespace_membership/item.rs"
+"manifest.source_dependency" = "src/domain/manifests/collections/manifests/source_dependency/item.rs"
+"manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
+
+[operations]
+"manifest.analyzed_source" = 1
+"manifest.file_package" = 1
+"manifest.manifest_diagnostic" = 1
+"manifest.module_identity" = 1
+"manifest.package_dependency" = 1
+"manifest.project_namespace_membership" = 1
+"manifest.source_dependency" = 1
+"manifest.workspace_member" = 1
+
+[entry_clocks]
+"manifest.analyzed_source" = "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
+"manifest.file_package" = "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+"manifest.manifest_diagnostic" = "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+"manifest.module_identity" = "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read"
+"manifest.package_dependency" = "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+"manifest.project_namespace_membership" = "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read"
+"manifest.source_dependency" = "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+"manifest.workspace_member" = "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+
+[[points]]
+operation = "manifest.analyzed_source"
+point = "ryo_python::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.file_package"
+point = "ryo_python::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.manifest_diagnostic"
+point = "ryo_python::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.module_identity"
+point = "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.package_dependency"
+point = "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.project_namespace_membership"
+point = "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.source_dependency"
+point = "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "manifest.workspace_member"
+point = "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
+calls = 1
+counts = {}
