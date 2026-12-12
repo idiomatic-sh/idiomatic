@@ -4,12 +4,13 @@ use crate::expansion::concepts::state::types::{
     ArgKeyRef, FragmentAlias, ModuleRef, OperatorSpelling, PackExpander, ProgramScope,
     RelationKeyRef, ShapeSlot, StepBinding,
 };
-use crate::expansion::types::{InternedStep, SharedSteps, StepHash};
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHash};
+use crate::lower::types::{PackRule, PlanLoweringError, WrittenText};
 use crate::partition::types::BaseUse;
+use instrumentation::Instruments;
 use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
-use ryo_ryoql::syntax::service::{written_literal_text, written_name_text};
-use ryo_ryoql::{ImportDeclaration, QueryView};
+use ryo_ryoql::syntax::service::{written_literal_text, written_name_text, written_parameter_text};
+use ryo_ryoql::{ImportDeclaration, QueryView, WrittenProgram};
 use ryo_table::{ColumnNumber, Shape};
 use ryo_tree::Presence;
 use std::hash::{BuildHasher as _, Hash as _};
@@ -267,4 +268,45 @@ pub(crate) fn remap_call(
         }
     }
     out
+}
+
+/// Construct the import and parameter bindings for each rule.
+#[derive(Debug)]
+pub(crate) struct RuleScopes<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+impl<I: Instruments> RuleScopes<I> {
+    /// Bind rule scope construction to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
+    pub(crate) fn prepare_rule_scope<'p>(
+        &self,
+        rule: &PackRule,
+        program: &'p WrittenProgram,
+    ) -> Result<ProgramScope<'p>, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::prepare_rule_scope)).into();
+        self.instruments.measure(point, || {
+            let mut scope = ProgramScope {
+                imports: collect_imports(&program.imports),
+                steps: hashbrown::HashMap::new(),
+                parameters: hashbrown::HashMap::new(),
+            };
+            let given_params = rule.context.parameters.get(&rule.rule);
+            for decl in &program.parameters {
+                let param = parameter_name(written_parameter_text(&decl.parameter));
+                let value = given_params
+                    .and_then(|map| map.get(&param))
+                    .ok_or_else(|| {
+                        ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
+                            param.as_ref().to_owned(),
+                        )))
+                    })?;
+                drop(scope.parameters.insert(param, value.clone()));
+            }
+            Ok(scope)
+        })
+    }
 }

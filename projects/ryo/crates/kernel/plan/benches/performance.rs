@@ -92,6 +92,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::passes::AxisExistsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::passes::FilterExpressionsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::PackOutputsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::expansion::RuleScopesReplay>(&subject_dir)?;
     suite.finish()
 }
 

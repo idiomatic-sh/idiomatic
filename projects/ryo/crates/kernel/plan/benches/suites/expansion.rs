@@ -491,3 +491,60 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
         matches_rows(checks, "resolved-output", expected, &found);
     }
 }
+
+/// Resolve a supplied parameter through the direct scan's predicate.
+pub(crate) struct RuleScopesReplay;
+
+impl ReplayCase<RecordingKit> for RuleScopesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.rule-scope");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use ryo_operators::{LiteralText, ParameterName, PlanConstant};
+        let mut inputs =
+            crate::suites::kind_check::control_inputs(capture, "controls/parameter.ryoql")?;
+        let [rule] = inputs.pack.rules.as_mut_slice() else {
+            return Err(ReplayError::new("expected one parameterized root"));
+        };
+        let kind = crate::suites::kind_check::text(capture, "controls/parameter.txt")?.trim();
+        let parameter = ParameterName::from("wanted".to_owned());
+        let value = PlanConstant::Text(LiteralText::from(kind.to_owned()));
+        drop(
+            rule.context
+                .parameters
+                .entry(rule.rule.clone())
+                .or_default()
+                .insert(parameter, value),
+        );
+        Ok(Preparation {
+            prepared: PackInput {
+                inputs,
+                expander: ExpansionService::new(
+                    CatalogService,
+                    OperatorCatalogService::new(Off),
+                    kit.at_point(
+                        "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
+                    ),
+                ),
+            },
+            expected: expected_lines(capture, "DIRECT-INPUT\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
+            ([_], []) => ryo_plan::expansion::service::calls(&actual.steps),
+            _ => &[],
+        };
+        verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
+    }
+}

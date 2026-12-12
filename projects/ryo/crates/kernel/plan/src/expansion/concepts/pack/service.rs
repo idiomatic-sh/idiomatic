@@ -1,8 +1,6 @@
 //! Pack expansion: initialization, rollback, rule recording, and emit building.
 
-use crate::expansion::concepts::state::service::{
-    col_num, collect_imports, lookup_step, parameter_name, step_binding,
-};
+use crate::expansion::concepts::state::service::{col_num, lookup_step, step_binding};
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, ShapeSlot,
 };
@@ -10,14 +8,12 @@ use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::{
     ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
-use crate::lower::types::{
-    EmitSubject, PackRule, PlanEmit, PlanLoweringError, RuleEmit, RuleRole, WrittenText,
-};
+use crate::lower::types::{EmitSubject, PackRule, PlanEmit, RuleEmit, RuleRole};
 use instrumentation::Instruments;
 use ryo_relations::Relation;
 use ryo_ryoql::WrittenProgram;
 use ryo_ryoql::parse::service::fragments as parsed_fragments;
-use ryo_ryoql::syntax::service::{step_spelling_text, written_parameter_text};
+use ryo_ryoql::syntax::service::step_spelling_text;
 use ryo_table::Shape;
 use ryo_tree::Presence;
 
@@ -114,31 +110,6 @@ pub(crate) fn record_rule(
             });
         }
     }
-}
-
-/// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
-pub(crate) fn prepare_rule_scope<'p>(
-    rule: &PackRule,
-    program: &'p WrittenProgram,
-) -> Result<ProgramScope<'p>, ExpandedFailure> {
-    let mut scope = ProgramScope {
-        imports: collect_imports(&program.imports),
-        steps: hashbrown::HashMap::new(),
-        parameters: hashbrown::HashMap::new(),
-    };
-    let given_params = rule.context.parameters.get(&rule.rule);
-    for decl in &program.parameters {
-        let param = parameter_name(written_parameter_text(&decl.parameter));
-        let value = given_params
-            .and_then(|map| map.get(&param))
-            .ok_or_else(|| {
-                ExpandedFailure::Lowering(PlanLoweringError::NotGiven(WrittenText::from(
-                    param.as_ref().to_owned(),
-                )))
-            })?;
-        drop(scope.parameters.insert(param, value.clone()));
-    }
-    Ok(scope)
 }
 
 /// Resolve written observations and the rule's emit after expanding its statements.

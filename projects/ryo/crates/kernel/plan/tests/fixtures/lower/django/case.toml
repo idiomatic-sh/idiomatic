@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.rule-scope" = "src/expansion/concepts/state/service.rs"
 "plan.expansion.outputs" = "src/expansion/concepts/pack/service.rs"
 "plan.passes.filter-expressions" = "src/passes/concepts/expressions/service.rs"
 "plan.passes.axis-exists" = "src/passes/concepts/axis_marks/service.rs"
@@ -50,6 +51,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.rule-scope" = 1
 "plan.expansion.outputs" = 1
 "plan.passes.filter-expressions" = 1
 "plan.passes.axis-exists" = 1
@@ -137,6 +139,17 @@ sha256 = "01a781fe8d7b7593d92985854e7b96936e6ec53e279fdaf4f91076d2320e8016"
 path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
+
+# The bound parameter must reproduce the literal in the direct scan.
+[[files]]
+path = "controls/parameter.ryoql"
+roles = ["input"]
+sha256 = "b37191f4ee7b5d2b4eb7d267ea3e33a48d4d95e041c81089ba62e6fbaa02821a"
+
+[[files]]
+path = "controls/parameter.txt"
+roles = ["input"]
+sha256 = "ac255051373b0ee71bcaf575bd128f969f0c464493b83a8a7fe64226c3e14077"
 
 # Consumer aliases must resolve to opposite join sides.
 [[files]]
@@ -1106,7 +1119,50 @@ point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.expansion.rule-scope"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.expansion.rule-scope" = ["bound-scan"]
 "plan.expansion.outputs" = ["resolved-output"]
 "plan.passes.filter-expressions" = ["translated-filter"]
 "plan.normalize-select" = ["written-scan", "normalized-scan"]

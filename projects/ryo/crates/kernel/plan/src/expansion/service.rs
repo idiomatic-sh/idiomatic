@@ -5,15 +5,13 @@ use crate::expansion::concepts::filters::service::{
 };
 use crate::expansion::concepts::join::service::lower_join_select;
 use crate::expansion::concepts::operators::service::build_operator_call;
-use crate::expansion::concepts::pack::service::{
-    PackOutputs, new_expander, prepare_rule_scope, record_rule, rollback,
-};
+use crate::expansion::concepts::pack::service::{PackOutputs, new_expander, record_rule, rollback};
 use crate::expansion::concepts::relations::service::{
     classify_unbound_step, context_table_call, describe_declared_or_bound, intern_relation,
     observation_producer_steps, producer_select,
 };
 use crate::expansion::concepts::state::service::{
-    arg_key_ref, col_num, find_existing_step, hash_call, input_shapes_for, lookup_step,
+    RuleScopes, arg_key_ref, col_num, find_existing_step, hash_call, input_shapes_for, lookup_step,
     operator_spelling, record_admitted_step, relation_key_ref, step_binding,
 };
 use crate::expansion::concepts::state::types::{
@@ -158,6 +156,8 @@ pub struct ExpansionService<C, O, I> {
     operators: O,
     /// Resolve observations and written output columns.
     outputs: PackOutputs<I>,
+    /// Bind imported modules and rule parameters.
+    scopes: RuleScopes<I>,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
@@ -173,6 +173,7 @@ where
     pub fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,
+            scopes: RuleScopes::new(instruments.clone()),
             outputs: PackOutputs::new(instruments.clone()),
             operators,
             instruments,
@@ -252,7 +253,7 @@ where
         rule: &PackRule,
         program: &WrittenProgram,
     ) -> Result<RuleEmit, ExpandedFailure> {
-        let mut scope = prepare_rule_scope(rule, program)?;
+        let mut scope = self.scopes.prepare_rule_scope(rule, program)?;
         self.lower_lets(
             expander,
             &mut scope,
