@@ -1,5 +1,5 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
-use crate::prepare::concepts::steps::types::RelationInput;
+use crate::prepare::concepts::steps::types::{PlanNodeId, RelationInput};
 use crate::run::types::{FileBuffers, NodeRows, TableHandle};
 use ryo_table::{StoredRead as _, Tables};
 
@@ -44,4 +44,14 @@ pub(crate) struct FactSource<'a> {
     pub relation: RelationInput,
     /// Required width, resolved at preparation.
     pub shape: &'a ryo_table::Shape,
+}
+
+/// Outcome of resolving one input ordinal before pulling any upstream node or relation fill.
+pub(crate) enum ResolvedInput<'p, 't, S: Tables + 't> {
+    /// The input reader is already opened and counted.
+    Ready(S::Reader<'t>),
+    /// The input requires filling or reading a relation fact.
+    Fact(FactSource<'p>),
+    /// The input requires evaluating an upstream node first.
+    Node(PlanNodeId),
 }

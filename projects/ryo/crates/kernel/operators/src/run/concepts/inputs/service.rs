@@ -7,22 +7,12 @@ use crate::prepare::types::{BoundSource, Demand, PreparedProgram, Producer, Tree
 use crate::run::concepts::native_tables::service as native;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::PlanInputs;
-use crate::run::schema::FactSource;
+use crate::run::schema::{FactSource, ResolvedInput};
 use crate::run::types::{
     FactRows, FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, HeldRows, NativeExtent,
     NodeTable, RunPhase, SlotDirty, TableHandle, WriterSlot,
 };
 use ryo_table::{RowCount, StoredRead as _, Tables};
-
-/// Outcome of resolving one input ordinal before pulling any upstream node or relation fill.
-pub(crate) enum ResolvedInput<'p, 't, S: Tables + 't> {
-    /// The input reader is already opened and counted.
-    Ready(S::Reader<'t>),
-    /// The input requires filling or reading a relation fact.
-    Fact(FactSource<'p>),
-    /// The input requires evaluating an upstream node first.
-    Node(PlanNodeId),
-}
 
 /// Construct an empty [`FrameSlotEntry`] with sentinel owner.
 pub(crate) fn absent_slot_entry<T>() -> FrameSlotEntry<T> {
@@ -232,90 +222,102 @@ where
     None
 }
 
-/// Resolve an input ordinal as far as possible without invoking `Run::run` or instrumented fills.
-pub(crate) fn resolve_input<'p, 't, D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'p, D, S, P, R>,
-    owner: PlanNodeId,
-    ordinal: SourceOrdinal,
-    slot: &'t std::cell::OnceCell<S::Table>,
-) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
-where
-    S: Tables + 't,
-    P: PlanInputs<S>,
-    R: Resources,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::InputResolution for Owner
 {
-    let Some(bound) = run
-        .program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-    else {
-        return Err(OperatorFault::NotRun);
-    };
-    let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
-        return Err(OperatorFault::MissingInput);
-    };
-    let held = |rows: HeldRows<S::Table>| match rows {
-        HeldRows::Held(table) => Ok(table),
-        HeldRows::Withheld(input) => Err(OperatorFault::Withheld(input)),
-    };
-    let result = match source {
-        Producer::Node(id) => {
-            if let Some(fact) = lent_relation(run.program, id, run.buffers, &run.inputs.phase()) {
-                return Ok(ResolvedInput::Fact(fact));
-            }
-            return Ok(ResolvedInput::Node(id));
-        }
-        Producer::Frontier(place) => held(run.inputs.frontier(place))?,
-        Producer::Hosted(number) => held(run.inputs.hosted(number))?,
-        Producer::Supplied(number) => held(run.inputs.supplied(number))?,
-        Producer::Observation(place) => held(run.inputs.observation(place))?,
-        Producer::Relation(id) => match (
-            bound.sources.get(usize::from(ordinal)),
-            run.inputs.phase(),
-            run.inputs.native_extent(id),
-        ) {
-            (
-                Some(BoundSource::Tree { form, columns, .. }),
-                RunPhase::File(file),
-                extent @ (NativeExtent::Own | NativeExtent::Whole),
-            ) if *form != TreeForm::TokenLinks => {
-                let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+    fn resolve_input<'p, 't, D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'p, D, S, P, R>,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        slot: &'t std::cell::OnceCell<S::Table>,
+    ) -> Result<ResolvedInput<'p, 't, S>, OperatorFault>
+    where
+        S: Tables + 't,
+        P: PlanInputs<S>,
+        R: Resources,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::resolve_input)).into(),
+            || {
+                let Some(bound) = run
+                    .program
+                    .as_ref()
+                    .nodes
+                    .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
+                else {
+                    return Err(OperatorFault::NotRun);
+                };
+                let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                native::materialize(
-                    run.buffers,
-                    run.inputs,
-                    run.resources,
-                    native::Projection {
-                        writer: if matches!(bound.call, OperatorCall::Base(_)) {
-                            WriterSlot::Output(owner)
-                        } else {
-                            WriterSlot::Source
-                        },
-                        shape,
-                        form: *form,
-                        columns,
+                let held = |rows: HeldRows<S::Table>| match rows {
+                    HeldRows::Held(table) => Ok(table),
+                    HeldRows::Withheld(input) => Err(OperatorFault::Withheld(input)),
+                };
+                let result = match source {
+                    Producer::Node(id) => {
+                        if let Some(fact) =
+                            lent_relation(run.program, id, run.buffers, &run.inputs.phase())
+                        {
+                            return Ok(ResolvedInput::Fact(fact));
+                        }
+                        return Ok(ResolvedInput::Node(id));
+                    }
+                    Producer::Frontier(place) => held(run.inputs.frontier(place))?,
+                    Producer::Hosted(number) => held(run.inputs.hosted(number))?,
+                    Producer::Supplied(number) => held(run.inputs.supplied(number))?,
+                    Producer::Observation(place) => held(run.inputs.observation(place))?,
+                    Producer::Relation(id) => match (
+                        bound.sources.get(usize::from(ordinal)),
+                        run.inputs.phase(),
+                        run.inputs.native_extent(id),
+                    ) {
+                        (
+                            Some(BoundSource::Tree { form, columns, .. }),
+                            RunPhase::File(file),
+                            extent @ (NativeExtent::Own | NativeExtent::Whole),
+                        ) if *form != TreeForm::TokenLinks => {
+                            let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                                return Err(OperatorFault::MissingInput);
+                            };
+                            native::materialize(
+                                run.buffers,
+                                run.inputs,
+                                run.resources,
+                                native::Projection {
+                                    writer: if matches!(bound.call, OperatorCall::Base(_)) {
+                                        WriterSlot::Output(owner)
+                                    } else {
+                                        WriterSlot::Source
+                                    },
+                                    shape,
+                                    form: *form,
+                                    columns,
+                                },
+                                extent,
+                                file,
+                            )?
+                        }
+                        _ => {
+                            let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
+                                return Err(OperatorFault::MissingInput);
+                            };
+                            return Ok(ResolvedInput::Fact(FactSource {
+                                program: run.program,
+                                relation: id,
+                                shape,
+                            }));
+                        }
                     },
-                    extent,
-                    file,
-                )?
-            }
-            _ => {
-                let Some(shape) = bound.source_shapes.get(usize::from(ordinal)) else {
-                    return Err(OperatorFault::MissingInput);
                 };
-                return Ok(ResolvedInput::Fact(FactSource {
-                    program: run.program,
-                    relation: id,
-                    shape,
-                }));
-            }
-        },
-    };
-    let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
-    count_input(&mut run.rows_in, reader.rows());
-    Ok(ResolvedInput::Ready(reader))
+                let reader = read_held(&run.buffers.as_ref().store, slot, result)?;
+                count_input(&mut run.rows_in, reader.rows());
+                Ok(ResolvedInput::Ready(reader))
+            },
+        )
+    }
 }
 
 /// Open an already-evaluated upstream node table into `slot` and record its row count.

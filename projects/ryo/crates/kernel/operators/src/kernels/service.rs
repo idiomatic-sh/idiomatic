@@ -48,9 +48,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::service::{bound_node, cached_recipe, store_recipe};
+use crate::run::concepts::inputs::interface::InputResolution as _;
 use crate::run::concepts::inputs::service::{
-    ResolvedInput, count_input, fill_and_read_fact, open_node_input, read_filled_fact,
-    resolve_input,
+    count_input, fill_and_read_fact, open_node_input, read_filled_fact,
 };
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::schema::LazyWriter;
@@ -58,6 +58,7 @@ use crate::run::concepts::writers::service::{
     finish_lazy, finish_lazy_table, lazy_writer_from, open_lazy,
 };
 use crate::run::interface::{PlanInputs, Run as _};
+use crate::run::schema::ResolvedInput;
 use crate::run::service::{RunService, publish_optional};
 use crate::run::types::NodeTable;
 use crate::stops::interface::Stops;
@@ -397,7 +398,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
-        match resolve_input(run, owner, ordinal, slot)? {
+        match self.resolve_input(run, owner, ordinal, slot)? {
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
                 let reader = if run.buffers.as_ref().fills.contains(&fact.relation) {

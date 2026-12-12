@@ -144,3 +144,10 @@ operation = "item.select"
 point = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections"
 calls = 1
 counts = { columns = 4 }
+
+[[points]]
+operation = "band"
+point = "ryo_operators::run::concepts::inputs::service::resolve_input"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }
