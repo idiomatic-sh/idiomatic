@@ -97,6 +97,30 @@ pub(crate) fn dec_cell_kind(reader: &mut WireReader<'_>) -> Result<CellKind, Pac
     }
 }
 
+/// Schema writer for a prepared plan.
+#[derive(Debug)]
+pub(crate) struct ShapeEncoder<I> {
+    /// Root load recorder.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> ShapeEncoder<I> {
+    /// Bind the load recorder once at cache construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Schema writer for a prepared plan.
+    pub(crate) fn enc_shapes(&self, writer: &mut WireWriter, shapes: &[Shape]) {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::enc_shapes)).into(),
+            || {
+                write_slice(writer, shapes, enc_shape);
+            },
+        );
+    }
+}
+
 /// Write a [`Shape`].
 pub(crate) fn enc_shape(writer: &mut WireWriter, shape: &Shape) {
     let cols = ryo_table::table::service::columns(shape);
