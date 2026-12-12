@@ -568,3 +568,51 @@ pub(crate) trait CyclesKernel {
         out: &mut impl RowWrite,
     ) -> Result<(), OperatorFault>;
 }
+
+/// Classify the input rows by their ordered subtrees.
+pub(crate) trait SubtreeClassKernel {
+    /// Authored traversal arguments.
+    type Arguments;
+    /// Classify the input rows by their ordered subtrees.
+    fn write_subtree_class<S>(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableRead,
+        related: [&S; 3],
+        shapes: &[Shape],
+        out: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        S: TableRead;
+}
+
+/// Visit roots and edges in the requested depth-first order.
+pub(crate) trait OrderedDfsKernel {
+    /// Authored traversal arguments.
+    type Arguments;
+    /// Visit roots and edges in the requested depth-first order.
+    fn write_ordered_dfs(
+        &self,
+        arguments: &Self::Arguments,
+        roots: (&impl TableColumns, &Shape),
+        edges: (&impl TableColumns, &Shape),
+        out: &mut impl ryo_table::TableWrite,
+        walk: &mut super::ordered_dfs::item::Walk,
+    ) -> Result<(), OperatorFault>;
+}
+
+/// Propagate state transitions from roots over the supplied lattice.
+pub(crate) trait WorklistKernel {
+    /// Authored traversal arguments.
+    type Arguments;
+    /// Propagate state transitions from roots over the supplied lattice.
+    fn write_worklist(
+        &self,
+        arguments: &Self::Arguments,
+        roots: super::worklist::item::Input<'_, impl TableColumns>,
+        edges: super::worklist::item::Input<'_, impl TableColumns>,
+        lattice: super::worklist::item::Input<'_, impl TableColumns>,
+        out: &mut impl ryo_table::TableWrite,
+        scratch: &mut super::worklist::item::WorkQueue,
+    ) -> Result<(), OperatorFault>;
+}

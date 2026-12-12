@@ -1,0 +1,28 @@
+corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
+engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
+operator = "ordered-dfs"
+producer = "Frozen output of the #193 native operator worker on the six-row workload from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "25a86b83fb42c742909c33597bc135992572f97fafaf24dac5dd0bbac521157d"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "38a7c173baa1ec92c0eec89e76f043a926821b16191c086c796ad91d2dc7f859"
+
+[components]
+"item.ordered-dfs" = "src/operator_catalog/collections/operators/ordered_dfs/item.rs"
+
+[operations]
+"item.ordered-dfs" = 1
+
+[[points]]
+operation = "item.ordered-dfs"
+point = "ryo_operators::operator_catalog::collections::operators::ordered_dfs::item::run"
+calls = 1
+counts = {}

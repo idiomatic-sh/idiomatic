@@ -258,7 +258,7 @@ fn first_matching_row(
 }
 
 /// Discover only the subtrees rooted at input rows, then project their classes in input order.
-pub(crate) fn run<S>(
+fn run<S>(
     arguments: &SubtreeClassArguments,
     input: &impl TableRead,
     edges: &S,
@@ -345,3 +345,28 @@ where
 }
 
 item!(SubtreeClass, SubtreeClassArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::SubtreeClassKernel for Owner
+{
+    type Arguments = SubtreeClassArguments;
+    /// Classify the input rows by their ordered subtrees.
+    fn write_subtree_class<S>(
+        &self,
+        arguments: &SubtreeClassArguments,
+        input: &impl TableRead,
+        related: [&S; 3],
+        shapes: &[Shape],
+        out: &mut impl TableWrite,
+    ) -> Result<(), OperatorFault>
+    where
+        S: TableRead,
+    {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                let [edges, nodes, leaves] = related;
+                run(arguments, input, edges, nodes, leaves, shapes, out)
+            })
+    }
+}

@@ -23,111 +23,116 @@ use ryo_table::{
     TableColumns, TableWrite as _, Tables, table::service::column_number,
 };
 
-/// Enumerate the live subtrees and their equivalence classes over already-opened readers.
-pub(crate) fn subtree_class<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    arguments: &SubtreeClassArguments,
-    input: &S::Reader<'_>,
-    rest: Option<super::schema::SubtreeTables<'_, '_, S>>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let shapes = &node.source_shapes;
-    let result = {
-        let mut out = writer(run.buffers, run.node, input.rows())?;
-        if let Some(tables) = rest {
-            operators::subtree_class::item::run(
+use super::interface::TraversalKernels;
+use crate::operator_catalog::collections::operators::interface::{
+    OrderedDfsKernel as _, SubtreeClassKernel as _, WorklistKernel as _,
+};
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+impl<Owner: OperationInstruments> TraversalKernels for Owner {
+    /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
+    fn subtree_class<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &SubtreeClassArguments,
+        input: &S::Reader<'_>,
+        rest: Option<super::schema::SubtreeTables<'_, '_, S>>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let shapes = &node.source_shapes;
+        let result = {
+            let mut out = writer(run.buffers, run.node, input.rows())?;
+            if let Some(tables) = rest {
+                self.write_subtree_class(
+                    arguments,
+                    input,
+                    [tables.edges, tables.nodes, tables.leaves],
+                    shapes,
+                    &mut out,
+                )?;
+            }
+            out.finish()
+        };
+        publish(run, result);
+        Ok(())
+    }
+
+    /// Visit the ordered depth-first frontier over already-opened readers.
+    fn ordered_dfs<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &OrderedDfsArguments,
+        roots: &S::Reader<'_>,
+        edges: &S::Reader<'_>,
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let shapes = &node.source_shapes;
+        let result = {
+            let mut out = writer(run.buffers, run.node, roots.rows())?;
+            self.write_ordered_dfs(
                 arguments,
-                input,
-                tables.edges,
-                tables.nodes,
-                tables.leaves,
-                shapes,
+                (roots, shapes.first().ok_or(OperatorFault::MissingInput)?),
+                (edges, shapes.get(1).ok_or(OperatorFault::MissingInput)?),
                 &mut out,
+                &mut run.buffers.as_mut().ordered_walk,
             )?;
-        }
-        out.finish()
-    };
-    publish(run, result);
-    Ok(())
-}
+            out.finish()
+        };
+        publish(run, result);
+        Ok(())
+    }
 
-/// Visit the ordered depth-first frontier over already-opened readers.
-pub(crate) fn ordered_dfs<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    arguments: &OrderedDfsArguments,
-    roots: &S::Reader<'_>,
-    edges: &S::Reader<'_>,
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let shapes = &node.source_shapes;
-    let result = {
-        let mut out = writer(run.buffers, run.node, roots.rows())?;
-        operators::ordered_dfs::item::run(
-            arguments,
-            roots,
-            edges,
-            shapes.first().ok_or(OperatorFault::MissingInput)?,
-            shapes.get(1).ok_or(OperatorFault::MissingInput)?,
-            &mut out,
-            &mut run.buffers.as_mut().ordered_walk,
-        )?;
-        out.finish()
-    };
-    publish(run, result);
-    Ok(())
+    /// Propagate changes through the lattice until its work queue is empty.
+    fn worklist<D, S, P, R>(
+        &self,
+        run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
+        node: &BoundNode,
+        arguments: &WorklistArguments,
+        positions: [SourceOrdinal; 3],
+        readers: [&S::Reader<'_>; 3],
+    ) -> Result<(), OperatorFault>
+    where
+        S: Tables,
+    {
+        let shapes = &node.source_shapes;
+        let [roots_position, edges_position, lattice_position] = positions;
+        let [roots, edges, lattice] = readers;
+        let result = {
+            let mut out = writer(run.buffers, run.node, roots.rows())?;
+            self.write_worklist(
+                arguments,
+                operators::worklist::item::Input {
+                    rows: roots,
+                    shape: shapes
+                        .get(usize::from(roots_position))
+                        .ok_or(OperatorFault::ShapeMismatch)?,
+                },
+                operators::worklist::item::Input {
+                    rows: edges,
+                    shape: shapes
+                        .get(usize::from(edges_position))
+                        .ok_or(OperatorFault::ShapeMismatch)?,
+                },
+                operators::worklist::item::Input {
+                    rows: lattice,
+                    shape: shapes
+                        .get(usize::from(lattice_position))
+                        .ok_or(OperatorFault::ShapeMismatch)?,
+                },
+                &mut out,
+                &mut run.buffers.as_mut().worklist,
+            )?;
+            out.finish()
+        };
+        publish(run, result);
+        Ok(())
+    }
 }
-
-/// Propagate changes through the lattice until its work queue is empty.
-pub(crate) fn worklist<D, S, P, R>(
-    run: &mut crate::kernels::types::Evaluation<'_, D, S, P, R>,
-    node: &BoundNode,
-    arguments: &WorklistArguments,
-    positions: [SourceOrdinal; 3],
-    readers: [&S::Reader<'_>; 3],
-) -> Result<(), OperatorFault>
-where
-    S: Tables,
-{
-    let shapes = &node.source_shapes;
-    let [roots_position, edges_position, lattice_position] = positions;
-    let [roots, edges, lattice] = readers;
-    let result = {
-        let mut out = writer(run.buffers, run.node, roots.rows())?;
-        operators::worklist::item::run(
-            arguments,
-            operators::worklist::item::Input {
-                rows: roots,
-                shape: shapes
-                    .get(usize::from(roots_position))
-                    .ok_or(OperatorFault::ShapeMismatch)?,
-            },
-            operators::worklist::item::Input {
-                rows: edges,
-                shape: shapes
-                    .get(usize::from(edges_position))
-                    .ok_or(OperatorFault::ShapeMismatch)?,
-            },
-            operators::worklist::item::Input {
-                rows: lattice,
-                shape: shapes
-                    .get(usize::from(lattice_position))
-                    .ok_or(OperatorFault::ShapeMismatch)?,
-            },
-            &mut out,
-            &mut run.buffers.as_mut().worklist,
-        )?;
-        out.finish()
-    };
-    publish(run, result);
-    Ok(())
-}
-
 /// Read a numbered node in this graph.
 pub(crate) fn read_slot<T>(values: &[T], slot: NodeSlot) -> Result<&T, GraphFault> {
     values.get(slot.0).ok_or(GraphFault::ShapeMismatch)

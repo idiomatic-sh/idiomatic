@@ -591,7 +591,7 @@ where
 }
 
 /// Execute the monotone worklist in partition, root and signed edge order.
-pub(crate) fn run(
+pub(super) fn run(
     arguments: &WorklistArguments,
     Input {
         rows: roots,
@@ -703,3 +703,25 @@ pub(crate) fn run(
 }
 
 item!(Worklist, WorklistArguments);
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::super::interface::WorklistKernel for Owner
+{
+    type Arguments = WorklistArguments;
+    /// Propagate state transitions from roots over the supplied lattice.
+    fn write_worklist(
+        &self,
+        arguments: &WorklistArguments,
+        roots: Input<'_, impl TableColumns>,
+        edges: Input<'_, impl TableColumns>,
+        lattice: Input<'_, impl TableColumns>,
+        out: &mut impl TableWrite,
+        scratch: &mut WorkQueue,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
+                run(arguments, roots, edges, lattice, out, scratch)
+            })
+    }
+}
