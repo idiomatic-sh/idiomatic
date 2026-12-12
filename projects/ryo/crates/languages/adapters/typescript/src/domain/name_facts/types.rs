@@ -23,3 +23,10 @@ pub(crate) struct Assignment {
     /// The string literal it is bound to.
     pub value: Position,
 }
+
+/// File writer sharing one borrowed worker kit.
+#[derive(Debug)]
+pub(crate) struct NameWriter<'i, I> {
+    /// Instruments selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}

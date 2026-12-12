@@ -19,3 +19,10 @@ pub(crate) enum Declaredness {
     /// A function expression or an arrow written as a value.
     Expression,
 }
+
+/// File writer sharing one borrowed worker kit.
+#[derive(Debug)]
+pub(crate) struct ScopeWriter<'i, I> {
+    /// Instruments selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}

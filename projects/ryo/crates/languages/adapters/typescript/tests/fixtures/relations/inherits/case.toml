@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "572f69e7f52f9bd89c1457f56bc4780466d22564cdcbf89c505c7a321ab8c489"
 
 [components]
+"rows.inherits" = "src/domain/name_facts/service.rs"
 "fill.inherits" = "src/domain/relations/collections/relations/inherits/item.rs"
 
 [operations]
+"rows.inherits" = 1
 "fill.inherits" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.inherits" = ["decoded-rows"]
 "fill.inherits" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.inherits" = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+
+[[points]]
+operation = "rows.inherits"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+calls = 1
+counts = {}

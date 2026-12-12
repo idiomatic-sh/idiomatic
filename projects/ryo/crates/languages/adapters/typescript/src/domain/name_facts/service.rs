@@ -5,7 +5,10 @@ use super::constants::{
     OPEN_COMPUTED, OPEN_PARAMETERS, SELECTION, USING,
 };
 use super::interface::NameFacts;
+use super::types::NameWriter;
 use super::types::{Assignment, NameReference, TokenSpelling};
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -13,6 +16,7 @@ use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
+use ryo_language::Integer;
 use ryo_language::{
     DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService,
     unknown_reason_from_le_bytes,
@@ -35,6 +39,14 @@ fn template(tree: &TypeScriptFile<'_>, symbols: &mut WordSink<'_>, at: Position)
 }
 
 impl NameFacts for NameFactsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = NameWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        NameWriter { instruments }
+    }
+
     fn nodes<'a>(
         &self,
         tree: &'a TypeScriptFile<'_>,
@@ -547,5 +559,118 @@ impl NameFacts for NameFactsService {
                     Kind::Node(Node::ClassBody | Node::TSTypeParameterInstantiation)
                 ))
         })
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWriter<'_, I> {
+    fn parameter_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NameWriter.parameter_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::FunctionDeclaration),
+                    Kind::Node(Node::FunctionExpression),
+                    Kind::Node(Node::ArrowFunctionExpression),
+                    Kind::Node(Node::TSDeclareFunction),
+                    Kind::Node(Node::TSEmptyBodyFunctionExpression),
+                ],
+            ) {
+                for (ordinal, parameter) in NameFactsService.parameters(file, at).enumerate() {
+                    rows.write(ryo_language::ParameterRow {
+                        id: FileViewService.node_cell(file, parameter),
+                        kind: SyntaxReadingService.parameter_kind(file, parameter),
+                        refinement: SyntaxReadingService.kind_symbol(file, &mut words, parameter),
+                        name: NameFactsService.parameter_name(file, &mut words, parameter),
+                        ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
+                        owner: FileViewService.node_cell(file, at),
+                        file: file.file,
+                        span: FileViewService.span_at(file, parameter),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn annotates_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NameWriter.annotates_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::TSTypeAnnotation)]) {
+                let Some(annotation) = NameFactsService.nodes(file, at).next() else {
+                    continue;
+                };
+                rows.write(ryo_language::AnnotatesRow {
+                    occurrence: FileViewService.node_cell(file, at),
+                    owner: FileViewService.node_cell(file, SyntaxReadingService.parent(file, at)),
+                    annotation: NameFactsService.written(file, &mut words, annotation),
+                    file: file.file,
+                    span: FileViewService.span_at(file, annotation),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn inherits_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NameWriter.inherits_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::ClassDeclaration),
+                    Kind::Node(Node::ClassExpression),
+                    Kind::Node(Node::TSInterfaceDeclaration),
+                ],
+            ) {
+                for base in NameFactsService.bases(file, at) {
+                    rows.write(ryo_language::InheritsRow {
+                        occurrence: FileViewService.node_cell(file, base),
+                        declaration: FileViewService.node_cell(file, at),
+                        target: NameFactsService.target(file, &mut words, base),
+                        file: file.file,
+                        span: FileViewService.span_at(file, base),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(start, &[]);
     }
 }

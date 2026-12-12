@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "d069cc47567767b6fc77ce1f98ff89def339cc13f72457caae996de4e96a6cb9"
 
 [components]
+"rows.scope" = "src/domain/scopes/service.rs"
 "fill.scope" = "src/domain/relations/collections/relations/scope/item.rs"
 
 [operations]
+"rows.scope" = 1
 "fill.scope" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.scope" = ["decoded-rows"]
 "fill.scope" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.scope" = "ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows"
+
+[[points]]
+operation = "rows.scope"
+point = "ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows"
+calls = 1
+counts = {}

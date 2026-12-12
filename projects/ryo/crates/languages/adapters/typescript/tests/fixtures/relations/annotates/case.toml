@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "d1d8d1de439f39e53b66e6385a0af016aa6eb889bcbfa464664d5f0977e6e698"
 
 [components]
+"rows.annotates" = "src/domain/name_facts/service.rs"
 "fill.annotates" = "src/domain/relations/collections/relations/annotates/item.rs"
 
 [operations]
+"rows.annotates" = 1
 "fill.annotates" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.annotates" = ["decoded-rows"]
 "fill.annotates" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.annotates" = "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows"
+
+[[points]]
+operation = "rows.annotates"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows"
+calls = 1
+counts = {}

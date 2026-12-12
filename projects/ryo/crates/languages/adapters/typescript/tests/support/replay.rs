@@ -235,6 +235,11 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         CallArgument at "ryo_typescript::domain::call_argument_reader::service::CallArgumentReaderService.call_argument_rows" => ("rows.call_argument", "call_argument", "input.ts"),
         Decorates at "ryo_typescript::domain::decorations::service::DecorationsService.decorates_rows" => ("rows.decorates", "decorates", "input.ts"),
         Visibility at "ryo_typescript::domain::visibilities::service::VisibilitiesService.visibility_rows" => ("rows.visibility", "visibility", "input.ts"),
+        Scope at "ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows" => ("rows.scope", "scope", "input.ts"),
+        Function at "ryo_typescript::domain::scopes::service::ScopeWriter.function_rows" => ("rows.function", "function", "input.tsx"),
+        Parameter at "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows" => ("rows.parameter", "parameter", "input.ts"),
+        Annotates at "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows" => ("rows.annotates", "annotates", "input.ts"),
+        Inherits at "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows" => ("rows.inherits", "inherits", "input.ts"),
     );
     Ok(())
 }

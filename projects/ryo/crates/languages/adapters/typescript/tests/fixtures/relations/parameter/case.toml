@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "1b100213743c8ff9609bd32a17d7ac7eb93d09cc91d231e500298bd47f4a6a1c"
 
 [components]
+"rows.parameter" = "src/domain/name_facts/service.rs"
 "fill.parameter" = "src/domain/relations/collections/relations/parameter/item.rs"
 
 [operations]
+"rows.parameter" = 1
 "fill.parameter" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.parameter" = ["decoded-rows"]
 "fill.parameter" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.parameter" = "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows"
+
+[[points]]
+operation = "rows.parameter"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows"
+calls = 1
+counts = {}

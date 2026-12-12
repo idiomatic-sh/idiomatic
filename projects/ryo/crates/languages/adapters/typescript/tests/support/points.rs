@@ -340,6 +340,53 @@ fn check_writer_rounds() -> Result<(), String> {
         ),
         ("const x = 7;", [0, 0, 0, 0]),
     ];
+    check_writer_batches(writers, cases)?;
+    let declarations = [
+        (
+            Relation::Scope,
+            PointName::from("ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows"),
+        ),
+        (
+            Relation::Function,
+            PointName::from("ryo_typescript::domain::scopes::service::ScopeWriter.function_rows"),
+        ),
+        (
+            Relation::Parameter,
+            PointName::from(
+                "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows",
+            ),
+        ),
+        (
+            Relation::Annotates,
+            PointName::from(
+                "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows",
+            ),
+        ),
+        (
+            Relation::Inherits,
+            PointName::from(
+                "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows",
+            ),
+        ),
+    ];
+    check_writer_batches(
+        declarations,
+        [
+            (
+                "class Child extends Base {} function f(a: string,b: number) {}",
+                // Program, class, function, and the function body each open a scope.
+                [4, 1, 2, 2, 1],
+            ),
+            ("", [1, 0, 0, 0, 0]),
+        ],
+    )
+}
+
+/// Every read produces the same ordered rows in exactly one service operation.
+fn check_writer_batches<const N: usize>(
+    writers: [(Relation, PointName); N],
+    cases: [(&str, [usize; N]); 2],
+) -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
         let linked =

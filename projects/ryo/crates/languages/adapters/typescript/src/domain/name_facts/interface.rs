@@ -7,6 +7,13 @@ use ryo_language::{DeclarationKind, NameText, Position, Symbol};
 
 /// Operations extracting static names and syntactic roles from a TypeScript tree.
 pub(crate) trait NameFacts {
+    /// File writer associated with these syntax readers.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNameFacts;
+    /// Borrow the enclosing worker's kit for a file request.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// Direct AST node children of `at`, excluding tokens and extras.
     fn nodes<'a>(
         &self,
@@ -94,4 +101,29 @@ pub(crate) trait NameFacts {
         tree: &'a TypeScriptFile<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
+}
+
+/// File-level writers for the name facts of the requested syntax tree.
+pub(crate) trait WriteNameFacts {
+    /// Write the parameter rows of one TypeScript file.
+    fn parameter_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+    );
+    /// Write the annotates rows of one TypeScript file.
+    fn annotates_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
+    );
+    /// Write the inherits rows of one TypeScript file.
+    fn inherits_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
+    );
 }

@@ -1,6 +1,10 @@
 //! Implementation of `Scopes`: lexical environments and declared function names in TypeScript trees.
 
 use super::interface::Scopes;
+use super::types::ScopeWriter;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
+
 use super::types::{Declaredness, LexicalScope};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::{OPEN_COMPUTED, OPEN_PARAMETERS, PROPERTY_SEPARATOR};
@@ -19,6 +23,14 @@ use ryo_language::{Cells as _, CellsService, NodeId, Position, Symbol};
 pub(crate) struct ScopesService;
 
 impl Scopes for ScopesService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = ScopeWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        ScopeWriter { instruments }
+    }
+
     fn opens(&self, kind: Kind) -> LexicalScope {
         if matches!(
             kind,
@@ -118,5 +130,91 @@ impl Scopes for ScopesService {
                     |name| NameFactsService.identifier(tree, symbols, name),
                 ),
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter<'_, I> {
+    fn scope_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::ScopeRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ScopeWriter.scope_rows)
+            )));
+        for at in FileViewService.of_kinds(
+            file,
+            &[
+                Kind::Node(Node::Program),
+                Kind::Node(Node::FunctionDeclaration),
+                Kind::Node(Node::FunctionExpression),
+                Kind::Node(Node::ArrowFunctionExpression),
+                Kind::Node(Node::ClassDeclaration),
+                Kind::Node(Node::ClassExpression),
+                Kind::Node(Node::TSDeclareFunction),
+                Kind::Node(Node::TSEmptyBodyFunctionExpression),
+                Kind::Node(Node::TSModuleDeclaration),
+                Kind::Node(Node::TSModuleBlock),
+                Kind::Node(Node::BlockStatement),
+                Kind::Node(Node::CatchClause),
+                Kind::Node(Node::ForStatement),
+                Kind::Node(Node::ForInStatement),
+                Kind::Node(Node::ForOfStatement),
+                Kind::Node(Node::StaticBlock),
+            ],
+        ) {
+            if ScopesService.opens(SyntaxReadingService.kind(file, at)) != LexicalScope::Opens {
+                continue;
+            }
+            rows.write(ryo_language::ScopeRow {
+                parent: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
+                child: FileViewService.node_cell(file, at),
+                file: file.file,
+                span: FileViewService.span_at(file, at),
+            });
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn function_rows(
+        &self,
+        file: &TypeScriptFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::FunctionRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ScopeWriter.function_rows)
+            )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+            for at in FileViewService.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::FunctionDeclaration),
+                    Kind::Node(Node::FunctionExpression),
+                    Kind::Node(Node::TSDeclareFunction),
+                    Kind::Node(Node::TSEmptyBodyFunctionExpression),
+                ],
+            ) {
+                if ScopesService.function_form(file, at) == Declaredness::Expression {
+                    continue;
+                }
+                rows.write(ryo_language::FunctionRow {
+                    id: FileViewService.node_cell(file, at),
+                    name: ScopesService.function_name(file, &mut words, at),
+                    file: file.file,
+                    span: FileViewService.span_at(file, at),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
     }
 }
