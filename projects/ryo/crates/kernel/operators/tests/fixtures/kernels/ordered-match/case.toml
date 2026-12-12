@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "0abc3ea787b001eebcef082b86e957fee83d05bb30cfc6e4f2734c17d29997cf"
 
 [components]
+"kernel.ordered-groups" = "src/operator_catalog/concepts/ordered_match_groups/service.rs"
 "item.ordered-match" = "src/operator_catalog/collections/operators/ordered_match/item.rs"
 
 [operations]
+"kernel.ordered-groups" = 1
 "item.ordered-match" = 1
 
 [[points]]
@@ -26,3 +28,17 @@ operation = "item.ordered-match"
 point = "ryo_operators::operator_catalog::collections::operators::ordered_match::item::run"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "kernel.ordered-groups"
+point = "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "item.ordered-match"
+point = "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
