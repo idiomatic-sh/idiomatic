@@ -271,4 +271,13 @@ fn subject(given: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |given| Ok(subject(given)));
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_go::LANGUAGE.into())
+        .expect("Go grammar");
+    let tree = parser.parse("package p", None).expect("Go source tree");
+    let package = super::closing(&tree.root_node()).expect("last declaration");
+    let name = super::closing(&package).expect("package name");
+    assert_eq!(name.kind(), "package_identifier");
+    assert!(super::closing(&name).is_none());
 }
