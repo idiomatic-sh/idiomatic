@@ -220,7 +220,8 @@ fn original_function_file_points() {
             .lines()
             .chain([
                 "ryo_operators::kernels::service::kernel",
-                "ryo_operators::operator_catalog::collections::operators::select::item::run"
+                "ryo_operators::operator_catalog::collections::operators::select::item::run",
+                "ryo_operators::prepare::concepts::binding::service::build_graph",
             ])
             .collect::<Vec<_>>()
     );

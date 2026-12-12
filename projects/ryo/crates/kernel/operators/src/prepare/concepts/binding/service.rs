@@ -363,99 +363,109 @@ fn compute_node_profile(
     }
 }
 
-/// Validate ordinals, derive shapes, and compute consumer counts for every logical node.
-pub(in crate::prepare) fn build_graph(
-    logical: &LogicalProgram<'_>,
-    symbols: &mut impl Intern,
-) -> Result<PreparedProgram, OperatorFault> {
-    validate_ordinals(logical)?;
-    let mut graph = PreparedProgram::default();
-    graph
-        .as_mut()
-        .nodes
-        .reserve_exact(logical.as_ref().nodes.len());
-    graph.as_mut().emission = if logical.as_ref().emits.is_empty() {
-        crate::prepare::types::EmissionMode::AdHoc
-    } else {
-        crate::prepare::types::EmissionMode::Declared
-    };
-    let mut interned_shapes = crate::prepare::types::InternedShapes::default();
-    let empty_shape = intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
-    for (node, scope) in logical
-        .as_ref()
-        .nodes
-        .iter()
-        .zip(&logical.as_ref().subjects)
-    {
-        let sources = node
-            .inputs
-            .0
-            .iter()
-            .copied()
-            .map(|input| source_shape(input, &graph, logical))
-            .collect::<Result<Vec<_>, _>>();
-        let shape = sources
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|inputs| shape_of(node.call, inputs));
-        let (output, fault) = match shape {
-            Ok(shape) => (intern_shape(&mut interned_shapes, shape), None),
-            Err(fault) => (empty_shape.clone(), Some(fault)),
-        };
-        let source_shapes = sources.unwrap_or_default();
-        let summary = crate::prepare::concepts::demands::service::describe(
-            node.call,
-            &source_shapes,
-            &output,
-            node.scope,
-            symbols,
-        );
-        let profile = compute_node_profile(
-            node.call,
-            node.inputs.0,
-            node.scope,
-            fault.as_ref(),
-            &summary.fails,
-            &graph,
-        );
-        let mut node_inputs = Vec::new();
-        for source in node.inputs.0 {
-            if let PlanInput::Node(id) = source {
-                node_inputs.push(*id);
-            }
-        }
-        let owned_source_shapes = source_shapes
-            .into_iter()
-            .map(|shape_ref| intern_shape(&mut interned_shapes, shape_ref.clone()))
-            .collect();
-        graph.as_mut().nodes.push(BoundNode {
-            call: node.call.clone(),
-            summary,
-            shape: output,
-            inputs: node_inputs,
-            sources: node
-                .inputs
-                .0
-                .iter()
-                .copied()
-                .map(source_description)
-                .collect(),
-            scope: *scope,
-            consumers: Consumers::Unused,
-            consumer_count: ryo_table::Count::from(0),
-            producers: node.inputs.0.iter().copied().map(producer).collect(),
-            lifetime: node.scope,
-            source_shapes: owned_source_shapes,
-            binding: None,
-            fault,
-            profile,
-            stop_flags: crate::prepare::types::StopFlags(0_u8),
-            stop_deps: crate::prepare::types::StopDeps::None,
-        });
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::GraphBinding for Owner
+{
+    fn build_graph(
+        &self,
+        logical: &LogicalProgram<'_>,
+        symbols: &mut impl Intern,
+    ) -> Result<PreparedProgram, OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::build_graph)).into(),
+            || {
+                validate_ordinals(logical)?;
+                let mut graph = PreparedProgram::default();
+                graph
+                    .as_mut()
+                    .nodes
+                    .reserve_exact(logical.as_ref().nodes.len());
+                graph.as_mut().emission = if logical.as_ref().emits.is_empty() {
+                    crate::prepare::types::EmissionMode::AdHoc
+                } else {
+                    crate::prepare::types::EmissionMode::Declared
+                };
+                let mut interned_shapes = crate::prepare::types::InternedShapes::default();
+                let empty_shape = intern_shape(&mut interned_shapes, Shape::from(Vec::new()));
+                for (node, scope) in logical
+                    .as_ref()
+                    .nodes
+                    .iter()
+                    .zip(&logical.as_ref().subjects)
+                {
+                    let sources = node
+                        .inputs
+                        .0
+                        .iter()
+                        .copied()
+                        .map(|input| source_shape(input, &graph, logical))
+                        .collect::<Result<Vec<_>, _>>();
+                    let shape = sources
+                        .as_ref()
+                        .map_err(Clone::clone)
+                        .and_then(|inputs| shape_of(node.call, inputs));
+                    let (output, fault) = match shape {
+                        Ok(shape) => (intern_shape(&mut interned_shapes, shape), None),
+                        Err(fault) => (empty_shape.clone(), Some(fault)),
+                    };
+                    let source_shapes = sources.unwrap_or_default();
+                    let summary = crate::prepare::concepts::demands::service::describe(
+                        node.call,
+                        &source_shapes,
+                        &output,
+                        node.scope,
+                        symbols,
+                    );
+                    let profile = compute_node_profile(
+                        node.call,
+                        node.inputs.0,
+                        node.scope,
+                        fault.as_ref(),
+                        &summary.fails,
+                        &graph,
+                    );
+                    let mut node_inputs = Vec::new();
+                    for source in node.inputs.0 {
+                        if let PlanInput::Node(id) = source {
+                            node_inputs.push(*id);
+                        }
+                    }
+                    let owned_source_shapes = source_shapes
+                        .into_iter()
+                        .map(|shape_ref| intern_shape(&mut interned_shapes, shape_ref.clone()))
+                        .collect();
+                    graph.as_mut().nodes.push(BoundNode {
+                        call: node.call.clone(),
+                        summary,
+                        shape: output,
+                        inputs: node_inputs,
+                        sources: node
+                            .inputs
+                            .0
+                            .iter()
+                            .copied()
+                            .map(source_description)
+                            .collect(),
+                        scope: *scope,
+                        consumers: Consumers::Unused,
+                        consumer_count: ryo_table::Count::from(0),
+                        producers: node.inputs.0.iter().copied().map(producer).collect(),
+                        lifetime: node.scope,
+                        source_shapes: owned_source_shapes,
+                        binding: None,
+                        fault,
+                        profile,
+                        stop_flags: crate::prepare::types::StopFlags(0_u8),
+                        stop_deps: crate::prepare::types::StopDeps::None,
+                    });
+                }
+                count_consumers(&mut graph, logical)?;
+                compute_multiplicity_blindness(&mut graph, logical);
+                Ok(graph)
+            },
+        )
     }
-    count_consumers(&mut graph, logical)?;
-    compute_multiplicity_blindness(&mut graph, logical);
-    Ok(graph)
 }
 
 /// Whether a node is directly emitted by at least one rule output.

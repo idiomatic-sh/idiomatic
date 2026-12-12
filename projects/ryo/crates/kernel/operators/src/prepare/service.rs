@@ -383,6 +383,17 @@ pub struct PrepareService<K, I> {
     /// Observer supplied by the composition root.
     instruments: I,
 }
+impl<K, I: Instruments>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for PrepareService<K, I>
+{
+    type Kit = I;
+
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
+
 impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
     /// Install kernel preparation and the observer at composition time.
     pub fn new(kernels: K, instruments: I) -> Self {
@@ -402,7 +413,8 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
     where
         Sym: Intern,
     {
-        let mut graph = crate::prepare::concepts::binding::service::build_graph(logical, symbols)?;
+        use crate::prepare::concepts::binding::interface::GraphBinding as _;
+        let mut graph = self.build_graph(logical, symbols)?;
         let admission_faults = self.bind_steps(&mut graph, kind_words, symbols)?;
         crate::prepare::concepts::demands::service::collect_demands(
             &mut graph,

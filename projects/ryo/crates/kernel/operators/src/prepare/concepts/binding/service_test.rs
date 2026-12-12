@@ -1,5 +1,5 @@
 //! Verify logical graph binding resolves shapes, demands, and recipes.
-use super::service::build_graph;
+use super::interface::GraphBinding as _;
 use crate::compare::service::CompareService;
 use crate::kernels::service::KernelsService;
 use crate::prepare::interface::Prepare as _;
@@ -35,7 +35,9 @@ fn binds_logical_projection_graph() {
     let kernels = KernelsService::new(CompareService::new(Off), Off);
     let prepare = PrepareService::new(kernels, Off);
     let mut symbols = layer(&FrozenDictionary::default());
-    let skeleton = build_graph(&logical, &mut symbols).expect("graph builds");
+    let skeleton = prepare
+        .build_graph(&logical, &mut symbols)
+        .expect("graph builds");
     assert_eq!(skeleton.as_ref().nodes.len(), 1);
     let prepared = prepare
         .prepare(&logical, &[], &mut symbols)
@@ -44,4 +46,40 @@ fn binds_logical_projection_graph() {
         ryo_table::table::service::columns(shape(&prepared, n)).len(),
         1
     );
+}
+
+#[test]
+fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding() {
+    let kit = instrumentation::recording::Recorder::default();
+    let service = PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let call = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec![String::from("id").into()],
+    });
+    let inputs = [PlanInput::Node(1.into())];
+    let mut forward = logical_program();
+    let _node = node(
+        &mut forward,
+        LogicalNode {
+            call: &call,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    let mut missing_output = logical_program();
+    emit(&mut missing_output, 0.into(), 0.into(), 0.into());
+    let mut symbols = layer(&FrozenDictionary::default());
+    for program in [&forward, &missing_output] {
+        assert!(matches!(
+            service.prepare(program, &[], &mut symbols),
+            Err(crate::OperatorFault::WrongOperation)
+        ));
+    }
+    let snapshot = kit.snapshot().expect("graph faults close both services");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 2);
+    assert_eq!(points["operators.prepare"].calls, 2);
+    let graph = &points["ryo_operators::prepare::concepts::binding::service::build_graph"];
+    assert_eq!(graph.calls, 2);
+    assert_eq!(graph.outcomes["Failed"], 2);
 }

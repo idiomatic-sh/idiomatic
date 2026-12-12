@@ -174,3 +174,47 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
         crate::suites::verify_shape(expected, actual, checks);
     }
 }
+
+/// Measure one preparation service and execute the resulting graph to check the recipe.
+pub(crate) struct BindingReplay<const GRAPH: bool>;
+impl<const GRAPH: bool> ReplayCase<ryo_replay::RecordingKit> for BindingReplay<GRAPH> {
+    const OPERATION: OperationId = OperationId::new(if GRAPH {
+        "prepare.graph"
+    } else {
+        "kernel.bind-project"
+    });
+    type Prepared = (
+        ops::OperatorCall,
+        Vec<ryo_table::Shape>,
+        Vec<crate::tables::TestTable>,
+        ryo_replay::ComponentKit,
+    );
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = crate::suites::invocation(capture, true, Self::OPERATION)?;
+        let observer = kit.at_point(if GRAPH {
+            "ryo_operators::prepare::concepts::binding::service::build_graph"
+        } else {
+            "operators.prepare.project"
+        });
+        Ok(Preparation {
+            prepared: (data.call, data.shapes, data.tables, observer),
+            expected: data.oracle,
+        })
+    }
+    fn run((call, shapes, tables, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let sources = (0..shapes.len()).map(|ordinal| ops::PlanInput::Supplied(ordinal.into()));
+        let mut work = crate::builder::restore(call, sources, shapes, tables.clone(), kit.clone())?;
+        crate::builder::execute(&mut work)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}
