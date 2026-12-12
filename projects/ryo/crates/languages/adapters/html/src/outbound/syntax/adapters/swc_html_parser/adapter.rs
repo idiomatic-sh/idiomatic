@@ -3,7 +3,7 @@
 
 use super::{
     constants::{HTML_WHITESPACE, NOT_UTF8, SMALL_ATTR_LIMIT},
-    types::{PropertyValue, RecordedToken, Recording, SourceLength},
+    types::{LexicalWriter, PropertyValue, RecordedToken, Recording, SourceLength},
     writer::service::{Numbered, Output},
 };
 use crate::domain::{
@@ -40,7 +40,7 @@ use swc_html_parser::{
 #[derive(Debug)]
 pub(crate) struct SyntaxSwcHtmlParserAdapter<I> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    pub(crate) writer: LexicalWriter<I>,
 }
 
 impl<I: ParserInput> Iterator for Recording<'_, I> {
@@ -322,101 +322,85 @@ fn child(out: &mut impl Output, value: &Child, at: &Targeting<'_>, url_scratch: 
     }
 }
 
-/// Writes the compact lexical tokens recorded during parsing and the bytes no token covers as text
-/// the parser could not read.
-fn lexical(out: &mut impl Output, tokens: &[RecordedToken], length: Offset) {
-    let mut cursor = Offset::from(0_u32);
-    for &RecordedToken { kind, from, to } in tokens {
-        if cursor < from {
-            out.token(Kind::Extra(Extra::Error), cursor, from);
+impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
+    /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
+    /// tokens its tokenizer delivered.
+    fn reading(&self, out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
+        let source = <&str>::from(TreesService.readable_text(ByteSlice::from(text.0)).0);
+        let readable = source.len();
+        let lexer = Lexer::new(StringInput::new(
+            source,
+            BytePos(1),
+            BytePos(u32::from(offset(SourceLength(readable))).saturating_add(1_u32)),
+        ));
+        let mut tokens = Vec::with_capacity((readable / 4_usize).max(32_usize));
+        let mut parser = Parser::new(
+            Recording {
+                input: lexer,
+                tokens: &mut tokens,
+            },
+            ParserConfig {
+                scripting_enabled: true,
+                ..ParserConfig::default()
+            },
+        );
+        let document = parser.parse_document();
+        let mut errors = parser.take_errors();
+        drop(parser);
+        out.enter(Kind::Node(Node::SourceFile), Offset::from(0_u32));
+        match document {
+            Ok(document) => {
+                enter(out, Node::Document, document.span);
+                properties(
+                    out,
+                    &[PropertyValue {
+                        key: Property::DocumentMode,
+                        value: NameText::from(document.mode.as_str()),
+                    }],
+                );
+                let targeting = BasesService.based(at, base_href(&document.children));
+                let mut url_scratch = UrlBuffer::default();
+                for item in &document.children {
+                    child(out, item, &targeting, &mut url_scratch);
+                }
+                out.leave(end(document.span));
+            }
+            Err(error) => errors.push(error),
         }
-        if cursor <= from && from < to {
-            out.token(Kind::Token(kind), from, to);
-        }
-        cursor = cursor.max(to);
-    }
-    if cursor < length {
-        out.token(Kind::Extra(Extra::Error), cursor, length);
-    }
-}
-
-/// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
-/// tokens its tokenizer delivered.
-fn reading(out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
-    let source = <&str>::from(TreesService.readable_text(ByteSlice::from(text.0)).0);
-    let readable = source.len();
-    let lexer = Lexer::new(StringInput::new(
-        source,
-        BytePos(1),
-        BytePos(u32::from(offset(SourceLength(readable))).saturating_add(1_u32)),
-    ));
-    let mut tokens = Vec::with_capacity((readable / 4_usize).max(32_usize));
-    let mut parser = Parser::new(
-        Recording {
-            input: lexer,
-            tokens: &mut tokens,
-        },
-        ParserConfig {
-            scripting_enabled: true,
-            ..ParserConfig::default()
-        },
-    );
-    let document = parser.parse_document();
-    let mut errors = parser.take_errors();
-    drop(parser);
-    out.enter(Kind::Node(Node::SourceFile), Offset::from(0_u32));
-    match document {
-        Ok(document) => {
-            enter(out, Node::Document, document.span);
-            properties(
-                out,
-                &[PropertyValue {
-                    key: Property::DocumentMode,
-                    value: NameText::from(document.mode.as_str()),
-                }],
+        for error in errors {
+            let message = error.message();
+            let span = error.into_inner().0;
+            let location = if span.is_dummy() {
+                NO_SPAN
+            } else {
+                ByteSpan {
+                    start: start(span),
+                    end: end(span),
+                }
+            };
+            out.diagnose(
+                NameText::from(message.as_ref()),
+                location.start,
+                location.end,
             );
-            let targeting = BasesService.based(at, base_href(&document.children));
-            let mut url_scratch = UrlBuffer::default();
-            for item in &document.children {
-                child(out, item, &targeting, &mut url_scratch);
-            }
-            out.leave(end(document.span));
         }
-        Err(error) => errors.push(error),
+        self.writer
+            .lexical(out, &tokens, offset(SourceLength(readable)));
+        if readable < text.0.len() {
+            out.token(
+                Kind::Extra(Extra::Error),
+                offset(SourceLength(readable)),
+                offset(SourceLength(text.0.len())),
+            );
+            out.diagnose(
+                NameText::from(NOT_UTF8),
+                offset(SourceLength(readable)),
+                offset(SourceLength(text.0.len())),
+            );
+        }
+        out.leave(offset(SourceLength(text.0.len())));
     }
-    for error in errors {
-        let message = error.message();
-        let span = error.into_inner().0;
-        let location = if span.is_dummy() {
-            NO_SPAN
-        } else {
-            ByteSpan {
-                start: start(span),
-                end: end(span),
-            }
-        };
-        out.diagnose(
-            NameText::from(message.as_ref()),
-            location.start,
-            location.end,
-        );
-    }
-    lexical(out, &tokens, offset(SourceLength(readable)));
-    if readable < text.0.len() {
-        out.token(
-            Kind::Extra(Extra::Error),
-            offset(SourceLength(readable)),
-            offset(SourceLength(text.0.len())),
-        );
-        out.diagnose(
-            NameText::from(NOT_UTF8),
-            offset(SourceLength(readable)),
-            offset(SourceLength(text.0.len())),
-        );
-    }
-    out.leave(offset(SourceLength(text.0.len())));
 }
-
 impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> {
     fn read(
         &self,
@@ -425,14 +409,15 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> 
         builder: &mut FileTreeWriter<'_>,
     ) -> Result<(), WalkError> {
         let mark = self
+            .writer
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxSwcHtmlParserAdapter.read)
             )));
-        reading(&mut Numbered(builder), text, at);
-        self.instruments.leave(mark, &[]);
+        self.reading(&mut Numbered(builder), text, at);
+        self.writer.instruments.leave(mark, &[]);
         Ok(())
     }
 }

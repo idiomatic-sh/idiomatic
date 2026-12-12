@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "e4e181007c2aecf8ea3a551acb7c132abdc22ed92b33ccf5cc74edc41fe8dac7"
 
 [components]
+"html.lexical" = "src/outbound/syntax/adapters/swc_html_parser/writer/service.rs"
 "fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]
+"html.lexical" = 1
 "fill.source_location" = 1
 
 [[points]]
@@ -25,4 +27,14 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"html.lexical" = ["decoded-rows"]
 "fill.source_location" = ["decoded-rows"]
+
+[entry_clocks]
+"html.lexical" = "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical"
+
+[[points]]
+operation = "html.lexical"
+point = "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical"
+calls = 1
+counts = {}

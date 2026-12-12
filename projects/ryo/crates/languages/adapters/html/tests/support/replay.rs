@@ -48,6 +48,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "ryo_html::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.html"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SourceLocation at "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical" => ("html.lexical", "source_location", "input.html"),
         Comment at "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserAdapter.read" => ("syntax.read", "comment", "input.html"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
