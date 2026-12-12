@@ -75,3 +75,12 @@ pub(crate) enum Exclusion {
     /// It does not.
     Included,
 }
+
+/// The exact root declaration used to discover the workspace's member manifests.
+#[derive(Debug)]
+pub(crate) struct WorkspaceMembers {
+    /// The successfully loaded workspace root, including shared dependencies.
+    pub root: Manifest,
+    /// Files declared or discovered as members.
+    pub members: std::collections::BTreeSet<RepoPath>,
+}

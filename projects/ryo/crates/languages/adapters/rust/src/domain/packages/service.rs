@@ -67,16 +67,12 @@ fn root_for(
         .root_of(looking, candidate)
         .unwrap_or_else(|| candidate.clone());
     if root != *candidate {
-        if WorkspacesService
-            .members_of(looking, &root)?
-            .contains(candidate)
-        {
+        let workspace = WorkspacesService.members_of(looking, &root)?;
+        if workspace.members.contains(candidate) {
             return Ok(root);
         }
-        let left_out = WorkspacesService.load(looking, &root).is_ok_and(|each| {
-            matches!(&each.workspace, Section::Present(workspace)
-                if WorkspacesService.excluded(workspace, &PathsService.directory_of(&root), &PathsService.directory_of(candidate)) == Exclusion::Excluded)
-        });
+        let left_out = matches!(&workspace.root.workspace,Section::Present(section)
+            if WorkspacesService.excluded(section,&PathsService.directory_of(&root), &PathsService.directory_of(candidate)) == Exclusion::Excluded);
         if !left_out {
             return Err(PackagesError::NotAMember);
         }
@@ -143,8 +139,8 @@ fn read(manifests: &[RepoPath], looking: &mut Looking) -> Packages {
                 continue;
             }
         };
-        let members = match WorkspacesService.members_of(looking, &root) {
-            Ok(members) => members,
+        let workspace = match WorkspacesService.members_of(looking, &root) {
+            Ok(workspace) => workspace,
             Err(error) => {
                 packages
                     .refused
@@ -152,7 +148,7 @@ fn read(manifests: &[RepoPath], looking: &mut Looking) -> Packages {
                 continue;
             }
         };
-        let root_manifest: Manifest = WorkspacesService.load(looking, &root).unwrap_or_default();
+        let members = workspace.members;
         let root_directory = PathsService.directory_of(&root);
         packages.outputs.extend(output_of(looking, &root_directory));
         covered.extend(members.iter().cloned());
@@ -161,7 +157,7 @@ fn read(manifests: &[RepoPath], looking: &mut Looking) -> Packages {
                 looking,
                 &root,
                 &root_directory,
-                &root_manifest,
+                &workspace.root,
                 member,
                 &mut packages,
             );

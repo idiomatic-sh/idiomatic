@@ -1,9 +1,7 @@
 //! Contract for the `workspaces` domain concept.
 
-use std::collections::BTreeSet;
-
 use super::errors::WorkspacesError;
-use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration};
+use super::types::{Exclusion, Looking, Reason, WorkspaceConfiguration, WorkspaceMembers};
 use crate::domain::paths::types::{RepoPath, Settlement};
 use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
 
@@ -35,7 +33,7 @@ pub(crate) trait Workspaces {
         &self,
         looking: &mut Looking,
         root: &RepoPath,
-    ) -> Result<BTreeSet<RepoPath>, WorkspacesError>;
+    ) -> Result<WorkspaceMembers, WorkspacesError>;
 
     /// Whether a pass met anything it was not told: any of the things it asks about.
     fn settled(&self, looking: &Looking) -> Settlement;

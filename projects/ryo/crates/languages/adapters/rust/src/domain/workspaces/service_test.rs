@@ -68,6 +68,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         .map(|found| {
             shown(
                 found
+                    .members
                     .into_iter()
                     .map(|member| member.0)
                     .collect::<Vec<_>>()
@@ -190,6 +191,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    let discovered = answering(FILES, |looking| {
+        WorkspacesService.members_of(looking, &RepoPath("Cargo.toml".into()))
+    })
+    .expect("readable workspace");
+    assert!(
+        matches!(&discovered.root.workspace,Section::Present(workspace) if workspace.members.len()==1 && workspace.exclude.len()==1)
+    );
+    assert_eq!(discovered.members.len(), 2);
 }
 
 #[test]
