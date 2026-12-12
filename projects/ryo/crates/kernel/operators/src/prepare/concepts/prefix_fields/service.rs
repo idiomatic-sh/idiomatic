@@ -320,6 +320,32 @@ fn compile_field_inner(
     }
 }
 
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::NodeBinding for Owner
+{
+    fn bind_nodes(&self, registers: &[RegState]) -> Option<Vec<NodeCheck>> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::bind_nodes)).into();
+        let start = kit.enter(point);
+        let result = (|| {
+            let mut nodes = Vec::with_capacity(registers.len());
+            for register in registers {
+                nodes.push(build_node_check(register)?);
+            }
+            Some(nodes)
+        })();
+        let outcome = if result.is_some() {
+            stringify!(Bound)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
+    }
+}
+
 /// Lower one compile-time [`RegState`] into a self-contained runtime [`NodeCheck`].
 /// Returns `None` if the register is statically unsatisfiable.
 pub(crate) fn build_node_check(reg: &RegState) -> Option<NodeCheck> {

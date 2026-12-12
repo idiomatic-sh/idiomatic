@@ -1,7 +1,7 @@
 //! Unit proofs for `prefix_anchors::service` multi-anchor plan construction and hop ordering.
 #![cfg(test)]
 
-use super::service::build_tree_pattern;
+use super::interface::PrefixDispatch as _;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::{
@@ -51,7 +51,11 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     };
-    let built = build_tree_pattern(&chain).expect("built pattern");
+    let owner = crate::PrepareService::new(
+        crate::test_worker::kernels(instrumentation::Off),
+        instrumentation::Off,
+    );
+    let built = owner.build_tree_pattern(&chain).expect("built pattern");
     assert_eq!(built.pattern.anchors.len(), 2_usize);
     assert_eq!(built.pattern.anchors[0].anchor, PrefixReg(0));
     assert_eq!(

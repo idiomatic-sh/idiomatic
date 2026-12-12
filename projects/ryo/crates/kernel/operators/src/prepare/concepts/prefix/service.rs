@@ -15,7 +15,6 @@ use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::prefix_anchors::interface::PrefixDispatch;
-use crate::prepare::concepts::prefix_anchors::service::build_tree_pattern;
 use crate::prepare::concepts::prefix_expand::interface::UnionRegistration;
 use crate::prepare::concepts::prefix_expand::service::{
     compile_antijoin_union, compile_unary_step, compile_union, compile_union_select_with,
@@ -571,7 +570,7 @@ fn intern_single_node_matcher(
 
 /// Intern a deduplicated [`PrefixMatcher`] for `chain` when it carries a finite kind anchor.
 fn register_chain_matcher(
-    owner: &impl KindBinding,
+    owner: &(impl KindBinding + PrefixDispatch),
     chain: &ChainState,
     compiler: &mut PrefixCompiler,
 ) -> Option<PrefixNodeBinding> {
@@ -598,7 +597,7 @@ fn register_chain_matcher(
     }
 
     let relation = chain.elements_rel?;
-    let mut built = build_tree_pattern(chain)?;
+    let mut built = owner.build_tree_pattern(chain)?;
     for node in &mut built.pattern.nodes {
         if !node.required_kinds.is_empty()
             && is_selective_seed_condition(&node.condition, &compiler.predicates)

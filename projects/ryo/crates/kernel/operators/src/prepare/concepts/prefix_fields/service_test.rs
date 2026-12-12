@@ -92,3 +92,52 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
         Presence::Present
     );
 }
+
+#[test]
+fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_checks() {
+    use super::interface::NodeBinding as _;
+    use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
+    use crate::prepare::concepts::prefix::types::PrefixAtom;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));
+    let reg = |word| RegState {
+        expr: kind(word),
+        field: field_always(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Absent,
+        unfiltered_text_source: Presence::Absent,
+    };
+    for impossible in [
+        RegState {
+            field: FieldCondition::Positive {
+                words: Box::new([]),
+                matches_empty: Presence::Absent,
+            },
+            ..reg(4)
+        },
+        RegState {
+            expr: CompiledExpr::And(vec![kind(2), kind(3)]),
+            ..reg(4)
+        },
+        RegState {
+            expr: CompiledExpr::False,
+            ..reg(4)
+        },
+    ] {
+        assert!(owner.bind_nodes(&[reg(1), impossible]).is_none());
+    }
+    let checks = owner.bind_nodes(&[reg(9), reg(1)]).unwrap();
+    assert_eq!(
+        checks
+            .into_iter()
+            .map(|check| check.required_kinds.into_vec())
+            .collect::<Vec<_>>(),
+        [vec![LiteralWord(9)], vec![LiteralWord(1)]]
+    );
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_fields::service::bind_nodes"];
+    assert_eq!(point.calls, 4);
+    assert_eq!(point.outcomes["Declined"], 3);
+    assert_eq!(point.outcomes["Bound"], 1);
+}

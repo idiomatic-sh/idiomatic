@@ -2,14 +2,16 @@
 
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
-use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, PredKey, PrefixCompiler};
+use crate::prepare::concepts::prefix::schema::{
+    BuiltPattern, ChainLink, ChainState, PredKey, PrefixCompiler,
+};
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, BytePredicate, HopOp, MatcherPlan, NodeCheck, PatternAxisIdx,
     PatternAxisSpec, PatternKindDispatch, PrefixDispatchOffset, PrefixFingerprint, PrefixMatcher,
     PrefixMatcherId, PrefixNodeBinding, PrefixOutCol, PrefixPatternBytes, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::service::build_node_check;
+use crate::prepare::concepts::prefix_fields::interface::NodeBinding as _;
 use crate::prepare::types::{BoundGraph, BoundNode};
 use ryo_table::{CellWord, Count};
 use ryo_tree::{KindBits, Presence};
@@ -20,14 +22,6 @@ struct EmitMapping {
     emit_regs: Box<[PrefixReg]>,
     /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.
     remapped_output: Box<[PrefixOutCol]>,
-}
-
-/// Compiled [`TreePattern`] paired with output columns remapped to emitted hit slots `0..emit_regs.len()`.
-pub(crate) struct BuiltPattern {
-    /// Canonical multi-hop tree pattern ready for deduplication.
-    pub pattern: TreePattern,
-    /// Output columns whose `Tree(slot, col)` indices directly address `emit_regs`.
-    pub remapped_output: Box<[PrefixOutCol]>,
 }
 
 /// Index into a chain's `links` slice during greedy anchor planning.
@@ -248,17 +242,8 @@ fn canonical_words(words: &[LiteralWord]) -> Box<[LiteralWord]> {
     out.into_boxed_slice()
 }
 
-/// Lower a multi-register [`ChainState`] into a canonical [`BuiltPattern`], or `None` if no valid
-/// kind-constrained anchor can reach every register.
-pub(crate) fn build_tree_pattern(chain: &ChainState) -> Option<BuiltPattern> {
-    if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
-        return None;
-    }
-    let _rel = chain.elements_rel?;
-    let mut nodes: Vec<NodeCheck> = Vec::with_capacity(chain.regs.len());
-    for reg in &chain.regs {
-        nodes.push(build_node_check(reg)?);
-    }
+/// Plan all valid anchors after registering the node checks.
+fn assemble_pattern(chain: &ChainState, nodes: Vec<NodeCheck>) -> Option<BuiltPattern> {
     let mut axes: Vec<PatternAxisSpec> = Vec::new();
     let mut axis_indices: Vec<Option<PatternAxisIdx>> = Vec::with_capacity(chain.links.len());
     for link in &chain.links {
@@ -704,6 +689,13 @@ pub(crate) fn compute_fingerprint_from_parts(
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::interface::PrefixDispatch for Owner
 {
+    fn build_tree_pattern(&self, chain: &ChainState) -> Option<BuiltPattern> {
+        if chain.regs.is_empty() || chain.regs.len() > MAX_PATTERN_REGS {
+            return None;
+        }
+        let _rel = chain.elements_rel?;
+        assemble_pattern(chain, self.bind_nodes(&chain.regs)?)
+    }
     fn finalize_program(
         &self,
         graph: &BoundGraph,
