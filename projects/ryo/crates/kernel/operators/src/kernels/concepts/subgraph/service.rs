@@ -1,11 +1,13 @@
 //! Runtime lookup and slot-vacancy checks for precomputed closed partition-keyed subgraphs.
 use super::schema::{PartitionEntry, SlotAvailability};
+use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
-use crate::run::types::{FileBuffers, NodeRows, RunPhase};
+use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use ryo_table::{ColumnNumber, Tables};
 
 /// Check that every node in `nodes` maps to a vacant physical frame slot so no live data is evicted.
@@ -25,7 +27,7 @@ where
         );
         let slot_idx = usize::try_from(slot.0).unwrap_or(usize::MAX);
         if let Some(entry) = state.frame.get(slot_idx)
-            && !matches!(entry.value, crate::run::types::NodeTable::Absent)
+            && !matches!(entry.value, NodeTable::Absent)
         {
             return SlotAvailability::Occupied;
         }
@@ -85,4 +87,75 @@ where
         external_nodes: &static_entry.external_nodes,
         subgraph_nodes: &static_entry.subgraph_nodes,
     })
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PartitionRestriction for Owner
+{
+    fn restrict_source<S>(
+        &self,
+        buffers: &mut FileBuffers<S>,
+        entry: &PartitionEntry<'_>,
+        source: &impl ryo_table::TableRead,
+        keys: S::DistinctKeys,
+        policy: NullKeyPolicy,
+    ) -> Result<NodeTable<S::Table>, OperatorFault>
+    where
+        S: Tables,
+    {
+        use instrumentation::Instruments as _;
+        use ryo_table::StoredRead as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::restrict_source)).into();
+        let start = kit.enter(point);
+        let source_rows = usize::from(source.rows());
+        let mut selected_rows = 0_usize;
+        let result = (|| {
+            if source_rows != 0
+                && (source_rows < 128 || keys.len().saturating_mul(2) >= source_rows)
+            {
+                return Ok(NodeTable::Absent);
+            }
+            let shape = entry
+                .entry_node
+                .source_shapes
+                .get(usize::from(entry.keyed_source))
+                .ok_or(OperatorFault::MissingInput)?;
+            let selected = crate::run::concepts::writers::service::gather_keys_ordered(
+                buffers,
+                shape,
+                source,
+                entry.keyed_col,
+                keys,
+                policy,
+            )?;
+            selected_rows = usize::from(buffers.as_ref().store.read(&selected).rows());
+            if selected_rows == 0 {
+                buffers.as_mut().store.release(selected);
+                return Ok(NodeTable::Empty);
+            }
+            Ok(NodeTable::Materialized(selected))
+        })();
+        let outcome = match &result {
+            Ok(NodeTable::Absent) => stringify!(Skipped),
+            Ok(NodeTable::Empty) => stringify!(Empty),
+            Ok(NodeTable::Materialized(_)) => stringify!(Selected),
+            Err(_fault) => stringify!(Failed),
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(
+            start,
+            &[
+                instrumentation::MeasurementCount {
+                    name: crate::run::constants::ROWS_IN.into(),
+                    value: u64::try_from(source_rows).unwrap_or(u64::MAX).into(),
+                },
+                instrumentation::MeasurementCount {
+                    name: crate::run::constants::ROWS_OUT.into(),
+                    value: u64::try_from(selected_rows).unwrap_or(u64::MAX).into(),
+                },
+            ],
+        );
+        result
+    }
 }

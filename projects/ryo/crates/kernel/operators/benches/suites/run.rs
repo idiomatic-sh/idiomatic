@@ -720,9 +720,13 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
 }
 
 /// Observe whether the small driver can restrict its ordered partner.
-pub(crate) struct PartitionReplay;
-impl ReplayCase<ryo_replay::RecordingKit> for PartitionReplay {
-    const OPERATION: OperationId = OperationId::new("kernel.partition-probe");
+pub(crate) struct PartitionReplay<const RESTRICT: bool>;
+impl<const RESTRICT: bool> ReplayCase<ryo_replay::RecordingKit> for PartitionReplay<RESTRICT> {
+    const OPERATION: OperationId = OperationId::new(if RESTRICT {
+        "kernel.restrict-partition"
+    } else {
+        "kernel.partition-probe"
+    });
     type Prepared = builder::Work<ryo_replay::ComponentKit>;
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
@@ -740,9 +744,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for PartitionReplay {
         )?;
         let prepared = partition_work(
             input,
-            kit.at_point(
-                "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility",
-            ),
+            kit.at_point(if RESTRICT {
+                "ryo_operators::kernels::concepts::subgraph::service::restrict_source"
+            } else {
+                "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"
+            }),
         )?;
         Ok(Preparation { prepared, expected })
     }

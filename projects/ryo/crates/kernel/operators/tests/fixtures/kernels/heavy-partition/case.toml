@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "ee310083a096093bb35e599fa13d9d7448ea06dafcdf7aa927b91d8acd35f8d5"
 
 [components]
+"kernel.restrict-partition" = "src/kernels/concepts/subgraph/service.rs"
 "kernel.partition-probe" = "src/kernels/concepts/keyed/service.rs"
 
 [operations]
+"kernel.restrict-partition" = 1
 "kernel.partition-probe" = 1
 
 [[points]]
@@ -28,5 +30,13 @@ calls = 1
 counts = {}
 outcomes = { Eligible = 1 }
 
+[[points]]
+operation = "kernel.restrict-partition"
+point = "ryo_operators::kernels::concepts::subgraph::service::restrict_source"
+calls = 1
+counts = { rows_in = 132, rows_out = 9 }
+outcomes = { Selected = 1 }
+
 [expected_outputs]
 "kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"kernel.restrict-partition" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

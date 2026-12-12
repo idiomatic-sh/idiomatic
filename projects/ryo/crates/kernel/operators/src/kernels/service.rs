@@ -1715,10 +1715,10 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         P: PlanInputs<Store>,
         R: Resources,
     {
+        use crate::kernels::concepts::subgraph::interface::PartitionRestriction as _;
         use crate::kernels::concepts::subgraph::schema::SlotAvailability;
         use crate::kernels::concepts::subgraph::service::subgraph_slots_availability;
         use crate::prepare::types::StepScope;
-        use crate::run::concepts::writers::service::gather_keys_ordered;
         use crate::run::types::{NodeRows, TableHandle};
         let SubgraphDescent {
             target_id,
@@ -1748,41 +1748,28 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(run, entry.entry_id, entry.keyed_source, &keyed_slot)?;
-        let source_rows = usize::from(keyed_reader.rows());
-        if source_rows != 0 && (source_rows < 128 || keys.len().saturating_mul(2) >= source_rows) {
-            probe.phase = Some(PairProbePhase::Unwind { current: None });
-            return Ok(None);
-        }
-        let Some(keyed_shape) = entry
-            .entry_node
-            .source_shapes
-            .get(usize::from(entry.keyed_source))
-        else {
-            return Err(OperatorFault::MissingInput);
-        };
-        let filtered_source = gather_keys_ordered(
-            run.buffers,
-            keyed_shape,
-            &keyed_reader,
-            entry.keyed_col,
-            keys,
-            policy,
-        )?;
-        if usize::from(run.buffers.as_ref().store.read(&filtered_source).rows()) == 0 {
-            run.buffers.as_mut().store.release(filtered_source);
-            self.install(
-                run.buffers,
-                entry.entry_id,
-                NodeTable::Empty,
-                StepScope::PerFile,
-            );
-            crate::run::service::counted(run.buffers, entry.entry_id);
-            probe.phase = Some(PairProbePhase::RunSubgraph {
-                target_id,
-                subgraph_nodes: entry.subgraph_nodes,
-            });
-            return Ok(Some(target_id));
-        }
+        let filtered_source =
+            match self.restrict_source(run.buffers, &entry, &keyed_reader, keys, policy)? {
+                NodeTable::Absent => {
+                    probe.phase = Some(PairProbePhase::Unwind { current: None });
+                    return Ok(None);
+                }
+                NodeTable::Materialized(table) => table,
+                NodeTable::Empty => {
+                    self.install(
+                        run.buffers,
+                        entry.entry_id,
+                        NodeTable::Empty,
+                        StepScope::PerFile,
+                    );
+                    crate::run::service::counted(run.buffers, entry.entry_id);
+                    probe.phase = Some(PairProbePhase::RunSubgraph {
+                        target_id,
+                        subgraph_nodes: entry.subgraph_nodes,
+                    });
+                    return Ok(Some(target_id));
+                }
+            };
         let built_table = self.run_partition_entry_select(run, &entry, &filtered_source);
         run.buffers.as_mut().store.release(filtered_source);
         let installed = match built_table? {

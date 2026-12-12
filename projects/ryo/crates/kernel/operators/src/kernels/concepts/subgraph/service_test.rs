@@ -162,3 +162,73 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         "unpartitioned left self-join edge must prune shared producer into external_nodes"
     );
 }
+
+#[test]
+fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing() {
+    use super::interface::PartitionRestriction as _;
+    use super::schema::PartitionEntry;
+    use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+    use crate::test_tables::TestTable;
+    use ryo_table::Tables as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = test_worker::kernels(kit.clone());
+    let mut work = workload(OperatorName::Select, 128, Off).expect("select workload");
+    let node = preparing::bound_node(&work.plan, work.node);
+    let OperatorCall::Select(arguments) = &node.call else {
+        panic!("expected a select")
+    };
+    let entry = PartitionEntry {
+        entry_id: work.node,
+        entry_node: node,
+        entry_args: arguments,
+        keyed_source: 0.into(),
+        keyed_col: 0.into(),
+        external_nodes: &[],
+        subgraph_nodes: &[work.node],
+    };
+    let data = &work.input.tables[0];
+    let key_shape = crate::test_dispatch::numeric_shape(1);
+    let mut restrict = |boundary: &PartitionEntry<'_>, rows: &[&[u64]], source: &TestTable| {
+        let table = TestTable::from_rows(&key_shape, rows);
+        let keys = work.worker.as_ref().store.each_key(&table, 0.into());
+        owner.restrict_source(
+            &mut work.worker,
+            boundary,
+            &source.reader(),
+            keys,
+            NullKeyPolicy::SkipNull,
+        )
+    };
+    let keys: [&[u64]; 3] = [&[9], &[2], &[9]];
+    let Ok(NodeTable::Materialized(table)) = restrict(&entry, &keys, data) else {
+        panic!("two matching rows")
+    };
+    let original = data.rows_as_words();
+    assert_eq!(
+        table.rows_as_words(),
+        [original[2].clone(), original[9].clone()]
+    );
+    assert!(matches!(
+        restrict(&entry, &[&[u64::MAX]], data),
+        Ok(NodeTable::Empty)
+    ));
+    let tiny = workload(OperatorName::Select, 127, Off).expect("small input");
+    assert!(matches!(
+        restrict(&entry, &keys, &tiny.input.tables[0]),
+        Ok(NodeTable::Absent)
+    ));
+    let missing = PartitionEntry {
+        keyed_source: usize::MAX.into(),
+        ..entry
+    };
+    assert!(matches!(
+        restrict(&missing, &keys, data),
+        Err(crate::OperatorFault::MissingInput)
+    ));
+    let snapshot = kit.snapshot().expect("all restriction decisions close");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::subgraph::service::restrict_source"];
+    assert_eq!(point.calls, 4);
+    for name in ["Selected", "Empty", "Skipped", "Failed"] {
+        assert_eq!(point.outcomes[name], 1);
+    }
+}
