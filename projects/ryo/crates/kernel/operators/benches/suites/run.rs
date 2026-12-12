@@ -718,3 +718,41 @@ impl<const STOP: bool> ReplayCase<ryo_replay::RecordingKit> for KindReplay<STOP>
         crate::suites::verify(expected, actual, checks);
     }
 }
+
+/// Observe whether the small driver can restrict its ordered partner.
+pub(crate) struct PartitionReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for PartitionReplay {
+    const OPERATION: OperationId = OperationId::new("kernel.partition-probe");
+    type Prepared = builder::Work<ryo_replay::ComponentKit>;
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, op::OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use crate::suites::{err, partition_work, validate_oracle};
+        if capture.operation_count(Self::OPERATION)? != 1 {
+            return Err(err("expected a single partition probe"));
+        }
+        let input = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
+        let expected = validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(err)?,
+        )?;
+        let prepared = partition_work(
+            input,
+            kit.at_point(
+                "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility",
+            ),
+        )?;
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::verify(expected, actual, checks);
+    }
+}

@@ -1,0 +1,29 @@
+corpus_revision = "299bd9702fe61c3a2bf8666819cc93ea9c5b2485"
+engine_revision = "299bd9702fe61c3a2bf8666819cc93ea9c5b2485"
+operator = "heavy-partition"
+producer = "Seeded heavy partition case 0 in projects/ryo/crates/kernel/operators/src/run/service_test/differential/test.rs. The independent eval_plan_reference generated all expected rows."
+workload = "Drive an ordered fifteen-node partition from three keys after twelve antijoins remove values equal to four."
+schema = "Typed column-major catalog and driver tables plus original symbol order. Expected rows contain group, value, rank and step."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "f73d26518f09157d3730e1fd7f8f7aa389075d46b52b9844deed48c2b14d869e"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "ee310083a096093bb35e599fa13d9d7448ea06dafcdf7aa927b91d8acd35f8d5"
+
+[components]
+"kernel.partition-probe" = "src/kernels/concepts/keyed/service.rs"
+
+[operations]
+"kernel.partition-probe" = 1
+
+[[points]]
+operation = "kernel.partition-probe"
+point = "ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"
+calls = 1
+counts = {}
+outcomes = { Eligible = 1 }

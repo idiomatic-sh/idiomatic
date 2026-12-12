@@ -1267,7 +1267,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 right_shape,
                 right_name,
             )?;
-            (keyed::pair_probe_eligibility(
+            (self.pair_probe_eligibility(
                 run.program,
                 run.buffers,
                 &run.inputs.phase(),
@@ -1367,7 +1367,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
         ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
             && let Some(eq_cols) =
                 keyed::pair_equijoin_columns(inner_sel, other_ord, &target_node.source_shapes)
-            && keyed::pair_probe_eligibility(
+            && self.pair_probe_eligibility(
                 run.program,
                 run.buffers,
                 &run.inputs.phase(),
@@ -1963,7 +1963,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
             return Ok(PairProbeOutcome::Fallback);
         };
         let kept_rows = run.buffers.as_ref().store.read(kept_table).rows();
-        if keyed::pair_probe_eligibility(
+        if self.pair_probe_eligibility(
             run.program,
             run.buffers,
             &run.inputs.phase(),
