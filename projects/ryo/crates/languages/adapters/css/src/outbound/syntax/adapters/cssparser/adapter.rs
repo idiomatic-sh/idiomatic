@@ -201,7 +201,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxCssparserAdapter.read)
             )));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Stylesheet)),

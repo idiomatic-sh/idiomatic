@@ -31,7 +31,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRuffPythonParserAdapter<
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxRuffPythonParserAdapter.read)
             )));
         #[cfg(test)]
         let _previous = self

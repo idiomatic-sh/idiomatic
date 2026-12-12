@@ -554,7 +554,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxTreeSitterGoAdapter.read)
             )));
         walk_with_scratch(text, scratch, &mut GoTreeWriter { builder });
         self.instruments.leave(mark, &[]);

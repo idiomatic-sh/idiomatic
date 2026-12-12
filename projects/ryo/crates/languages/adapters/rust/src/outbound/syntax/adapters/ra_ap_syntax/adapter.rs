@@ -143,7 +143,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxRaApSyntaxAdapter.read)
             )));
         self.walk_into(text, out);
         self.instruments.leave(mark, &[]);

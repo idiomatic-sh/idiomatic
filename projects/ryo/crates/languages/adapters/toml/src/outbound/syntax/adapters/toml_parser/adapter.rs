@@ -245,7 +245,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTomlParserAdapter<I> {
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxTomlParserAdapter.read)
             )));
         let length = offset(Count::from(text.0.len()));
         builder.enter_node(

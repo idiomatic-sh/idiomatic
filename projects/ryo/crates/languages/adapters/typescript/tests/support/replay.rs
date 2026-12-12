@@ -51,7 +51,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        CommentTs as Comment at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter.read" => ("syntax.read", "comment", "input.ts"),
+        CommentTs as Comment at "ryo_typescript::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.ts"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        CommentTs as Comment at "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read" => ("syntax.read", "comment", "input.ts"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         CommentTs as Comment at "typescript.walk.syntax" => ("walk.syntax", "comment", "input.ts"),

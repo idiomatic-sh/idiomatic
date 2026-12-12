@@ -193,11 +193,11 @@ fn exercise_walk_points(language: &ryo_language::LanguageConnection, log: &Point
     assert!(walked.is_ok(), "walk should succeed: {walked:?}");
     assert!(
         log.entered_inside(
-            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter.read",
+            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
             <&str>::from(PointName::from(PythonPoint::WalkSyntax))
         ) && log.entered_inside(
             <&str>::from(PointName::from(PythonPoint::WalkFinished)),
-            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter.read"
+            "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read"
         ),
         "WalkFinished must nest strictly inside WalkSyntax"
     );

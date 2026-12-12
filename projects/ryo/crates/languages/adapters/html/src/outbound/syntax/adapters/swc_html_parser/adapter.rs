@@ -428,7 +428,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> 
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxSwcHtmlParserAdapter.read)
             )));
         reading(&mut Numbered(builder), text, at);
         self.instruments.leave(mark, &[]);

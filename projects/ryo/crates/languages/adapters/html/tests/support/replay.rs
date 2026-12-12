@@ -36,7 +36,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Comment at "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter.read" => ("syntax.read", "comment", "input.html"),
+        Comment at "ryo_html::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.html"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserAdapter.read" => ("syntax.read", "comment", "input.html"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "html.walk.syntax" => ("walk.syntax", "comment", "input.html"),

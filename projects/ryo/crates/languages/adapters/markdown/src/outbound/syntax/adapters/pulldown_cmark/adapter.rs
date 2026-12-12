@@ -193,7 +193,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxPulldownCmarkAdapter<I> 
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxPulldownCmarkAdapter.read)
             )));
         let content = MarkdownText(<&str>::from(
             TreesService.readable_text(ByteSlice::from(text.0)).0,

@@ -301,7 +301,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxOxcParserAdapter<I> {
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxOxcParserAdapter.read)
             )));
         let mut out = NumberedWriter::new(builder, buffers);
         project(text, dialect, &mut out, scratch);

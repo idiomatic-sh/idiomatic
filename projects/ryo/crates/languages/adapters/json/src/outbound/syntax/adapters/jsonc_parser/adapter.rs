@@ -251,7 +251,8 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxJsoncParserAdapter<I> {
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
-                ".read"
+                stringify!(::),
+                stringify!(SyntaxJsoncParserAdapter.read)
             )));
         let readable = TreesService.readable_text(ByteSlice::from(text.0));
         let content = JsoncText(<&str>::from(readable.0));
