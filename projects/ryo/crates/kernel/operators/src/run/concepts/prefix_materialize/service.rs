@@ -348,67 +348,74 @@ impl<Owner: OperationInstruments> PrefixTables for Owner {
     where
         S: Tables,
     {
-        let stride = usize::from(spec.stride);
-        if stride == 0 || positions.is_empty() {
-            return Ok(NodeTable::Empty);
-        }
-        let row_count = positions.len() / stride;
-        if row_count == 0 {
-            return Ok(NodeTable::Empty);
-        }
-        let needs_dedup = spec.dedup == PrefixDedup::Distinct && row_count > 1;
-        let slot = if needs_dedup {
-            WriterSlot::Source
-        } else {
-            WriterSlot::Output(spec.node)
-        };
-        let mut out = crate::run::concepts::writers::service::temporary_writer(
-            buffers,
-            slot,
-            spec.shape,
-            row_count.into(),
-        )?;
-        let mut fields: Vec<_> = std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
-            .take(spec.output.len())
-            .collect();
-        let written = (|| -> Result<(), OperatorFault> {
-            for tuple in positions.chunks_exact(stride) {
-                if spec.validate_base_text == Presence::Present
-                    && let Some(&first) = tuple.first()
-                {
-                    validate_text_span(
-                        inputs.tree(),
-                        resources.source(),
-                        inputs.text_kinds(),
-                        first,
-                    )?;
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            concat!(module_path!(), stringify!(::write_hit_tuples)).into(),
+            || {
+                let stride = usize::from(spec.stride);
+                if stride == 0 || positions.is_empty() {
+                    return Ok(NodeTable::Empty);
                 }
-                if fields.is_empty() {
-                    out.row(&[]);
-                    continue;
+                let row_count = positions.len() / stride;
+                if row_count == 0 {
+                    return Ok(NodeTable::Empty);
                 }
-                for (field, &col) in fields.iter_mut().zip(spec.output) {
-                    let word = out_word(spec, col, tuple, buffers, inputs, resources)?;
-                    field.push(word);
+                let needs_dedup = spec.dedup == PrefixDedup::Distinct && row_count > 1;
+                let slot = if needs_dedup {
+                    WriterSlot::Source
+                } else {
+                    WriterSlot::Output(spec.node)
+                };
+                let mut out = crate::run::concepts::writers::service::temporary_writer(
+                    buffers,
+                    slot,
+                    spec.shape,
+                    row_count.into(),
+                )?;
+                let mut fields: Vec<_> =
+                    std::iter::repeat_with(|| ryo_table::TableFill::take(&mut out))
+                        .take(spec.output.len())
+                        .collect();
+                let written = (|| -> Result<(), OperatorFault> {
+                    for tuple in positions.chunks_exact(stride) {
+                        if spec.validate_base_text == Presence::Present
+                            && let Some(&first) = tuple.first()
+                        {
+                            validate_text_span(
+                                inputs.tree(),
+                                resources.source(),
+                                inputs.text_kinds(),
+                                first,
+                            )?;
+                        }
+                        if fields.is_empty() {
+                            out.row(&[]);
+                            continue;
+                        }
+                        for (field, &col) in fields.iter_mut().zip(spec.output) {
+                            let word = out_word(spec, col, tuple, buffers, inputs, resources)?;
+                            field.push(word);
+                        }
+                    }
+                    Ok(())
+                })();
+                for mut field in fields {
+                    if written.is_err() {
+                        field.clear();
+                    }
+                    ryo_table::TableFill::column(&mut out, field);
                 }
-            }
-            Ok(())
-        })();
-        for mut field in fields {
-            if written.is_err() {
-                field.clear();
-            }
-            ryo_table::TableFill::column(&mut out, field);
-        }
-        let raw_table = out.finish();
-        if let Err(fault) = written {
-            buffers.as_mut().store.release(raw_table);
-            return Err(fault);
-        }
-        if needs_dedup {
-            return self.deduplicate_table(buffers, spec, raw_table, row_count.into());
-        }
-        Ok(NodeTable::Materialized(TableHandle::Owned(raw_table)))
+                let raw_table = out.finish();
+                if let Err(fault) = written {
+                    buffers.as_mut().store.release(raw_table);
+                    return Err(fault);
+                }
+                if needs_dedup {
+                    return self.deduplicate_table(buffers, spec, raw_table, row_count.into());
+                }
+                Ok(NodeTable::Materialized(TableHandle::Owned(raw_table)))
+            },
+        )
     }
     /// Materialize a pure kind-only single-node matcher directly from `FileTree::ids_of_kind`.
     fn materialize_all_kinds<S>(
