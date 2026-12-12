@@ -73,3 +73,6 @@ pub(crate) const FLAG_FALSE_BYTES: &[u8] = b"false";
 pub(crate) const POINT_PREPARE_COMPACT: &[u8] = b"screen.prepare.compact";
 /// Compile or retrieve a compiled pattern.
 pub(crate) const POINT_PREPARE_PATTERN: &[u8] = b"screen.prepare.pattern";
+
+/// Match a pattern against words in one fact column.
+pub(crate) const POINT_CHECKS_FACT_WORDS: &[u8] = b"screen.checks.fact_words";

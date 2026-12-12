@@ -1,6 +1,7 @@
 //! Unit tests for per-file distinct fact-word caching in `eval_fact_column_need`.
 
-use super::service::eval_fact_column_need;
+use super::interface::MatchFactWords as _;
+use super::service::FactWordProbe;
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactSlot, PatternSlot, Polarity, ScopeTag, WitnessFact,
     WitnessProgram,
@@ -8,6 +9,7 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::evaluate::types::{NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::patterns::types::{CompiledMatcher, CompiledOutcome, CompiledPattern};
+use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
@@ -190,12 +192,14 @@ fn probe_need(
     file: &CountingWordFile,
     eval: &mut WitnessEvalState,
 ) -> NeedMemoAnswer {
-    eval_fact_column_need(
+    FactWordProbe::new(instrumentation::Off).evaluate(
         program,
         FactSlot(0_usize),
         ColumnNumber::from(1_u32),
-        PatternSlot(pattern),
-        Polarity::Positive,
+        PatternCheck {
+            slot: PatternSlot(pattern),
+            polarity: Polarity::Positive,
+        },
         file,
         eval,
     )
@@ -313,5 +317,78 @@ fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
     assert_eq!(
         probe_need(&program, 2_usize, &raw_file, &mut eval),
         NeedMemoAnswer::Empty
+    );
+}
+
+#[derive(Clone, Default)]
+struct PredicateResults(std::sync::Arc<std::sync::Mutex<Vec<instrumentation::CountAmount>>>);
+
+impl instrumentation::Instruments for PredicateResults {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        assert_eq!(
+            point,
+            crate::screen::types::ScreenPoint::ChecksFactWords.into()
+        );
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        assert_eq!(
+            start,
+            crate::screen::types::ScreenPoint::ChecksFactWords.into()
+        );
+        assert_eq!(counts.len(), 1);
+        assert_eq!(
+            counts[0].name,
+            crate::screen::types::ScreenCount::RowsOut.into()
+        );
+        self.0
+            .lock()
+            .expect("predicate results")
+            .push(counts[0].value);
+    }
+    fn outcome(&self, _: Self::Start, _: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn predicate_result_precedes_independent_domain_rejection() {
+    let program = make_program(7_u64, &["^missing$", "^alpha$"]);
+    let file = CountingWordFile {
+        tree: FileTree::default(),
+        words: vec![0_u32],
+        texts: vec![b"alpha"],
+        emit_raw_text: Presence::Absent,
+        any_word_calls: Cell::new(0_usize),
+        test_text_calls: Cell::new(0_usize),
+    };
+    let mut eval = WitnessEvalState::default();
+    eval.reset_file(
+        Count::from(2_usize),
+        Count::from(2_usize),
+        Count::from(1_usize),
+    );
+    let results = PredicateResults::default();
+    let probe = FactWordProbe::new(results.clone());
+    for (slot, expected) in [NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold]
+        .into_iter()
+        .enumerate()
+    {
+        let answer = probe.evaluate(
+            &program,
+            FactSlot(0_usize),
+            ColumnNumber::from(1_u32),
+            PatternCheck {
+                slot: PatternSlot(slot),
+                polarity: Polarity::Positive,
+            },
+            &file,
+            &mut eval,
+        );
+        assert_eq!(answer, expected);
+    }
+    assert_eq!(file.any_word_calls.get(), 1);
+    assert_eq!(
+        *results.0.lock().expect("predicate results"),
+        [0_u64, 1].map(instrumentation::CountAmount::from)
     );
 }

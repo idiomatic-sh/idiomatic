@@ -1,7 +1,7 @@
 //! Tests for `WitnessRunService`, witness domain/need evaluation, lazy fact index, and exact certificates.
 
 use super::interface::WitnessRun as _;
-use super::service::{WitnessRunService, eval_domain, eval_need};
+use super::service::{WitnessEvaluator, WitnessRunService, eval_domain};
 use super::types::{BitHit, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::clauses::types::ClauseTable;
 use crate::screen::concepts::compile::types::{
@@ -610,7 +610,9 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => false,
     };
     assert!(located_four, "first filter must locate node 4");
-    let second = eval_need(&program, need_b, &file, &mut eval);
+    let second =
+        WitnessEvaluator::new(crate::screen::concepts::fact_words::service::DirectFactWords)
+            .eval_need(&program, need_b, &file, &mut eval);
     assert_eq!(
         second,
         NeedMemoAnswer::Empty,
@@ -708,7 +710,8 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
         "partial kind coverage must yield Unconstrained"
     );
     assert_eq!(
-        eval_need(&program, text_need, &partial_words_file, &mut eval),
+        WitnessEvaluator::new(crate::screen::concepts::fact_words::service::DirectFactWords)
+            .eval_need(&program, text_need, &partial_words_file, &mut eval),
         NeedMemoAnswer::MayHold,
         "partial word coverage must never prove Empty"
     );

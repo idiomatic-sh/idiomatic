@@ -1,5 +1,6 @@
 //! Per-file distinct fact-word caching for `ScreenNeed::FactColumnMatches`.
 
+use super::interface::MatchFactWords;
 use crate::screen::concepts::compile::types::{FactSlot, PatternSlot, Polarity, WitnessProgram};
 use crate::screen::concepts::evaluate::constants::{BITS_PER_WORD, MAX_FACT_WORD_BITSET_ID};
 use crate::screen::concepts::evaluate::types::{
@@ -11,8 +12,10 @@ use crate::screen::concepts::probe::service::{
     CachedFactReader, CompiledWordMatcher, LastWordHit, fact_reader, match_compiled_word_in_cache,
     scan_column_cells,
 };
+use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::interface::ScreenFile;
-use crate::screen::types::{ScreenWord, WordMatch, WordScan};
+use crate::screen::types::{ScreenCount, ScreenPoint, ScreenWord, WordMatch, WordScan};
+use instrumentation::{CountAmount, MeasurementCount};
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count, StoredRead as _, TableColumns as _};
 use ryo_tree::Presence;
@@ -416,4 +419,78 @@ where
         file,
         eval,
     )
+}
+
+/// Match fact column words only for live, uncached witness needs.
+#[derive(Clone, Debug)]
+pub(crate) struct FactWordProbe<I> {
+    /// Recorder supplied by the witness evaluator.
+    instruments: I,
+}
+
+impl<I: instrumentation::Instruments> FactWordProbe<I> {
+    /// Bind once for the lifetime of the evaluator.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+/// Direct matching for the public, unmeasured `Screens::checks` delegation.
+pub(crate) struct DirectFactWords;
+
+impl MatchFactWords for DirectFactWords {
+    /// Search one column, using distinct words cached from prior predicates when available.
+    fn evaluate<F>(
+        &self,
+        program: &WitnessProgram,
+        slot: FactSlot,
+        column: ColumnNumber,
+        check: PatternCheck,
+        file: &F,
+        eval: &mut WitnessEvalState,
+    ) -> NeedMemoAnswer
+    where
+        F: ScreenFile,
+    {
+        eval_fact_column_need(
+            program,
+            slot,
+            column,
+            check.slot,
+            check.polarity,
+            file,
+            eval,
+        )
+    }
+}
+
+impl<I> MatchFactWords for FactWordProbe<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Search one column, using distinct words cached from prior predicates when available.
+    fn evaluate<F>(
+        &self,
+        program: &WitnessProgram,
+        slot: FactSlot,
+        column: ColumnNumber,
+        check: PatternCheck,
+        file: &F,
+        eval: &mut WitnessEvalState,
+    ) -> NeedMemoAnswer
+    where
+        F: ScreenFile,
+    {
+        let start = self.instruments.enter(ScreenPoint::ChecksFactWords.into());
+        let answer = DirectFactWords.evaluate(program, slot, column, check, file, eval);
+        // Count the surviving predicate here, before independent domain checks can reject it.
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: ScreenCount::RowsOut.into(),
+                value: CountAmount::from(u64::from(answer == NeedMemoAnswer::MayHold)),
+            }],
+        );
+        answer
+    }
 }

@@ -16,14 +16,16 @@ use crate::screen::concepts::compile::types::{
     NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag,
     WitnessEdge, WitnessProgram,
 };
-use crate::screen::concepts::fact_words::service::eval_fact_column_need;
+use crate::screen::concepts::fact_words::interface::MatchFactWords;
+use crate::screen::concepts::fact_words::service::{DirectFactWords, FactWordProbe};
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::probe::service::{
-    CompiledWordMatcher, PatternCheck, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
+    CompiledWordMatcher, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
     eval_syntax_matches, evaluate_binding_guard, for_each_position, match_compiled_word_in_cache,
     probe_fact_exists,
 };
+use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::probe::types::{GuardContext, GuardDecision};
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -1290,177 +1292,12 @@ where
     }
 }
 
-/// Evaluates one [`ScreenNeed`] with per-file memoization and short-circuiting.
-#[must_use = "Inspect NeedMemoAnswer to decide whether a witness root is proved empty."]
-pub(crate) fn eval_need<F>(
-    program: &WitnessProgram,
-    id: NeedId,
-    file: &F,
-    eval: &mut WitnessEvalState,
-) -> NeedMemoAnswer
-where
-    F: ScreenFile,
-{
-    if id == NEED_ANY {
-        return NeedMemoAnswer::MayHold;
-    }
-    if id == NEED_EMPTY {
-        return NeedMemoAnswer::Empty;
-    }
-    if let Some(&cached) = eval.need_answers.get(id.0)
-        && cached != NeedMemoAnswer::Pending
-    {
-        return cached;
-    }
-    let Some(need) = program.needs.get(id.0) else {
-        return NeedMemoAnswer::MayHold;
-    };
-    let answer = match need {
-        ScreenNeed::Any | ScreenNeed::InvalidPattern(_) => NeedMemoAnswer::MayHold,
-        ScreenNeed::Empty => NeedMemoAnswer::Empty,
-        ScreenNeed::Some(domain) => {
-            ensure_domain(program, *domain, file, eval);
-            match eval.domain_answers.get(domain.0) {
-                Some(DomainMemoAnswer::Nodes { mask, .. }) if mask.has_any() == BitHit::Absent => {
-                    NeedMemoAnswer::Empty
-                }
-                Some(
-                    DomainMemoAnswer::Nodes { .. }
-                    | DomainMemoAnswer::Unconstrained
-                    | DomainMemoAnswer::Pending,
-                )
-                | None => NeedMemoAnswer::MayHold,
-            }
-        }
-        ScreenNeed::Both { left, right } => {
-            if eval_need(program, *left, file, eval) == NeedMemoAnswer::Empty {
-                NeedMemoAnswer::Empty
-            } else {
-                eval_need(program, *right, file, eval)
-            }
-        }
-        ScreenNeed::Either { left, right } => {
-            if eval_need(program, *left, file, eval) == NeedMemoAnswer::MayHold {
-                NeedMemoAnswer::MayHold
-            } else {
-                eval_need(program, *right, file, eval)
-            }
-        }
-        ScreenNeed::Terms { kind, terms } => {
-            let (short, default_ans) = match kind {
-                ConjunctionKind::All => (NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold),
-                ConjunctionKind::Any => (NeedMemoAnswer::MayHold, NeedMemoAnswer::Empty),
-            };
-            let mut result = default_ans;
-            for &term in terms {
-                if eval_need(program, term, file, eval) == short {
-                    result = short;
-                    break;
-                }
-            }
-            result
-        }
-        ScreenNeed::PathMatches { pattern, polarity } => {
-            let path: &str = file.path().into();
-            match match_bytes_direct(
-                program,
-                *pattern,
-                TextBytes::from(path.as_bytes()),
-                *polarity,
-            ) {
-                PatternMatch::Matches | PatternMatch::Unknown => NeedMemoAnswer::MayHold,
-                PatternMatch::Misses => NeedMemoAnswer::Empty,
-            }
-        }
-        ScreenNeed::SyntaxMatches { pattern, polarity } => {
-            eval_syntax_matches(program, *pattern, *polarity, file, eval)
-        }
-        ScreenNeed::RowExists(slot) => match probe_fact_exists(program, *slot, file, eval) {
-            FactSlotStatus::Empty => NeedMemoAnswer::Empty,
-            FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
-                NeedMemoAnswer::MayHold
-            }
-        },
-        ScreenNeed::FactColumnMatches {
-            slot,
-            column,
-            pattern,
-            polarity,
-        } => eval_fact_column_need(program, *slot, *column, *pattern, *polarity, file, eval),
-        ScreenNeed::FactColumnScalar { slot, column, test } => {
-            eval_fact_column_scalar(program, *slot, *column, *test, file)
-        }
-    };
-    if let Some(entry) = eval.need_answers.get_mut(id.0) {
-        *entry = answer;
-    }
-    answer
-}
-
 /// Outcome of evaluating a cut binding's crossing roots and origin domains.
 struct CutBindingOutcome {
     /// Resulting checks verdict for the cut binding.
     verdict: Verdict,
     /// Number of non-empty crossing roots.
     alive_roots: Count,
-}
-
-/// Evaluates a cut binding's crossing roots and demanded origin domains.
-fn evaluate_cut_binding<F>(
-    screens: &Screens,
-    binding: BindingNumber,
-    plan: &BindingWitnessPlan,
-    file: &F,
-    scratch: &mut ScreenScratch,
-) -> CutBindingOutcome
-where
-    F: ScreenFile,
-{
-    let program = &screens.program;
-    let prog_state = program;
-    let crossing_len = usize::from(plan.crossing_count);
-    let mut absent_mask = vec![Presence::Present; crossing_len];
-    let mut alive_roots = 0_usize;
-    for (idx, &root_idx) in plan.roots.iter().enumerate() {
-        if let Some(&need_id) = prog_state.roots.get(root_idx.0) {
-            if eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty {
-                if let Some(slot) = absent_mask.get_mut(idx) {
-                    *slot = Presence::Absent;
-                }
-            } else {
-                alive_roots = alive_roots.saturating_add(1_usize);
-            }
-        }
-    }
-    for domain_root in &plan.domain_roots {
-        let place = FrontierPlace {
-            rule: plan.rule,
-            input: domain_root.input,
-        };
-        if file.projection_domain(binding, place) == DomainDemand::Needed
-            && let Some(&need_id) = prog_state.roots.get(domain_root.root.0)
-            && eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty
-            && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
-        {
-            *slot = Presence::Absent;
-        }
-    }
-    let any_absent = absent_mask.contains(&Presence::Absent);
-    let all_absent =
-        !absent_mask.is_empty() && absent_mask.iter().all(|&item| item == Presence::Absent);
-    let verdict = if all_absent {
-        let _old = scratch.absent.insert(binding, absent_mask);
-        Verdict::DeferredEmpty
-    } else if any_absent {
-        let _old = scratch.absent.insert(binding, absent_mask);
-        Verdict::Absent
-    } else {
-        Verdict::Run
-    };
-    CutBindingOutcome {
-        verdict,
-        alive_roots: Count::from(alive_roots),
-    }
 }
 
 /// Reports whether `file` and `plan` meet the preconditions to attempt exact certification.
@@ -1479,67 +1316,6 @@ where
     } else {
         Presence::Absent
     }
-}
-
-/// Certifies exact node sets for an uncut, whole binding when projections are complete.
-fn certify_exact_nodes<F>(
-    screens: &Screens,
-    binding: BindingNumber,
-    plan: &BindingWitnessPlan,
-    file: &F,
-    scratch: &mut ScreenScratch,
-) -> Presence
-where
-    F: ScreenFile,
-{
-    let program = &screens.program;
-    let prog_state = program;
-    let mut masks = Vec::with_capacity(plan.roots.len());
-    for root_idx in &plan.roots {
-        let Ok(cert_pos) = prog_state
-            .exact
-            .binary_search_by_key(root_idx, |cert| cert.root)
-        else {
-            return Presence::Absent;
-        };
-        let Some(cert) = prog_state.exact.get(cert_pos) else {
-            return Presence::Absent;
-        };
-        if eval_need(program, cert.guard, file, &mut scratch.eval) != NeedMemoAnswer::Empty {
-            return Presence::Absent;
-        }
-        let all_facts_known = cert.facts.iter().all(|&slot| {
-            prog_state
-                .facts
-                .get(slot.0)
-                .is_some_and(|fact| !file.read_in_part().contains(&fact.relation))
-                && probe_fact_exists(program, slot, file, &mut scratch.eval)
-                    != FactSlotStatus::Unknown
-        });
-        if !all_facts_known {
-            return Presence::Absent;
-        }
-        ensure_domain(program, cert.nodes, file, &mut scratch.eval);
-        match scratch.eval.domain_answers.get(cert.nodes.0) {
-            Some(DomainMemoAnswer::Nodes {
-                mask,
-                precision: DomainPrecision::Exact,
-            }) => masks.push(mask.clone()),
-            Some(
-                DomainMemoAnswer::Nodes {
-                    precision: DomainPrecision::Approximate,
-                    ..
-                }
-                | DomainMemoAnswer::Unconstrained
-                | DomainMemoAnswer::Pending,
-            )
-            | None => {
-                return Presence::Absent;
-            }
-        }
-    }
-    let _old = scratch.exact.insert(binding, masks);
-    Presence::Present
 }
 
 /// Resets per-file witness evaluation scratch buffers ahead of a checks pass.
@@ -1562,37 +1338,291 @@ struct UncutRootOutcome {
     alive_roots: Count,
 }
 
-/// Evaluates witness roots for one uncut binding.
-fn evaluate_uncut_roots<F>(
-    screens: &Screens,
-    plan: &BindingWitnessPlan,
-    file: &F,
-    scratch: &mut ScreenScratch,
-) -> UncutRootOutcome
-where
-    F: ScreenFile,
-{
-    let program = &screens.program;
-    let prog_state = program;
-    let mut alive_roots = 0_usize;
-    for root_idx in &plan.roots {
-        let is_empty = prog_state.roots.get(root_idx.0).is_some_and(|&need_id| {
-            eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty
-        });
-        if !is_empty {
-            alive_roots = alive_roots.saturating_add(1_usize);
-        }
-    }
-    UncutRootOutcome {
-        all_empty: if alive_roots == 0_usize {
-            Presence::Present
-        } else {
-            Presence::Absent
-        },
-        alive_roots: Count::from(alive_roots),
-    }
+/// Recursively evaluate live roots using the column matcher bound at construction.
+#[derive(Clone, Debug)]
+pub(crate) struct WitnessEvaluator<M> {
+    /// Evaluates word predicates on demand after checking the need cache.
+    words: M,
 }
 
+impl<M> WitnessEvaluator<M>
+where
+    M: MatchFactWords,
+{
+    /// Bind a direct or recorded column matcher for the entire checks pass.
+    pub(crate) const fn new(words: M) -> Self {
+        Self { words }
+    }
+    /// Evaluates one [`ScreenNeed`] with per-file memoization and short-circuiting.
+    #[must_use = "Inspect NeedMemoAnswer to decide whether a witness root is proved empty."]
+    pub(crate) fn eval_need<F>(
+        &self,
+        program: &WitnessProgram,
+        id: NeedId,
+        file: &F,
+        eval: &mut WitnessEvalState,
+    ) -> NeedMemoAnswer
+    where
+        F: ScreenFile,
+    {
+        if id == NEED_ANY {
+            return NeedMemoAnswer::MayHold;
+        }
+        if id == NEED_EMPTY {
+            return NeedMemoAnswer::Empty;
+        }
+        if let Some(&cached) = eval.need_answers.get(id.0)
+            && cached != NeedMemoAnswer::Pending
+        {
+            return cached;
+        }
+        let Some(need) = program.needs.get(id.0) else {
+            return NeedMemoAnswer::MayHold;
+        };
+        let answer = match need {
+            ScreenNeed::Any | ScreenNeed::InvalidPattern(_) => NeedMemoAnswer::MayHold,
+            ScreenNeed::Empty => NeedMemoAnswer::Empty,
+            ScreenNeed::Some(domain) => {
+                ensure_domain(program, *domain, file, eval);
+                if matches!(eval.domain_answers.get(domain.0), Some(DomainMemoAnswer::Nodes { mask, .. }) if mask.has_any()==BitHit::Absent)
+                {
+                    NeedMemoAnswer::Empty
+                } else {
+                    NeedMemoAnswer::MayHold
+                }
+            }
+            ScreenNeed::Both { left, right } => {
+                if self.eval_need(program, *left, file, eval) == NeedMemoAnswer::Empty {
+                    NeedMemoAnswer::Empty
+                } else {
+                    self.eval_need(program, *right, file, eval)
+                }
+            }
+            ScreenNeed::Either { left, right } => {
+                if self.eval_need(program, *left, file, eval) == NeedMemoAnswer::MayHold {
+                    NeedMemoAnswer::MayHold
+                } else {
+                    self.eval_need(program, *right, file, eval)
+                }
+            }
+            ScreenNeed::Terms { kind, terms } => {
+                let (short, default_ans) = match kind {
+                    ConjunctionKind::All => (NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold),
+                    ConjunctionKind::Any => (NeedMemoAnswer::MayHold, NeedMemoAnswer::Empty),
+                };
+                let mut result = default_ans;
+                for &term in terms {
+                    if self.eval_need(program, term, file, eval) == short {
+                        result = short;
+                        break;
+                    }
+                }
+                result
+            }
+            ScreenNeed::PathMatches { pattern, polarity } => {
+                let path: &str = file.path().into();
+                match match_bytes_direct(
+                    program,
+                    *pattern,
+                    TextBytes::from(path.as_bytes()),
+                    *polarity,
+                ) {
+                    PatternMatch::Matches | PatternMatch::Unknown => NeedMemoAnswer::MayHold,
+                    PatternMatch::Misses => NeedMemoAnswer::Empty,
+                }
+            }
+            ScreenNeed::SyntaxMatches { pattern, polarity } => {
+                eval_syntax_matches(program, *pattern, *polarity, file, eval)
+            }
+            ScreenNeed::RowExists(slot) => match probe_fact_exists(program, *slot, file, eval) {
+                FactSlotStatus::Empty => NeedMemoAnswer::Empty,
+                FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
+                    NeedMemoAnswer::MayHold
+                }
+            },
+            ScreenNeed::FactColumnMatches {
+                slot,
+                column,
+                pattern,
+                polarity,
+            } => self.words.evaluate(
+                program,
+                *slot,
+                *column,
+                PatternCheck {
+                    slot: *pattern,
+                    polarity: *polarity,
+                },
+                file,
+                eval,
+            ),
+            ScreenNeed::FactColumnScalar { slot, column, test } => {
+                eval_fact_column_scalar(program, *slot, *column, *test, file)
+            }
+        };
+        if let Some(entry) = eval.need_answers.get_mut(id.0) {
+            *entry = answer;
+        }
+        answer
+    }
+
+    /// Evaluates a cut binding's crossing roots and demanded origin domains.
+    fn evaluate_cut_binding<F>(
+        &self,
+        screens: &Screens,
+        binding: BindingNumber,
+        plan: &BindingWitnessPlan,
+        file: &F,
+        scratch: &mut ScreenScratch,
+    ) -> CutBindingOutcome
+    where
+        F: ScreenFile,
+    {
+        let program = &screens.program;
+        let prog_state = program;
+        let crossing_len = usize::from(plan.crossing_count);
+        let mut absent_mask = vec![Presence::Present; crossing_len];
+        let mut alive_roots = 0_usize;
+        for (idx, &root_idx) in plan.roots.iter().enumerate() {
+            if let Some(&need_id) = prog_state.roots.get(root_idx.0) {
+                if self.eval_need(program, need_id, file, &mut scratch.eval)
+                    == NeedMemoAnswer::Empty
+                {
+                    if let Some(slot) = absent_mask.get_mut(idx) {
+                        *slot = Presence::Absent;
+                    }
+                } else {
+                    alive_roots = alive_roots.saturating_add(1_usize);
+                }
+            }
+        }
+        for domain_root in &plan.domain_roots {
+            let place = FrontierPlace {
+                rule: plan.rule,
+                input: domain_root.input,
+            };
+            if file.projection_domain(binding, place) == DomainDemand::Needed
+                && let Some(&need_id) = prog_state.roots.get(domain_root.root.0)
+                && self.eval_need(program, need_id, file, &mut scratch.eval)
+                    == NeedMemoAnswer::Empty
+                && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
+            {
+                *slot = Presence::Absent;
+            }
+        }
+        let any_absent = absent_mask.contains(&Presence::Absent);
+        let all_absent =
+            !absent_mask.is_empty() && absent_mask.iter().all(|&item| item == Presence::Absent);
+        let verdict = if all_absent {
+            let _old = scratch.absent.insert(binding, absent_mask);
+            Verdict::DeferredEmpty
+        } else if any_absent {
+            let _old = scratch.absent.insert(binding, absent_mask);
+            Verdict::Absent
+        } else {
+            Verdict::Run
+        };
+        CutBindingOutcome {
+            verdict,
+            alive_roots: Count::from(alive_roots),
+        }
+    }
+
+    /// Certifies exact node sets for an uncut, whole binding when projections are complete.
+    fn certify_exact_nodes<F>(
+        &self,
+        screens: &Screens,
+        binding: BindingNumber,
+        plan: &BindingWitnessPlan,
+        file: &F,
+        scratch: &mut ScreenScratch,
+    ) -> Presence
+    where
+        F: ScreenFile,
+    {
+        let program = &screens.program;
+        let prog_state = program;
+        let mut masks = Vec::with_capacity(plan.roots.len());
+        for root_idx in &plan.roots {
+            let Ok(cert_pos) = prog_state
+                .exact
+                .binary_search_by_key(root_idx, |cert| cert.root)
+            else {
+                return Presence::Absent;
+            };
+            let Some(cert) = prog_state.exact.get(cert_pos) else {
+                return Presence::Absent;
+            };
+            if self.eval_need(program, cert.guard, file, &mut scratch.eval) != NeedMemoAnswer::Empty
+            {
+                return Presence::Absent;
+            }
+            let all_facts_known = cert.facts.iter().all(|&slot| {
+                prog_state
+                    .facts
+                    .get(slot.0)
+                    .is_some_and(|fact| !file.read_in_part().contains(&fact.relation))
+                    && probe_fact_exists(program, slot, file, &mut scratch.eval)
+                        != FactSlotStatus::Unknown
+            });
+            if !all_facts_known {
+                return Presence::Absent;
+            }
+            ensure_domain(program, cert.nodes, file, &mut scratch.eval);
+            match scratch.eval.domain_answers.get(cert.nodes.0) {
+                Some(DomainMemoAnswer::Nodes {
+                    mask,
+                    precision: DomainPrecision::Exact,
+                }) => masks.push(mask.clone()),
+                Some(
+                    DomainMemoAnswer::Nodes {
+                        precision: DomainPrecision::Approximate,
+                        ..
+                    }
+                    | DomainMemoAnswer::Unconstrained
+                    | DomainMemoAnswer::Pending,
+                )
+                | None => {
+                    return Presence::Absent;
+                }
+            }
+        }
+        let _old = scratch.exact.insert(binding, masks);
+        Presence::Present
+    }
+
+    /// Evaluates witness roots for one uncut binding.
+    fn evaluate_uncut_roots<F>(
+        &self,
+        screens: &Screens,
+        plan: &BindingWitnessPlan,
+        file: &F,
+        scratch: &mut ScreenScratch,
+    ) -> UncutRootOutcome
+    where
+        F: ScreenFile,
+    {
+        let program = &screens.program;
+        let prog_state = program;
+        let mut alive_roots = 0_usize;
+        for root_idx in &plan.roots {
+            let is_empty = prog_state.roots.get(root_idx.0).is_some_and(|&need_id| {
+                self.eval_need(program, need_id, file, &mut scratch.eval) == NeedMemoAnswer::Empty
+            });
+            if !is_empty {
+                alive_roots = alive_roots.saturating_add(1_usize);
+            }
+        }
+        UncutRootOutcome {
+            all_empty: if alive_roots == 0_usize {
+                Presence::Present
+            } else {
+                Presence::Absent
+            },
+            alive_roots: Count::from(alive_roots),
+        }
+    }
+}
 /// Executes the pure unmeasured post-fill checks pass for direct `Screens::checks` delegation.
 pub(crate) fn run_checks_pass_unmeasured<F>(
     screens: &Screens,
@@ -1604,6 +1634,7 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
     F: ScreenFile,
 {
     reset_checks_scratch(screens, scratch);
+    let evaluator = WitnessEvaluator::new(DirectFactWords);
 
     for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
         let partials_cow = file.read_in_part();
@@ -1622,11 +1653,11 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
         scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
 
         if usize::from(plan.crossing_count) > 0_usize {
-            let outcome = evaluate_cut_binding(screens, binding, plan, file, scratch);
+            let outcome = evaluator.evaluate_cut_binding(screens, binding, plan, file, scratch);
             *verdict = outcome.verdict;
             continue;
         }
-        let outcome = evaluate_uncut_roots(screens, plan, file, scratch);
+        let outcome = evaluator.evaluate_uncut_roots(screens, plan, file, scratch);
         if outcome.all_empty == Presence::Present {
             *verdict = if plan.has_late_reads == Presence::Present {
                 Verdict::DeferredEmpty
@@ -1636,7 +1667,8 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
             continue;
         }
         if exact_preconditions_met(plan, file) == Presence::Present
-            && certify_exact_nodes(screens, binding, plan, file, scratch) == Presence::Present
+            && evaluator.certify_exact_nodes(screens, binding, plan, file, scratch)
+                == Presence::Present
         {
             *verdict = Verdict::ExactCandidate;
         } else {
@@ -1650,6 +1682,8 @@ pub(crate) fn run_checks_pass_unmeasured<F>(
 pub struct WitnessRunService<I> {
     /// Resolve row guards before evaluating live witnesses.
     guards: RowGuardProbe<I>,
+    /// Evaluate fact column word predicates on demand.
+    evaluator: WitnessEvaluator<FactWordProbe<I>>,
     /// Measuring adapter injected at composition time.
     instruments: I,
 }
@@ -1662,6 +1696,7 @@ where
     #[must_use = "Constructing WitnessRunService has no effect unless handed to ScreenService or WitnessRun::checks is called."]
     pub fn new(instruments: I) -> Self {
         Self {
+            evaluator: WitnessEvaluator::new(FactWordProbe::new(instruments.clone())),
             guards: RowGuardProbe::new(instruments.clone()),
             instruments,
         }
@@ -1683,7 +1718,9 @@ where
             return Presence::Absent;
         }
         let exact_start = self.instruments.enter(ScreenPoint::ChecksExact.into());
-        let certified = certify_exact_nodes(screens, binding, plan, file, scratch);
+        let certified = self
+            .evaluator
+            .certify_exact_nodes(screens, binding, plan, file, scratch);
         let certified_count = u64::from(certified == Presence::Present);
         self.instruments.leave(
             exact_start,
@@ -1735,7 +1772,9 @@ where
             scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
 
             if usize::from(plan.crossing_count) > 0_usize {
-                let outcome = evaluate_cut_binding(screens, binding, plan, file, scratch);
+                let outcome = self
+                    .evaluator
+                    .evaluate_cut_binding(screens, binding, plan, file, scratch);
                 alive_roots = alive_roots.saturating_add(usize::from(outcome.alive_roots));
                 *verdict = outcome.verdict;
                 if outcome.verdict == Verdict::Run {
@@ -1744,7 +1783,9 @@ where
                 continue;
             }
 
-            let outcome = evaluate_uncut_roots(screens, plan, file, scratch);
+            let outcome = self
+                .evaluator
+                .evaluate_uncut_roots(screens, plan, file, scratch);
             alive_roots = alive_roots.saturating_add(usize::from(outcome.alive_roots));
             if outcome.all_empty == Presence::Present {
                 *verdict = if plan.has_late_reads == Presence::Present {
