@@ -26,6 +26,8 @@ pub(crate) trait ReaderFactory: Send + Sync {
 pub(crate) struct ProjectPorts<R, C, N, I> {
     /// Project link resolution over decoded notes.
     pub(crate) links: crate::domain::links::types::LinkResolver<I>,
+    /// Resolves namespace memberships for grouped and per-file project requests.
+    pub(crate) namespace: crate::domain::project_namespace::service::ProjectNamespaceService<I>,
     /// Groups declarations by manifest directory.
     pub(crate) merging: crate::domain::merging::service::MergingService<I>,
     /// File classification, bound at provider construction.

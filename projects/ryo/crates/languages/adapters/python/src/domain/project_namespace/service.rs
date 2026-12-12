@@ -160,16 +160,27 @@ fn classify(
 }
 
 /// The `project_namespace` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ProjectNamespaceService;
+#[derive(Debug)]
+pub(crate) struct ProjectNamespaceService<I> {
+    /// Kit bound to the linked project.
+    instruments: I,
+}
 
-impl ProjectNamespace for ProjectNamespaceService {
+impl<I> ProjectNamespaceService<I> {
+    /// Bind the project kit before either file or project resolution.
+    #[must_use = "returns the namespace resolver"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> ProjectNamespace for ProjectNamespaceService<I> {
     fn imported_roots(&self, notes: &[Option<Note>]) -> Vec<ImportedRoot> {
         let mut roots = BTreeSet::new();
         for (number, note) in notes.iter().enumerate() {
             let Some(note) = note else { continue };
             let file_id = FileId::from(u32::try_from(number).unwrap_or(u32::MAX));
-            roots.extend(ProjectNamespaceService.imported_roots_of(file_id, note));
+            roots.extend(self.imported_roots_of(file_id, note));
         }
         roots.into_iter().collect()
     }
@@ -271,6 +282,13 @@ impl ProjectNamespace for ProjectNamespaceService {
         incomplete_notes: Vec<FileId>,
         candidate: impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
     ) -> NamespaceMemberships {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectNamespaceService.memberships)
+            )));
         let ordered = sorted_prefixes(roots);
 
         let mut classified: BTreeMap<ImportPath, Vec<EntryKind>> = BTreeMap::new();
@@ -341,9 +359,11 @@ impl ProjectNamespace for ProjectNamespaceService {
                 })
             })
             .collect();
-        NamespaceMemberships {
+        let answer = NamespaceMemberships {
             rows,
             incomplete_notes,
-        }
+        };
+        self.instruments.leave(start, &[]);
+        answer
     }
 }

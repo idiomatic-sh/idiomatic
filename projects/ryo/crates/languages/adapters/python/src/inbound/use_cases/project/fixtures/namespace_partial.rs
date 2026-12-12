@@ -29,8 +29,8 @@ fn run_namespace_case(
         ryo_language::FilePath::from(String::from("src")),
         ryo_language::FilePath::from(String::from("lib")),
     ];
-    let namespace_memberships =
-        ProjectNamespaceService.memberships(Some(&search), &roots, vec![], |candidate, shape| {
+    let namespace_memberships = ProjectNamespaceService::new(crate::fixtures::contract::QuietKit)
+        .memberships(Some(&search), &roots, vec![], |candidate, shape| {
             let file = shape == EntryShape::File;
             if candidate.as_ref().starts_with("lib/") && incomplete {
                 None

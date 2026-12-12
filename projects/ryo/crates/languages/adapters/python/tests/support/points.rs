@@ -432,6 +432,7 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
     let wanted = [
         Relation::PackageDependency,
         Relation::ModuleIdentity,
+        Relation::ProjectNamespaceMembership,
         Relation::ManifestDiagnostic,
     ];
     let observed_entries = ObservedEntries::new(Vec::new());
@@ -488,6 +489,13 @@ fn exercise_project_points(language: &ryo_language::LanguageConnection, log: &Po
         log.total_count("consulted") >= 1_u64,
         "expected consulted count >= 1 for Given markers"
     );
+    assert_eq!(
+        log.scope_count(
+            "ryo_python::domain::project_namespace::service::ProjectNamespaceService.memberships"
+        ),
+        1,
+        "unexpected namespace resolutions for happy project"
+    );
     log.assert_balanced_and_reset("happy project");
     exercise_project_error_points(language, log);
 }
@@ -535,6 +543,13 @@ fn exercise_project_error_points(language: &ryo_language::LanguageConnection, lo
         log.leaves(PythonPoint::ProjectManifest),
         1_usize,
         "bad manifest should leave ProjectManifest once"
+    );
+    assert_eq!(
+        log.scope_count(
+            "ryo_python::domain::project_namespace::service::ProjectNamespaceService.memberships"
+        ),
+        0,
+        "unexpected namespace resolutions for bad manifest"
     );
     log.assert_balanced_and_reset("bad manifest");
 

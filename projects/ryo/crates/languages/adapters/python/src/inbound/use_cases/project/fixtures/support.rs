@@ -93,6 +93,9 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
 > {
     ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(QuietKit),
+        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
+            QuietKit,
+        ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: PepReaders,
@@ -111,6 +114,9 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract
 > {
     ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(QuietKit),
+        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
+            QuietKit,
+        ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: FakeReaders,
@@ -129,6 +135,9 @@ pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContrac
 > {
     ProjectContract::new(ProjectPorts {
         links: LinksService.resolver(QuietKit),
+        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
+            QuietKit,
+        ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
         language: crate::domain::language::service::LanguageService::new(QuietKit),
         readers: EmptyReaders,

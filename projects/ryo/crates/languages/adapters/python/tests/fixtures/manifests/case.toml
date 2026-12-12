@@ -203,6 +203,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.module_identity" = "src/domain/manifests/collections/manifests/module_identity/item.rs"
 "manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
 "manifest.project_namespace_membership" = "src/domain/manifests/collections/manifests/project_namespace_membership/item.rs"
+"project_namespace.memberships" = "src/domain/project_namespace/service.rs"
 "manifest.source_dependency" = "src/domain/manifests/collections/manifests/source_dependency/item.rs"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
 
@@ -226,6 +227,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.module_identity" = 1
 "manifest.package_dependency" = 1
 "manifest.project_namespace_membership" = 1
+"project_namespace.memberships" = 1
 "manifest.source_dependency" = 1
 "manifest.workspace_member" = 1
 
@@ -249,6 +251,7 @@ sha256 = "b8a349492affdd9b31a16c4274ef4e77cf7558dd513d16b82cd0880fe568e727"
 "manifest.module_identity" = "ryo_python::domain::manifests::collections::manifests::module_identity::item::ModuleIdentityItem.read"
 "manifest.package_dependency" = "ryo_python::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
 "manifest.project_namespace_membership" = "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read"
+"project_namespace.memberships" = "ryo_python::domain::project_namespace::service::ProjectNamespaceService.memberships"
 "manifest.source_dependency" = "ryo_python::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
 "manifest.workspace_member" = "ryo_python::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
 
@@ -285,6 +288,12 @@ counts = {}
 [[points]]
 operation = "manifest.project_namespace_membership"
 point = "ryo_python::domain::manifests::collections::manifests::project_namespace_membership::item::ProjectNamespaceMembershipItem.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "project_namespace.memberships"
+point = "ryo_python::domain::project_namespace::service::ProjectNamespaceService.memberships"
 calls = 1
 counts = {}
 
@@ -385,6 +394,7 @@ counts = {}
 "manifest.module_identity" = ["project-answer"]
 "manifest.package_dependency" = ["project-answer"]
 "manifest.project_namespace_membership" = ["project-answer"]
+"project_namespace.memberships" = ["project-answer"]
 "manifest.source_dependency" = ["project-answer"]
 "manifest.workspace_member" = ["project-answer"]
 "project.module_context" = ["project-answer"]

@@ -9,7 +9,6 @@ use crate::domain::links::interface::ResolveLinks as _;
 use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::project_namespace::interface::ProjectNamespace as _;
-use crate::domain::project_namespace::service::ProjectNamespaceService;
 
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
@@ -213,8 +212,8 @@ where
                 }
             })
             .collect();
-        let roots = ProjectNamespaceService.imported_roots(&notes);
-        ProjectNamespaceService.memberships(
+        let roots = self.ports.namespace.imported_roots(&notes);
+        self.ports.namespace.memberships(
             search_roots(request.search_scope),
             &roots,
             incomplete_notes,
@@ -266,11 +265,13 @@ where
         let Ok(note) = self.ports.notes.note_in(bytes.as_slice()) else {
             return;
         };
-        let roots: Vec<_> = ProjectNamespaceService
+        let roots: Vec<_> = self
+            .ports
+            .namespace
             .imported_roots_of(file, &note)
             .into_iter()
             .collect();
-        out.0.extend(ProjectNamespaceService.candidates(
+        out.0.extend(self.ports.namespace.candidates(
             search_roots(request.search_scope),
             &roots,
             |path| self.known_directory(request, path),
@@ -288,7 +289,8 @@ where
     ) -> Result<Resolved, ProjectError> {
         let mut incomplete = Vec::new();
         let roots: Vec<_> = if let Ok(note) = self.ports.notes.note_in(bytes.as_slice()) {
-            ProjectNamespaceService
+            self.ports
+                .namespace
                 .imported_roots_of(file, &note)
                 .into_iter()
                 .collect()
@@ -298,7 +300,7 @@ where
             }
             Vec::new()
         };
-        let found = ProjectNamespaceService.memberships(
+        let found = self.ports.namespace.memberships(
             search_roots(request.search_scope),
             &roots,
             incomplete,
@@ -401,8 +403,8 @@ where
         }
         let mut notes = Vec::new();
         self.decode_notes(request.notes, &mut notes);
-        let roots = ProjectNamespaceService.imported_roots(&notes);
-        out.0.extend(ProjectNamespaceService.candidates(
+        let roots = self.ports.namespace.imported_roots(&notes);
+        out.0.extend(self.ports.namespace.candidates(
             search_roots(request.search_scope),
             &roots,
             |path| self.known_directory(request, path),
