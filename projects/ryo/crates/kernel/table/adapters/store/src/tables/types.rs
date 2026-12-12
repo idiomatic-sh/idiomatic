@@ -60,11 +60,17 @@ pub enum StorePoint {
     PoolGive,
     /// `store.tables.filled`.
     TablesFilled,
+    /// Compact one borrowed column for a worker handover.
+    PackSlice,
+    /// Allocate the worker table handle, identity and lazy index slots for completed columns.
+    TableOwned,
 }
 
 impl From<StorePoint> for PointName {
     fn from(point: StorePoint) -> Self {
         match point {
+            StorePoint::TableOwned => const { point_literal(constants::POINT_TABLE_OWNED) },
+            StorePoint::PackSlice => const { point_literal(constants::POINT_PACK_SLICE) },
             StorePoint::FactoryWorker => const { point_literal(constants::POINT_FACTORY_WORKER) },
             StorePoint::TablesPrepare => const { point_literal(constants::POINT_TABLES_PREPARE) },
             StorePoint::TablesWrite => const { point_literal(constants::POINT_TABLES_WRITE) },

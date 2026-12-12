@@ -33,10 +33,15 @@ impl<I> PackService<I> {
     /// Constructs a table packing service from its worker room and population services.
     #[must_use = "discarding the pack service drops its room and population handles"]
     pub(crate) const fn new(
+        encoder: words_service::WordEncoder<I>,
         rooms: Rc<RoomService<I>>,
         population: Rc<PopulationService<I>>,
     ) -> Self {
-        Self { rooms, population }
+        Self {
+            encoder,
+            rooms,
+            population,
+        }
     }
 }
 
@@ -51,7 +56,11 @@ impl<P: ColumnPool, I> Store<P, I> {
         let tables = TableService::new(Rc::clone(&context));
         let distinct = DistinctService::new(Rc::clone(&context));
         let writers = WriterService::new(Rc::clone(&context));
-        let packs = PackService::new(Rc::clone(&context.rooms), Rc::clone(&context.population));
+        let packs = PackService::new(
+            words_service::WordEncoder::new(context.instruments.clone()),
+            Rc::clone(&context.rooms),
+            Rc::clone(&context.population),
+        );
         Self {
             shapes: ShapeService::new(context.instruments.clone()),
             answers: AnswerService::new(Rc::clone(&context.rooms)),
@@ -216,18 +225,12 @@ impl<I: Instruments> PackService<I> {
                 let full = self.population.materialize(pop);
                 full.columns.get(col_idx).map_or_else(
                     || self.store_words(Words::Constant(NULL_WORD)),
-                    |col| {
-                        self.store_words(words_service::pack_slice(
-                            col.get(..row_len).unwrap_or(col),
-                        ))
-                    },
+                    |col| self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col))),
                 )
             }
             TableStorage::Owned(owned) => owned.columns.get(col_idx).map_or_else(
                 || self.store_words(Words::Constant(NULL_WORD)),
-                |col| {
-                    self.store_words(words_service::pack_slice(col.get(..row_len).unwrap_or(col)))
-                },
+                |col| self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col))),
             ),
             TableStorage::Filled(filled) => {
                 let Some(col) = filled.columns.get(col_idx) else {
@@ -256,12 +259,13 @@ impl<I: Instruments> PackService<I> {
                                 .collect();
                             self.store_words(words_service::pack_owned(translated))
                         }
-                        None => self.store_words(words_service::pack_slice(
-                            col.get(..row_len).unwrap_or(col),
-                        )),
+                        None => {
+                            self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col)))
+                        }
                     },
-                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => self
-                        .store_words(words_service::pack_slice(col.get(..row_len).unwrap_or(col))),
+                    CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
+                        self.store_words(self.encoder.encode(col.get(..row_len).unwrap_or(col)))
+                    }
                 }
             }
         }

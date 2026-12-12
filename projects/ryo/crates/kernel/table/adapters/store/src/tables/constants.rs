@@ -149,3 +149,9 @@ pub(crate) const DEBUG_FIELD_TABLES: &str = "tables";
 
 /// Debug field name for `Store::packs`.
 pub(crate) const DEBUG_FIELD_PACKS: &str = "packs";
+
+/// Allocate the worker table handle, identity and lazy index slots for completed columns.
+pub(crate) const POINT_TABLE_OWNED: &[u8] = b"store.table.owned";
+
+/// Compact one borrowed column for a worker handover.
+pub(crate) const POINT_PACK_SLICE: &[u8] = b"store.pack.slice";

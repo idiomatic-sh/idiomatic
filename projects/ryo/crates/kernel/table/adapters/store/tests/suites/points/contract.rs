@@ -12,8 +12,10 @@ use ryo_table::{
     WordRenumbering, WorkerShare,
 };
 
-/// All 26 `StorePoint` variants that must record balanced positive enters and leaves.
-const ALL_STORE_POINTS: [StorePoint; 26] = [
+/// All 28 `StorePoint` variants that must record balanced positive enters and leaves.
+const ALL_STORE_POINTS: [StorePoint; 28] = [
+    StorePoint::TableOwned,
+    StorePoint::PackSlice,
     StorePoint::FactoryWorker,
     StorePoint::TablesPrepare,
     StorePoint::TablesWrite,

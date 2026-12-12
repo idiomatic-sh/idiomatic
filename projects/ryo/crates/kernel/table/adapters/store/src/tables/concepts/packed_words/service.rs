@@ -207,3 +207,27 @@ pub(crate) fn payload_bytes(words: &Words) -> Count {
     };
     Count::from(bytes)
 }
+
+/// Encode a slice of column words during transfer out of a worker.
+#[derive(Debug)]
+pub(crate) struct WordEncoder<I> {
+    /// Worker-local measurement adapter.
+    instruments: I,
+}
+
+impl<I> WordEncoder<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind before packing any columns.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Preserve source order and nulls in the narrowest lossless representation.
+    pub(crate) fn encode(&self, values: &[CellWord]) -> Words {
+        self.instruments
+            .measure(crate::tables::types::StorePoint::PackSlice.into(), || {
+                pack_slice(values)
+            })
+    }
+}
