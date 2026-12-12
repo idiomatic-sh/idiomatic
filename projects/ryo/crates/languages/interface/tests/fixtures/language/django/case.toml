@@ -138,6 +138,12 @@ counts = { entries = 1 }
 
 [[points]]
 operation = "language.connection.fill_and_read"
+point = "language.connection.register"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.connection.fill_and_read"
 point = "language.project_entries"
 calls = 1
 counts = { entries = 3 }

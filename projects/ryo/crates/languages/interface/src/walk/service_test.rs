@@ -480,3 +480,41 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
     assert_eq!(kit.0.load(Ordering::SeqCst), 4, "exactly one nested batch");
 }
+
+#[derive(Clone, Default)]
+struct RegistrationProbe(Arc<AtomicUsize>);
+impl Instruments for RegistrationProbe {
+    type Start = instrumentation::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        if point == instrumentation::point_literal(b"language.connection.register") {
+            assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 0);
+        }
+        point
+    }
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        if start == instrumentation::point_literal(b"language.connection.register") {
+            assert_eq!(self.0.fetch_add(1, Ordering::SeqCst), 1);
+            assert_eq!(counts.len(), 0);
+        }
+    }
+    fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
+}
+
+#[test]
+fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
+    let kit = RegistrationProbe::default();
+    let original = crate::link!("registered",
+        walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),instruments:Off},
+        project:StubProjectUseCase,
+        instruments:kit.clone(),
+    )
+    .expect("valid registration");
+    let linked = original.clone();
+    assert_eq!(linked.name().as_ref(), "registered");
+    assert_eq!(linked.build().as_ref(), env!("CARGO_PKG_VERSION"));
+    assert_eq!(usize::from(linked.walk().kind_count()), 3);
+    assert_eq!(linked.project().manifest_names().len(), 0);
+    assert!(std::ptr::eq(original.walk(), linked.walk()));
+    assert!(std::ptr::eq(original.project(), linked.project()));
+    assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+}

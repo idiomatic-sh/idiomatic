@@ -12,12 +12,15 @@ use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
+use crate::connection::concepts::language_connection::service::ConnectionBuilder;
+use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{FactSource, SyntaxRenderer as _};
@@ -37,7 +40,7 @@ const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount;
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
-    OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
+    LanguageName, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
@@ -70,6 +73,20 @@ where
             base,
             instruments,
         })
+    }
+
+    /// Share this checked walk and its paired project engine using the walk's registration kit.
+    #[must_use = "retain the linked language in the registry"]
+    pub fn into_connection<P>(
+        self,
+        name: LanguageName,
+        build: LanguageBuild,
+        project: P,
+    ) -> LanguageConnection
+    where
+        P: ProjectEngine + 'static,
+    {
+        ConnectionBuilder::new(self.instruments.clone()).connect(name, build, self, project)
     }
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.

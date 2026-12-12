@@ -723,26 +723,7 @@ impl ReplayCase<RecordingKit> for LinkedVocabularyReplay {
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
-        let names = str::from_utf8(capture.file("registrations.txt")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?
-            .lines()
-            .collect::<Vec<_>>();
-        let [tree, facts] = names.as_slice() else {
-            return Err(ReplayError::new(
-                "expected a tree registration and a file-facts registration",
-            ));
-        };
-        let kit = kit.at_point("language.linked_vocabularies");
-        let numbered=link!(tree,walk:crate::numbered_fake::BatchWalk{files:std::collections::HashMap::new(),instruments:kit.clone()},project:ConnProject,instruments:kit.clone()).map_err(|error|ReplayError::new(error.to_string()))?;
-        let connection = link!(facts,walk:ConnWalk,project:ConnProject,instruments:kit.clone())
-            .map_err(|error| ReplayError::new(error.to_string()))?;
-        let expected = str::from_utf8(capture.file("grammar.txt")?)
-            .map_err(|error| ReplayError::new(error.to_string()))?
-            .to_owned();
-        Ok(Preparation {
-            prepared: LanguagePortService::new(Languages(vec![numbered, connection]), kit),
-            expected,
-        })
+        crate::connection_fake::linked_grammars(capture, &kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.kind_vocabularies()
@@ -751,19 +732,7 @@ impl ReplayCase<RecordingKit> for LinkedVocabularyReplay {
     where
         Self::Prepared: 'a,
     {
-        let mut lines = Vec::new();
-        for grammar in actual.0 {
-            lines.push(format!("language {:?}", String::from(grammar.language)));
-            for kind in grammar.kinds {
-                lines.push(format!("kind {:?}", String::from(kind)));
-            }
-            for field in grammar.fields {
-                lines.push(format!("field {:?}", String::from(field)));
-            }
-            for fixed in grammar.fixed {
-                lines.push(format!("fixed {:?}", String::from(fixed)));
-            }
-        }
+        let lines = crate::connection_fake::grammar_lines(actual);
         checks.check(
             "ordered-grammars",
             lines
@@ -772,6 +741,35 @@ impl ReplayCase<RecordingKit> for LinkedVocabularyReplay {
                 .eq(expected.lines())
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("linked grammar order or slots differ")),
+        );
+    }
+}
+
+/// Install one numbered walk and its project engine before any file is opened.
+pub(crate) struct RegistrationReplay;
+impl ReplayCase<RecordingKit> for RegistrationReplay {
+    const OPERATION: OperationId = OperationId::new("language.connection.register");
+    type Prepared = Option<crate::connection_fake::Registration>;
+    type Expected = String;
+    type Output<'a> = Option<ryo_language::LanguageConnection>;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        crate::connection_fake::registration(capture, kit.at_point("language.connection.register"))
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let (name, build, walk, project) = state.take()?;
+        Some(walk.into_connection(name, build, project))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "registration",
+            crate::connection_fake::verify_registration(expected, actual),
         );
     }
 }

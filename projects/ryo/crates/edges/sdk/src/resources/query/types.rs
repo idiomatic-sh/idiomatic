@@ -48,7 +48,7 @@ impl<K: Instruments> LanguageRegistrations<K> {
         W: WalkUseCase,
         P: ProjectEngine + 'static,
     {
-        self.push_connection(LanguageConnection::new(name, build, walk, project))
+        self.push_connection(walk.into_connection(name, build, project))
     }
 
     /// Consumes the bundle and returns a shared immutable slice of its registered connections.
@@ -114,7 +114,7 @@ impl<K: Instruments> LanguageRegistration for LanguageRegistrations<K> {
         I: Instruments,
         P: ProjectEngine + 'static,
     {
-        self.push_connection(LanguageConnection::new(name, build, walk, project))
+        self.push_connection(walk.into_connection(name, build, project))
     }
 }
 

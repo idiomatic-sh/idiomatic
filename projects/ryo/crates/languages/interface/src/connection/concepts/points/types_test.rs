@@ -8,6 +8,10 @@ use ryo_relations::Relation;
 fn language_points_map_to_stable_names() {
     let cases = [
         (
+            LanguagePoint::Connection,
+            point_literal(b"language.connection.register"),
+        ),
+        (
             LanguagePoint::Vocabulary,
             point_literal(b"language.vocabulary"),
         ),

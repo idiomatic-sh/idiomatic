@@ -2,6 +2,9 @@
 
 use ryo_relations::Relation;
 
+/// Wire name for `LanguagePoint::Connection`.
+pub(super) const POINT_CONNECTION: &[u8] = b"language.connection.register";
+
 /// Wire name for `LanguagePoint::LinkedVocabularies`.
 pub(super) const POINT_LINKED_VOCABULARIES: &[u8] = b"language.linked_vocabularies";
 

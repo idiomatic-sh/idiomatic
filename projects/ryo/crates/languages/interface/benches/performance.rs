@@ -58,6 +58,10 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;
     suite.run::<author::PrefixReplay<2>>(sources.join("empty/case.toml"))?;
     suite.run_corpus_matrix::<author::AuthorReplay>(&subject_dir)?;
+    suite.run::<connection::RegistrationReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/linked/registration/case.toml"),
+    )?;
     suite.run::<connection::LinkedVocabularyReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/linked/vocabularies/case.toml"),

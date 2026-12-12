@@ -22,6 +22,8 @@ pub(crate) enum LanguagePoint {
     Vocabulary,
     /// Exporting kind, field, and fixed names from the linked languages.
     LinkedVocabularies,
+    /// Binding the numbered walk and project engines to one shared registration.
+    Connection,
     /// Freezing a walk's base fixed-name dictionary.
     VocabularyFreeze,
     /// Opening one worker's reader.
@@ -118,6 +120,7 @@ impl From<LanguagePoint> for PointName {
         }
         ryo_relations::each_relation!(relation_point_fns);
         match point {
+            LanguagePoint::Connection => const { point_literal(constants::POINT_CONNECTION) },
             LanguagePoint::LinkedVocabularies => {
                 const { point_literal(constants::POINT_LINKED_VOCABULARIES) }
             }

@@ -55,7 +55,7 @@ impl LanguageRegistration for CliRegistration {
         P: ProjectEngine + 'static,
     {
         self.connections
-            .push(LanguageConnection::new(name, build, walk, project));
+            .push(walk.into_connection(name, build, project));
     }
 }
 

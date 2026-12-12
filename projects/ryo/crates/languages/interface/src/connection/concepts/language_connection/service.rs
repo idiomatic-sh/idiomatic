@@ -3,7 +3,9 @@
 use super::interface::WalkEngine;
 use super::types::LanguageConnection;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
+use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
+use instrumentation::{Instruments, PointName};
 use ryo_relations::LanguageName;
 use std::sync::Arc;
 
@@ -47,5 +49,38 @@ impl LanguageConnection {
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
     pub fn project(&self) -> &dyn ProjectEngine {
         self.project.as_ref()
+    }
+}
+
+/// Builds shared language registrations on the requesting worker.
+pub(crate) struct ConnectionBuilder<I> {
+    /// Kit selected for this language at the composition root.
+    instruments: I,
+}
+
+impl<I: Instruments> ConnectionBuilder<I> {
+    /// Bind the worker independently of the concrete engines being registered.
+    pub(crate) fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Allocate and erase both supplied engines while preserving the registration identity.
+    pub(crate) fn connect<W, P>(
+        &self,
+        name: LanguageName,
+        build: LanguageBuild,
+        walk: W,
+        project: P,
+    ) -> LanguageConnection
+    where
+        W: WalkEngine + 'static,
+        P: ProjectEngine + 'static,
+    {
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::Connection));
+        let connection = LanguageConnection::new(name, build, walk, project);
+        self.instruments.leave(start, &[]);
+        connection
     }
 }

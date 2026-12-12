@@ -413,14 +413,11 @@ impl Rows<SyntaxErrorRow> for DiagnosticBatch {
 
 impl DiagnosticBatch {
     /// Decode all referenced symbol IDs before comparing the complete ordered row sequence.
-    pub(crate) fn decoded(
-        &self,
-        words: &Dictionary,
-    ) -> Result<Vec<String>, ryo_replay::ReplayError> {
+    pub(crate) fn decoded(&self, words: &Dictionary) -> Result<Vec<String>, ReplayError> {
         use ryo_symbols::{Lookup as _, TextId};
         let text = |id: Symbol| {
             let bytes = <&[u8]>::from(words.text(TextId::from(u32::from(id))));
-            str::from_utf8(bytes).map_err(|error| ryo_replay::ReplayError::new(error.to_string()))
+            str::from_utf8(bytes).map_err(|error| ReplayError::new(error.to_string()))
         };
         self.rows
             .iter()
@@ -443,10 +440,9 @@ impl DiagnosticBatch {
 
 /// Decode the captured diagnostic input and the separately pinned decoded rows.
 pub(crate) fn diagnostic_input(
-    capture: &ryo_replay::Capture,
-) -> Result<(FileTree, FileId, Vec<String>), ryo_replay::ReplayError> {
+    capture: &Capture,
+) -> Result<(FileTree, FileId, Vec<String>), ReplayError> {
     use crate::language_capture::decode_capture;
-    use ryo_replay::ReplayError;
     let fixture = decode_capture(capture)?;
     let (index, file) = fixture
         .files
@@ -463,4 +459,141 @@ pub(crate) fn diagnostic_input(
         .map(str::to_owned)
         .collect();
     Ok((tree, id, expected))
+}
+
+use ryo_language::{
+    LanguageBuild, LanguageConnection, LanguageName, LanguagePortService, Languages, LinkedProject,
+    NumberedWalk, link,
+};
+use ryo_replay::{Capture, ComponentKit, Preparation, RecordingKit, ReplayError};
+
+/// Restore both registered languages for the linked vocabulary projection.
+pub(crate) fn linked_grammars(
+    capture: &Capture,
+    kit: &RecordingKit,
+) -> Result<Preparation<LanguagePortService<ComponentKit>, String>, ReplayError> {
+    let names = str::from_utf8(capture.file("registrations.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .lines()
+        .collect::<Vec<_>>();
+    let [tree, facts] = names.as_slice() else {
+        return Err(ReplayError::new(
+            "expected a tree registration and a file-facts registration",
+        ));
+    };
+    let kit = kit.at_point("language.linked_vocabularies");
+    let numbered = link!(
+        tree,
+        walk: crate::numbered_fake::BatchWalk {
+            files: std::collections::HashMap::new(),
+            instruments: kit.clone(),
+        },
+        project: ConnProject,
+        instruments: kit.clone(),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let connection = link!(
+        facts,
+        walk: ConnWalk,
+        project: ConnProject,
+        instruments: kit.clone(),
+    )
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let expected = str::from_utf8(capture.file("grammar.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .to_owned();
+    Ok(Preparation {
+        prepared: LanguagePortService::new(Languages(vec![numbered, connection]), kit),
+        expected,
+    })
+}
+
+/// Decode the ordered grammar slots after the measured projection.
+pub(crate) fn grammar_lines(actual: ryo_relations::KindVocabularies) -> Vec<String> {
+    let mut lines = Vec::new();
+    for grammar in actual.0 {
+        lines.push(format!("language {:?}", String::from(grammar.language)));
+        for kind in grammar.kinds {
+            lines.push(format!("kind {:?}", String::from(kind)));
+        }
+        for field in grammar.fields {
+            lines.push(format!("field {:?}", String::from(field)));
+        }
+        for fixed in grammar.fixed {
+            lines.push(format!("fixed {:?}", String::from(fixed)));
+        }
+    }
+
+    lines
+}
+
+/// Checked inputs consumed once by the ordinary registration boundary.
+pub(crate) type Registration = (
+    LanguageName,
+    LanguageBuild,
+    NumberedWalk<ConnWalk, ComponentKit>,
+    LinkedProject<ConnProject, ComponentKit>,
+);
+
+/// Prepare the checked engines before timing their shared registration.
+pub(crate) fn registration(
+    capture: &Capture,
+    kit: ComponentKit,
+) -> Result<Preparation<Option<Registration>, String>, ReplayError> {
+    let request = str::from_utf8(capture.file("request.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let mut fields = request.lines();
+    let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
+        return Err(ReplayError::new("expected registration name and build"));
+    };
+    let walk = NumberedWalk::new(ConnWalk, kit.clone())
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let project = LinkedProject::new(ConnProject, kit);
+    let expected = str::from_utf8(capture.file("connection.txt")?)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .to_owned();
+    Ok(Preparation {
+        prepared: Some((
+            LanguageName::from(name.to_owned()),
+            LanguageBuild::from(build.to_owned()),
+            walk,
+            project,
+        )),
+        expected,
+    })
+}
+
+/// Read both erased engines through a clone and compare their exact registration.
+pub(crate) fn verify_registration(
+    expected: &str,
+    actual: Option<LanguageConnection>,
+) -> Result<(), ReplayError> {
+    let original = actual.ok_or_else(|| ReplayError::new("missing language registration"))?;
+    let linked = original.clone();
+    let mut lines = vec![
+        linked.name().as_ref().to_owned(),
+        linked.build().as_ref().to_owned(),
+        usize::from(linked.walk().kind_count()).to_string(),
+    ];
+    lines.extend(
+        linked
+            .project()
+            .manifest_names()
+            .iter()
+            .map(|name| <&str>::from(*name).to_owned()),
+    );
+    lines.push(format!(
+        "shared walk {}",
+        std::ptr::eq(original.walk(), linked.walk())
+    ));
+    lines.push(format!(
+        "shared project {}",
+        std::ptr::eq(original.project(), linked.project())
+    ));
+    lines
+        .iter()
+        .map(String::as_str)
+        .eq(expected.lines())
+        .then_some(())
+        .ok_or_else(|| ReplayError::new(format!("registration differs: {lines:?}")))
 }

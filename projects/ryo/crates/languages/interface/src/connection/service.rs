@@ -346,7 +346,7 @@ macro_rules! link {
                     I: $crate::Instruments,
                     P: $crate::ProjectEngine + 'static,
                 {
-                    $crate::LanguageConnection::new(name, build, walk, project)
+                    walk.into_connection(name, build, project)
                 }
             }
             $crate::link!(
