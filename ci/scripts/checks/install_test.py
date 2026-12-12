@@ -345,7 +345,7 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     root_prof = install.PROFILES["root"]
     assert root_prof.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"})
     assert root_prof.archives == frozenset({"taplo", "gitleaks"})
-    assert root_prof.python_tools == frozenset({"yamllint", "ec", "typos", "actionlint", "shellcheck", "pytest", "cz"})
+    assert root_prof.python_tools == frozenset({"yamllint", "ec", "typos", "actionlint", "zizmor", "shellcheck", "pytest", "cz"})
     assert not root_prof.node_tools and not root_prof.gh_extensions and not root_prof.nightly
 
     pr_rust = install.PROFILES["pr-rust"]

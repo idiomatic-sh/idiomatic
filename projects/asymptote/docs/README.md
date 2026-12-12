@@ -6,20 +6,30 @@ asymptote is the ratchet: its own product, not a part of Tastemaker, reading any
 
 ```text
 asymptote init [-n]                         # write a minimal asymptote.toml and the git hook scripts [hooks] lists
-asymptote check [<PATH_OR_GLOB>... | --diff <working-tree|staged|rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>]
+asymptote check [<PATH_OR_GLOB>... | --diff <working-tree|staged|rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>] [--tool <id>]... [--plan] [-n]
                                             # run the tools, judge them against the lock; 0 clean, 1 new, resolved or perf failing, 2 a tool failed
-asymptote up --reason <why> [--rule <id>]... [--path <glob>]... [--tool <id>]... [--at <path>:<line>]... [-n]
-asymptote down [-n]                         # drain every record the last check found fixed or no longer reported
+asymptote up [--reason <why>] [--rule <id>]... [--path <glob>]... [--tool <id>]... [--at <path>:<line>]... [--plan] [-n]
+asymptote down [--tool <id>]... [--plan] [-n]
+                                            # drain every record the last check found fixed or no longer reported (or only the named --tool ids)
 ```
 
-### Groups
+### Groups and `--tool`
 
 Every `[[tools]]` entry of `asymptote.toml` requires a `groups` array containing one or more nonempty labels of your choosing. Asymptote gives
-no group a meaning, and a tool's `output` (`sarif`, `bmf`, or its exit status when absent) is read the same in any group. A
-plain `check` runs every tool; `check --groups lint,check` runs each tool labelled `lint` or `check` once, even when it belongs to both. A tool outside the
-groups is not run and not reported, and the lock's records of it are neither new nor resolved nor unjudged: they are not
-looked at. `--groups` is the one flag `check` takes for it; a group no tool of the products checked declares is an
-error naming it.
+no group a meaning, and a tool's `output` (`sarif`, `bmf`, `junit`, or its exit status when absent) is read the same in any group. A
+plain `check` runs every tool; `check --groups lint,check` runs each tool labelled `lint` or `check` once, even when it belongs to both.
+Repeatable `--tool <id>` works uniformly across `check`, `up`, and `down`:
+
+- **`check --tool <id>`** selects only the named tool(s) (combinable with `--groups` or `--hook` as an intersection, or standalone). An unknown `--tool` ID not declared in any checked manifest fails clearly with an error. Tools outside the active `--groups` / `--tool` selection are not run and not reported, and the lock's records of them are neither new nor resolved nor unjudged: they are not looked at.
+- **`up --tool <id>`** accepts only new findings (and perf medians) of the named tool(s).
+- **`down --tool <id>`** drains only resolved findings (and resolved perf records) of the named tool(s), leaving all other tools' records untouched.
+
+### `--plan` vs `-n` / `--dry-run`
+
+- **`--plan`** previews the action on stdout in the chosen `--format` (`terminal`, `markdown`, `json`; `github`/`sarif` fall back to plain text on `check --plan`) **without executing any tools and without writing any locks**:
+  - `check --plan` resolves tool selection (`--groups`, `--hook`, `--tool`, `--diff`, `<PATH_OR_GLOB>...`) and prints each tool in manifest order with `RUN` or `SKIP` and a crisp reason (`untargeted`, `full check`, `matched <path>`, `lock changed`, `no files matched targets`, `outside --groups`, `outside --tool`, `outside --groups / --tool`), exiting `0` on a valid plan.
+  - `up --plan` and `down --plan` preview the planned lock additions or lock clears without writing any lockfiles (`--reason` is optional on `up --plan`).
+- **`-n` / `--dry-run`** runs `check` normally while withholding lockfile writes, and previews `up` / `down` / `init` without writing locks (printing text on stderr and JSON on stdout).
 
 ```toml
 [[tools]]
@@ -31,9 +41,17 @@ output = "bmf"
 
 ### Tool keys
 
-A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
-an optional `target` Git glob for changed-path checks, and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
+A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif`, `bmf`, or `junit`), `timeout-seconds`,
+an optional `target` Git glob for changed-path checks, and `tolerance-percent` and `higher-is-better` (each on a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
 `["grep", "-E", "^={7}$"]` passes the regular expression to grep. Each selected tool runs once on every check.
+
+### JUnit test output
+
+A tool with `output = "junit"` writes a JUnit XML report (`<testsuite>` or `<testsuites>`) to stdout:
+
+- **Fail-on-any, zero lockfiling**: failing tests are never accepted in `.asymptote/operations/*.lock`. Any `<failure>` or `<error>` testcase (even if the process exits 0) fails the check with one structured diagnostic per failing test (`path:line: <tool>: <classname>::<name>: <message>` when `file` and `line` are reported, or `<tool>: <classname>::<name>: <message>` when `file` is absent), plus a compact tail of the failure body.
+- **Fallback diagnostics**: if the command exits non-zero without valid JUnit XML (for example, a build or import error before any report is written), asymptote falls back to the tail of stderr, or stdout when stderr is empty.
+- **Feeding stdout**: tools that write JUnit XML to a file (such as `pytest --junitxml=<path>`, `gotestsum --junitfile <path>`, or `cargo nextest` with `[profile.default.junit]`) can stream the report to stdout via a thin wrapper script that runs the suite into a temporary file, writes the XML to stdout on completion (redirecting runner logs to stderr), and forwards the original exit status. On Unix systems where the runner accepts a device path and emits no other stdout, `--junitxml=/dev/stdout` (with `-q`/`--no-header` or stdout redirected to stderr) can also feed stdout directly.
 
 `run` and `fix` name a bare command on the PATH: asymptote assumes nothing about how a tool is installed, and a
 version or a launcher in the line is the installer's business, not the configuration's.
@@ -89,13 +107,15 @@ failed tool.
 
 A measure that moves a little between runs (a process's peak memory) is held with a tolerance, which belongs to the tool's
 definition and not to the measurer: `tolerance-percent` is a table of measure name to whole percent (`{ peak-megabytes = 5 }`), on a `bmf` tool only (any other
-tool refuses it); a measure it does not name has 0. A run fails when even the low end of its spread is above `best * (1 + tolerance-percent / 100)`: a run within
-the tolerance holds and leaves the best as it is; a run whose high end is under the best still lowers the best, so the
+tool refuses it); a measure it does not name has 0. By default every measure is lower-is-better: a run fails when even the low end of its spread is above `best * (1 + tolerance-percent / 100)`, a run within
+the tolerance holds and leaves the best as it is, and a run whose high end is under the best still lowers the best, so the
 lock only moves down. The writer prints plain values and decides nothing about how far a value may rise.
+
+Measures whose higher values are better (such as coverage or throughput) are named in `higher-is-better = ["line-percent", "branch-percent"]` on a `bmf` tool only (nonempty, unique measure names; any other tool refuses it, and any unlisted measure defaults to lower-is-better). For a `higher-is-better` measure, the ratchet mirrors lower-is-better: the floor is `max(0, best * (1 - tolerance-percent / 100))`, a run fails when even the high end of its spread (`upper_value`, or `value` when absent) is below the floor (printing `floor F`), a run within the floor holds, and a run whose low end (`lower_value`, or `value` when absent) is above `best` (and whose `value` is above `best`) rewrites `best` upward in the lock. The lockfile record schema `{ tool, benchmark, measure, best }` is unchanged.
 
 The lock keeps one record for each `(tool, benchmark, measure)` in the same operations as the findings, one more section
 of the operation file, written only when an operation has one. The fold is the lock's: a descendant wins, a concurrent
-removal wins, and concurrent settings keep the strictest, the lowest `best`.
+removal wins, and concurrent settings keep the strictest `best` (lowest for lower-is-better, highest for higher-is-better), so uncertainty fails closed.
 
 ```toml
 version = 1
@@ -118,17 +138,18 @@ judged by its spread: `lower_value` and `upper_value`, or its `value` alone wher
 
 | the run against the record | `check` |
 |---|---|
-| its low end is above `best` | fails (exit 1): `regressed: check-ryo/wall-ms 920 is over the best 831 (ryo-bench)` |
-| its high end is below `best`, and its `value` too | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700, commit the lock (ryo-bench)`. This is the one place `check` writes the lock, only a plain `check` writes it, and only ever lower: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
+| lower-is-better: its low end is above `best` (raised by `tolerance-percent`) | fails (exit 1): `regressed: check-ryo/wall-ms 831 -> 920 (+10.7%, tolerance 5%, ceiling 872.55) (ryo-bench)` |
+| higher-is-better: its high end is below `floor = max(0, best * (1 - tolerance-percent / 100))` | fails (exit 1): `regressed: suite/line-percent 80 -> 72 (-10.0%, tolerance 5%, floor 76) (coverage)` |
+| strictly better (`high < best` and `value < best` for lower-is-better; `low > best` and `value > best` for higher-is-better) | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700 (-15.8%), commit the lock (ryo-bench)` (or `+X.X%` for higher-is-better). This is the one place `check` writes the lock, only a plain `check` writes it, and only in the improving direction: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
 | otherwise | passes |
 | no record | fails (exit 1): ``unseeded: check-ryo/wall-ms 831; seed with `asymptote up --reason <why> --tool ryo-bench` `` |
 | a recorded measure the tool no longer reports (its run completed) | resolved (exit 1): `asymptote down` drops the record |
 
-`asymptote up --reason <why> --tool <id>` seeds and raises: the last check's medians of the tool that have no record, or
-whose low end is above their `best`, are written as records with `best` the median, in one operation however many there
-are, together with any findings the other selectors choose. A record raised keeps its reasons and appends `--reason`.
-`--rule`, `--path` and `--at` name findings and leave perf alone. `asymptote down` drops the records whose tool ran and
-no longer reports them.
+`asymptote up --reason <why> --tool <id>` seeds and accepts regressions: the last check's medians of the tool that have no record, or
+that regressed beyond their tolerance (`low > ceiling` for lower-is-better, or `high < floor` for higher-is-better), are written as records with `best` the median, in one operation however many there
+are, together with any findings the other selectors choose. A record updated keeps its reasons and appends `--reason`.
+`--rule`, `--path` and `--at` name findings and leave perf alone. `asymptote down [--tool <id>]...` drops the records whose tool ran and
+no longer reports them (scoped to the named tool(s) when `--tool` is given).
 
 ### Workspaces
 
@@ -140,7 +161,7 @@ members = ["crates/*"]
 ```
 
 `asymptote check` at the root runs the root's own tools, then each member's, each member against its own lock and
-report, with `--groups` and `--fix` applied to all of them. Every line is prefixed with the product's path (`.` for the
+report, with `--groups`, `--tool`, `--plan`, and `--fix` applied to all of them. Every line is prefixed with the product's path (`.` for the
 root), and the run ends as the worst of them: 2 when a tool failed, then 1 for something new or resolved, then 0.
 Run inside a member (the nearest
 `asymptote.toml` is the member's), `check` runs that member alone, and so do `up` and `down`, which never reach the
@@ -187,7 +208,10 @@ measured. A tool that failed is said on stderr, `<tool>: failed: <why>`, in ever
 `drained` with `why` and `reasons`. Each tool is `{id, reused, error?}`, its `error` how it ended (`ended`, and its
 `code`, `after_seconds` or what it `said`). `--format sarif` is one SARIF 2.1.0 log, one run per tool, each result's
 `baselineState` `new`, `unchanged` or `absent`, its fingerprint in `partialFingerprints`, a suppressed one's
-justification its ignore's reason.
+justification its ignore's reason. `--format github` prints GitHub Actions workflow commands (`::error ...` for new or
+resolved SARIF violations with workspace-relative `file`/`line`/`col`, BMF regressions/unseeded/resolved measures,
+failing `JUnit` test cases, and failed tool runs; `::notice ...` for BMF improvements) without inspecting any
+environment variables; commands other than `check` print their plain text.
 
 ## What did my branch introduce
 
@@ -286,7 +310,8 @@ the new findings its selectors choose, each record counting what the lock alread
 is new, in one operation whose parents are the lock's heads. `down` drops every record no finding of which occurs
 and lowers one some of whose findings still occur; a rename projection the run cannot carry is dropped from its old
 path. Either then appends a snapshot of the lock below every head once it holds 64 operations since its last snapshot,
-so snapshots stay one in 64 operations. `-n` (`--dry-run`) says on stderr what either would write and writes nothing.
+so snapshots stay one in 64 operations. `--plan` previews planned additions or clears on stdout without writing
+anything; `-n` (`--dry-run`) says on stderr what either would write and writes nothing.
 
 `down` also records each new finding an in-source ignore suppresses, as a suppressed record whose reason is
 `ignored in the source`: a finding fixed or ignored in the source with its reason is resolved.

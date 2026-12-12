@@ -27,8 +27,8 @@ pub struct RepositoryFake {
     pub at_base: Vec<TrackedFile>,
     /// The lock's files at any other revision.
     pub at_other: Vec<TrackedFile>,
-    /// The targets whose changed paths match.
-    pub changed_targets: Vec<Pathspec>,
+    /// Sample matched file paths for changed targets, used by `matching_target_paths`.
+    pub changed_target_paths: std::collections::BTreeMap<Pathspec, RepoPath>,
     /// The files of the product.
     pub files: Vec<RepoPath>,
     /// How many times git's rename detection was asked: the renames to the working tree, or the rename history.
@@ -45,7 +45,7 @@ impl Default for RepositoryFake {
             introduced: Vec::new(),
             at_base: Vec::new(),
             at_other: Vec::new(),
-            changed_targets: Vec::new(),
+            changed_target_paths: std::collections::BTreeMap::new(),
             files: Vec::new(),
             renamed: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -93,17 +93,20 @@ impl RepositoryPort for RepositoryFake {
         })
     }
 
-    fn matching_targets(
+    fn matching_target_paths(
         &self,
         _changes: &super::super::types::ChangedPaths,
         targets: &super::super::types::Targets,
-    ) -> Result<super::super::types::Targets, RepositoryError> {
-        Ok(super::super::types::Targets(
+    ) -> Result<super::super::types::MatchedTargets, RepositoryError> {
+        Ok(super::super::types::MatchedTargets(
             targets
                 .0
                 .iter()
-                .filter(|target| self.changed_targets.contains(target))
-                .cloned()
+                .filter_map(|target| {
+                    self.changed_target_paths
+                        .get(target)
+                        .map(|path| (target.clone(), path.clone()))
+                })
                 .collect(),
         ))
     }

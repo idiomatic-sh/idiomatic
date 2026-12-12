@@ -29,6 +29,12 @@ pub struct Targets(
     pub std::collections::BTreeSet<asymptote_values::domain::manifest::types::Pathspec>,
 );
 
+/// Manifest-relative Git globs that matched a changed path, mapped to the first matched file path.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MatchedTargets(
+    pub std::collections::BTreeMap<asymptote_values::domain::manifest::types::Pathspec, RepoPath>,
+);
+
 /// A file as a revision holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackedFile {
@@ -77,9 +83,7 @@ pub struct Printed(pub Box<str>);
 pub(crate) enum GitQuery {
     /// A repository command succeeds on zero and reads temporary-index paths literally.
     Command,
-    /// Match a Git glob; zero is unchanged, one is changed.
-    TargetDiff,
-    /// List literal filenames matching a Git glob from the prepared index.
+    /// List literal filenames matching a Git glob from the prepared index or diff.
     TargetPaths,
     /// Ask Git for its absolute index path in the caller's working directory.
     HookIndex,

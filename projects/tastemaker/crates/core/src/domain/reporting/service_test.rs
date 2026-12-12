@@ -23,6 +23,16 @@ enum Question {
     Settled,
     /// How many findings an exact template's file that adds a value to its `variables` has, as a manifest and not.
     Variables,
+    /// A verbatim contract whose target file could not be read emits `#unknown` instead of a false `#template` mismatch.
+    UnreadableVerbatim,
+    /// A document contract whose target file could not be read emits `#unknown` instead of a false `#template` mismatch.
+    UnreadableDocument,
+    /// A non-verbatim unanswered contract whose target file could not be read emits `#unknown` with unreadable reason.
+    UnreadableNonVerbatim,
+    /// A verbatim contract with matching data rows whose target file could not be read emits `#unknown`.
+    UnreadableVerbatimWithRows,
+    /// A dropped contract with absent text preserves the `Dropped` reason.
+    DroppedPrecedence,
 }
 
 type Input = Question;
@@ -33,6 +43,8 @@ enum Answer {
     Settled(usize, usize, Fingerprint),
     /// The findings of a `tastemaker.toml` and of another file.
     Reported(usize, usize),
+    /// Whether the unreadable contract emitted `#unknown` with the expected message.
+    Unreadable(bool),
 }
 type Value = Answer;
 type Failure = ();
@@ -48,6 +60,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Variables,
         expect: Expect::Value(Answer::Reported(0, 1)),
+    },
+    Case {
+        name: CaseName("an_unreadable_verbatim_contract_reports_unknown_not_departure"),
+        word: Word::Succeeds,
+        input: || Question::UnreadableVerbatim,
+        expect: Expect::Value(Answer::Unreadable(true)),
+    },
+    Case {
+        name: CaseName("an_unreadable_document_contract_reports_unknown_not_mismatch"),
+        word: Word::Succeeds,
+        input: || Question::UnreadableDocument,
+        expect: Expect::Value(Answer::Unreadable(true)),
+    },
+    Case {
+        name: CaseName("an_unreadable_non_verbatim_contract_reports_unreadable_unknown"),
+        word: Word::Succeeds,
+        input: || Question::UnreadableNonVerbatim,
+        expect: Expect::Value(Answer::Unreadable(true)),
+    },
+    Case {
+        name: CaseName("an_unreadable_verbatim_contract_with_matching_rows_reports_unknown"),
+        word: Word::Succeeds,
+        input: || Question::UnreadableVerbatimWithRows,
+        expect: Expect::Value(Answer::Unreadable(true)),
+    },
+    Case {
+        name: CaseName("a_dropped_contract_with_absent_text_keeps_the_dropped_reason"),
+        word: Word::Succeeds,
+        input: || Question::DroppedPrecedence,
+        expect: Expect::Value(Answer::Unreadable(true)),
     },
 ];
 
@@ -102,7 +144,132 @@ fn reported(target: &str) -> usize {
         unread: &none,
         dropped: &none,
     };
-    mismatch(&contract, &compared, BorrowedText("")).len()
+    mismatch(&contract, &compared, Some(BorrowedText(""))).len()
+}
+
+fn is_unknown_with(
+    findings: &[tastemaker_values::domain::findings::types::Finding],
+    suffix: &str,
+) -> bool {
+    findings.len() == 1
+        && &*tastemaker_values::domain::findings::service::printed(&findings[0].rule).0
+            == "demo#unknown"
+        && findings[0].message.0.ends_with(suffix)
+}
+
+fn unreadable_case(question: Question) -> Answer {
+    let target = RepoPath("demo/file.txt".into());
+    let rendered = RepoPath("rendered/demo/file.txt".into());
+    let none = BTreeSet::new();
+    match question {
+        Question::UnreadableVerbatim => {
+            let data = BTreeMap::new();
+            let contract = Contract {
+                target,
+                rendered,
+                text: RenderedContent("expected line\n".into()),
+                identity: TemplateIdentity("demo".into()),
+                exact: Exactness::Verbatim,
+            };
+            let compared = Compared {
+                data: &data,
+                unread: &none,
+                dropped: &none,
+            };
+            Answer::Unreadable(is_unknown_with(
+                &mismatch(&contract, &compared, None),
+                ": the file could not be read",
+            ))
+        }
+        Question::UnreadableDocument => {
+            let prose = vec![DataRow {
+                syntax: Syntax::Prose,
+                id: RowNode("#p".into()),
+                owner: RowNode("#0".into()),
+                key: RowKey("heading".into()),
+                kind: SyntaxKind("heading".into()),
+                text: WrittenValue("Title".into()),
+                span: RowPlace::Unplaced,
+            }];
+            let data = BTreeMap::from([(rendered.clone(), prose.clone()), (target.clone(), prose)]);
+            let contract = Contract {
+                target,
+                rendered,
+                text: RenderedContent("# Title\n".into()),
+                identity: TemplateIdentity("demo".into()),
+                exact: Exactness::Exact,
+            };
+            let compared = Compared {
+                data: &data,
+                unread: &none,
+                dropped: &none,
+            };
+            Answer::Unreadable(is_unknown_with(
+                &mismatch(&contract, &compared, None),
+                ": the file could not be read",
+            ))
+        }
+        Question::UnreadableNonVerbatim => {
+            let data = BTreeMap::new();
+            let contract = Contract {
+                target,
+                rendered,
+                text: RenderedContent("expected line\n".into()),
+                identity: TemplateIdentity("demo".into()),
+                exact: Exactness::Contains,
+            };
+            let compared = Compared {
+                data: &data,
+                unread: &none,
+                dropped: &none,
+            };
+            Answer::Unreadable(is_unknown_with(
+                &mismatch(&contract, &compared, None),
+                ": the file could not be read",
+            ))
+        }
+        Question::UnreadableVerbatimWithRows => {
+            let rows = variables(&["a"]);
+            let data = BTreeMap::from([(rendered.clone(), rows.clone()), (target.clone(), rows)]);
+            let contract = Contract {
+                target,
+                rendered,
+                text: RenderedContent("variables = { libraries = [\"a\"] }\n".into()),
+                identity: TemplateIdentity("demo".into()),
+                exact: Exactness::Verbatim,
+            };
+            let compared = Compared {
+                data: &data,
+                unread: &none,
+                dropped: &none,
+            };
+            Answer::Unreadable(is_unknown_with(
+                &mismatch(&contract, &compared, None),
+                ": the file could not be read",
+            ))
+        }
+        Question::DroppedPrecedence => {
+            let data = BTreeMap::new();
+            let dropped = BTreeSet::from([target.clone()]);
+            let contract = Contract {
+                target,
+                rendered,
+                text: RenderedContent("expected line\n".into()),
+                identity: TemplateIdentity("demo".into()),
+                exact: Exactness::Contains,
+            };
+            let compared = Compared {
+                data: &data,
+                unread: &none,
+                dropped: &dropped,
+            };
+            Answer::Unreadable(is_unknown_with(
+                &mismatch(&contract, &compared, None),
+                ": a row the comparison reads came back without its node",
+            ))
+        }
+        Question::Settled | Question::Variables => Answer::Unreadable(false),
+    }
 }
 
 fn subject(question: Input) -> Value {
@@ -111,6 +278,11 @@ fn subject(question: Input) -> Value {
         Question::Variables => {
             Answer::Reported(reported("demo/tastemaker.toml"), reported("demo/own.toml"))
         }
+        Question::UnreadableVerbatim
+        | Question::UnreadableDocument
+        | Question::UnreadableNonVerbatim
+        | Question::UnreadableVerbatimWithRows
+        | Question::DroppedPrecedence => unreadable_case(question),
     }
 }
 

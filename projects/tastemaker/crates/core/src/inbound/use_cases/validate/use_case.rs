@@ -47,6 +47,7 @@ use tastemaker_values::domain::applications::types::{
     AnswerCell, CellValue, LintAnswer, LintUnknown,
 };
 use tastemaker_values::domain::definitions::constants::{LOCK_FILE, WORKSPACE_FILE};
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::ErrorFile;
 use tastemaker_values::domain::definitions::types::LocalText;
 use tastemaker_values::domain::definitions::types::QueryText;
@@ -894,7 +895,8 @@ impl ValidateUseCaseImpl {
                 Err(
                     ManifestError::Shape { .. }
                     | ManifestError::LockVersion { .. }
-                    | ManifestError::Needs { .. },
+                    | ManifestError::Needs { .. }
+                    | ManifestError::Serialize { .. },
                 ) => {}
             }
         }
@@ -1136,19 +1138,12 @@ impl ValidateUseCaseImpl {
             kind_word(version.release.kind).0,
             version.release.name.0
         ));
-        match version.release.kind {
-            DefinitionKind::Rule => {
-                let rule = match self.manifest.rule(&text) {
-                    Ok(rule) => rule,
-                    Err(reason) => return Ok(refused(reason)),
-                };
+        match self.manifest.definition(version.release.kind, &text) {
+            Err(reason) => return Ok(refused(reason)),
+            Ok(Definition::Rule(rule)) => {
                 self.rule_proof(&mut problems, &label, version, &version.release, &rule)?;
             }
-            DefinitionKind::Spec => {
-                let spec = match self.manifest.spec(&text) {
-                    Ok(spec) => spec,
-                    Err(reason) => return Ok(refused(reason)),
-                };
+            Ok(Definition::Spec(spec)) => {
                 explained(&mut problems, &spec.description, &spec.why);
                 described(&mut problems, &spec);
                 for VersionFile {
@@ -1158,11 +1153,23 @@ impl ValidateUseCaseImpl {
                 {
                     let owned = owned_label(&label, path);
                     if path.0.ends_with(kind_file(DefinitionKind::Rule).0) {
-                        match self.manifest.rule(&DefinitionText(owned_text.0.clone())) {
-                            Ok(rule) => {
+                        match self
+                            .manifest
+                            .definition(DefinitionKind::Rule, &DefinitionText(owned_text.0.clone()))
+                        {
+                            Ok(Definition::Rule(rule)) => {
                                 let release =
                                     owned_release(&version.release, DefinitionKind::Rule, path);
                                 self.rule_proof(&mut problems, &owned, version, &release, &rule)?;
+                            }
+                            Ok(Definition::Spec(_) | Definition::Template(_)) => {
+                                problems.push(Problem(
+                                    format!(
+                                        "`{}`: read as a different definition kind than asked",
+                                        path.0
+                                    )
+                                    .into(),
+                                ));
                             }
                             Err(reason) => {
                                 problems.push(Problem(format!("`{}`: {reason}", path.0).into()));
@@ -1170,16 +1177,25 @@ impl ValidateUseCaseImpl {
                         }
                     }
                     if path.0.ends_with(kind_file(DefinitionKind::Template).0) {
-                        match self
-                            .manifest
-                            .template(&DefinitionText(owned_text.0.clone()))
-                        {
-                            Ok(template) => {
+                        match self.manifest.definition(
+                            DefinitionKind::Template,
+                            &DefinitionText(owned_text.0.clone()),
+                        ) {
+                            Ok(Definition::Template(template)) => {
                                 let release =
                                     owned_release(&version.release, DefinitionKind::Template, path);
                                 problems.extend(
                                     self.template_proof(version, &owned, &release, &template)?,
                                 );
+                            }
+                            Ok(Definition::Rule(_) | Definition::Spec(_)) => {
+                                problems.push(Problem(
+                                    format!(
+                                        "`{}`: read as a different definition kind than asked",
+                                        path.0
+                                    )
+                                    .into(),
+                                ));
                             }
                             Err(reason) => {
                                 problems.push(Problem(format!("`{}`: {reason}", path.0).into()));
@@ -1190,11 +1206,7 @@ impl ValidateUseCaseImpl {
                 covered(&mut problems, &label, &judged_spec(&spec));
                 problems.extend(self.spec_cases(version, &spec)?);
             }
-            DefinitionKind::Template => {
-                let template = match self.manifest.template(&text) {
-                    Ok(template) => template,
-                    Err(reason) => return Ok(refused(reason)),
-                };
+            Ok(Definition::Template(template)) => {
                 explained(&mut problems, &template.description, &template.why);
                 problems.extend(self.template_proof_cases(
                     version,
@@ -1672,20 +1684,19 @@ impl ValidateUseCaseImpl {
         refused: &mut BTreeSet<tastemaker_values::domain::applications::types::LintRuleId>,
     ) -> Result<AnalysisReport, Problem> {
         // The corpus is relative to the plan's base; the files written are relative to the project's root.
-        let given = corpus
-            .iter()
-            .filter_map(|path| {
-                let at = join(&plan.base, PathText(&path.0)).unwrap_or_else(|| path.clone());
-                written
-                    .get(&at)
-                    .map(|text| crate::outbound::analysis::types::GivenFile {
-                        path: path.clone(),
-                        text: tastemaker_values::domain::contracts::types::RenderedContent(
-                            text.0.clone(),
-                        ),
-                    })
-            })
-            .collect::<Vec<_>>();
+        let mut given = Vec::with_capacity(corpus.len());
+        for path in corpus {
+            let at = join(&plan.base, PathText(&path.0))
+                .map_err(|error| Problem(error.to_string().into()))?;
+            if let Some(text) = written.get(&at) {
+                given.push(crate::outbound::analysis::types::GivenFile {
+                    path: path.clone(),
+                    text: tastemaker_values::domain::contracts::types::RenderedContent(
+                        text.0.clone(),
+                    ),
+                });
+            }
+        }
         self.linted(root, plan, &given, corpus, findings, refused)
     }
 
@@ -1796,7 +1807,7 @@ impl ValidateUseCaseImpl {
         use tastemaker_values::domain::selectors::service::{covers_any, first_match, resolve};
         use tastemaker_values::domain::selectors::types::{Coverage, SelectionContext};
         let directory = RepoPath::default();
-        let file = join(&directory, PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(&directory);
         let root_text = repository.read(&file).map_err(unchecked)?;
         let mut workspace = self
             .manifest
@@ -2283,7 +2294,7 @@ impl ValidateUseCaseImpl {
         located: &dyn crate::outbound::repository::interface::FoundRepository,
     ) -> Result<BTreeMap<PackageName, ResolvedPackage>, ValidateError> {
         let repository = located;
-        let file = join(located.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(located.workspace());
         let text = repository.read(&file)?;
         let workspace = self
             .manifest
@@ -2338,7 +2349,8 @@ impl ValidateUseCaseImpl {
         repository: &dyn Repository,
     ) -> Result<Vec<tastemaker_values::domain::packages::types::Lock>, ValidateError> {
         repository
-            .list(&RepoPath(Box::default()))?
+            .walk(&RepoPath(Box::default()))?
+            .files
             .iter()
             .filter(|path| path.0.rsplit('/').next() == Some(LOCK_FILE))
             .map(|path| {
@@ -2363,7 +2375,7 @@ impl ValidateUseCaseImpl {
         >,
     ) -> Result<(), ValidateError> {
         let repository = located;
-        let own_lock = join(located.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let own_lock = lock_file(located.workspace());
         if repository.exists(&own_lock) != Presence::Present {
             return Ok(());
         }
@@ -2421,7 +2433,7 @@ impl ValidateUseCaseImpl {
         located: &dyn crate::outbound::repository::interface::FoundRepository,
     ) -> BTreeSet<Release> {
         let repository = located;
-        let lock = join(located.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock = lock_file(located.workspace());
         repository
             .read(&lock)
             .ok() // ignore: idiomatic.arch/no-ok-on-result - a lock that does not read pins none (the doc above), and `check` says why

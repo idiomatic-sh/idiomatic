@@ -154,7 +154,7 @@ fn subject(scene: Input) -> Result<Value, Failure> {
         });
         let base = Head::Commit(repository.base.clone());
         let service = AcceptedState::new(Arc::new(lock), repository);
-        let answer = match service.changed_tools_since(&base)? {
+        let answer = match service.changed_tools_since(&base, &std::collections::BTreeSet::new())? {
             LockChanges::None => "none".to_owned(),
             LockChanges::All => "all".to_owned(),
             LockChanges::Tools(tools) => format!(

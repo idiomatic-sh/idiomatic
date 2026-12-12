@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::errors::RepositoryError;
-use super::types::{Presence, RepoPaths, Walk};
+use super::types::{Presence, Walk};
 use tastemaker_values::domain::files::types::{FileText, MachinePath, SkippedDirectories, Stamps};
 use tastemaker_values::domain::paths::types::RepoPath;
 
@@ -56,15 +56,8 @@ pub trait Repository: Send + Sync + std::fmt::Debug {
     /// Its root on the machine.
     fn root(&self) -> &MachinePath;
 
-    /// Every file beneath `under`, sorted: `.gitignore` applies, hidden files are listed, the directories the port skips
-    /// not entered.
-    ///
-    /// # Errors
-    ///
-    /// `Read` when a directory cannot be listed.
-    fn list(&self, under: &RepoPath) -> Result<RepoPaths, RepositoryError>;
-
-    /// Every file beneath `under`, as `list` finds them, and every directory the walk went into.
+    /// Every file beneath `under`, sorted (`.gitignore` applies, hidden files are listed, the directories the port
+    /// skips not entered), and every directory the walk went into.
     ///
     /// # Errors
     ///
@@ -96,5 +89,9 @@ pub trait Repository: Send + Sync + std::fmt::Debug {
     fn remove(&self, path: &RepoPath) -> Result<(), RepositoryError>;
 
     /// What each file's size and modification time come to, in order; an empty stamp for one that is gone.
-    fn stamps(&self, paths: &[RepoPath]) -> Stamps;
+    ///
+    /// # Errors
+    ///
+    /// `Read` when a file's metadata cannot be read for a reason other than absence.
+    fn stamps(&self, paths: &[RepoPath]) -> Result<Stamps, RepositoryError>;
 }

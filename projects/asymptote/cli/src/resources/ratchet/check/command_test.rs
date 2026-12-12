@@ -210,6 +210,70 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || (vec!["--format", "sarif"], Scene::Workspace(Members::Two)),
         expect: Expect::error(Outcome::Failure),
     },
+    Case {
+        name: CaseName("format_github_prints_workspace_prefixed_workflow_commands"),
+        word: Word::Succeeds,
+        input: || (vec!["--format", "github"], Scene::Workspace(Members::Two)),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed(
+                "::error file=crates/a/src/a.rs,line=1,col=5,title=lint/r::a marker\n",
+            ),
+            Outcome::Failure,
+        )),
+    },
+    Case {
+        name: CaseName("unknown_tool_is_refused"),
+        word: Word::Refuses,
+        input: || (vec!["--tool", "nosuch"], Scene::Lint(None)),
+        expect: Expect::error(Outcome::Failure),
+    },
+    Case {
+        name: CaseName("tool_flag_runs_only_the_named_tool"),
+        word: Word::Succeeds,
+        input: || (vec!["--tool", "noop"], Scene::Measured),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed("0 new, 0 resolved\n"),
+            Outcome::Success,
+        )),
+    },
+    Case {
+        name: CaseName("tool_flag_perf_only_omits_empty_sarif_counters"),
+        word: Word::Succeeds,
+        input: || (vec!["--tool", "bench"], Scene::Measured),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed(
+                "unseeded: check/wall-ms 100; seed with `asymptote up --reason <why> --tool bench`\nperf: 0 regressed, 1 unseeded, 0 improved, 0 resolved, 0 held\n",
+            ),
+            Outcome::Failure,
+        )),
+    },
+    Case {
+        name: CaseName("check_plan_prints_manifest_order_decisions_and_exits_zero"),
+        word: Word::Succeeds,
+        input: || (vec!["--plan", "--tool", "noop"], Scene::Measured),
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed(
+                "SKIP bench (outside --tool)\nRUN  noop (untargeted)\n1 to run, 1 skipped\n",
+            ),
+            Outcome::Success,
+        )),
+    },
+    Case {
+        name: CaseName("check_plan_with_format_sarif_in_workspace_falls_back_to_plain_text"),
+        word: Word::Succeeds,
+        input: || {
+            (
+                vec!["--plan", "--format", "sarif"],
+                Scene::Workspace(Members::Two),
+            )
+        },
+        expect: Expect::Value((
+            std::borrow::Cow::Borrowed(
+                "crates/a: RUN  lint (untargeted)\ncrates/a: 1 to run, 0 skipped\ncrates/b: RUN  lint (untargeted)\ncrates/b: 1 to run, 0 skipped\n",
+            ),
+            Outcome::Success,
+        )),
+    },
 ];
 
 /// Parses the row's command line and runs `check` over its scene, answering what the terminal says and how it ends.

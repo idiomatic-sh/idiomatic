@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::constants::{BMF, HEADER, SARIF, TIMEOUT};
-use asymptote_values::domain::manifest::service::{hook, known_hooks};
+use super::constants::{BMF, HEADER, JUNIT, SARIF, TIMEOUT};
+use asymptote_values::domain::manifest::service::{hook, known_hooks, member_validity};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec, Percent, Pin,
-    Seconds, Target, Tool, Version,
+    Argument, Argv, Direction, Fix, Group, Hook, HookWord, Manifest, Member, MemberValidity,
+    Output, Pathspec, Percent, Pin, Seconds, Target, Tool, Version,
 };
 use asymptote_values::domain::operations::types::MeasureName;
 use asymptote_values::domain::violations::types::ToolId;
@@ -46,15 +46,18 @@ struct ToolSchema {
     /// The memberships of the tool. Each label must be nonempty.
     #[serde(default)]
     groups: Vec<String>,
-    /// What the tool writes for asymptote to read: `sarif`, `bmf`, or nothing beyond its exit code.
+    /// What the tool writes for asymptote to read: `sarif`, `bmf`, `junit`, or nothing beyond its exit code.
     #[serde(default)]
     output: Option<String>,
     /// How long the tool may run before it is stopped.
     #[serde(default, rename = "timeout-seconds")]
     timeout_seconds: Option<u64>,
-    /// How many whole percent over its best each named measure of a `bmf` tool may be before the run fails.
+    /// How many whole percent from its best each named measure of a `bmf` tool may move before the run fails.
     #[serde(default, rename = "tolerance-percent")]
     tolerance_percent: Option<BTreeMap<String, u32>>,
+    /// Measures of a `bmf` tool whose higher values are better.
+    #[serde(default, rename = "higher-is-better")]
+    higher_is_better: Option<Vec<String>>,
 }
 
 /// Why the file was refused.
@@ -79,7 +82,7 @@ pub(super) enum ManifestSchemaError {
     #[error("tool `{0}`: `target` must be a nonempty relative Git glob")]
     InvalidTarget(String),
     /// A tool's output is not one asymptote reads.
-    #[error("tool `{0}`: `output` is `sarif`, `bmf` or absent, not `{1}`")]
+    #[error("tool `{0}`: `output` is `sarif`, `bmf`, `junit` or absent, not `{1}`")]
     Output(String, String),
     /// A `[hooks]` entry names a hook git does not run.
     #[error("hook `{}` is not a git hook: use one of {}", .0, known_hooks().0)]
@@ -97,64 +100,65 @@ pub(super) enum ManifestSchemaError {
         "tool `{0}`: `tolerance-percent` names each measure and its percent, as `{{ peak-megabytes = 5 }}`"
     )]
     ToleranceEmpty(String),
-    /// A tolerance on a tool whose output is not Bencher Metric Format, which has no measure to hold it to.
-    #[error("tool `{0}`: `tolerance-percent` applies to a tool whose `output` is `bmf`")]
-    ToleranceWithoutMeasures(String),
+    /// A BMF-only option on a tool whose output is not Bencher Metric Format.
+    #[error("tool `{0}`: `{1}` applies to a tool whose `output` is `bmf`")]
+    BmfOnly(String, &'static str),
+    /// A `higher-is-better` list that names no measure, or one with an empty name.
+    #[error(
+        "tool `{0}`: `higher-is-better` names one or more nonempty measures, as `[\"line-percent\"]`"
+    )]
+    HigherIsBetterEmpty(String),
+    /// A `higher-is-better` list that names the same measure twice.
+    #[error("tool `{0}`: `higher-is-better` names measure `{1}` more than once")]
+    HigherIsBetterDuplicate(String, String),
     /// A tool names no group, or an empty one.
     #[error("tool `{0}`: `groups` requires one or more nonempty labels, such as [\"lint\"]")]
     NoGroup(String),
 }
 
-/// A written command line as the core's argument vector.
-fn argv(arguments: Vec<String>) -> Argv {
-    Argv(
-        arguments
-            .into_iter()
-            .map(|argument| Argument(argument.into()))
-            .collect(),
-    )
-}
-
 /// One tool as written, read as the tool it states, or the reason it states none.
 fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
+    use ManifestSchemaError as Error;
+    let argv = |args: Vec<String>| Argv(args.into_iter().map(Into::into).map(Argument).collect());
     if tool.run.is_empty() {
-        return Err(ManifestSchemaError::EmptyRun(tool.id));
+        return Err(Error::EmptyRun(tool.id));
     }
     let output = match tool.output.as_deref() {
         None => Output::ExitStatus,
         Some(SARIF) => Output::Sarif,
         Some(BMF) => Output::Bmf,
-        Some(other) => {
-            return Err(ManifestSchemaError::Output(
-                tool.id.clone(),
-                other.to_owned(),
-            ));
-        }
+        Some(JUNIT) => Output::Junit,
+        Some(other) => return Err(Error::Output(tool.id, other.to_owned())),
     };
     if tool.timeout_seconds == Some(0) {
-        return Err(ManifestSchemaError::NoTimeout(tool.id));
+        return Err(Error::NoTimeout(tool.id));
     }
-    if tool.tolerance_percent.is_some() && output != Output::Bmf {
-        return Err(ManifestSchemaError::ToleranceWithoutMeasures(tool.id));
-    }
-    if tool
-        .tolerance_percent
-        .as_ref()
-        .is_some_and(|table| table.is_empty() || table.keys().any(String::is_empty))
-    {
-        return Err(ManifestSchemaError::ToleranceEmpty(tool.id));
-    }
+    let tolerance = if let Some(table) = tool.tolerance_percent {
+        if output != Output::Bmf {
+            return Err(Error::BmfOnly(tool.id, "tolerance-percent"));
+        }
+        if table.is_empty() || table.keys().any(|name| name.trim().is_empty()) {
+            return Err(Error::ToleranceEmpty(tool.id));
+        }
+        table
+            .into_iter()
+            .map(|(measure, percent)| (MeasureName(measure.into()), Percent(percent)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let direction = read_higher_is_better(&tool.id, output, tool.higher_is_better)?;
     if tool.groups.is_empty() || tool.groups.iter().any(String::is_empty) {
-        return Err(ManifestSchemaError::NoGroup(tool.id));
+        return Err(Error::NoGroup(tool.id));
     }
     if tool.target.as_ref().is_some_and(|glob| {
         glob.trim().is_empty()
             || glob.starts_with(['/', ':'])
             || std::path::Path::new(glob).is_absolute()
     }) {
-        return Err(ManifestSchemaError::InvalidTarget(tool.id));
+        return Err(Error::InvalidTarget(tool.id));
     }
-    let read = Tool {
+    Ok(Tool {
         target: tool
             .target
             .map_or(Target::Always, |glob| Target::Glob(Pathspec(glob.into()))),
@@ -171,22 +175,44 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
             .map(|word| Group(word.into()))
             .collect(),
         timeout: Seconds(tool.timeout_seconds.unwrap_or(TIMEOUT)),
-        tolerance: tool
-            .tolerance_percent
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(measure, percent)| (MeasureName(measure.into()), Percent(percent)))
-            .collect(),
+        tolerance,
+        direction,
+    })
+}
+
+/// Validates `higher-is-better` for `tool` and converts it into per-measure directions.
+fn read_higher_is_better(
+    id: &str,
+    output: Output,
+    higher_is_better: Option<Vec<String>>,
+) -> Result<BTreeMap<MeasureName, Direction>, ManifestSchemaError> {
+    use ManifestSchemaError as Error;
+    let Some(measures) = higher_is_better else {
+        return Ok(BTreeMap::new());
     };
-    Ok(read)
+    if output != Output::Bmf {
+        return Err(Error::BmfOnly(id.to_owned(), "higher-is-better"));
+    }
+    if measures.is_empty() || measures.iter().any(|name| name.trim().is_empty()) {
+        return Err(Error::HigherIsBetterEmpty(id.to_owned()));
+    }
+    let mut direction = BTreeMap::new();
+    for measure in measures {
+        let key = MeasureName(measure.as_str().into());
+        if direction.insert(key, Direction::HigherIsBetter).is_some() {
+            return Err(Error::HigherIsBetterDuplicate(id.to_owned(), measure));
+        }
+    }
+    Ok(direction)
 }
 
 impl TryFrom<ManifestSchema> for Manifest {
     type Error = ManifestSchemaError;
 
     fn try_from(schema: ManifestSchema) -> Result<Self, Self::Error> {
+        use ManifestSchemaError as Error;
         if schema.tools.is_empty() && schema.members.is_empty() && schema.hooks.is_none() {
-            return Err(ManifestSchemaError::NoTools);
+            return Err(Error::NoTools);
         }
         let hooks = schema
             .hooks
@@ -194,35 +220,35 @@ impl TryFrom<ManifestSchema> for Manifest {
             .into_iter()
             .map(|(name, words)| {
                 let named = hook(&HookWord(name.as_str().into()))
-                    .ok_or_else(|| ManifestSchemaError::Hook(name.clone()))?;
+                    .ok_or_else(|| Error::Hook(name.clone()))?;
                 if words.is_empty() {
-                    return Err(ManifestSchemaError::HookEmpty(name));
+                    return Err(Error::HookEmpty(name));
                 }
                 Ok(Hook {
                     name: named,
                     groups: words.into_iter().map(|word| Group(word.into())).collect(),
                 })
             })
-            .collect::<Result<Vec<_>, ManifestSchemaError>>()?;
+            .collect::<Result<Vec<_>, Error>>()?;
         let members = schema
             .members
             .into_iter()
             .map(|member| {
-                let climbs = member.split('/').any(|part| part == ".." || part == "**");
-                if member.is_empty() || member.starts_with('/') || climbs {
-                    return Err(ManifestSchemaError::Member(member));
+                let candidate = Member(member.as_str().into());
+                if member_validity(&candidate) == MemberValidity::Invalid {
+                    return Err(Error::Member(member));
                 }
-                Ok(Member(member.into()))
+                Ok(candidate)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut seen = BTreeSet::new();
         let mut tools = Vec::with_capacity(schema.tools.len());
         for tool in schema.tools {
             if tool.id.is_empty() {
-                return Err(ManifestSchemaError::EmptyId);
+                return Err(Error::EmptyId);
             }
             if !seen.insert(tool.id.clone()) {
-                return Err(ManifestSchemaError::Duplicate(tool.id));
+                return Err(Error::Duplicate(tool.id));
             }
             tools.push(read_tool(tool)?);
         }
@@ -258,9 +284,15 @@ pub(super) struct WrittenToolSchema {
     /// How long it may run.
     #[serde(rename = "timeout-seconds")]
     timeout: u64,
-    /// How far over its best a measure may rise, when it may rise.
-    #[serde(rename = "tolerance-percent", skip_serializing_if = "Option::is_none")]
-    tolerance_percent: Option<BTreeMap<String, u32>>,
+    /// How far from its best a measure may move, when any tolerance is stated.
+    #[serde(
+        rename = "tolerance-percent",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    tolerance_percent: BTreeMap<String, u32>,
+    /// Measures whose higher values are better, when any are named.
+    #[serde(rename = "higher-is-better", skip_serializing_if = "Vec::is_empty")]
+    higher_is_better: Vec<String>,
 }
 
 /// A manifest as it is written: what it pins, its members, its hooks, then its tools.
@@ -283,6 +315,7 @@ pub(super) struct WrittenSchema {
 impl From<&Manifest> for WrittenSchema {
     fn from(manifest: &Manifest) -> Self {
         let words = |argv: &Argv| argv.0.iter().map(|word| word.0.to_string()).collect();
+        let group_names = |list: &[Group]| list.iter().map(|group| group.0.to_string()).collect();
         Self {
             asymptote: match &manifest.asymptote {
                 Pin::Pinned(version) => Some(version.0.to_string()),
@@ -296,15 +329,7 @@ impl From<&Manifest> for WrittenSchema {
             hooks: manifest
                 .hooks
                 .iter()
-                .map(|hook| {
-                    (
-                        hook.name.0.to_string(),
-                        hook.groups
-                            .iter()
-                            .map(|group| group.0.to_string())
-                            .collect(),
-                    )
-                })
+                .map(|hook| (hook.name.0.to_string(), group_names(&hook.groups)))
                 .collect(),
             tools: manifest
                 .tools
@@ -315,11 +340,7 @@ impl From<&Manifest> for WrittenSchema {
                         Target::Glob(glob) => Some(glob.0.to_string()),
                     },
                     id: tool.id.0.to_string(),
-                    groups: tool
-                        .groups
-                        .iter()
-                        .map(|group| group.0.to_string())
-                        .collect(),
+                    groups: group_names(&tool.groups),
                     run: words(&tool.run),
                     fix: match &tool.fix {
                         Fix::Command(argv) => Some(words(argv)),
@@ -328,16 +349,21 @@ impl From<&Manifest> for WrittenSchema {
                     output: match tool.output {
                         Output::Sarif => Some(SARIF.to_owned()),
                         Output::Bmf => Some(BMF.to_owned()),
+                        Output::Junit => Some(JUNIT.to_owned()),
                         Output::ExitStatus => None,
                     },
                     timeout: tool.timeout.0,
-                    tolerance_percent: Some(
-                        tool.tolerance
-                            .iter()
-                            .map(|(measure, percent)| (measure.0.to_string(), percent.0))
-                            .collect::<BTreeMap<_, _>>(),
-                    )
-                    .filter(|table| !table.is_empty()),
+                    tolerance_percent: tool
+                        .tolerance
+                        .iter()
+                        .map(|(measure, percent)| (measure.0.to_string(), percent.0))
+                        .collect(),
+                    higher_is_better: tool
+                        .direction
+                        .iter()
+                        .filter(|&(_, dir)| *dir == Direction::HigherIsBetter)
+                        .map(|(name, _)| name.0.to_string())
+                        .collect(),
                 })
                 .collect(),
         }
@@ -346,8 +372,7 @@ impl From<&Manifest> for WrittenSchema {
 
 /// The text of `manifest`, its header first.
 pub(super) fn written(manifest: &Manifest) -> Result<String, String> {
-    let body =
-        toml::to_string(&WrittenSchema::from(manifest)).map_err(|error| error.to_string())?;
+    let body = toml::to_string(&WrittenSchema::from(manifest)).map_err(|err| err.to_string())?;
     Ok(format!("{HEADER}{body}"))
 }
 
@@ -357,9 +382,8 @@ pub(super) fn written(manifest: &Manifest) -> Result<String, String> {
 ///
 /// The reason, when it is not TOML of the manifest's shape.
 pub(super) fn manifest(text: &str) -> Result<Manifest, String> {
-    let schema: ManifestSchema =
-        toml::from_str(text).map_err(|error| error.message().to_owned())?;
-    Manifest::try_from(schema).map_err(|error| error.to_string())
+    let schema: ManifestSchema = toml::from_str(text).map_err(|err| err.message().to_owned())?;
+    Manifest::try_from(schema).map_err(|err| err.to_string())
 }
 
 #[cfg(test)]

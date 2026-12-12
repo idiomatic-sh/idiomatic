@@ -20,15 +20,15 @@ use crate::outbound::repository::interface::RepositoryPort;
 use asymptote_values::domain::judgement::service::compare;
 use asymptote_values::domain::judgement::types::Status;
 use asymptote_values::domain::operations::constants::COMPACT_AT;
-use asymptote_values::domain::operations::service::{fold, settled, shape, snapshot};
-use asymptote_values::domain::operations::types::{Operation, Provenance, Shape};
-use asymptote_values::domain::perf::service::resolved;
+use asymptote_values::domain::operations::service::{fold_with, settled, shape, snapshot};
+use asymptote_values::domain::operations::types::{MeasureKey, Operation, Provenance, Shape};
+use asymptote_values::domain::perf::service::{higher_is_better, resolved};
 use asymptote_values::domain::renames::service::{relocate, split};
 use asymptote_values::domain::renames::types::{Carried, Head, Projection};
 use asymptote_values::domain::reports::service::{measured, observed};
 use asymptote_values::domain::reports::types::Observed;
 use asymptote_values::domain::violations::service::{keys, within};
-use asymptote_values::domain::violations::types::{Key, Suppression, Violation, Within};
+use asymptote_values::domain::violations::types::{Key, Suppression, ToolId, Violation, Within};
 
 /// The ports `down` reaches the outside through.
 #[derive(Debug)]
@@ -66,12 +66,16 @@ impl DownUseCaseImpl {
     /// Replaces the lock's operations with a snapshot once it holds `COMPACT_AT` of them, when every rename
     /// projection is carried, so a snapshot loses none: the lock's files stay bounded, and a snapshot is written every
     /// `COMPACT_AT` operations, never with every write.
-    fn compact(&self, carried: &Carried) -> Result<Compaction, DownError> {
+    fn compact(
+        &self,
+        carried: &Carried,
+        higher: &BTreeSet<MeasureKey>,
+    ) -> Result<Compaction, DownError> {
         if !carried.unmatched.is_empty() || self.ports.lock.listing()?.files.len() < COMPACT_AT {
             return Ok(Compaction::Unchanged);
         }
         let operations = self.ports.lock.read()?.0;
-        let folded = fold(&operations)?;
+        let folded = fold_with(&operations, higher)?;
         if shape(&operations, &folded) == Shape::Compacted
             || settled(&operations) == Shape::Compacted
         {
@@ -90,12 +94,31 @@ impl DownUseCase for DownUseCaseImpl {
         let stored = self.ports.store.load();
         let head = self.ports.repository.head()?;
         let report = self.ports.report.current(&stored, &head)?;
-        let folded = self.ports.accepted.folded()?;
+        let tools = self.ports.manifest.read(&root)?.tools;
+        let higher = higher_is_better(&tools);
+        let folded = self.ports.accepted.folded_with(&higher)?;
         let Projection {
             records,
             migrations,
         } = self.ports.accepted.projected(&head, &folded)?;
+        let selected = |tool: &ToolId| request.tools.is_empty() || request.tools.contains(tool);
+        let unselected_migrations = migrations
+            .iter()
+            .any(|migration| !selected(&migration.original.key.tool));
+        let records: Vec<_> = records
+            .into_iter()
+            .filter(|record| selected(&record.key.tool))
+            .collect();
+        let migrations: Vec<_> = migrations
+            .into_iter()
+            .filter(|migration| selected(&migration.original.key.tool))
+            .collect();
         let Observed { violations, runs } = observed(&report);
+        let violations: Vec<Violation> = violations
+            .into_iter()
+            .filter(|violation| selected(&violation.tool))
+            .collect();
+        let runs: Vec<_> = runs.into_iter().filter(|run| selected(&run.tool)).collect();
         let outcome = compare(&violations, &records, &runs);
         let seen: BTreeSet<Key> = keys(&violations);
         let carried = relocate(
@@ -152,8 +175,11 @@ impl DownUseCase for DownUseCaseImpl {
                 perf: Vec::new(),
                 perf_removed: perf.iter().map(|record| record.key.clone()).collect(),
             })?;
-            // The projections the run cannot carry were just dropped, so a snapshot loses none.
-            compaction = self.compact(&Carried::default())?;
+            // The projections the run cannot carry were just dropped, so a snapshot loses none unless unselected tools
+            // still carry pending rename projections.
+            if !unselected_migrations {
+                compaction = self.compact(&Carried::default(), &higher)?;
+            }
         }
         Ok(DownReport {
             root,

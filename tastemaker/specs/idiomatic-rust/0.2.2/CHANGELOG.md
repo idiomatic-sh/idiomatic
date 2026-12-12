@@ -1,3 +1,7 @@
+## 0.2.2
+
+- Place `no-unwrap-or-default@0.1.0`, `no-ignored-port-params@0.1.0`, and `no-conditional-contract-test@0.1.0` across production Rust code and contract fixtures.
+
 ## 0.2.1
 
 - Replace RyoQL `in [...]` in no-string-literals and pin tm 0.1.4-compatible child versions.

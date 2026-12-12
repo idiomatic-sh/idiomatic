@@ -20,3 +20,5 @@ pub(super) const TASTEMAKER: &str = tastemaker_values::domain::findings::constan
 pub(super) const MISSING_FILE: i32 = 2;
 /// Why a project made over a directory that is there is refused.
 pub(super) const ALREADY_THERE: &str = "it is already there";
+/// The separator of segments in a repository path.
+pub(super) const SEPARATOR: &str = tastemaker_values::domain::paths::constants::SEPARATOR;

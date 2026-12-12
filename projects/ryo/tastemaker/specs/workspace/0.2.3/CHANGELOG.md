@@ -1,5 +1,6 @@
 ## 0.2.3
 
+- Bump `idiomatic.arch/idiomatic-rust` to `0.2.2` (`no-unwrap-or-default@0.1.0`, `no-ignored-port-params@0.1.0`, `no-conditional-contract-test@0.1.0`).
 - Require pinned artifacts and per-operation oracle comparison names in replay captures.
 
 ## 0.2.2

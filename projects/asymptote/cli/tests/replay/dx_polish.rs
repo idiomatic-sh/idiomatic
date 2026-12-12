@@ -1,0 +1,171 @@
+//! Replay tests for non-default `--root` remediation hints, `check --plan` summary footers, and perf-only summary
+//! output on `check` and `up`.
+#![cfg(unix)]
+
+use super::ratchet::{CLEAN, asymptote, git, init_repo, said};
+
+#[test]
+fn non_default_root_hints_plan_footer_and_perf_only_summaries_work_end_to_end()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scene = init_repo();
+    let repo = scene.path();
+    let sub = repo.join("sub/proj");
+    std::fs::create_dir_all(&sub)?;
+    std::fs::write(sub.join("lint.sarif"), CLEAN)?;
+    std::fs::write(
+        sub.join("bench.json"),
+        r#"{"suite":{"bytes":{"value":100},"blocks":{"value":10}}}"#,
+    )?;
+    std::fs::write(
+        sub.join("asymptote.toml"),
+        "[[tools]]\nid = \"lint\"\ngroups = [\"lint\"]\noutput = \"sarif\"\nrun = [\"cat\", \"lint.sarif\"]\n\n[[tools]]\nid = \"bench\"\ngroups = [\"perf\"]\noutput = \"bmf\"\nrun = [\"cat\", \"bench.json\"]\n",
+    )?;
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+
+    // `up` before `check` suggests `asymptote check --root sub/proj`.
+    let up_before = asymptote(
+        repo,
+        &[
+            "up", "--root", "sub/proj", "--tool", "bench", "--reason", "seed",
+        ],
+    );
+    assert!(!up_before.status.success(), "up before check must fail");
+    assert!(
+        said(&up_before).contains("run `asymptote check --root sub/proj`"),
+        "remedy includes --root: {}",
+        said(&up_before)
+    );
+
+    // `check --plan` with non-default root prints the summary footer and JSON counts.
+    let plan = asymptote(
+        repo,
+        &["check", "--root", "sub/proj", "--tool", "bench", "--plan"],
+    );
+    assert!(plan.status.success(), "{}", said(&plan));
+    assert_eq!(
+        String::from_utf8_lossy(&plan.stdout),
+        "SKIP lint (outside --tool)\nRUN  bench (untargeted)\n1 to run, 1 skipped\n",
+        "plan footer shows 1 to run, 1 skipped"
+    );
+
+    // Perf-only `check` omits `0 new, 0 resolved; ` and includes `--root sub/proj` in the seed hint.
+    let unseeded = asymptote(repo, &["check", "--root", "sub/proj", "--tool", "bench"]);
+    assert!(!unseeded.status.success(), "unseeded perf fails");
+    let unseeded_out = String::from_utf8_lossy(&unseeded.stdout);
+    assert_eq!(
+        unseeded_out,
+        "unseeded: suite/blocks 10; seed with `asymptote up --root sub/proj --reason <why> --tool bench`\nunseeded: suite/bytes 100; seed with `asymptote up --root sub/proj --reason <why> --tool bench`\nperf: 0 regressed, 2 unseeded, 0 improved, 0 resolved, 0 held\n",
+        "perf-only check omits empty SARIF counters and includes --root"
+    );
+
+    // Default `--root .` inside `sub/proj` omits `--root` from hints.
+    let default_root = asymptote(&sub, &["check", "--root", ".", "--tool", "bench"]);
+    assert!(!default_root.status.success(), "unseeded perf fails");
+    assert!(
+        String::from_utf8_lossy(&default_root.stdout)
+            .contains("seed with `asymptote up --reason <why> --tool bench`"),
+        "default --root . keeps bare hint: {}",
+        said(&default_root)
+    );
+
+    // Perf-only `up` prints `2 perf recorded` without `0 recorded, 0 new left; `.
+    let seeded = asymptote(
+        repo,
+        &[
+            "up", "--root", "sub/proj", "--tool", "bench", "--reason", "seed",
+        ],
+    );
+    assert!(seeded.status.success(), "{}", said(&seeded));
+    assert_eq!(
+        String::from_utf8_lossy(&seeded.stdout),
+        "recorded perf bench/suite: blocks best 10\nrecorded perf bench/suite: bytes best 100\n2 perf recorded\n",
+        "perf-only up omits empty SARIF counters"
+    );
+
+    // Perf-only clean `check` prints `perf: ...` without `0 new, 0 resolved; `.
+    let held_perf_only = asymptote(repo, &["check", "--root", "sub/proj", "--tool", "bench"]);
+    assert!(held_perf_only.status.success(), "{}", said(&held_perf_only));
+    assert_eq!(
+        String::from_utf8_lossy(&held_perf_only.stdout),
+        "perf: 0 regressed, 0 unseeded, 0 improved, 0 resolved, 2 held\n",
+        "clean perf-only check omits empty SARIF counters"
+    );
+
+    // Mixed SARIF + BMF `check` keeps `0 new, 0 resolved; perf: ...`.
+    let held_mixed = asymptote(repo, &["check", "--root", "sub/proj"]);
+    assert!(held_mixed.status.success(), "{}", said(&held_mixed));
+    assert_eq!(
+        String::from_utf8_lossy(&held_mixed.stdout),
+        "0 new, 0 resolved; perf: 0 regressed, 0 unseeded, 0 improved, 0 resolved, 2 held\n",
+        "mixed SARIF+perf check retains SARIF counters"
+    );
+
+    // Withheld improvement includes `--root sub/proj` in `asymptote check` hint.
+    std::fs::write(
+        sub.join("bench.json"),
+        r#"{"suite":{"bytes":{"value":50},"blocks":{"value":10}}}"#,
+    )?;
+    let improved = asymptote(
+        repo,
+        &[
+            "check",
+            "--root",
+            "sub/proj",
+            "--dry-run",
+            "--tool",
+            "bench",
+        ],
+    );
+    assert!(improved.status.success(), "{}", said(&improved));
+    assert!(
+        String::from_utf8_lossy(&improved.stdout)
+            .contains("a plain `asymptote check --root sub/proj` rewrites the best"),
+        "withheld improvement hint includes --root: {}",
+        said(&improved)
+    );
+
+    // Resolved perf measure includes `--root sub/proj` in `asymptote down` hint.
+    std::fs::write(
+        sub.join("bench.json"),
+        r#"{"suite":{"bytes":{"value":100}}}"#,
+    )?;
+    let resolved = asymptote(repo, &["check", "--root", "sub/proj", "--tool", "bench"]);
+    assert!(!resolved.status.success(), "resolved perf fails");
+    assert!(
+        String::from_utf8_lossy(&resolved.stdout)
+            .contains("`asymptote down --root sub/proj` drops its record"),
+        "resolved perf hint includes --root: {}",
+        said(&resolved)
+    );
+    Ok(())
+}
+
+#[test]
+fn non_default_root_with_spaces_is_shell_quoted_in_hints() -> Result<(), Box<dyn std::error::Error>>
+{
+    let scene = init_repo();
+    let repo = scene.path();
+    let sub = repo.join("my project");
+    std::fs::create_dir_all(&sub)?;
+    std::fs::write(
+        sub.join("bench.json"),
+        r#"{"suite":{"bytes":{"value":10}}}"#,
+    )?;
+    std::fs::write(
+        sub.join("asymptote.toml"),
+        "[[tools]]\nid = \"bench\"\ngroups = [\"perf\"]\noutput = \"bmf\"\nrun = [\"cat\", \"bench.json\"]\n",
+    )?;
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+
+    let unseeded = asymptote(repo, &["check", "--root", "my project", "--tool", "bench"]);
+    assert!(!unseeded.status.success(), "unseeded perf fails");
+    assert!(
+        String::from_utf8_lossy(&unseeded.stdout)
+            .contains("seed with `asymptote up --root 'my project' --reason <why> --tool bench`"),
+        "root with spaces is single-quoted: {}",
+        said(&unseeded)
+    );
+    Ok(())
+}

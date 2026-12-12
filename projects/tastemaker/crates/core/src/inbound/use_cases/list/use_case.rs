@@ -11,8 +11,8 @@ use crate::outbound::manifest::types::DefinitionText;
 use crate::outbound::packages::interface::PackagesPort;
 use crate::outbound::packages::types::PackageFile;
 use crate::outbound::repository::interface::RepositoryPort;
-use tastemaker_values::domain::definitions::constants::WORKSPACE_FILE;
 use tastemaker_values::domain::definitions::service::description;
+use tastemaker_values::domain::definitions::service::workspace_file;
 use tastemaker_values::domain::definitions::types::Role;
 use tastemaker_values::domain::entries::types::Description;
 use tastemaker_values::domain::packages::constants::PACKAGE_FILE;
@@ -20,8 +20,6 @@ use tastemaker_values::domain::packages::service::{kind_directory, kind_file, la
 use tastemaker_values::domain::packages::types::{
     DefinitionKind, DefinitionName, PackageName, PackageRoot, SourcePath, VersionText,
 };
-use tastemaker_values::domain::paths::service::join;
-use tastemaker_values::domain::paths::types::PathText;
 
 /// `list`, over the ports the edge injects.
 pub struct ListUseCaseImpl {
@@ -122,7 +120,7 @@ impl ListUseCase for ListUseCaseImpl {
         }
         let found = self.repository.find(&request.start)?;
         let repository = &*found;
-        let file = join(found.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(found.workspace());
         let text = repository.read(&file)?;
         let workspace = self
             .manifest

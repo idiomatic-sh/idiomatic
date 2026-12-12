@@ -109,6 +109,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Refusal(|reason| names(reason, "`tm list operators`")),
     },
     Case {
+        name: CaseName("a_blank_query_surfaces_ryos_try_from_error"),
+        word: Word::Refuses,
+        input: || Row::Query(Query::Text("   ")),
+        expect: Expect::Refusal(|reason| {
+            if reason == "a query is not blank" {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_malformed_query_surfaces_the_real_parse_error"),
+        word: Word::Refuses,
+        input: || Row::Query(Query::Text("let p = ;")),
+        expect: Expect::Refusal(|reason| {
+            if !reason.is_empty() && !reason.contains("blank") {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
         name: CaseName("a_scenario_that_finds_what_it_expects_has_no_problem"),
         word: Word::Succeeds,
         input: || Row::Judged(Judged::Expected),

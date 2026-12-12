@@ -1,9 +1,12 @@
 //! The groups a check selects, and the hooks that map to them.
 
-use super::service::{groups, hook, hooked, mapped, pinned, reach, selects};
+use super::constants::HOOKS;
+use super::service::{
+    groups, hook, hook_validity, hooked, mapped, member_validity, pinned, reach, selects,
+};
 use super::types::{
-    Argv, Fix, Group, Groups, Hook, HookName, HookWord, Output, ProductRoot, Running, Seconds,
-    Tool, Version,
+    Argv, Fix, Group, Groups, Hook, HookName, HookValidity, HookWord, Member, MemberValidity,
+    Output, ProductRoot, Running, Seconds, Tool, Version,
 };
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::domain::violations::types::ToolId;
@@ -41,6 +44,10 @@ enum Question {
     Members,
     /// A workspace root with no tools of its own reaches each member alone.
     MembersOnly,
+    /// Every known git hook and safe single-segment name is valid, while traversal and unsafe names are invalid.
+    HookNames,
+    /// Relative workspace member globs are valid, while escaping, absolute, backslash, and drive-prefixed ones are invalid.
+    MemberPatterns,
 }
 
 type Input = Question;
@@ -164,6 +171,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "Met Unmet Met Met Unmet Unmet Unmet",
         )),
     },
+    Case {
+        name: CaseName("safe_single_segment_hook_names_are_valid_and_traversals_are_invalid"),
+        word: Word::Succeeds,
+        input: || Question::HookNames,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("valid")),
+    },
+    Case {
+        name: CaseName("safe_relative_member_patterns_are_valid_and_escapes_are_invalid"),
+        word: Word::Succeeds,
+        input: || Question::MemberPatterns,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("valid")),
+    },
 ];
 
 /// A tool of id `id`, in the `check` group.
@@ -177,6 +196,7 @@ fn tool(id: &str) -> Tool {
         groups: vec![group("check")],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
     }
 }
 
@@ -196,6 +216,70 @@ fn mapping() -> Vec<Hook> {
 
 fn group(word: &str) -> Group {
     Group(word.into())
+}
+
+fn check_hook_names() -> String {
+    assert!(
+        HOOKS
+            .iter()
+            .all(|name| hook_validity(&HookName((*name).into())) == HookValidity::Valid),
+        "every known git hook is valid"
+    );
+    assert_eq!(
+        hook_validity(&HookName("custom_hook.v1".into())),
+        HookValidity::Valid,
+        "single-segment ASCII alphanumeric, dash, underscore, dot name is valid"
+    );
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "...",
+        ".hidden",
+        "hook.",
+        "../escape",
+        "../../evil",
+        "a/b",
+        "a\\b",
+        "pre\0commit",
+        "pre commit",
+        "pre\ncommit",
+    ] {
+        assert_eq!(
+            hook_validity(&HookName(invalid.into())),
+            HookValidity::Invalid,
+            "unsafe hook name `{invalid}` must be invalid"
+        );
+    }
+    "valid".to_owned()
+}
+
+fn check_member_patterns() -> String {
+    for valid in ["crates/*", "projects/asymptote", "./tools/one"] {
+        assert_eq!(
+            member_validity(&Member(valid.into())),
+            MemberValidity::Valid,
+            "relative member `{valid}` must be valid"
+        );
+    }
+    for invalid in [
+        "",
+        "../escape",
+        "/abs/path",
+        "projects/../outside",
+        "projects\\..\\outside",
+        "\\abs\\path",
+        "C:/outside",
+        "C:outside",
+        "projects/**",
+    ] {
+        assert_eq!(
+            member_validity(&Member(invalid.into())),
+            MemberValidity::Invalid,
+            "unsafe member `{invalid}` must be invalid"
+        );
+    }
+    "valid".to_owned()
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
@@ -294,6 +378,8 @@ fn subject(question: Input) -> Result<Value, Failure> {
             }
             String::new()
         }
+        Question::HookNames => check_hook_names(),
+        Question::MemberPatterns => check_member_patterns(),
     }))
 }
 

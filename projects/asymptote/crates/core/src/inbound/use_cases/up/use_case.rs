@@ -20,9 +20,9 @@ use crate::outbound::matching::interface::MatchingPort;
 use crate::outbound::repository::interface::RepositoryPort;
 use asymptote_values::domain::judgement::service::compare;
 use asymptote_values::domain::operations::constants::COMPACT_AT;
-use asymptote_values::domain::operations::service::{fold, settled, shape, snapshot};
-use asymptote_values::domain::operations::types::{Operation, Provenance, Shape};
-use asymptote_values::domain::perf::service::allowances;
+use asymptote_values::domain::operations::service::{fold_with, settled, shape, snapshot};
+use asymptote_values::domain::operations::types::{MeasureKey, Operation, Provenance, Shape};
+use asymptote_values::domain::perf::service::{allowances, directions, higher_is_better};
 use asymptote_values::domain::renames::service::{changes, split};
 use asymptote_values::domain::renames::types::{Carried, Head, Projection};
 use asymptote_values::domain::reports::service::observed;
@@ -70,12 +70,16 @@ impl UpUseCaseImpl {
     /// Replaces the lock's operations with a snapshot once it holds `COMPACT_AT` of them, when every rename
     /// projection is carried, so a snapshot loses none: the lock's files stay bounded, and a snapshot is written every
     /// `COMPACT_AT` operations, never with every write.
-    fn compact(&self, carried: &Carried) -> Result<Compaction, UpError> {
+    fn compact(
+        &self,
+        carried: &Carried,
+        higher: &BTreeSet<MeasureKey>,
+    ) -> Result<Compaction, UpError> {
         if !carried.unmatched.is_empty() || self.ports.lock.listing()?.files.len() < COMPACT_AT {
             return Ok(Compaction::Unchanged);
         }
         let operations = self.ports.lock.read()?.0;
-        let folded = fold(&operations)?;
+        let folded = fold_with(&operations, higher)?;
         if shape(&operations, &folded) == Shape::Compacted
             || settled(&operations) == Shape::Compacted
         {
@@ -94,7 +98,9 @@ impl UpUseCase for UpUseCaseImpl {
         let stored = self.ports.store.load();
         let head = self.ports.repository.head()?;
         let report = self.ports.report.current(&stored, &head)?;
-        let folded = self.ports.accepted.folded()?;
+        let tools = self.ports.manifest.read(&root)?.tools;
+        let higher = higher_is_better(&tools);
+        let folded = self.ports.accepted.folded_with(&higher)?;
         let Projection {
             records,
             migrations,
@@ -154,8 +160,9 @@ impl UpUseCase for UpUseCaseImpl {
             ..split(&migrations, &seen, &outcome)
         };
         let persisted = changes(&carried, made.records.clone(), Vec::new());
-        let allowed = allowances(&self.ports.manifest.read(&root)?.tools);
-        let perf = seeded(&request, &folded, &report, &allowed);
+        let allowed = allowances(&tools);
+        let oriented = directions(&tools);
+        let perf = seeded(&request, &folded, &report, &allowed, &oriented);
         let mut compaction = Compaction::Unchanged;
         if request.writing == Writing::Write
             && !(persisted.added.is_empty() && persisted.removed.is_empty() && perf.is_empty())
@@ -168,7 +175,7 @@ impl UpUseCase for UpUseCaseImpl {
                 perf: perf.clone(),
                 perf_removed: Vec::new(),
             })?;
-            compaction = self.compact(&split(&migrations, &seen, &outcome))?;
+            compaction = self.compact(&split(&migrations, &seen, &outcome), &higher)?;
         }
         Ok(UpReport {
             root,

@@ -2,16 +2,20 @@
 //! both reasons and the stricter count, a snapshot beside a concurrent operation keeps what that one decided, and a
 //! broken graph is refused.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::errors::OperationsError;
 use super::fixtures::{
     changed_lock_tools, coverage_across_snapshots, drained, flickering, id, kept, operation, other,
     perf_removal_across_snapshot, record, removal_across_snapshot, since,
 };
-use super::service::{fold, shape, snapshot};
-use super::types::{Operation, OperationId, Shape};
+use super::service::{fold, fold_with, shape, snapshot};
+use super::types::{
+    BenchmarkName, MeasureKey, MeasureName, Number, Operation, OperationId, PerfKey, PerfRecord,
+    Reason, Shape,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::violations::types::ToolId;
 
 /// The graph to fold.
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +56,8 @@ enum Graph {
     PerfRemovalAcrossSnapshot,
     /// Two folded locks compared to find which tools' records changed.
     ChangedTools,
+    /// Concurrent perf settings keep the strictest best: highest for higher-is-better, lowest for lower-is-better.
+    ConcurrentPerfDirections,
 }
 
 /// What the fold kept: each record as `id:count:reasons`, joined.
@@ -60,6 +66,12 @@ type Value = std::borrow::Cow<'static, str>;
 type Failure = OperationsError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("concurrent_perf_settings_keep_strictest_best_per_direction"),
+        word: Word::Succeeds,
+        input: || Graph::ConcurrentPerfDirections,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("lower 60 | higher 90 | tie a")),
+    },
     Case {
         name: CaseName("a_descendant_removal_supersedes_the_acceptance"),
         word: Word::Succeeds,
@@ -231,7 +243,8 @@ fn graph(shape: Graph) -> BTreeMap<OperationId, Operation> {
         | Graph::Drained
         | Graph::Flickering
         | Graph::PerfRemovalAcrossSnapshot
-        | Graph::ChangedTools => Vec::new(),
+        | Graph::ChangedTools
+        | Graph::ConcurrentPerfDirections => Vec::new(),
         Graph::Twice => vec![(
             "1",
             operation(&[], vec![record(1, "one")], vec![record(1, "one")]),
@@ -252,6 +265,7 @@ fn told(form: Input) -> Result<String, Failure> {
         Graph::Flickering => Some(flickering()),
         Graph::PerfRemovalAcrossSnapshot => Some(perf_removal_across_snapshot()),
         Graph::ChangedTools => Some(changed_lock_tools()),
+        Graph::ConcurrentPerfDirections => Some(concurrent_perf_directions()),
         Graph::Descendant
         | Graph::ConcurrentRemoval
         | Graph::ConcurrentAcceptances
@@ -305,6 +319,44 @@ fn told(form: Input) -> Result<String, Failure> {
         return Ok(format!("{}|{state}", kept(&after)));
     }
     Ok(kept(&folded))
+}
+
+fn concurrent_perf_directions() -> Result<String, Failure> {
+    let perf_op = |tool: &str, measure: &str, best: f64, why: &str| Operation {
+        parents: Vec::new(),
+        covers: Vec::new(),
+        accepted: Vec::new(),
+        removed: Vec::new(),
+        perf: vec![PerfRecord {
+            key: PerfKey {
+                tool: ToolId(tool.into()),
+                benchmark: BenchmarkName("suite".into()),
+                measure: MeasureName(measure.into()),
+            },
+            best: Number(best),
+            reasons: vec![Reason(why.into())],
+        }],
+        perf_removed: Vec::new(),
+    };
+    let ops = BTreeMap::from([
+        (id("a"), perf_op("cov", "line-percent", 90.0_f64, "a")),
+        (id("b"), perf_op("cov", "line-percent", 60.0_f64, "b")),
+    ]);
+    let lower = fold_with(&ops, &BTreeSet::new())?;
+    let higher_set = BTreeSet::from([MeasureKey {
+        tool: ToolId("cov".into()),
+        measure: MeasureName("line-percent".into()),
+    }]);
+    let higher = fold_with(&ops, &higher_set)?;
+    let tied = BTreeMap::from([
+        (id("b"), perf_op("cov", "line-percent", 80.0_f64, "b")),
+        (id("a"), perf_op("cov", "line-percent", 80.0_f64, "a")),
+    ]);
+    let tie = fold_with(&tied, &higher_set)?;
+    Ok(format!(
+        "lower {} | higher {} | tie {}",
+        lower.perf[0].best.0, higher.perf[0].best.0, tie.perf[0].reasons[0].0
+    ))
 }
 
 fn subject(input: Input) -> Result<Value, Failure> {

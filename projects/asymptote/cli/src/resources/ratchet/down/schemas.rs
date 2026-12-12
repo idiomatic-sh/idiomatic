@@ -1,11 +1,12 @@
 //! The shape of the data this command does not control: its arguments become the service's request, and the service's
-//! report becomes the answer printed. `down` takes no selector, so no conversion of it can be refused.
+//! report becomes the answer printed.
 
 use asymptote_core::domain::ratchet::types::{Compaction, DropReason, Moved, Writing};
 use asymptote_core::inbound::use_cases::down::errors::DownError;
 use asymptote_core::inbound::use_cases::down::types::{DownReport, DownRequest};
 use asymptote_values::domain::judgement::types::Resolution;
 use asymptote_values::domain::manifest::types::Layout;
+use asymptote_values::domain::violations::types::ToolId;
 
 use crate::outcome::Outcome;
 use crate::output::schemas::{
@@ -18,10 +19,11 @@ const RESOLVED: &str = asymptote_values::domain::judgement::constants::RESOLVED;
 const ACCEPTED: &str = asymptote_values::domain::judgement::constants::ACCEPTED;
 
 /// The service's request for the arguments.
-pub(super) fn request(edge: &crate::edge::Edge) -> DownRequest {
+pub(super) fn request(tool: Vec<String>, plan: bool, edge: &crate::edge::Edge) -> DownRequest {
     DownRequest {
         start: edge.start.clone(),
-        writing: edge.writing,
+        tools: tool.into_iter().map(|id| ToolId(id.into())).collect(),
+        writing: if plan { Writing::DryRun } else { edge.writing },
     }
 }
 
@@ -203,6 +205,7 @@ fn drained(report: &DownReport) -> DownReportSchema {
 pub(super) fn answered(
     layout: Layout,
     products: Vec<(String, Result<DownReport, DownError>)>,
+    root_flag: &str,
 ) -> Result<(AnswerSchema<DownReportSchema>, Outcome), Outcome> {
     if layout == Layout::Product {
         return match products.into_iter().next() {
@@ -210,7 +213,11 @@ pub(super) fn answered(
                 AnswerSchema::Product(Box::new(answer(&report))),
                 Outcome::Success,
             )),
-            Some((_, Err(error))) => Err(crate::output::fail(&error, Outcome::Error)),
+            Some((_, Err(error))) => Err(crate::output::schemas::fail_at(
+                &error,
+                root_flag,
+                Outcome::Error,
+            )),
             None => Ok((
                 AnswerSchema::Workspace(WorkspaceSchema {
                     members: Vec::new(),
@@ -227,7 +234,9 @@ pub(super) fn answered(
                 path,
                 report: answer(&report),
             }),
-            Err(error) => outcome = crate::output::fail(&error, Outcome::Error),
+            Err(error) => {
+                outcome = crate::output::schemas::fail_at(&error, root_flag, Outcome::Error);
+            }
         }
     }
     Ok((

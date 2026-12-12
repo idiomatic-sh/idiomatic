@@ -134,15 +134,15 @@ fn subject(question: Input) -> Result<Value, Failure> {
                     tastemaker_values::domain::definitions::types::ColumnName("c".into()),
                     value,
                 )
-                .value
+                .map(|answer| answer.value)
             };
             let said = format!(
                 "{:?}|{:?}|{:?}|{:?}|{:?}",
-                cell_of(Slot::Is(Cell::Text(HostText("12..40".into())))),
-                cell_of(Slot::Is(Cell::File(RelativePath("src/a.rs".into())))),
-                cell_of(Slot::Is(Cell::File(RelativePath("src/b.rs".into())))),
-                cell_of(Slot::Is(Cell::Number(HostNumber(7)))),
-                cell_of(Slot::Nothing),
+                cell_of(Slot::Is(Cell::Text(HostText("12..40".into()))))?,
+                cell_of(Slot::Is(Cell::File(RelativePath("src/a.rs".into()))))?,
+                cell_of(Slot::Is(Cell::File(RelativePath("src/b.rs".into()))))?,
+                cell_of(Slot::Is(Cell::Number(HostNumber(7))))?,
+                cell_of(Slot::Nothing)?,
             );
             (
                 said,
@@ -164,7 +164,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
                     exclude: Vec::new(),
                 }],
                 placed: Vec::new(),
-                corpus: Corpus::Walked,
+                corpus: Corpus::Listed(Vec::new()),
                 beside: Vec::new(),
                 hosted: crate::outbound::analysis::types::Hosted::Nothing,
             })?);

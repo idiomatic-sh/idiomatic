@@ -104,9 +104,16 @@ pub(crate) fn place(
             pattern: pattern.0.to_string(),
             reason: failure.0.to_string(),
         })?;
-    let prefix = prefix.iter().fold(base.clone(), |prefix, segment| {
-        join(&prefix, PathText(&segment.0)).unwrap_or(prefix)
-    });
+    let mut resolved_prefix = base.clone();
+    for segment in &prefix {
+        resolved_prefix = join(&resolved_prefix, PathText(&segment.0)).map_err(|error| {
+            SelectorsError::Pattern {
+                pattern: pattern.0.to_string(),
+                reason: error.to_string(),
+            }
+        })?;
+    }
+    let prefix = resolved_prefix;
     Ok(PathMatcher {
         text: pattern.clone(),
         base: base.clone(),

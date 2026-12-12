@@ -89,6 +89,44 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: Vec::new,
         expect: Expect::error(Refused::Line(ErrorKind::MissingRequiredArgument)),
     },
+    Case {
+        name: CaseName("perf_only_up_summary_omits_empty_sarif_counters"),
+        word: Word::Succeeds,
+        input: || vec!["summary:perf-only"],
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "recorded perf bench/check: wall-ms best 100\n1 perf recorded\n",
+        )),
+    },
+    Case {
+        name: CaseName("perf_only_up_plan_summary_uses_would_record"),
+        word: Word::Succeeds,
+        input: || vec!["summary:perf-plan"],
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "would record perf bench/check: wall-ms best 100\n1 perf would record\n",
+        )),
+    },
+    Case {
+        name: CaseName("mixed_up_summary_with_left_keeps_sarif_and_perf_counters"),
+        word: Word::Succeeds,
+        input: || vec!["summary:mixed"],
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "recorded perf bench/check: wall-ms best 100\nleft src/a.rs:1: lint/r\n0 recorded, 1 new left; 1 perf recorded\n",
+        )),
+    },
+    Case {
+        name: CaseName("mixed_up_summary_with_recorded_keeps_sarif_and_perf_counters"),
+        word: Word::Succeeds,
+        input: || vec!["summary:mixed-recorded"],
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "recorded src/a.rs: lint/r (1)\nrecorded perf bench/check: wall-ms best 100\n1 recorded, 0 new left; 1 perf recorded\n",
+        )),
+    },
+    Case {
+        name: CaseName("empty_up_summary_keeps_zero_sarif_counters"),
+        word: Word::Succeeds,
+        input: || vec!["summary:empty"],
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0 recorded, 0 new left\n")),
+    },
 ];
 
 /// The places the request of the row's command line selects, `path:line`, joined.
@@ -114,6 +152,7 @@ fn told(line: Input) -> Result<String, Failure> {
         parsed.arguments.path,
         parsed.arguments.tool,
         parsed.arguments.at,
+        parsed.arguments.plan,
         &edge,
     )
     .map_err(Refused::Schema)?;
@@ -127,8 +166,77 @@ fn told(line: Input) -> Result<String, Failure> {
     Ok(places)
 }
 
-/// Answers the row's command line with the places it selects.
+/// Renders a synthetic `UpReportSchema` for summary formatting cases.
+fn summary_case(kind: &str) -> String {
+    let perf_row = || super::PerfRecordSchema {
+        tool: "bench".to_owned(),
+        benchmark: "check".to_owned(),
+        measure: "wall-ms".to_owned(),
+        best: 100.0_f64,
+    };
+    let left_row = || crate::output::schemas::ViolationSchema {
+        path: "src/a.rs".to_owned(),
+        line: Some(1),
+        column: None,
+        tool: "lint".to_owned(),
+        rule: "r".to_owned(),
+        message: "m".to_owned(),
+        status: "new".to_owned(),
+        level: "warning".to_owned(),
+        fingerprint: None,
+        count: None,
+        remaining: None,
+    };
+    let schema = match kind {
+        "summary:perf-only" => super::UpReportSchema {
+            recorded: Vec::new(),
+            perf: vec![perf_row()],
+            left: Vec::new(),
+            written: true,
+            compacted: false,
+        },
+        "summary:perf-plan" => super::UpReportSchema {
+            recorded: Vec::new(),
+            perf: vec![perf_row()],
+            left: Vec::new(),
+            written: false,
+            compacted: false,
+        },
+        "summary:mixed" => super::UpReportSchema {
+            recorded: Vec::new(),
+            perf: vec![perf_row()],
+            left: vec![left_row()],
+            written: true,
+            compacted: false,
+        },
+        "summary:mixed-recorded" => super::UpReportSchema {
+            recorded: vec![crate::output::schemas::ViolationSchema {
+                line: None,
+                status: "accepted".to_owned(),
+                count: Some(1),
+                ..left_row()
+            }],
+            perf: vec![perf_row()],
+            left: Vec::new(),
+            written: true,
+            compacted: false,
+        },
+        _ => super::UpReportSchema {
+            recorded: Vec::new(),
+            perf: Vec::new(),
+            left: Vec::new(),
+            written: true,
+            compacted: false,
+        },
+    };
+    schema.to_string()
+}
+
+/// Answers the row's command line with the places it selects, or renders a summary formatting case.
 fn subject(input: Input) -> Result<Value, Failure> {
+    if let Some(kind) = input.first().filter(|head| head.starts_with("summary:")) {
+        return Ok(std::borrow::Cow::Owned(summary_case(kind)));
+    }
     told(input).map(std::borrow::Cow::Owned)
 }
 

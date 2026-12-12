@@ -2,12 +2,21 @@
 
 use super::super::contract::check;
 use super::ToolsFake;
-use asymptote_values::domain::manifest::types::ProductRoot;
+use crate::outbound::tools::types::{Captured, Completion, Ending};
+use asymptote_values::domain::manifest::types::{Argument, ProductRoot};
 
 #[test]
 fn succeeds() {
-    let fake = ToolsFake::default()
+    let mut fake = ToolsFake::default()
         .answering("echo", 0, "out\n")
         .answering("false", 1, "");
+    let _inserted = fake.answers.insert(
+        Argument("sleep".into()),
+        Completion {
+            ending: Ending::TimedOut,
+            stdout: Captured::default(),
+            stderr: Captured::default(),
+        },
+    );
     check(&fake, &ProductRoot("/fake".into()));
 }

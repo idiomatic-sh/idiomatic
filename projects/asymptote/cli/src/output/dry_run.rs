@@ -42,7 +42,10 @@ pub fn present(
         }
         (
             Writing::DryRun,
-            super::Format::Terminal | super::Format::Markdown | super::Format::Sarif,
+            super::Format::Terminal
+            | super::Format::Markdown
+            | super::Format::Sarif
+            | super::Format::Github,
         ) => {
             // Nothing is left to say when stderr is gone; the exit code still says how the command ended.
             drop(deliver(format, answer, &mut anstream::stderr().lock()));
@@ -62,6 +65,7 @@ fn deliver(
         super::Format::Terminal => write!(stderr, "{answer}"),
         super::Format::Markdown
         | super::Format::Sarif
+        | super::Format::Github
         | super::Format::Json
         | super::Format::Quiet => {
             write!(

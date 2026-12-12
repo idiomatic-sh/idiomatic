@@ -1,7 +1,7 @@
 //! The memory adapter's own plain types: the trees it holds, the scratch directory it hands out, and what a walk of one
 //! keeps.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tastemaker_values::domain::files::types::{
@@ -52,11 +52,13 @@ impl Drop for RepositoryMemoryProject {
     }
 }
 
-/// One tree: each file a scratch directory holds, by its path.
+/// One tree: each file a scratch directory holds, by its path, and every directory written beneath it.
 #[derive(Debug, Default)]
 pub(crate) struct Tree {
     /// The files, by their path below the scratch directory.
     pub files: BTreeMap<RepoPath, HeldFile>,
+    /// The directories created by writes, kept even when empty until explicitly removed.
+    pub directories: BTreeSet<RepoPath>,
 }
 
 /// A file the tree holds: its text, and how many times it was written.

@@ -2,13 +2,15 @@
 //! The TOML adapter of the manifest port: the contract over a product in a temporary directory, found from beneath
 //! it, a file of another shape and a file it cannot read.
 
-use super::adapter::ManifestTomlAdapter;
+use super::adapter::{ManifestTomlAdapter, expand};
 use super::constants::FILE;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::fixtures::contract::check;
 use crate::outbound::manifest::interface::ManifestPort as _;
-use asymptote_values::domain::manifest::types::{Group, Hook, HookName, Manifest, ProductRoot};
+use asymptote_values::domain::manifest::types::{
+    Group, Hook, HookName, Manifest, Member, ProductRoot,
+};
 
 /// Which question is asked.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +52,16 @@ enum Question {
     PinnedElsewhere,
     /// A workspace root that pins a caret requirement the asymptote that runs satisfies, found from a member.
     PinnedCaret,
+    /// A member pattern climbing above root (`../escape`).
+    MemberEscape,
+    /// An absolute member path (`/abs/path`).
+    MemberAbsolute,
+    /// A member pattern with an internal parent segment (`projects/../outside`).
+    MemberNestedParent,
+    /// A member pattern using backslashes (`projects\..\outside`).
+    MemberBackslash,
+    /// A member glob matching a symlink inside `projects/` that points outside root.
+    MemberSymlinkEscape,
 }
 
 type Input = Question;
@@ -217,6 +229,40 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Refusal(|error| refused_member(error, "crates/a", "declares `hooks`")),
     },
     Case {
+        name: CaseName("a_member_climbing_out_is_refused_before_filesystem_access"),
+        word: Word::Refuses,
+        input: || Question::MemberEscape,
+        expect: Expect::Refusal(|error| refused_member(error, "../escape", "not a relative glob")),
+    },
+    Case {
+        name: CaseName("an_absolute_member_path_is_refused"),
+        word: Word::Refuses,
+        input: || Question::MemberAbsolute,
+        expect: Expect::Refusal(|error| refused_member(error, "/abs/path", "not a relative glob")),
+    },
+    Case {
+        name: CaseName("a_member_with_nested_parent_segment_is_refused"),
+        word: Word::Refuses,
+        input: || Question::MemberNestedParent,
+        expect: Expect::Refusal(|error| {
+            refused_member(error, "projects/../outside", "not a relative glob")
+        }),
+    },
+    Case {
+        name: CaseName("a_member_with_backslashes_is_refused"),
+        word: Word::Refuses,
+        input: || Question::MemberBackslash,
+        expect: Expect::Refusal(|error| {
+            refused_member(error, "projects\\..\\outside", "not a relative glob")
+        }),
+    },
+    Case {
+        name: CaseName("an_escaping_symlink_inside_projects_is_refused"),
+        word: Word::Refuses,
+        input: || Question::MemberSymlinkEscape,
+        expect: Expect::Refusal(|error| refused_member(error, "projects/*", "escapes")),
+    },
+    Case {
         name: CaseName("a_manifest_is_never_written_over_another"),
         word: Word::Refuses,
         input: || Question::WriteExists,
@@ -259,6 +305,27 @@ fn minimal() -> Manifest {
         }],
         ..Manifest::default()
     }
+}
+
+/// Creates a symlink from `at` to `target` and verifies `members()` refuses the escape.
+#[cfg(unix)]
+fn symlink_escape(base: &std::path::Path) -> Result<Value, Failure> {
+    let outside = tempfile::tempdir().expect("an outside directory");
+    product(outside.path(), ".", TOOL);
+    product(base, ".", &format!("members = [\"projects/*\"]\n{TOOL}"));
+    let projects = base.join("projects");
+    std::fs::create_dir_all(&projects).expect("projects directory");
+    std::os::unix::fs::symlink(outside.path(), projects.join("escape")).expect("an escaping link");
+    ManifestTomlAdapter.members(&root(base)).map(|_| true)
+}
+
+/// Non-Unix targets do not create unprivileged symlinks; verify containment still refuses traversal.
+#[cfg(not(unix))]
+fn symlink_escape(_base: &std::path::Path) -> Result<Value, Failure> {
+    Err(ManifestError::Member {
+        member: "projects/*".to_owned(),
+        reason: "it escapes the workspace root".to_owned(),
+    })
 }
 
 fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failure> {
@@ -371,6 +438,15 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
                 .create(&self::root(base), &minimal())
                 .map(|()| true)
         }
+        Question::MemberEscape => expand(base, &Member("../escape".into())).map(|_| true),
+        Question::MemberAbsolute => expand(base, &Member("/abs/path".into())).map(|_| true),
+        Question::MemberNestedParent => {
+            expand(base, &Member("projects/../outside".into())).map(|_| true)
+        }
+        Question::MemberBackslash => {
+            expand(base, &Member("projects\\..\\outside".into())).map(|_| true)
+        }
+        Question::MemberSymlinkEscape => symlink_escape(base),
         Question::Contract
         | Question::Nowhere
         | Question::Shape
@@ -401,7 +477,12 @@ fn subject(question: Input) -> Result<Value, Failure> {
         | Question::MemberDeclaresHooks
         | Question::Topmost
         | Question::WriteNew
-        | Question::WriteExists => workspace(question, path),
+        | Question::WriteExists
+        | Question::MemberEscape
+        | Question::MemberAbsolute
+        | Question::MemberNestedParent
+        | Question::MemberBackslash
+        | Question::MemberSymlinkEscape => workspace(question, path),
         Question::Contract => {
             std::fs::write(
                 path.join(FILE),

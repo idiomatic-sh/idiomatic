@@ -1,0 +1,154 @@
+description = "No implementation of an `interface.rs` port or use-case trait ignores a parameter with `_` or `_name`."
+why = "An ignored parameter (`_needs`, `_demand`, `_tree`, `_`, `&_x`) inside `impl <Trait> for <Adapter>` signals either a half-migrated interface where adapters silently diverge from the contract or an overly wide port method carrying parameters callers cannot rely on. Every workspace trait declared in `**/interface.rs` (ports, use cases, and domain interfaces) is checked structurally by trait name across all production `impl Trait for Type` blocks without hardcoded names; traits declared outside `interface.rs` and standard/external traits whose names do not collide with an `interface.rs` trait are untouched. When an intentionally no-op adapter legitimately ignores a parameter (such as a discard cache or quiet renderer), state why explicitly with `// ignore: idiomatic.arch/no-ignored-port-params - <why>`."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let iface-traits = select l."name" as "trait_name" from "defines" as l where l."kind" = "trait" and glob_any(l."file", "{**/interface.rs,interface.rs}");
+let impls = select * from tree-nodes where kind = "impl";
+let for-kws = select * from tree-tokens where kind = "for-kw";
+let impl-for = select l."parent" as "impl_id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
+let trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from impls as l join impl-for as r on l."id" = r."impl_id";
+let impl-children = select l."impl_id" as "impl_id", l."file" as "file", l."for_ord" as "for_ord", r."child" as "child", r."ordinal" as "ord" from trait-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
+let before-for = select l."impl_id" as "impl_id", l."child" as "child" from impl-children as l where l."ord" < l."for_ord";
+let path-types = select * from tree-nodes where kind = "path-type";
+let paths = select * from tree-nodes where kind = "path";
+let ptype-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-edges as l join paths as r on l."child" = r."id";
+let ptype-refs = select l."ptype" as "ptype", r."file" as "file", r."target" as "target" from ptype-paths as l join "reference" as r on l."path" = r."occurrence";
+let ptype-imp = select l."ptype" as "ptype", r."resolved" as "target" from ptype-refs as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let ptype-unimp = antijoin(left=ptype-refs, right=ptype-imp, left-on=["ptype"], right-on=["ptype"]);
+let ptype-unimp-proj = project(from=ptype-unimp, columns=["ptype", "target"]);
+let ptype-res = union(left=ptype-imp, right=ptype-unimp-proj);
+let ptype-leaf = replace(from=ptype-res, text="target", pattern="^.*::", replacement="", output="trait_name");
+let impl-traits = select l."impl_id" as "impl_id", r."trait_name" as "trait_name" from before-for as l join ptype-leaf as r on l."child" = r."ptype";
+let port-impls = select l."impl_id" as "impl_id", l."trait_name" as "trait_name" from impl-traits as l join iface-traits as r on l."trait_name" = r."trait_name";
+let assoc-lists = select * from tree-nodes where kind = "assoc-item-list";
+let impl-assoc-edges = select l."impl_id" as "impl_id", l."trait_name" as "trait_name", r."child" as "child" from port-impls as l join "syntax-child" as r on l."impl_id" = r."parent";
+let impl-assocs = select l."trait_name" as "trait_name", r."id" as "assoc" from impl-assoc-edges as l join assoc-lists as r on l."child" = r."id";
+let fn-nodes = select * from tree-nodes where kind = "fn";
+let assoc-fn-edges = select l."trait_name" as "trait_name", r."child" as "child" from impl-assocs as l join "syntax-child" as r on l."assoc" = r."parent";
+let impl-fns = select l."trait_name" as "trait_name", r."id" as "fn_id" from assoc-fn-edges as l join fn-nodes as r on l."child" = r."id";
+let param-lists = select * from tree-nodes where kind = "param-list";
+let param-nodes = select * from tree-nodes where kind = "param";
+let fn-plist-edges = select l."trait_name" as "trait_name", r."child" as "child" from impl-fns as l join "syntax-child" as r on l."fn_id" = r."parent";
+let fn-plists = select l."trait_name" as "trait_name", r."id" as "plist" from fn-plist-edges as l join param-lists as r on l."child" = r."id";
+let plist-param-edges = select l."trait_name" as "trait_name", r."child" as "child" from fn-plists as l join "syntax-child" as r on l."plist" = r."parent";
+let impl-params = select l."trait_name" as "trait_name", r."id" as "param_id" from plist-param-edges as l join param-nodes as r on l."child" = r."id";
+let param-children = select l."trait_name" as "trait_name", l."param_id" as "param_id", r."child" as "child" from impl-params as l join "syntax-child" as r on l."param_id" = r."parent";
+let ref-pats = select * from tree-nodes where kind = "ref-pat";
+let param-ref-pats = select l."trait_name" as "trait_name", l."param_id" as "param_id", r."id" as "rpat" from param-children as l join ref-pats as r on l."child" = r."id";
+let ref-pat-children = select l."trait_name" as "trait_name", l."param_id" as "param_id", r."child" as "child" from param-ref-pats as l join "syntax-child" as r on l."rpat" = r."parent";
+let pat-candidates = union(left=param-children, right=ref-pat-children);
+let wildcard-pats = select * from tree-nodes where kind = "wildcard-pat";
+let wild-hits = select l."trait_name" as "trait_name", r."file" as "file", r."span" as "span" from pat-candidates as l join wildcard-pats as r on l."child" = r."id";
+let ident-pats = select * from tree-nodes where kind = "ident-pat";
+let param-ipats = select l."trait_name" as "trait_name", r."id" as "ipat" from pat-candidates as l join ident-pats as r on l."child" = r."id";
+let name-nodes = select * from tree-nodes where kind = "name";
+let ipat-children = select l."trait_name" as "trait_name", r."child" as "child" from param-ipats as l join "syntax-child" as r on l."ipat" = r."parent";
+let ipat-names = select l."trait_name" as "trait_name", r."id" as "name_id", r."file" as "file", r."span" as "span" from ipat-children as l join name-nodes as r on l."child" = r."id";
+let ident-tokens = select l."id" as "id", l."text" as "text" from tree-tokens as l where l."kind" = "ident" and glob_any(l."text", "_*");
+let ipat-ident-edges = select l."trait_name" as "trait_name", l."file" as "file", l."span" as "span", r."child" as "tok" from ipat-names as l join "syntax-child" as r on l."name_id" = r."parent";
+let underscore-hits = select l."trait_name" as "trait_name", l."file" as "file", l."span" as "span" from ipat-ident-edges as l join ident-tokens as r on l."tok" = r."id";
+let all-hits = union(left=wild-hits, right=underscore-hits);
+let found = project(from=all-hits, columns=["file", "span", "trait_name"]);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "implementation of `{trait_name}` ignores this parameter"
+help = "Honor the parameter in this implementation, or narrow the trait in `interface.rs` so callers do not rely on an unhonored argument. For an intentionally no-op adapter (such as a discard or quiet implementation), explain why above the line: `// ignore: idiomatic.arch/no-ignored-port-params - <why this adapter intentionally ignores it>`."
+
+[given]
+include = ['**']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'src/lib.rs' = '''
+pub mod interface;
+pub mod adapter;
+'''
+files.'src/interface.rs' = '''
+pub trait WalkPort {
+    fn walk(&self, needs: u32, input: &str) -> u32;
+}
+
+pub trait GenericPort<T> {
+    fn fill(&self, demand: T, extra: &u32) -> u32;
+}
+'''
+
+[[scenarios]]
+id = 'ignored-named-and-wildcard-port-params-flagged'
+scenario = 'Both `_name` (including `mut _name` and `&_name`) and wildcard `_` parameters in plain and generic `interface.rs` trait implementations are reported, even when imported under an alias.'
+given.files.'src/adapter.rs' = '''
+use crate::interface::WalkPort as Port;
+use crate::interface::GenericPort;
+
+pub struct HalfMigrated;
+
+impl Port for HalfMigrated {
+    fn walk(&self, _needs: u32, _: &str) -> u32 {
+        0
+    }
+}
+
+pub struct MutIgnored<'a, T>(&'a T);
+
+impl<'a, T> GenericPort<T> for MutIgnored<'a, T> {
+    fn fill(&self, mut _demand: T, &_extra: &u32) -> u32 {
+        0
+    }
+}
+'''
+then.findings = [
+  { path = 'src/adapter.rs', line = 7 },
+  { path = 'src/adapter.rs', line = 7 },
+  { path = 'src/adapter.rs', line = 15 },
+  { path = 'src/adapter.rs', line = 15 },
+]
+
+[[scenarios]]
+id = 'used-port-params-and-non-interface-traits-pass'
+scenario = 'Honored port parameters, inherent methods, nested helpers, non-interface workspace traits, and external/standard trait implementations with ignored parameters pass.'
+given.files.'src/internal.rs' = '''
+pub trait LocalHelper {
+    fn assist(&self, value: u32) -> u32;
+}
+'''
+given.files.'src/adapter.rs' = '''
+use crate::interface::WalkPort;
+use crate::internal::LocalHelper;
+
+pub struct Complete;
+
+impl WalkPort for Complete {
+    fn walk(&self, needs: u32, input: &str) -> u32 {
+        fn helper(_unused: u32) -> u32 {
+            1
+        }
+        needs + input.len() as u32 + helper(0)
+    }
+}
+
+impl LocalHelper for Complete {
+    fn assist(&self, _value: u32) -> u32 {
+        0
+    }
+}
+
+impl Complete {
+    pub fn inherent(&self, _ignored: u32) {}
+}
+
+impl std::fmt::Display for Complete {
+    fn fmt(&self, _f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Ok(())
+    }
+}
+'''

@@ -30,7 +30,7 @@ use tastemaker_values::domain::module_paths::service::{pattern, prefixes};
 use tastemaker_values::domain::paths::service::containment;
 use tastemaker_values::domain::paths::types::{Containment, RepoPath};
 use tastemaker_values::domain::selectors::types::{
-    PathRest, PathSet, PatternFailure, SetCompiler, SetGlob,
+    Coverage, PathRest, PathSet, PatternFailure, SetCompiler, SetGlob,
 };
 
 /// Renders findings, settles dependent counts, applies ignores and fingerprints the final report.
@@ -284,9 +284,7 @@ pub fn mismatches<'a>(
     plan.contracts
         .par_iter()
         .flat_map_iter(|contract| {
-            let text = read(&contract.target)
-                .map(|source| source.text)
-                .unwrap_or_default();
+            let text = read(&contract.target).map(|source| source.text);
             crate::domain::reporting::service::mismatch(contract, &compared, text)
         })
         .collect()
@@ -311,13 +309,7 @@ fn unreadable_allows(plan: &Plan, sets: &dyn SetCompiler, whole: &mut Vec<Findin
                             &check.identity.0,
                             tastemaker_values::domain::imports::constants::IMPORTS,
                         ),
-                        tastemaker_values::domain::paths::service::join(
-                            &plan.base,
-                            tastemaker_values::domain::paths::types::PathText(
-                                tastemaker_values::domain::definitions::constants::WORKSPACE_FILE,
-                            ),
-                        )
-                        .unwrap_or_default(),
+                        tastemaker_values::domain::definitions::service::workspace_file(&plan.base),
                         tastemaker_values::domain::imports::service::unreadable_allow(
                             &check.identity,
                             item,
@@ -355,12 +347,9 @@ pub(crate) fn imports_refused(
         let Ok(set) = set else {
             return PatternMatch::Misses;
         };
-        let mut passing = Vec::new();
-        let hit = prefixes(spelled).iter().any(|prefix| {
-            passing.clear();
-            set.passing(PathRest(&prefix.0), &mut passing);
-            !passing.is_empty()
-        });
+        let hit = prefixes(spelled)
+            .iter()
+            .any(|prefix| set.passes(PathRest(&prefix.0)) == Coverage::Covered);
         if hit {
             PatternMatch::Matches
         } else {

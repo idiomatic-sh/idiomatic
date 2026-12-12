@@ -40,3 +40,28 @@ pub struct Workspace {
     /// The workspace and everything it names, read.
     pub loaded: tastemaker_values::domain::definitions::types::LoadedWorkspace,
 }
+
+/// Number of staged files in one fixed-point iteration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct StagedFileCount(pub usize);
+
+/// Total byte length of staged file contents in one fixed-point iteration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct StagedByteCount(pub usize);
+
+/// 64-bit hash component of a staged tree snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct StagedHash(pub u64);
+
+/// Compact fixed-size digest of staged file contents for cycle detection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct StagedDigest {
+    /// Number of staged files.
+    pub files: StagedFileCount,
+    /// Sum of file lengths in bytes.
+    pub bytes: StagedByteCount,
+    /// Hash over entries in ascending path order.
+    pub forward: StagedHash,
+    /// Hash over entries in descending path order with lengths.
+    pub reverse: StagedHash,
+}

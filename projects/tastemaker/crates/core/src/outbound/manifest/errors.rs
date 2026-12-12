@@ -23,4 +23,10 @@ pub enum ManifestError {
         /// The version that runs.
         installed: String,
     },
+    /// A lock could not be serialized to TOML.
+    #[error("could not serialize lock: {reason}")]
+    Serialize {
+        /// Why serialization failed.
+        reason: String,
+    },
 }

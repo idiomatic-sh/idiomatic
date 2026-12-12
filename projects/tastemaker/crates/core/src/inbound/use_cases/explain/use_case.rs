@@ -26,8 +26,8 @@ use tastemaker_values::domain::catalog::service::{
     grammar_sections, operator_sections, relation_sections,
 };
 use tastemaker_values::domain::catalog::types::{CatalogName, OperatorAnswer, RelationAnswer};
-use tastemaker_values::domain::definitions::constants::WORKSPACE_FILE;
 use tastemaker_values::domain::definitions::service::{local, locals, package_paths};
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::{
     ErrorFile, Governed, LoadedWorkspace, LocalPackage, Role,
 };
@@ -121,8 +121,10 @@ impl ExplainUseCaseImpl {
         self.repository
             .find(start)
             .map_or(Presence::Absent, |found| {
-                let path = join(found.start(), PathText(&name.0)).unwrap_or_default();
-                found.exists(&path)
+                match join(found.start(), PathText(&name.0)) {
+                    Ok(path) => found.exists(&path),
+                    Err(_) => Presence::Absent,
+                }
             })
     }
 
@@ -226,7 +228,7 @@ impl ExplainUseCaseImpl {
             }
         };
         let files = tastemaker_values::domain::definitions::service::governed(
-            repository.list(&root)?.0,
+            repository.walk(&root)?.files,
             file,
             member,
             |path: &RepoPath| self.role_of(repository, path),
@@ -394,11 +396,7 @@ impl ExplainUseCaseImpl {
         locals: &mut [tastemaker_values::domain::definitions::types::LocalFile],
     ) -> Result<(), ExplainError> {
         let repository = found;
-        let lock_file = join(
-            found.workspace(),
-            PathText(tastemaker_values::domain::definitions::constants::LOCK_FILE),
-        )
-        .unwrap_or_default();
+        let lock_file = lock_file(found.workspace());
         // A lock that does not read is an error to say, never one to rewrite as if it were missing.
         let pins = if repository.exists(&lock_file) == Presence::Absent {
             None
@@ -459,7 +457,7 @@ impl ExplainUseCaseImpl {
     fn load(&self, start: &MachinePath) -> Result<Opened, ExplainError> {
         let found = self.repository.find(start)?;
         let repository = &*found;
-        let file = join(found.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(found.workspace());
         let text = repository.read(&file)?;
         let mut workspace = self
             .manifest
@@ -690,8 +688,9 @@ impl ExplainUseCase for ExplainUseCaseImpl {
                 written: Vec::new(),
             }),
             Asked::Named(name) => {
-                let path = join(found.start(), PathText(&name.0)).unwrap_or_default();
-                if repository.exists(&path) == Presence::Present {
+                if let Ok(path) = join(found.start(), PathText(&name.0))
+                    && repository.exists(&path) == Presence::Present
+                {
                     return Ok(ExplainReport {
                         sections: self.path(&workspace, &placement, &planned, &path, found.start()),
                         written: Vec::new(),

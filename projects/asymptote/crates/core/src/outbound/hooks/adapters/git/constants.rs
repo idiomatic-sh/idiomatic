@@ -6,11 +6,22 @@ use asymptote_values::domain::git::constants::REV_PARSE_COMMAND;
 pub(super) const GIT_PATH: [&str; 2] = [REV_PARSE_COMMAND, "--git-path"];
 /// The directory of hooks, in git's own directory.
 pub(super) const HOOKS: &str = "hooks";
+/// Why a hook name that is not a safe single segment is refused.
+pub(super) const INVALID_HOOK_NAME: &str = "it is not a valid single-segment git hook name";
+/// Why installing over a symlink is refused.
+pub(super) const SYMLINK_REFUSED: &str = "refusing to overwrite a symlink";
+/// Why installing over a directory is refused.
+pub(super) const DIRECTORY_REFUSED: &str = "refusing to overwrite a directory";
 /// The shell a child writes a hook script with.
 #[cfg(unix)]
 pub(super) const SHELL: &str = "/bin/sh";
-/// What that child runs: it writes its standard input to the script (`$1`) and makes it executable (0755). A child writes it,
-/// so no descriptor this multi-threaded process holds for writing can leak into a child another thread forks, and the hook's
-/// first launch never fails with "Text file busy" (ETXTBSY).
+/// What that child runs: it creates a unique sibling temp file in `$1`, writes standard input to it, sets mode `0755`,
+/// checks that `$2` is neither a symlink nor a directory, and atomically renames the temp file into `$2`. A child writes
+/// it so no writable descriptor this multi-threaded process holds can leak across a fork on another thread (preventing
+/// `ETXTBSY`), and atomic rename prevents partial writes, mode-change races, and symlink target overwrites.
 #[cfg(unix)]
-pub(super) const WRITE_EXECUTABLE: [&str; 3] = ["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"];
+pub(super) const WRITE_EXECUTABLE: [&str; 3] = [
+    "-c",
+    "set -eu; tmp=$(mktemp \"$1/.asymptote-hook.XXXXXX\"); trap 'rm -f -- \"$tmp\"' EXIT; cat > \"$tmp\"; chmod -- 755 \"$tmp\"; if [ -L \"$2\" ] || [ -d \"$2\" ]; then exit 1; fi; mv -f -- \"$tmp\" \"$2\"; trap - EXIT",
+    "sh",
+];

@@ -6,9 +6,7 @@ use super::schemas;
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::manifest::types::{DefinitionText, EntryDraft};
-use tastemaker_values::domain::definitions::types::{
-    Definition, RuleFile, SpecFile, TemplateFile, WorkspaceFile,
-};
+use tastemaker_values::domain::definitions::types::{Definition, WorkspaceFile};
 use tastemaker_values::domain::files::types::FileText;
 use tastemaker_values::domain::packages::types::{DefinitionKind, Lock, PackageManifest};
 
@@ -28,18 +26,6 @@ impl tastemaker_values::domain::entries::types::ValueWriter for ManifestTomlAdap
 impl ManifestPort for ManifestTomlAdapter {
     fn workspace_file(&self, text: &DefinitionText) -> Result<WorkspaceFile, ManifestError> {
         schemas::workspace_file(text)
-    }
-
-    fn spec(&self, text: &DefinitionText) -> Result<SpecFile, ManifestError> {
-        schemas::spec(text)
-    }
-
-    fn rule(&self, text: &DefinitionText) -> Result<RuleFile, ManifestError> {
-        schemas::rule(text)
-    }
-
-    fn template(&self, text: &DefinitionText) -> Result<TemplateFile, ManifestError> {
-        schemas::template(text)
     }
 
     fn definition(
@@ -62,7 +48,7 @@ impl ManifestPort for ManifestTomlAdapter {
         schemas::lock(text)
     }
 
-    fn lock_text(&self, lock: &Lock) -> DefinitionText {
+    fn lock_text(&self, lock: &Lock) -> Result<DefinitionText, ManifestError> {
         schemas::lock_text(lock)
     }
 

@@ -75,14 +75,16 @@ timeout-seconds = 3600
 id = "test-main"
 groups = ["pr-main"]
 # Full workspace test suite on push to main and manual workflow_dispatch runs.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
+run = ["python3", "../../ci/scripts/checks/junit_run.py", "nextest", "--workspace", "--locked", "--all-features", "--no-tests=fail"]
+output = "junit"
 timeout-seconds = 3600
 
 [[tools]]
 id = "test-affected"
 groups = ["pr", "pr-test"]
 # Exact cargo-metadata reverse-dependency closure of changed files, invoking `cargo nextest run` once.
-run = ["python3", "../../ci/scripts/checks/affected_nextest.py"]
+run = ["python3", "../../ci/scripts/checks/affected_nextest.py", "--junit"]
+output = "junit"
 timeout-seconds = 3600
 
 [[tools]]
@@ -264,6 +266,14 @@ run = ["cargo", "test", "--release", "--locked", "-p", "idiomatic-sh-ryo-python"
 timeout-seconds = 1800
 
 [[tools]]
+id = "check-32bit"
+groups = ["nightly-32bit"]
+# Compile-check every pure Rust kernel crate under 32-bit pointer width (`wasm32-unknown-unknown`, pure stdlib, zero C cross-compiler)
+# so compile-time 64-bit `usize` assumptions do not enter `crates/kernel/*`.
+run = ["bash", "-c", "set -euo pipefail; installed=$(rustup target list --installed); grep -qxF wasm32-unknown-unknown <<< \"$installed\" || rustup target add wasm32-unknown-unknown; cargo check --target wasm32-unknown-unknown --locked --all-features --lib -p idiomatic-sh-ryo-table -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-symbols -p idiomatic-sh-ryo-tree -p idiomatic-sh-ryo-relations -p idiomatic-sh-ryo-operators -p idiomatic-sh-ryo-ryoql -p idiomatic-sh-ryo-plan -p idiomatic-sh-ryo-programs"]
+timeout-seconds = 1800
+
+[[tools]]
 id = "port-contracts"
 groups = ["pr", "pr-test", "pr-main", "check"]
 # Check the subject passed to each shared contract in the compiled tests.
@@ -280,7 +290,7 @@ timeout-seconds = 3600
 [[tools]]
 id = "component-timings"
 # Linux same-runner clocks; the independent correctness gate also runs on macOS and Windows.
-groups = ["pr-test", "pr-main"]
+groups = ["pr", "pr-test", "pr-main"]
 run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 

@@ -20,8 +20,10 @@ enum Question {
     Contract,
     /// The path read.
     Read(&'static str),
-    /// Whether a link out of the product is located at its target.
+    /// Whether links out of the product (including broken and directory links) are located at their targets.
     LinkLocated,
+    /// Whether an internal broken link and a symlink cycle remain inside the product and fail as unreadable.
+    InternalBrokenAndLoop,
     /// Whether a file with a byte that is no UTF-8 is read lossily, so its lines keep their keys.
     Lossy,
     /// Whether overwriting a file with as many bytes in its record's timestamp tick moves its stamp.
@@ -46,6 +48,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_link_out_of_the_product_is_located_at_its_target"),
         word: Word::Succeeds,
         input: || Question::LinkLocated,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("an_internal_broken_link_and_loop_stay_inside_and_fail_as_unreadable"),
+        word: Word::Succeeds,
+        input: || Question::InternalBrokenAndLoop,
         expect: Expect::Value(true),
     },
     Case {
@@ -97,16 +105,44 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(question: Input) -> Result<Value, Failure> {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let product = directory.path().join("product");
+    let outside_dir = directory.path().join("outside_dir");
     std::fs::create_dir_all(product.join("src")).expect("src");
+    std::fs::create_dir_all(&outside_dir).expect("outside_dir");
     std::fs::write(product.join("src/a.rs"), "fn a() {}\n").expect("a file");
     std::fs::write(directory.path().join("secret"), "outside\n").expect("a file outside");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(directory.path().join("secret"), product.join("out"))
-        .expect("a link");
+    {
+        std::os::unix::fs::symlink(directory.path().join("secret"), product.join("out"))
+            .expect("a link");
+        std::os::unix::fs::symlink(
+            directory.path().join("missing_outside"),
+            product.join("broken_out"),
+        )
+        .expect("a broken escaping link");
+        std::os::unix::fs::symlink(&outside_dir, product.join("dir_link"))
+            .expect("a directory link");
+        std::os::unix::fs::symlink("src/missing.rs", product.join("internal_broken"))
+            .expect("an internal broken link");
+        std::os::unix::fs::symlink("loop_b", product.join("loop_a")).expect("loop a");
+        std::os::unix::fs::symlink("loop_a", product.join("loop_b")).expect("loop b");
+    }
     // The Windows runner holds the privilege a symbolic link needs.
     #[cfg(windows)]
-    std::os::windows::fs::symlink_file(directory.path().join("secret"), product.join("out"))
-        .expect("a link");
+    {
+        std::os::windows::fs::symlink_file(directory.path().join("secret"), product.join("out"))
+            .expect("a link");
+        std::os::windows::fs::symlink_file(
+            directory.path().join("missing_outside"),
+            product.join("broken_out"),
+        )
+        .expect("a broken escaping link");
+        std::os::windows::fs::symlink_dir(&outside_dir, product.join("dir_link"))
+            .expect("a directory link");
+        std::os::windows::fs::symlink_file("src/missing.rs", product.join("internal_broken"))
+            .expect("an internal broken link");
+        std::os::windows::fs::symlink_file("loop_b", product.join("loop_a")).expect("loop a");
+        std::os::windows::fs::symlink_file("loop_a", product.join("loop_b")).expect("loop b");
+    }
     let root = ProductRoot(product.display().to_string().into());
     let source = RepoPath("src/a.rs".into());
     Ok(match question {
@@ -118,15 +154,38 @@ fn subject(question: Input) -> Result<Value, Failure> {
             .read(&RepoPath(path.into()))
             .map(|_| true)?,
         Question::LinkLocated => {
-            let target = directory
-                .path()
-                .canonicalize()
-                .expect("the directory")
-                .join("secret");
-            SourcesDiskAdapter::new(root.clone()).locate(&RepoPath("out".into()))
-                == Located::Outside(RepoPath(target.display().to_string().into()))
-                && SourcesDiskAdapter::new(root.clone()).locate(&source) == Located::Inside
+            let base_outside = directory.path().canonicalize().expect("the directory");
+            let secret_target = base_outside.join("secret");
+            let broken_target = base_outside.join("missing_outside");
+            let dir_child_target = base_outside.join("outside_dir").join("new.rs");
+            let adapter = SourcesDiskAdapter::new(root.clone());
+            (adapter.locate(&RepoPath("out".into()))
+                == Located::Outside(RepoPath(secret_target.display().to_string().into()))
+                && adapter.locate(&RepoPath("broken_out".into()))
+                    == Located::Outside(RepoPath(broken_target.display().to_string().into()))
+                && adapter.locate(&RepoPath("dir_link/new.rs".into()))
+                    == Located::Outside(RepoPath(dir_child_target.display().to_string().into()))
+                && adapter.read(&RepoPath("dir_link/new.rs".into()))
+                    == Err(SourcesError::Outside {
+                        path: "dir_link/new.rs".to_owned(),
+                    })
+                && adapter.locate(&source) == Located::Inside)
                 || cfg!(not(unix))
+        }
+        Question::InternalBrokenAndLoop => {
+            let adapter = SourcesDiskAdapter::new(root.clone());
+            let internal_broken = RepoPath("internal_broken".into());
+            let loop_link = RepoPath("loop_a".into());
+            adapter.locate(&internal_broken) == Located::Inside
+                && matches!(
+                    adapter.read(&internal_broken),
+                    Err(SourcesError::Unreadable { .. })
+                )
+                && adapter.locate(&loop_link) == Located::Inside
+                && matches!(
+                    adapter.read(&loop_link),
+                    Err(SourcesError::Unreadable { .. })
+                )
         }
         Question::Lossy => {
             std::fs::write(product.join("src/a.rs"), b"fn main() {}\n// calf\xe9\n")

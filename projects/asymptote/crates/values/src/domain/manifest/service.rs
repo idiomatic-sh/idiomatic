@@ -1,13 +1,13 @@
 //! The `manifest` service: the groups of tools and which of them a check runs, and the products a ratchet command
 //! reaches, with no IO and no ports.
 
-use super::constants::{HOOKS, LISTED_WITH, ROOT_PATH};
+use super::constants::{GLOBSTAR, HOOKS, LISTED_WITH, ROOT_PATH};
 use super::types::{
-    Group, Groups, Hook, HookList, HookName, HookWord, Layout, PreRelease, PreReleaseTag,
-    ProductPath, ProductRoot, Reach, Reached, Release, Running, Satisfaction, Tool, Version,
-    VersionPart,
+    Group, Groups, Hook, HookList, HookName, HookValidity, HookWord, Layout, Member,
+    MemberValidity, PreRelease, PreReleaseTag, ProductPath, ProductRoot, Reach, Reached, Release,
+    Running, Satisfaction, Tool, Version, VersionPart,
 };
-use crate::domain::violations::constants::SEPARATOR;
+use crate::domain::violations::constants::{PARENT, SEPARATOR};
 
 /// The groups `words` name: every tool's when none is named, otherwise those, each once.
 #[must_use]
@@ -45,6 +45,61 @@ pub fn known_hooks() -> HookList {
 #[must_use]
 pub fn hook(word: &HookWord) -> Option<HookName> {
     HOOKS.contains(&&*word.0).then(|| HookName(word.0.clone()))
+}
+
+/// Whether `name` is a safe single-segment git hook name: non-empty, starting with an ASCII
+/// alphanumeric character, not ending with `.`, and containing only ASCII alphanumeric characters,
+/// `-`, `_`, or `.`.
+#[must_use]
+pub fn hook_validity(name: &HookName) -> HookValidity {
+    let raw = &*name.0;
+    if raw.is_empty()
+        || raw == ROOT_PATH
+        || raw == PARENT
+        || !raw
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        || raw.ends_with('.')
+        || !raw
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        HookValidity::Invalid
+    } else {
+        HookValidity::Valid
+    }
+}
+
+/// Whether `member` is a safe relative glob inside the workspace root: non-empty, without
+/// leading `/` or `\`, without Windows drive/root prefixes, and without `..` or `**` segments.
+#[must_use]
+pub fn member_validity(member: &Member) -> MemberValidity {
+    let raw = &*member.0;
+    let has_drive_prefix = raw.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && raw.as_bytes().get(1) == Some(&b':');
+    let climbs = raw
+        .split('/')
+        .any(|segment| segment == PARENT || segment == GLOBSTAR);
+    let rooted = std::path::Path::new(raw).components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::Prefix(_)
+                | std::path::Component::RootDir
+                | std::path::Component::ParentDir
+        )
+    });
+    if raw.is_empty()
+        || raw.starts_with('/')
+        || raw.contains('\\')
+        || has_drive_prefix
+        || climbs
+        || rooted
+    {
+        MemberValidity::Invalid
+    } else {
+        MemberValidity::Valid
+    }
 }
 
 /// The hooks `table` maps, listed for a refusal to name.

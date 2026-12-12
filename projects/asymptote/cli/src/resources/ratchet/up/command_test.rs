@@ -60,6 +60,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
+        name: CaseName("up_plan_previews_additions_without_requiring_reason"),
+        word: Word::Succeeds,
+        input: || (vec!["--plan"], Before::Lint),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "would record src/a.rs: lint/r (1)\n1 would record, 0 new left\n",
+        )),
+    },
+    Case {
         name: CaseName("a_violation_left_is_a_place_in_the_json"),
         word: Word::Succeeds,
         input: || {

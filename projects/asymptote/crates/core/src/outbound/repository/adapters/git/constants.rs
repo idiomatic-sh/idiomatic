@@ -13,18 +13,17 @@ pub(super) const REV_PARSE: [&str; 4] =
     [REV_PARSE_COMMAND, "--verify", "--quiet", "--end-of-options"];
 /// The merge base of two commits.
 pub(super) const MERGE_BASE: &str = "merge-base";
-/// Whether a manifest-relative pathspec changed, treating each side of a rename separately.
-pub(super) const DIFF_TARGET: [&str; 5] = [
+/// Which changed files match a manifest-relative pathspec, treating each side of a rename separately.
+pub(super) const DIFF_TARGET_NAMES: [&str; 6] = [
     "diff",
-    "--quiet",
+    "--name-only",
+    "-z",
     "--no-relative",
     "--no-ext-diff",
     "--no-renames",
 ];
 /// Ask Git for staged changes.
 pub(super) const CACHED: &str = "--cached";
-/// The status git diff --quiet returns for a difference.
-pub(super) const NEGATIVE_ANSWER: i32 = 1;
 /// The renames to the index and working tree: git's rename detection at 50 % similarity.
 pub(super) const DIFF: [&str; 6] = [
     "diff",

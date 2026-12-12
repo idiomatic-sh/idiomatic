@@ -39,6 +39,10 @@ fn format_succeeds_as_the_one_named() {
         Format::Markdown
     );
     assert_eq!(
+        switch(Format::Github, false, false).format(),
+        Format::Github
+    );
+    assert_eq!(
         switch(Format::Terminal, false, false).format(),
         Format::Terminal
     );

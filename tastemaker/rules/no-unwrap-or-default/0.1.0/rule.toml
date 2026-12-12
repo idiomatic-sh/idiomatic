@@ -1,0 +1,150 @@
+description = "No `.unwrap_or_default()` silently swallows a `Result` or fallible call's failure, and no `Result::unwrap_or_default` is passed as a function."
+why = "`.unwrap_or_default()` on a `Result` or a fallible function call turns an error or escape refusal into an empty/zero default: a lock serialization failure wipes `tastemaker.lock`, a path escape rewrites to the repository root, and a corrupt cache store is silently dropped. Propagate the error with `?`, map it into the caller's own error, or match the exact failure case. Read from the syntax: every bare `.unwrap_or_default()` whose root receiver (after peeling pure non-fallible combinators `.copied()`, `.cloned()`, `.as_deref()`, `.as_ref()`, `.map(..)`, `.filter(..)`) is neither a struct field (`expr.field`) nor a standard `Option`-returning collection/slice/iterator/path accessor (`.get(..)`, `.remove(..)`, `.first()`, `.last()`, `.next()`, `.parent()`, etc.), plus every `Result::unwrap_or_default` path. `.and_then(..)`, `.or_else(..)`, `.flatten()`, and `.or(..)` are NOT peeled because they can introduce or absorb a new fallible call (such as `join_path` or a decoder). Indexed lookups into internal tables (`table.get(index.0).unwrap_or_default()`) remain governed by `no-unwrap-or-on-lookup`. Because this rule is purely syntactic, custom `Result`-returning methods named `.get(..)` or `.remove(..)` are not distinguished from stdlib collection lookups. Where defaulting a fallible result is truly intended, an ignore says why."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let idents = select l."id" as "id", l."text" as "text" from "syntax-tree" as l where l."kind" = "ident";
+let name-edges = select * from "syntax-child" where field = "name-ref";
+let ref-tokens = select l."parent" as "owner", l."child" as "name-ref", r."child" as "token" from name-edges as l join "syntax-child" as r on l."child" = r."parent";
+let named = select l."owner" as "owner", l."name-ref" as "name-ref", r."text" as "name" from ref-tokens as l join idents as r on l."token" = r."id";
+let method-calls = select * from tree-nodes where kind = "method-call-expr";
+let call-names = select l."owner" as "id", l."name-ref" as "name-ref", l."name" as "name" from named as l join method-calls as r on l."owner" = r."id";
+let uod-calls = select l."id" as "id", l."name-ref" as "name-ref" from call-names as l where l."name" = "unwrap_or_default";
+let arg-list-edges = select * from "syntax-child" where field = "arg-list";
+let arg-edges = select * from "syntax-child" where field = "args";
+let given-args = select l."parent" as "id" from arg-list-edges as l join arg-edges as r on l."child" = r."parent";
+let bare-uod = antijoin(left=uod-calls, right=given-args, left-on=["id"], right-on=["id"]);
+let receiver-edges = select l."parent" as "parent", l."child" as "child" from "syntax-child" as l where l."field" = "receiver";
+let combinators = select l."id" as "id" from call-names as l where glob_any(l."name", "{copied,cloned,as_deref,as_ref,map,filter}");
+let comb-recv = select l."id" as "id", r."child" as "next" from combinators as l join receiver-edges as r on l."id" = r."parent";
+let step0 = select l."id" as "call", l."name-ref" as "name-ref", r."child" as "recv" from bare-uod as l join receiver-edges as r on l."id" = r."parent";
+let step1-peel = select l."call" as "call", l."name-ref" as "name-ref", r."next" as "recv" from step0 as l join comb-recv as r on l."recv" = r."id";
+let step1-stay = antijoin(left=step0, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let step1 = union(left=step1-peel, right=step1-stay);
+let step2-peel = select l."call" as "call", l."name-ref" as "name-ref", r."next" as "recv" from step1 as l join comb-recv as r on l."recv" = r."id";
+let step2-stay = antijoin(left=step1, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let step2 = union(left=step2-peel, right=step2-stay);
+let step3-peel = select l."call" as "call", l."name-ref" as "name-ref", r."next" as "recv" from step2 as l join comb-recv as r on l."recv" = r."id";
+let step3-stay = antijoin(left=step2, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let step3 = union(left=step3-peel, right=step3-stay);
+let step4-peel = select l."call" as "call", l."name-ref" as "name-ref", r."next" as "recv" from step3 as l join comb-recv as r on l."recv" = r."id";
+let step4-stay = antijoin(left=step3, right=comb-recv, left-on=["recv"], right-on=["id"]);
+let root-recv = union(left=step4-peel, right=step4-stay);
+let field-exprs = select l."id" as "id" from tree-nodes as l where l."kind" = "field-expr";
+let option-accessors = select l."id" as "id" from call-names as l where glob_any(l."name", "{get,get_mut,remove,pop,pop_front,pop_back,first,last,front,back,next,next_back,nth,min,max,min_by,max_by,min_by_key,max_by_key,find,rfind,position,rposition,take,peek,strip_prefix,strip_suffix,split_once,rsplit_once,split_at_checked,checked_add,checked_sub,checked_mul,checked_div,checked_rem,parent,file_name,file_stem,extension}");
+let benign-recvs = union(left=field-exprs, right=option-accessors);
+let flagged-calls = antijoin(left=root-recv, right=benign-recvs, left-on=["recv"], right-on=["id"]);
+let call-sites = select r."id" as "id", r."file" as "file", r."span" as "span" from flagged-calls as l join tree-nodes as r on l."name-ref" = r."id";
+let uod-names = select * from named where name = "unwrap_or_default";
+let segments = select * from tree-nodes where kind = "path-segment";
+let uod-segments = select l."owner" as "segment", l."name-ref" as "name-ref" from uod-names as l join segments as r on l."owner" = r."id";
+let segment-edges = select * from "syntax-child" where field = "segment";
+let uod-paths = select r."parent" as "path", l."name-ref" as "name-ref" from uod-segments as l join segment-edges as r on l."segment" = r."child";
+let qualifier-edges = select * from "syntax-child" where field = "qualifier";
+let qualified = select l."path" as "path", l."name-ref" as "name-ref", r."child" as "qualifier" from uod-paths as l join qualifier-edges as r on l."path" = r."parent";
+let qualifier-segments = select l."name-ref" as "name-ref", r."child" as "segment" from qualified as l join segment-edges as r on l."qualifier" = r."parent";
+let qualifier-names = select l."name-ref" as "name-ref", r."name" as "name" from qualifier-segments as l join named as r on l."segment" = r."owner";
+let result-uods = select * from qualifier-names where name = "Result";
+let path-sites = select r."id" as "id", r."file" as "file", r."span" as "span" from result-uods as l join tree-nodes as r on l."name-ref" = r."id";
+let found = union(left=call-sites, right=path-sites);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`unwrap_or_default` silently swallows this failure into a default value"
+help = "Propagate the error with `?`, map it into this function's own error, or match the failure explicitly. When defaulting a fallible result is truly intended, say why above the line: `// ignore: idiomatic.arch/no-unwrap-or-default - <why defaulting is safe>`."
+
+[given]
+include = ['**']
+files.'Cargo.toml' = '''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'src/lib.rs' = '''
+mod code;
+'''
+
+[[scenarios]]
+id = 'swallowing-serialize-join-and-decode-failures'
+scenario = 'Calling `.unwrap_or_default()` on a serializer, path joiner, cache decoder, macro, or fallible method call is reported.'
+given.files.'src/code.rs' = '''
+use std::fmt::Write as _;
+
+fn serialize() -> Result<String, ()> { Err(()) }
+fn join_path(_base: &str, _rel: &str) -> Option<String> { None }
+fn decode(_bytes: &[u8]) -> Result<Vec<u8>, ()> { Err(()) }
+
+pub fn bad(bytes: &[u8], raw: &str, lock: &std::sync::Mutex<Vec<u8>>) -> (String, String, Vec<u8>, i64, Vec<u8>) {
+    let body = serialize().unwrap_or_default();
+    let path = join_path("a", "../escape").unwrap_or_default();
+    let cache = decode(bytes).unwrap_or_default();
+    let parsed = raw.parse::<i64>().unwrap_or_default();
+    let held = lock.lock().map(|guard| guard.clone()).unwrap_or_default();
+    let chained = std::path::Path::new("a/b").parent().and_then(|_| join_path("a", "../escape")).unwrap_or_default();
+    let flattened = std::path::Path::new("a/b").parent().map(|_| join_path("a", "../escape")).flatten().unwrap_or_default();
+    let fallback = std::path::Path::new("a/b").parent().map(|_| String::new()).or(join_path("a", "../escape")).unwrap_or_default();
+    let mut out = String::new();
+    write!(out, "hi").unwrap_or_default();
+    (body, path, cache, parsed, held)
+}
+'''
+then.findings = [
+  { path = 'src/code.rs', line = 8 },
+  { path = 'src/code.rs', line = 9 },
+  { path = 'src/code.rs', line = 10 },
+  { path = 'src/code.rs', line = 11 },
+  { path = 'src/code.rs', line = 12 },
+  { path = 'src/code.rs', line = 13 },
+  { path = 'src/code.rs', line = 14 },
+  { path = 'src/code.rs', line = 15 },
+  { path = 'src/code.rs', line = 17 },
+]
+
+[[scenarios]]
+id = 'result-unwrap-or-default-function-value'
+scenario = 'Passing `Result::unwrap_or_default` (bare or qualified) to an iterator combinator and calling `.unwrap_or_default()` on a bare result binding are reported.'
+given.files.'src/code.rs' = '''
+pub fn bad(items: Vec<Result<String, ()>>, more: Vec<Result<String, ()>>, single: Result<String, ()>) -> (Vec<String>, Vec<String>, String) {
+    let list: Vec<String> = items.into_iter().map(Result::unwrap_or_default).collect();
+    let qual: Vec<String> = more.into_iter().map(core::result::Result::unwrap_or_default).collect();
+    let one = single.unwrap_or_default();
+    (list, qual, one)
+}
+'''
+then.findings = [
+  { path = 'src/code.rs', line = 2 },
+  { path = 'src/code.rs', line = 3 },
+  { path = 'src/code.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'option-fields-and-collection-accessors-pass'
+scenario = 'Benign Option defaults on struct fields, map/slice/iterator/path accessors, and explicit error propagation pass.'
+given.files.'src/code.rs' = '''
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub struct Row {
+    pub count: Option<u32>,
+    pub reason: Option<String>,
+}
+
+pub fn good(
+    row: &Row,
+    counts: &BTreeMap<&str, u32>,
+    text: &str,
+    path: &Path,
+) -> Result<(u32, String, u32, String, PathBuf, i64), std::num::ParseIntError> {
+    let count = row.count.unwrap_or_default();
+    let reason = row.reason.as_deref().unwrap_or_default().to_owned();
+    let seen = counts.get("a").copied().unwrap_or_default();
+    let prefix = text.get(..1).unwrap_or_default().to_owned();
+    let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let opted: Vec<u32> = [Some(1_u32), None].into_iter().map(Option::unwrap_or_default).collect();
+    let parsed = text.parse::<i64>()?;
+    Ok((count + opted.len() as u32, reason, seen, prefix, parent, parsed))
+}
+'''

@@ -42,6 +42,12 @@ enum Question {
     DanglingLink,
     /// A hook that is a symlink to a script asymptote wrote.
     LinkToOurScript,
+    /// Installing a hook whose name traverses out of `.git/hooks/` (`../escape`).
+    TraversalHook,
+    /// Installing a hook whose name contains a path separator (`a/b`).
+    NestedHookName,
+    /// Installing over an existing symlink is refused without modifying its target.
+    InstallOverSymlink,
 }
 
 type Input = Question;
@@ -135,6 +141,43 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             }
         }),
     },
+    Case {
+        name: CaseName("a_parent_traversal_hook_name_is_refused"),
+        word: Word::Refuses,
+        input: || Question::TraversalHook,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, HooksError::Unwritable { path, .. } if path == "../escape") {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_nested_hook_name_is_refused"),
+        word: Word::Refuses,
+        input: || Question::NestedHookName,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, HooksError::Unwritable { path, .. } if path == "a/b") {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("installing_over_a_symlink_is_refused"),
+        word: Word::Refuses,
+        input: || Question::InstallOverSymlink,
+        expect: Expect::Refusal(|error| {
+            if matches!(error, HooksError::Unwritable { reason, .. } if reason.contains("symlink"))
+            {
+                Selection::Matches
+            } else {
+                Selection::Differs
+            }
+        }),
+    },
 ];
 
 fn git(directory: &Path, arguments: &[&str]) {
@@ -190,6 +233,32 @@ fn foreign(path: &Path) -> Result<Value, Failure> {
     Ok(
         matches!(HooksGitAdapter.inspect(&root(path), &name())?, Installed::Script { text, .. } if ownership(&text) == Ownership::Foreign),
     )
+}
+
+/// Verifies installing over an existing symlink is refused without modifying its target.
+#[cfg(unix)]
+fn install_over_symlink(path: &Path) -> Result<Value, Failure> {
+    let target = path.join("victim");
+    std::fs::write(&target, "untouched\n").expect("victim file");
+    link(&target, &path.join(".git/hooks/pre-commit"));
+    let answer = HooksGitAdapter
+        .install(&root(path), &name(), &script())
+        .map(|()| true);
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("victim remains readable"),
+        "untouched\n",
+        "refused symlink install must not modify the symlink target"
+    );
+    answer
+}
+
+/// Non-Unix targets do not create unprivileged symlinks.
+#[cfg(not(unix))]
+fn install_over_symlink(path: &Path) -> Result<Value, Failure> {
+    Err(HooksError::Unwritable {
+        path: path.join(".git/hooks/pre-commit").display().to_string(),
+        reason: "refusing to overwrite a symlink".to_owned(),
+    })
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
@@ -267,6 +336,27 @@ fn subject(question: Input) -> Result<Value, Failure> {
             git(path, &["init", "-q"]);
             std::fs::write(path.join(".git/config"), "[core\n").expect("a broken configuration");
             HooksGitAdapter.inspect(&root(path), &name()).map(|_| true)
+        }
+        Question::TraversalHook => {
+            git(path, &["init", "-q"]);
+            let answer = HooksGitAdapter
+                .install(&root(path), &HookName("../escape".into()), &script())
+                .map(|()| true);
+            assert!(
+                !path.join(".git/escape").exists(),
+                "traversal hook must not create a file outside .git/hooks"
+            );
+            answer
+        }
+        Question::NestedHookName => {
+            git(path, &["init", "-q"]);
+            HooksGitAdapter
+                .install(&root(path), &HookName("a/b".into()), &script())
+                .map(|()| true)
+        }
+        Question::InstallOverSymlink => {
+            git(path, &["init", "-q"]);
+            install_over_symlink(path)
         }
     }
 }

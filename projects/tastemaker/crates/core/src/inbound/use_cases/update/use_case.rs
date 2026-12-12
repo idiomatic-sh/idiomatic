@@ -18,8 +18,9 @@ use crate::outbound::repository::types::Presence;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use tastemaker_values::domain::captures::types::Interpolations;
-use tastemaker_values::domain::definitions::constants::{LOCK_FILE, MISSING_ROOT, WORKSPACE_FILE};
+use tastemaker_values::domain::definitions::constants::MISSING_ROOT;
 use tastemaker_values::domain::definitions::service::{governed, local, locals, shared, unloaded};
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::{LoadedWorkspace, LocalFile, Role};
 use tastemaker_values::domain::entries::service::named_releases;
 use tastemaker_values::domain::entries::service::pin;
@@ -33,8 +34,7 @@ use tastemaker_values::domain::packages::service::{
 use tastemaker_values::domain::packages::types::{
     ChangeLog, Lock, PackageRoot, Reach, Release, ResolvedPackage, SourcePath, VersionText,
 };
-use tastemaker_values::domain::paths::service::join;
-use tastemaker_values::domain::paths::types::{PathText, RepoPath};
+use tastemaker_values::domain::paths::types::RepoPath;
 use tastemaker_values::domain::selectors::errors::SelectorsError;
 use tastemaker_values::domain::selectors::service::resolve as resolve_selectors;
 use tastemaker_values::domain::selectors::service::{covers_any, first_match};
@@ -66,7 +66,7 @@ impl UpdateUseCaseImpl {
     /// lock to treat as missing and rewrite.
     fn pins(&self, found: &dyn FoundRepository) -> Result<Option<Lock>, UpdateError> {
         let repository = found;
-        let lock_file = join(found.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock_file = lock_file(found.workspace());
         // Only a lock that is not there is none: one that is there and does not read fails, never a lock to rewrite.
         if repository.exists(&lock_file) == Presence::Absent {
             return Ok(None);
@@ -190,7 +190,7 @@ impl UpdateUseCaseImpl {
             }
         };
         workspace.files = governed(
-            repository.list(&base)?.0,
+            repository.walk(&base)?.files,
             file,
             member,
             |path: &RepoPath| self.role_of(repository, path),
@@ -241,7 +241,13 @@ impl UpdateUseCaseImpl {
         }
         let loaded = self.load_definitions(workspace)?;
         let lock = lock(&direct, &loaded.packages, shared(&loaded).iter());
-        Ok(self.manifest.lock_text(&lock))
+        let lock_file = lock_file(found.workspace());
+        self.manifest
+            .lock_text(&lock)
+            .map_err(|source| UpdateError::Manifest {
+                file: lock_file.0.to_string(),
+                source,
+            })
     }
 
     /// Reads the selected member manifests before their definitions are resolved.
@@ -390,7 +396,7 @@ impl UpdateUseCase for UpdateUseCaseImpl {
     fn update(&self, request: UpdateRequest) -> Result<UpdateReport, UpdateError> {
         let found = self.repository.find(&request.start)?;
         let repository = &*found;
-        let file = join(found.workspace(), PathText(WORKSPACE_FILE)).unwrap_or_default();
+        let file = workspace_file(found.workspace());
         let text = repository.read(&file)?;
         let workspace = self
             .manifest
@@ -405,7 +411,7 @@ impl UpdateUseCase for UpdateUseCaseImpl {
             });
         };
         let from = root_at(found.root(), found.workspace());
-        let lock_file = join(found.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock_file = lock_file(found.workspace());
         let pins = self.pins(found.as_ref())?;
         let name = match &request.entries {
             Entries::Named(name) => Some(name),

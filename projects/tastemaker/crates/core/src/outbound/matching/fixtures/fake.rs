@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::outbound::matching::interface::MatchingPort;
 use tastemaker_values::domain::captures::types::CaptureValue;
 use tastemaker_values::domain::selectors::types::{
-    Binding, Coverage, GlobIndex, PathRest, PathSet, PathTest, PatternFailure, Spelling,
+    Binding, Coverage, GlobMatches, PathRest, PathSet, PathTest, PatternFailure, Spelling,
 };
 
 /// What the core's tests stand in for `matching` with: no expression, no character class.
@@ -59,14 +59,26 @@ impl PathTest for Segments {
 struct Each(Vec<Segments>);
 
 impl PathSet for Each {
-    fn passing(&self, rest: PathRest<'_>, into: &mut Vec<GlobIndex>) {
-        into.clear();
-        into.extend(
+    fn passes(&self, rest: PathRest<'_>) -> Coverage {
+        if self
+            .0
+            .iter()
+            .any(|glob| glob.passes(rest) == Coverage::Covered)
+        {
+            Coverage::Covered
+        } else {
+            Coverage::Uncovered
+        }
+    }
+
+    fn passing(&self, rest: PathRest<'_>, into: &mut GlobMatches) {
+        into.0.clear();
+        into.0.extend(
             self.0
                 .iter()
                 .enumerate()
                 .filter(|(_, glob)| glob.passes(rest) == Coverage::Covered)
-                .map(|(place, _)| GlobIndex(place)),
+                .map(|(place, _)| place),
         );
     }
 }

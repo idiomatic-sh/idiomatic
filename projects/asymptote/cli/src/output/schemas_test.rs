@@ -9,7 +9,7 @@ use asymptote_values::domain::violations::types::{
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
-/// Which row is printed.
+/// Which row or helper is tested.
 #[derive(Clone, Copy, Debug)]
 enum Row {
     /// A violation at a line and column, its fingerprint known.
@@ -18,6 +18,12 @@ enum Row {
     WholeFile,
     /// A record of the lock.
     Record,
+    /// `root_flag` with `here` and `start`.
+    RootFlag(&'static str, &'static str),
+    /// `rooted_command` on a command string with a root flag.
+    RootedCommand(&'static str, &'static str),
+    /// `rooted_backticks` on a help sentence with a root flag.
+    RootedBackticks(&'static str, &'static str),
 }
 
 /// The row asked for.
@@ -52,6 +58,89 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             r#"src/b.rs {"path":"src/b.rs","line":null,"column":null,"tool":"lint","rule":"r","message":"m","status":"accepted","level":"error","fingerprint":"00000000000000ff","count":2}"#,
         )),
     },
+    Case {
+        name: CaseName("root_flag_is_empty_for_default_root"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
+    },
+    Case {
+        name: CaseName("root_flag_is_empty_for_explicit_dot"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/."),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
+    },
+    Case {
+        name: CaseName("root_flag_is_empty_for_explicit_dot_slash"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/./"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("")),
+    },
+    Case {
+        name: CaseName("root_flag_formats_relative_subpath_unquoted"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/projects/asymptote"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(" --root projects/asymptote")),
+    },
+    Case {
+        name: CaseName("root_flag_normalizes_dot_slash_and_trailing_slash"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/./projects/asymptote/"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(" --root projects/asymptote")),
+    },
+    Case {
+        name: CaseName("root_flag_keeps_dot_slash_for_leading_dash_directory"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/./-x"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(" --root ./-x")),
+    },
+    Case {
+        name: CaseName("root_flag_shell_quotes_paths_with_spaces"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/my projects/app"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(" --root 'my projects/app'")),
+    },
+    Case {
+        name: CaseName("root_flag_escapes_single_quotes"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/repo/it's/app"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(r" --root 'it'\''s/app'")),
+    },
+    Case {
+        name: CaseName("root_flag_keeps_external_absolute_root"),
+        word: Word::Succeeds,
+        input: || Row::RootFlag("/repo", "/other/product/"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(" --root /other/product")),
+    },
+    Case {
+        name: CaseName("rooted_command_inserts_root_after_subcommand"),
+        word: Word::Succeeds,
+        input: || Row::RootedCommand("asymptote check --fix", " --root projects/asymptote"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "asymptote check --root projects/asymptote --fix",
+        )),
+    },
+    Case {
+        name: CaseName("rooted_command_appends_root_to_bare_subcommand"),
+        word: Word::Succeeds,
+        input: || Row::RootedCommand("asymptote check", " --root projects/asymptote"),
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "asymptote check --root projects/asymptote",
+        )),
+    },
+    Case {
+        name: CaseName("rooted_backticks_rewrites_each_asymptote_command_only"),
+        word: Word::Succeeds,
+        input: || {
+            Row::RootedBackticks(
+                "run `asymptote check --fix` or `asymptote check --dry-run` (not `git status`)",
+                " --root projects/asymptote",
+            )
+        },
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "run `asymptote check --root projects/asymptote --fix` or `asymptote check --root projects/asymptote --dry-run` (not `git status`)",
+        )),
+    },
 ];
 
 /// The violation every row of a run starts from, at `place`.
@@ -68,13 +157,34 @@ fn found(place: Place, fingerprint: Fingerprinted) -> Violation {
     }
 }
 
-/// Prints the row asked for: where it is, then its JSON.
+/// Prints the row or helper result asked for.
 #[expect(
     clippy::unnecessary_wraps,
     reason = "every part's runner takes a subject that answers a Result, as `run` states it; these rows only succeed"
 )]
 fn subject(input: Input) -> Result<Value, Failure> {
     let row = match input {
+        Row::RootFlag(here, start) => {
+            let edge = crate::edge::Edge {
+                start: asymptote_values::domain::manifest::types::ProductRoot(start.into()),
+                here: asymptote_values::domain::manifest::types::ProductRoot(here.into()),
+                store: std::path::PathBuf::from(
+                    asymptote_values::domain::operations::constants::CACHE,
+                ),
+                build: asymptote_core::outbound::check_store::types::Build("test".into()),
+                format: crate::output::Format::Terminal,
+                writing: asymptote_core::domain::ratchet::types::Writing::Write,
+            };
+            return Ok(std::borrow::Cow::Owned(super::root_flag(&edge)));
+        }
+        Row::RootedCommand(command, flag) => {
+            return Ok(std::borrow::Cow::Owned(super::rooted_command(
+                command, flag,
+            )));
+        }
+        Row::RootedBackticks(text, flag) => {
+            return Ok(std::borrow::Cow::Owned(super::rooted_backticks(text, flag)));
+        }
         Row::Violation => super::violation(
             &found(
                 Place::At(LineNumber(3), ColumnNumber(2)),

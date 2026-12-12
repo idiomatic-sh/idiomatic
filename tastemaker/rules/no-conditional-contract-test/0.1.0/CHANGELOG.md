@@ -1,0 +1,3 @@
+# no-conditional-contract-test 0.1.0
+
+The first release. Reports one-armed `if` statements (including `if ... { ... } else {}` with an empty `else`) in `**/fixtures/contract.rs` whose body guards an assertion (`assert*`, `assert_matches!`, `debug_assert*`) or fallible call (`?`, `.expect()`, `.unwrap()`, `.unwrap_err()`, `.expect_err()`) without a direct early exit (`return`/`continue`/`break`). Value-returning `if ... else ...` predicates, hand-written failure panics, early-return guards, formatting helpers, and `#[cfg(...)]` attributes pass. Placed on `**/fixtures/contract.rs` and `**/fixtures/contract/**/*.rs` by `idiomatic-rust`.

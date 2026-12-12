@@ -33,6 +33,7 @@ use tastemaker_values::domain::definitions::constants::LOCK_FILE;
 use tastemaker_values::domain::definitions::service::{
     folded, governed, local, locals, package_paths, shared, variable_findings,
 };
+use tastemaker_values::domain::definitions::service::{lock_file, workspace_file};
 use tastemaker_values::domain::definitions::types::{
     Inputs, LoadedWorkspace, LocalText, LockRead, Role,
 };
@@ -52,7 +53,8 @@ use tastemaker_values::domain::packages::types::{
     LockStatus, PackageRoot, Reach, ResolvedPackage, SourcePath,
 };
 use tastemaker_values::domain::packages::types::{Ownership, PackageName, Release, VersionText};
-use tastemaker_values::domain::paths::service::{join, relative};
+use tastemaker_values::domain::paths::errors::PathsError;
+use tastemaker_values::domain::paths::service::relative;
 use tastemaker_values::domain::paths::types::PathText;
 use tastemaker_values::domain::paths::types::RepoPath;
 use tastemaker_values::domain::placement::service::place;
@@ -247,11 +249,7 @@ impl CheckUseCaseImpl {
         found: &dyn FoundRepository,
     ) -> Result<Inputs, CheckError> {
         let repository = found;
-        let file = join(
-            found.workspace(),
-            PathText(tastemaker_values::domain::definitions::constants::WORKSPACE_FILE),
-        )
-        .unwrap_or_default();
+        let file = workspace_file(found.workspace());
         let root_text = repository.read(&file)?;
         let mut workspace = self
             .manifest
@@ -268,7 +266,7 @@ impl CheckUseCaseImpl {
         );
         problems.sort();
         workspace.role = Role::Root(section.clone());
-        let lock_file = join(found.workspace(), PathText(LOCK_FILE)).unwrap_or_default();
+        let lock_file = lock_file(found.workspace());
         let lock_text = self.lock_read(request, found, &lock_file)?;
         let compile = self.compile();
         let none = Interpolations::default();
@@ -313,7 +311,9 @@ impl CheckUseCaseImpl {
                 text: repository.read(path)?,
             });
         }
-        let within = within_paths(found.start(), &request.within);
+        let within = within_paths(found.start(), &request.within).map_err(|error| match error {
+            PathsError::EscapesRoot { path } => CheckError::Within { path },
+        })?;
         // A path that holds no file of the workspace is a mistyped or missing path, said rather than checked as nothing.
         if let Some(path) = within.iter().find(|path| {
             !path.0.is_empty()
@@ -774,13 +774,19 @@ impl CheckUseCaseImpl {
         // The lock this load makes, against the one on disk.
         let made = made_lock(&inputs.section, kept.lock.clone());
         let prior = self.parsed_lock(&inputs.lock_text)?;
-        let lock_file = join(&inputs.directory, PathText(LOCK_FILE)).unwrap_or_default();
+        let lock_file = lock_file(&inputs.directory);
         Ok(match lock_status(prior.as_ref(), &made) {
             LockStatus::Current => LockOutcome::Current,
             status @ (LockStatus::Stale | LockStatus::Missing) => match fixing {
                 Fixing::Fix if writing == Writing::DryRun => LockOutcome::Planned,
                 Fixing::Fix => {
-                    let text = self.manifest.lock_text(&made);
+                    let text =
+                        self.manifest
+                            .lock_text(&made)
+                            .map_err(|source| CheckError::Manifest {
+                                file: lock_file.0.to_string(),
+                                source,
+                            })?;
                     repository.write(&lock_file, &FileText(text.0))?;
                     LockOutcome::Rewritten
                 }
@@ -988,9 +994,9 @@ impl CheckUseCaseImpl {
         inputs: &Inputs,
         read: &[PackagedFile],
         kept: &[CheckedFile],
-    ) -> Vec<CheckedFile> {
+    ) -> Result<Vec<CheckedFile>, CheckError> {
         use tastemaker_values::domain::files::types::Stamp;
-        let lock = join(&inputs.directory, PathText(LOCK_FILE)).unwrap_or_default();
+        let lock = lock_file(&inputs.directory);
         let mut paths = inputs
             .files
             .iter()
@@ -1020,7 +1026,7 @@ impl CheckUseCaseImpl {
                 stamp,
             }
         };
-        let stamps = repository.stamps(&paths);
+        let stamps = repository.stamps(&paths)?;
         let mut files = paths
             .par_iter()
             .zip(stamps.0.par_iter())
@@ -1059,7 +1065,7 @@ impl CheckUseCaseImpl {
         ));
         files.sort();
         files.dedup();
-        files
+        Ok(files)
     }
 
     /// The answer the last check kept, when the check is unscoped and every file it rests on is as it was, and the
@@ -1102,7 +1108,7 @@ impl CheckUseCaseImpl {
                 .collect::<Vec<_>>()
         });
         if let (Some(packages), Some(read)) = (&packages, &read)
-            && self.files(repository, inputs, read, &kept.files) == kept.files
+            && self.files(repository, inputs, read, &kept.files)? == kept.files
         {
             let lock = self
                 .parsed_lock(&inputs.lock_text)?
@@ -1235,7 +1241,7 @@ impl CheckUseCase for CheckUseCaseImpl {
             })
             .collect::<Vec<_>>();
         let current = if whole {
-            self.files(repository, &inputs, &read, &kept.files)
+            self.files(repository, &inputs, &read, &kept.files)?
         } else {
             Vec::new()
         };
