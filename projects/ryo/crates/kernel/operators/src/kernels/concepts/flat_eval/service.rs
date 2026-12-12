@@ -276,40 +276,55 @@ where
     out
 }
 
-/// Compile output projection expressions into pre-bound `FlatProj` descriptors.
-pub(crate) fn compile_projections<'a, C>(
-    values: &'a [Scalar],
-    columns: &'a [Vec<C>],
-) -> Vec<FlatProj<'a, C>>
-where
-    C: ColumnRead,
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::ProjectionBinding for Owner
 {
-    let mut out = Vec::with_capacity(values.len());
-    for expr in values {
-        match expr {
-            Scalar::Column(src, col, _) => {
-                if let Some(bound_col) = cursor(columns, *src, *col) {
-                    out.push(FlatProj::Column {
-                        src: *src,
-                        col: bound_col,
-                    });
-                } else {
-                    out.push(FlatProj::Fallback(expr));
+    fn compile_projections<'a, C>(
+        &self,
+        values: &'a [Scalar],
+        columns: &'a [Vec<C>],
+    ) -> Vec<FlatProj<'a, C>>
+    where
+        C: ColumnRead,
+    {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::compile_projections)).into();
+        let start = kit.enter(point);
+        let mut out = Vec::with_capacity(values.len());
+        for expr in values {
+            match expr {
+                Scalar::Column(src, col, _) => {
+                    if let Some(bound_col) = cursor(columns, *src, *col) {
+                        out.push(FlatProj::Column {
+                            src: *src,
+                            col: bound_col,
+                        });
+                    } else {
+                        out.push(FlatProj::Fallback(expr));
+                    }
                 }
+                Scalar::Value(_, word) => out.push(FlatProj::Value(*word)),
+                Scalar::Compare(..)
+                | Scalar::And(..)
+                | Scalar::Or(..)
+                | Scalar::Not(_)
+                | Scalar::Member(..)
+                | Scalar::MemberSet(..)
+                | Scalar::Test(..)
+                | Scalar::RejectedPattern(..)
+                | Scalar::Call(..) => out.push(FlatProj::Fallback(expr)),
             }
-            Scalar::Value(_, word) => out.push(FlatProj::Value(*word)),
-            Scalar::Compare(..)
-            | Scalar::And(..)
-            | Scalar::Or(..)
-            | Scalar::Not(_)
-            | Scalar::Member(..)
-            | Scalar::MemberSet(..)
-            | Scalar::Test(..)
-            | Scalar::RejectedPattern(..)
-            | Scalar::Call(..) => out.push(FlatProj::Fallback(expr)),
         }
+        kit.leave(
+            start,
+            &[instrumentation::MeasurementCount {
+                name: stringify!(columns).into(),
+                value: u64::try_from(out.len()).unwrap_or(u64::MAX).into(),
+            }],
+        );
+        out
     }
-    out
 }
 
 /// Read the row number for `src` from `rows`.

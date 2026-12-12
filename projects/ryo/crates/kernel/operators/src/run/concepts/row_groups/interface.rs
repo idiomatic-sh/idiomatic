@@ -1,0 +1,15 @@
+//! Retain the first row for each distinct projected key.
+use super::schema::DistinctRows;
+use ryo_table::{ColumnRead, RowNumber};
+
+/// Stable duplicate removal over worker-local buffers.
+pub(crate) trait DistinctProjection {
+    /// Replace the output with the original positions of the first occurrences.
+    fn first_rows(
+        &self,
+        keys: &mut DistinctRows,
+        columns: &[impl ColumnRead],
+        input: impl Iterator<Item = RowNumber>,
+        output: &mut Vec<RowNumber>,
+    );
+}

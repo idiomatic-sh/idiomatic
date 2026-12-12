@@ -223,6 +223,7 @@ fn original_function_file_points() {
             .lines()
             .chain([
                 "ryo_operators::compare::concepts::binding::service::bind_select_step",
+                "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
                 "ryo_operators::kernels::concepts::select::service::build_selection",
                 "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
                 "ryo_operators::kernels::service::kernel",
