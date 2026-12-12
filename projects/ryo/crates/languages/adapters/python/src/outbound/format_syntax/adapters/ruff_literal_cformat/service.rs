@@ -194,44 +194,60 @@ fn parse_field(
     })
 }
 
-/// Parse all conversions and retain their ordered argument consumption summary.
-pub(super) fn parse_percent_string(input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
-    let mut cursor = cursor(input);
-    let mut fields = Vec::new();
-    let mut summary = FormatSummary::default();
-    while let Some(character) = advance(&mut cursor) {
-        if character.value.0 != '%' {
-            continue;
-        }
-        let Some(next) = peek(&mut cursor) else {
-            return Err(Failure::Malformed(error(
-                FormatErrorKind::IncompleteFormat,
-                FormatScalarIndex(character.index.0 + 1),
-                None,
-            )));
-        };
-        if next.value.0 == '%' {
-            let _escaped = advance(&mut cursor);
-            continue;
-        }
-        let parsed = parse_field(&mut cursor, FormatFieldOrdinal(fields.len()))?;
-        if matches!(parsed.field.argument, FormatArgument::Mapping(_)) {
-            summary.mapping_present = FormatProperty::Present;
-        } else {
-            summary.positional_consumption += 1;
-        }
-        if parsed.field.width == FormatQuantityMode::Star {
-            summary.positional_consumption += 1;
-            summary.dynamic_width = FormatProperty::Present;
-        }
-        if parsed.field.precision == FormatQuantityMode::Star {
-            summary.positional_consumption += 1;
-            summary.dynamic_precision = FormatProperty::Present;
-        }
-        if fields.try_reserve(1).is_err() {
-            return Err(Failure::Unavailable);
-        }
-        fields.push(parsed.field);
+/// Parse decoded percent strings before translating the grammar's failures.
+pub(super) trait ParsePercent {
+    /// Parse all conversions and retain their ordered argument consumption summary.
+    fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
+}
+
+impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar<'_, I> {
+    fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PercentGrammar.parse_percent_string)
+            )),
+            || {
+                let mut cursor = cursor(input);
+                let mut fields = Vec::new();
+                let mut summary = FormatSummary::default();
+                while let Some(character) = advance(&mut cursor) {
+                    if character.value.0 != '%' {
+                        continue;
+                    }
+                    let Some(next) = peek(&mut cursor) else {
+                        return Err(Failure::Malformed(error(
+                            FormatErrorKind::IncompleteFormat,
+                            FormatScalarIndex(character.index.0 + 1),
+                            None,
+                        )));
+                    };
+                    if next.value.0 == '%' {
+                        let _escaped = advance(&mut cursor);
+                        continue;
+                    }
+                    let parsed = parse_field(&mut cursor, FormatFieldOrdinal(fields.len()))?;
+                    if matches!(parsed.field.argument, FormatArgument::Mapping(_)) {
+                        summary.mapping_present = FormatProperty::Present;
+                    } else {
+                        summary.positional_consumption += 1;
+                    }
+                    if parsed.field.width == FormatQuantityMode::Star {
+                        summary.positional_consumption += 1;
+                        summary.dynamic_width = FormatProperty::Present;
+                    }
+                    if parsed.field.precision == FormatQuantityMode::Star {
+                        summary.positional_consumption += 1;
+                        summary.dynamic_precision = FormatProperty::Present;
+                    }
+                    if fields.try_reserve(1).is_err() {
+                        return Err(Failure::Unavailable);
+                    }
+                    fields.push(parsed.field);
+                }
+                Ok(ParsedFormat { fields, summary })
+            },
+        )
     }
-    Ok(ParsedFormat { fields, summary })
 }

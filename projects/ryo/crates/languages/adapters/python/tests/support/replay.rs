@@ -255,6 +255,16 @@ impl RowProvider for Provider {
         ryo_python::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if (selection, file) == (Relation::FormatParse, Some("percent/malformed.py")) {
+            let mut rows = super::relations::percent_error_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
+        if (selection, file) == (Relation::FormatField, Some("percent/fields.py")) {
+            let mut rows = super::relations::percent_fields_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
             let mut rows = super::relations::format_specs_expected().rows;
             super::conformance::normalize_rows(selection, &mut rows);
@@ -795,6 +805,10 @@ impl ryo_replay::rows::RowSelection for FStringSpecs {
 
 /// Check the linked walk's kind and field catalogs and the provider's filename recognition.
 fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayError> {
+    suite
+        .run::<ryo_replay::rows::CapturedRows<PercentError>>(fixtures.join("percent/case.toml"))?;
+    suite
+        .run::<ryo_replay::rows::CapturedRows<PercentFields>>(fixtures.join("percent/case.toml"))?;
     ryo_replay::vocabulary_case!(
         suite,
         fixtures.join("vocabulary/case.toml"),
@@ -816,4 +830,36 @@ fn register_grammar(suite: &mut Suite, fixtures: &Path) -> Result<(), ReplayErro
         "ryo_python::domain::language::service::LanguageService.recognizes",
     );
     Ok(())
+}
+
+/// A single string through the linked Python percent-format adapter.
+struct PercentError;
+
+impl ryo_replay::rows::RowSelection for PercentError {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("percent.adapter");
+    const ENTRY_POINT: Option<&'static str> = Some(
+        "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter.parse",
+    );
+    const SELECTION: Relation = Relation::FormatParse;
+    const INPUT: &'static str = "malformed.txt";
+    const SHOWN: &'static str = "percent/malformed.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/percent/expected.rs");
+}
+
+/// A single string through the linked Python percent-format grammar.
+struct PercentFields;
+
+impl ryo_replay::rows::RowSelection for PercentFields {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("percent.grammar");
+    const ENTRY_POINT: Option<&'static str> = Some(
+        "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::service::PercentGrammar.parse_percent_string",
+    );
+    const SELECTION: Relation = Relation::FormatField;
+    const INPUT: &'static str = "fields.txt";
+    const SHOWN: &'static str = "percent/fields.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/percent/expected.rs");
 }

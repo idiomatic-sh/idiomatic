@@ -5,22 +5,38 @@
 //! keeps only decoded string parsing and the fields needed to describe argument consumption;
 //! parser-library types and lint policy do not cross this boundary.
 
-use super::service::parse_percent_string;
+use super::service::ParsePercent as _;
 use super::types::Failure;
+use super::types::PercentGrammar;
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// The parser used by the Python language composition.
-pub(crate) struct FormatSyntaxRuffLiteralCformatAdapter;
+#[derive(Debug)]
+pub(crate) struct FormatSyntaxRuffLiteralCformatAdapter<I> {
+    /// Worker selected at provider construction.
+    pub(crate) instruments: I,
+}
 
-impl FormatSyntaxPort for FormatSyntaxRuffLiteralCformatAdapter {
+impl<I: ryo_language::Instruments> FormatSyntaxPort for FormatSyntaxRuffLiteralCformatAdapter<I> {
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {
-        match dialect {
-            FormatDialect::PercentString => match parse_percent_string(input) {
-                Ok(parsed) => FormatParseResult::Parsed(parsed),
-                Err(Failure::Malformed(error)) => FormatParseResult::Malformed(error),
-                Err(Failure::Unavailable) => FormatParseResult::Unavailable,
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FormatSyntaxRuffLiteralCformatAdapter.parse)
+            )),
+            || match dialect {
+                FormatDialect::PercentString => match (PercentGrammar {
+                    instruments: &self.instruments,
+                })
+                .parse_percent_string(input)
+                {
+                    Ok(parsed) => FormatParseResult::Parsed(parsed),
+                    Err(Failure::Malformed(error)) => FormatParseResult::Malformed(error),
+                    Err(Failure::Unavailable) => FormatParseResult::Unavailable,
+                },
             },
-        }
+        )
     }
 }

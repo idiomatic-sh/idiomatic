@@ -156,7 +156,7 @@ where
             },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(instruments.clone()),
-            format_syntax: ruff_literal_cformat(),
+            format_syntax: ruff_literal_cformat(instruments.clone()),
             literal_expression: ruff_string_annotation(),
         },
     };
@@ -248,7 +248,7 @@ where
             },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(instruments.clone()),
-            format_syntax: ruff_literal_cformat(),
+            format_syntax: ruff_literal_cformat(instruments.clone()),
             literal_expression: ruff_string_annotation(),
         },
     };

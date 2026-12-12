@@ -13,6 +13,7 @@ macro_rules! fixture_module {
 }
 
 fixture_module!(format_specs, "../fixtures/format_specs/expected.rs");
+fixture_module!(percent, "../fixtures/percent/expected.rs");
 fixture_module!(mutations, "../fixtures/mutations/expected.rs");
 fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
 fixture_module!(python37, "../fixtures/python37/expected.rs");
@@ -303,4 +304,14 @@ pub(super) fn python37_expected() -> Expected {
 /// A loop-carried mutation changes the read on the next iteration.
 pub(super) fn mutations_expected() -> Expected {
     mutations::expected()
+}
+
+/// Complete scalar grammar answers for the two independent percent-format requests.
+pub(super) fn percent_fields_expected() -> Expected {
+    percent::fields()
+}
+
+/// The adapter must preserve the diagnostic of the malformed conversion.
+pub(super) fn percent_error_expected() -> Expected {
+    percent::malformed()
 }

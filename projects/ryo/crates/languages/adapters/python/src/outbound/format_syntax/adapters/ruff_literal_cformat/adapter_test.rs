@@ -1,8 +1,9 @@
 //! Regression cases for ruff literal cformat bindings.
-use super::adapter::FormatSyntaxRuffLiteralCformatAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::format_syntax::interface::FormatSyntax as _;
 use crate::domain::format_syntax::service::FormatSyntaxService;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::format_syntax::fixtures::contract::check;
 
 use crate::domain::format_syntax::types::{
@@ -12,7 +13,7 @@ use crate::domain::format_syntax::types::{
 use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
 
 fn parsed(source: &str) -> ParsedFormat {
-    match FormatSyntaxRuffLiteralCformatAdapter.parse(
+    match ruff_literal_cformat(QuietKit).parse(
         crate::domain::format_syntax::types::FormatInput(source),
         FormatDialect::PercentString,
     ) {
@@ -60,7 +61,7 @@ fn repeated_mapping_keys_and_mixed_positional_fields_are_preserved() {
 
 fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
     assert_eq!(
-        FormatSyntaxRuffLiteralCformatAdapter.parse(
+        ruff_literal_cformat(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("é%"),
             FormatDialect::PercentString
         ),
@@ -71,7 +72,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
         }),
     );
     assert_eq!(
-        FormatSyntaxRuffLiteralCformatAdapter.parse(
+        ruff_literal_cformat(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("é%n"),
             FormatDialect::PercentString
         ),
@@ -85,7 +86,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
 
 fn unmatched_mapping_and_overflow_are_diagnostics() {
     assert!(matches!(
-        FormatSyntaxRuffLiteralCformatAdapter.parse(
+        ruff_literal_cformat(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%(name"),
             FormatDialect::PercentString
         ),
@@ -95,7 +96,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert!(matches!(
-        FormatSyntaxRuffLiteralCformatAdapter.parse(
+        ruff_literal_cformat(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%999999999999999999999s"),
             FormatDialect::PercentString
         ),
@@ -105,7 +106,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert_eq!(
-        FormatSyntaxRuffLiteralCformatAdapter.parse(
+        ruff_literal_cformat(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%*"),
             FormatDialect::PercentString
         ),
@@ -116,7 +117,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         }),
     );
     assert!(matches!(
-        FormatSyntaxRuffLiteralCformatAdapter.parse(
+        ruff_literal_cformat(QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%b"),
             FormatDialect::PercentString
         ),
@@ -230,7 +231,7 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&crate::outbound::format_syntax::factory::ruff_literal_cformat());
+    check(&ruff_literal_cformat(QuietKit));
     run(CASES, Word::Succeeds, |given| {
         body(given);
         Ok(())
