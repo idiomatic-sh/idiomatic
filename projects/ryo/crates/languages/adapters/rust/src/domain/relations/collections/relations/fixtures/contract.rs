@@ -1,13 +1,15 @@
-//! What every item of the `relations` collection must pass: the rows owned by this provider.
+//! Unit assertions for items read through the Rust walk.
 
 use crate::domain::file_view::interface::RustFill;
-use ryo_language::{CatalogMembership, RelationsItem};
+use ryo_language::{CatalogMembership, Count, FactAnswer, RelationsItem as _};
 
-/// Checks this provider's rows against one relation item.
-pub(crate) fn check<Item>()
+/// Checks that a typed item answered and wrote its columns and expected number of rows.
+pub(crate) fn check<Item>(answer: &FactAnswer, columns: Count, rows: Count, expected_rows: Count)
 where
     Item: RustFill,
     CatalogMembership: From<[Item::Relation; 0]>,
 {
-    let _relation = <Item::Relation as RelationsItem>::relation();
+    assert!(matches!(answer, FactAnswer::Answered(_)));
+    assert_eq!(rows, expected_rows);
+    assert_eq!(usize::from(columns), Item::Relation::columns().len());
 }

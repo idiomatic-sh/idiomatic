@@ -1,15 +1,15 @@
 //! Local integration-test support owned by `idiomatic-sh-ryo-rust`.
 
 mod allocation;
-mod conformance;
-mod contract;
+pub(crate) mod conformance;
+pub(crate) mod contract;
 mod growth;
 mod numbered;
-mod points;
-mod relations;
+pub(crate) mod points;
+pub(crate) mod relations;
 mod replay;
 mod routes;
-mod tables_fake;
+pub(crate) mod tables_fake;
 
 /// Manifest directory wrapper matching the language conformance and allocation templates.
 #[derive(Clone, Copy, Debug)]
