@@ -383,12 +383,25 @@ pub(crate) fn fork_worker_binding(
 pub(crate) fn wrap_step(
     name: crate::operator_catalog::concepts::name::types::OperatorName,
     data: crate::kernels::concepts::recipe::types::BoundOperation,
+    input_count: ryo_table::Count,
 ) -> crate::kernels::concepts::recipe::types::PreparedStep {
     use crate::kernels::concepts::recipe::types::{
         BoundOperation, PreparedStep, RecipeScope, StepRecipe,
     };
     let worker_scoped = matches!(&data, BoundOperation::Pattern(Ok(_)))
         || matches!(&data, BoundOperation::Select(sel) if crate::operator_catalog::collections::operators::select::item::matcher(sel).is_some());
+    let select_plan = match &data {
+        BoundOperation::Select(select) => {
+            crate::kernels::concepts::select_plan::service::compile_select_plan(select, input_count)
+        }
+        BoundOperation::Read
+        | BoundOperation::Pattern(_)
+        | BoundOperation::Ranks(_)
+        | BoundOperation::Columns(_)
+        | BoundOperation::Rows(_) => {
+            crate::kernels::concepts::select_plan::service::absent_select_plan()
+        }
+    };
     PreparedStep::from(StepRecipe {
         name,
         scope: if worker_scoped {
@@ -397,5 +410,6 @@ pub(crate) fn wrap_step(
             RecipeScope::Graph
         },
         data,
+        select_plan,
     })
 }

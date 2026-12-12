@@ -1,11 +1,14 @@
 //! Lazy column index creation and lookup over `ryo_table::IndexBuilder` via `IndexService`.
 
-use super::types::KeptIndexes;
+use super::types::{KeptIndexEntry, KeptIndexes};
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::row_lookup::service::get;
-use ryo_table::{CellWord, ColumnIndex, ColumnNumber, Count, IndexBuilder, IndexKey, MatchedRows};
+use ryo_table::{
+    CellWord, ColumnIndex, ColumnNumber, Count, IndexBuilder, IndexKey, IndexSpare, MatchedRows,
+    RowCount,
+};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -50,13 +53,19 @@ impl<I: Instruments> IndexService<I> {
     {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let slot = kept.slots.get(col_idx)?;
-        Some(slot.get_or_init(|| {
+        let entry = slot.get_or_init(|| {
             let start = self.instruments.enter(StorePoint::ReaderIndex.into());
             let key_iter = keys();
             let row_count = key_iter.len();
             let builder = IndexBuilder::new(self.instruments.clone());
-            let mut spare = kept.room.index_spare.borrow_mut();
-            let index = builder.build(key_iter, &mut spare);
+            let max_rows = usize::from(kept.room.max_index_spare_rows());
+            let index = if row_count <= max_rows {
+                let mut spare = kept.room.index_spare.borrow_mut();
+                builder.build(key_iter, &mut spare)
+            } else {
+                let mut transient = IndexSpare::default();
+                builder.build(key_iter, &mut transient)
+            };
             self.instruments.leave(
                 start,
                 &[
@@ -70,8 +79,12 @@ impl<I: Instruments> IndexService<I> {
                     },
                 ],
             );
-            index
-        }))
+            KeptIndexEntry {
+                index,
+                rows: RowCount::from(row_count),
+            }
+        });
+        Some(&entry.index)
     }
 }
 

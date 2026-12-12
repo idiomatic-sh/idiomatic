@@ -1,8 +1,8 @@
 //! Opaque column batches and per-thread pool storage types.
 
-use crate::tables::constants::{CLASSES, POOL_CELLS};
+use crate::tables::constants::{CLASSES, KEEP, POOL_CELLS};
 use rustc_hash::FxHashMap;
-use ryo_table::CellWord;
+use ryo_table::{CellWord, Count};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::ThreadId;
 
@@ -25,6 +25,8 @@ pub(crate) struct ShareEntry {
     pub id: ShareId,
     /// Pool cell limit installed by this share guard.
     pub limit: CellBudget,
+    /// Outer column-list cache limit installed by this share guard.
+    pub max_lists: Count,
 }
 
 /// Per-thread column buckets, share stack, and cached outer column lists.
@@ -38,6 +40,8 @@ pub(crate) struct ThreadPool {
     pub retained_cells: CellBudget,
     /// Active pooled cell capacity limit for this thread.
     pub limit: CellBudget,
+    /// Active outer column-list cache limit for this thread.
+    pub max_lists: Count,
     /// Stack of active `PoolShare` guards for this thread.
     pub shares: Vec<ShareEntry>,
     /// Next monotonic `ShareId` assigned on this thread.
@@ -53,6 +57,7 @@ impl Default for ThreadPool {
             cells: CellBudget(0),
             retained_cells: CellBudget(0),
             limit: CellBudget(POOL_CELLS),
+            max_lists: Count::from(KEEP),
             shares: Vec::new(),
             next_share_id: ShareId(1),
             lists: Vec::new(),

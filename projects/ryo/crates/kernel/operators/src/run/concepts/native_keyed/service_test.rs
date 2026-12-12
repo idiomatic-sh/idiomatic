@@ -289,32 +289,72 @@ fn no_match_preserves_projection_and_grammar_refusals() {
 }
 
 #[test]
-fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), crate::OperatorFault>
-{
-    use ryo_symbols::Intern as _;
-    let mut expected =
-        ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-    let _root = expected.intern(b"".as_slice().into());
-    let _discarded = expected.intern(b"discarded".as_slice().into());
-    let selected = u64::from(u32::from(expected.intern(b"selected".as_slice().into())));
-    let projection = shape(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
-    for full in [false, true] {
-        let rows = native_join(
-            TreeForm::Elements,
-            &projection,
-            &[0.into(), 2.into()],
-            ("id", &[&[3]]),
-            crate::NativeExtent::Whole,
-            full,
-            crate::ProbeMark::Unmarked,
-        )?;
-        crate::cases::check(
-            TREE_PROBE,
-            "syntax_tree_by_id_reads_the_tree",
-            &vec![vec![3, 3, selected]],
-            &rows,
-        );
-    }
+fn decoded_spelling_ids_intern_only_matched_tree_rows() -> Result<(), crate::OperatorFault> {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_symbols::Lookup as _;
+    use ryo_tree::{EmbeddedMapping, EmbeddedText, TreeWrite as _};
+
+    let driver = shape(&[("wanted", CellKind::Node)]);
+    let projected = shape(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
+    let physical = [0.into(), 2.into()];
+    let call = native_select(test_equal("wanted", "id"), crate::ProbeMark::Unmarked);
+    let source = PlanInput::Tree(TreeInput {
+        catalog: ryo_relations::Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        relation: 1.into(),
+        slot: 0.into(),
+        columns: &physical,
+    });
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut work = builder::restore_graph(
+        &[(&call, &[PlanInput::Supplied(0.into()), source])],
+        &[driver.clone(), projected],
+        vec![TestTable::from_rows(&driver, &[&[3]])],
+        recorder.clone(),
+    )?;
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "discarded".into());
+    writer.leave_node(1.into());
+    let _attached = writer.embed(
+        0.into(),
+        EmbeddedText {
+            text: "X".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(1.into(), 0.into(), 0.into());
+    writer.decoded_token(2.into(), 0.into(), 0.into(), 1.into(), "selected".into());
+    writer.leave_node(1.into());
+    let _completed = ryo_tree::tree_write::service::finished(&mut writer);
+    work.input.extent = crate::NativeExtent::Whole;
+    work.input.text_policy = vec![
+        crate::TextCarriage::Omitted,
+        crate::TextCarriage::Omitted,
+        crate::TextCarriage::Carries,
+    ];
+    let crate::NodeTable::Materialized(result) = builder::execute(&mut work)? else {
+        panic!("expected matched text row");
+    };
+    let rows = result.rows_as_words();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0], 3);
+    assert_eq!(rows[0][1], 3);
+    let sym = ryo_symbols::TextId::from(u32::try_from(rows[0][2]).expect("symbol id"));
+    assert_eq!(
+        <&[u8]>::from(work.context.dictionary.text(sym)),
+        b"selected",
+        "matched row must carry exact decoded text"
+    );
+    assert_eq!(
+        work.context.dictionary.find(b"discarded".as_slice().into()),
+        ryo_symbols::TextLookup::Missing,
+        "unmatched tree token must NOT be interned by native_keyed"
+    );
+    let snap = recorder.snapshot().expect("recorded");
+    let pts = &snap.threads[&std::thread::current().id()].points;
+    // 1 driving row + 1 matched partner row = 2 (not 1 + 4 full tree rows!).
+    assert_eq!(pts["operators.kernel.select"].counts["rows_in"], 2);
     Ok(())
 }
 
@@ -809,4 +849,172 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     let pts = &snap.threads[&std::thread::current().id()].points;
     assert!(!pts.contains_key("operators.kernel.base"));
     assert_eq!(pts["operators.kernel.select"].counts["rows_in"], 2);
+}
+
+#[test]
+fn native_keyed_text_omitted_absent_and_invalid_span_fault_parity() {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_tree::TreeWrite as _;
+
+    let driver = shape(&[("wanted", CellKind::Node)]);
+    let projected = shape(&[("id", CellKind::Node), ("text", CellKind::Symbol)]);
+    let physical = [0.into(), 2.into()];
+    let call = native_select(test_equal("wanted", "id"), crate::ProbeMark::Unmarked);
+    let source = PlanInput::Tree(TreeInput {
+        catalog: ryo_relations::Relation::SyntaxTree,
+        form: TreeForm::Elements,
+        relation: 1.into(),
+        slot: 0.into(),
+        columns: &physical,
+    });
+
+    // Case 1: TextCarriage::Omitted produces empty symbol "" via native_keyed (parity with materialize).
+    let mut work = builder::restore_graph(
+        &[(&call, &[PlanInput::Supplied(0.into()), source])],
+        &[driver.clone(), projected.clone()],
+        vec![TestTable::from_rows(&driver, &[&[1]])],
+        instrumentation::Off,
+    )
+    .expect("omitted text graph binds");
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 2.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(1.into(), 0.into(), 0.into(), 2.into());
+    writer.leave_node(2.into());
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+    work.input.extent = crate::NativeExtent::Whole;
+    work.input.text_policy = vec![crate::TextCarriage::Omitted, crate::TextCarriage::Omitted];
+    work.context.bytes = b"ab".to_vec();
+    let crate::NodeTable::Materialized(res) =
+        builder::execute(&mut work).expect("omitted text runs")
+    else {
+        panic!("expected matched row");
+    };
+    let omitted_rows = res.rows_as_words();
+    assert_eq!(omitted_rows.len(), 1);
+    assert_eq!(omitted_rows[0][0], 1);
+    assert_eq!(omitted_rows[0][1], 1);
+    let sym = ryo_symbols::TextId::from(u32::try_from(omitted_rows[0][2]).expect("symbol id"));
+    assert_eq!(
+        <&[u8]>::from(ryo_symbols::Lookup::text(&work.context.dictionary, sym)),
+        b""
+    );
+
+    // Case 2: Out-of-bounds span on an UNMATCHED Carries token still faults with InvalidSpan
+    // (100% parity with full native::materialize!).
+    let mut bad_work = builder::restore_graph(
+        &[(&call, &[PlanInput::Supplied(0.into()), source])],
+        &[driver.clone(), projected],
+        vec![TestTable::from_rows(&driver, &[&[1]])],
+        instrumentation::Off,
+    )
+    .expect("invalid span graph binds");
+    let mut bad_writer = ryo_tree::tree_write::service::writer(&mut bad_work.input.tree, 3.into());
+    bad_writer.enter_node(0.into(), 0.into(), 0.into());
+    bad_writer.token(1.into(), 0.into(), 0.into(), 1.into());
+    // Unmatched token with span [0, 99) out of bounds for 2-byte source!
+    bad_writer.token(2.into(), 0.into(), 0.into(), 99.into());
+    bad_writer.leave_node(99.into());
+    let _bad_done = ryo_tree::tree_write::service::finished(&mut bad_writer);
+    bad_work.input.extent = crate::NativeExtent::Whole;
+    bad_work.input.text_policy = vec![
+        crate::TextCarriage::Omitted,
+        crate::TextCarriage::Carries,
+        crate::TextCarriage::Carries,
+    ];
+    bad_work.context.bytes = b"ab".to_vec();
+    let fault = builder::execute(&mut bad_work);
+    assert!(
+        matches!(fault, Err(crate::OperatorFault::InvalidSpan)),
+        "expected InvalidSpan parity on unmatched bad span, got {fault:?}"
+    );
+}
+
+#[test]
+fn negative_kind_predicate_over_base_tree_uses_bucket_without_materializing_base() {
+    use crate::{PlanInput, TreeInput, test_worker as builder};
+    use ryo_symbols::Intern as _;
+    use ryo_tree::TreeWrite as _;
+
+    let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
+    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let kind_words = ["root", "whitespace", "comment", "fn"]
+        .iter()
+        .map(|name| u64::from(u32::from(dict.intern(name.as_bytes().into()))))
+        .collect::<Vec<_>>();
+    let neq_kind = |name: &str| {
+        crate::PlanExpression::Compare(crate::RowComparison {
+            comparator: Comparator::NotEqual,
+            left: Box::new(crate::PlanExpression::Column(crate::ExpressionColumn {
+                column: "kind".to_owned().into(),
+                alias: crate::SourceAlias::Unwritten,
+            })),
+            right: Box::new(crate::PlanExpression::Literal(crate::PlanConstant::Text(
+                name.to_owned().into(),
+            ))),
+        })
+    };
+    let base_call = crate::OperatorCall::Base(0.into());
+    let select_call = crate::OperatorCall::Select(crate::SelectArguments {
+        sources: vec![crate::SelectSource {
+            step: 0.into(),
+            alias: crate::SourceAlias::Unwritten,
+        }],
+        columns: crate::SelectedColumns::All,
+        condition: crate::RowCondition::Tested(
+            crate::PlanExpression::And(crate::ExpressionPair {
+                left: Box::new(neq_kind("whitespace")),
+                right: Box::new(neq_kind("comment")),
+            })
+            .into(),
+        ),
+        count: crate::CountMark::Unmarked,
+        probe: crate::ProbeMark::Unmarked,
+    });
+    let elem_cols = [0.into(), 1.into()];
+    let recorder = instrumentation::recording::Recorder::default();
+    let mut work = builder::using_dictionary(
+        &[
+            (
+                &base_call,
+                &[PlanInput::Tree(TreeInput {
+                    catalog: ryo_relations::Relation::SyntaxTree,
+                    form: TreeForm::Elements,
+                    relation: 0.into(),
+                    slot: 0.into(),
+                    columns: &elem_cols,
+                })],
+            ),
+            (&select_call, &[PlanInput::Node(0.into())]),
+        ],
+        &[elem_shape],
+        Vec::new(),
+        recorder.clone(),
+        dict,
+    )
+    .expect("negative kind select binds");
+    work.input.grammar_kinds = TestTable::vocabulary(kind_words.iter().copied().map(Into::into));
+    work.input.extent = crate::NativeExtent::Whole;
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 5.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.token(1.into(), 0.into(), 0.into(), 1.into());
+    writer.token(2.into(), 0.into(), 1.into(), 2.into());
+    writer.token(3.into(), 0.into(), 2.into(), 3.into());
+    writer.leave_node(3.into());
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+
+    let crate::NodeTable::Materialized(result) =
+        builder::execute(&mut work).expect("negative kind select runs")
+    else {
+        panic!("expected surviving rows");
+    };
+    assert_eq!(
+        result.rows_as_words(),
+        vec![vec![0, kind_words[0]], vec![3, kind_words[3]]]
+    );
+    let snap = recorder.snapshot().expect("recorded");
+    let pts = &snap.threads[&std::thread::current().id()].points;
+    assert!(
+        !pts.contains_key("operators.kernel.base"),
+        "negative kind bucket scan must skip Base materialization"
+    );
 }

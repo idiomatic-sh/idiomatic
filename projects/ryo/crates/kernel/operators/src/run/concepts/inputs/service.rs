@@ -287,7 +287,7 @@ where
                     run.buffers,
                     run.inputs,
                     run.resources,
-                    native::Projection {
+                    crate::run::concepts::native_tables::schema::Projection {
                         writer: if matches!(bound.call, OperatorCall::Base(_)) {
                             WriterSlot::Output(owner)
                         } else {

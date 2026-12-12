@@ -52,6 +52,8 @@ pub(crate) struct StepRecipe {
     pub data: BoundOperation,
     /// Workers fork compiled matcher state once, on their first request.
     pub scope: RecipeScope,
+    /// Precompiled static `Select` execution plan built inline when the `StepRecipe` is bound.
+    pub select_plan: crate::kernels::concepts::select_plan::schema::CompiledSelectPlan,
 }
 
 impl AsRef<StepRecipe> for PreparedStep {

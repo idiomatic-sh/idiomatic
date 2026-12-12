@@ -200,18 +200,15 @@ where
     }
 }
 
-/// Choose the partner (second-evaluated) ordinal for a two-source `Select`, swapping evaluation
-/// order only when one side strictly dominates the other for short-circuiting or keyed probing:
-/// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
-/// 2. Unfiltered not-yet-filled provider relation on default-first side vs a selective non-heavy partner;
-/// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner;
-/// 4. Heavy pushable closed partition subgraph on default-first side vs a lighter selective partner.
-pub(crate) fn choose_pair_partner<S>(
+/// Choose the partner (second-evaluated) ordinal for a two-source `Select`, using precomputed
+/// bucket-filter hints when available to avoid per-call conjunct flattening.
+pub(crate) fn choose_pair_partner_with_hints<S>(
     program: &PreparedProgram,
     node: &BoundNode,
     buffers: &FileBuffers<S>,
     condition: &crate::compare::types::Scalar,
     probe: &ProbeMark,
+    bucket_hints: Option<[ryo_tree::Presence; 2]>,
 ) -> SourceOrdinal
 where
     S: Tables,
@@ -225,14 +222,24 @@ where
     {
         return default_partner;
     }
+    let bucket_for = |ordinal: SourceOrdinal| match bucket_hints {
+        Some(hints) => {
+            if hints.get(usize::from(ordinal)).copied() == Some(ryo_tree::Presence::Present) {
+                BucketFilter::Present
+            } else {
+                BucketFilter::Absent
+            }
+        }
+        None => has_bucket_filter(condition, ordinal),
+    };
     let first_raw_tree = is_tree_producer(program, node, default_first) == TreeProducer::RawTree
-        && has_bucket_filter(condition, default_first) == BucketFilter::Absent;
+        && bucket_for(default_first) == BucketFilter::Absent;
     let first_unfilled_rel = unfilled_relation_producer(program, node, buffers, default_first)
         == UnfilledRelation::Unfilled;
     let second_is_selective = p_second.heavy_traversal == TraversalCost::Light
         && (p_second.unfiltered_scan == ScanSelectivity::Selective
             || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
-                && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
+                && bucket_for(default_partner) == BucketFilter::Present));
     let first_much_heavier = p_first.probe_reachable
         == crate::prepare::types::ProbeReachability::HeavyPartition
         && p_first.subgraph_weight.0 >= p_second.subgraph_weight.0.saturating_mul(3).max(48);
@@ -246,6 +253,26 @@ where
     } else {
         default_partner
     }
+}
+
+/// Choose the partner (second-evaluated) ordinal for a two-source `Select`, swapping evaluation
+/// order only when one side strictly dominates the other for short-circuiting or keyed probing:
+/// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
+/// 2. Unfiltered not-yet-filled provider relation on default-first side vs a selective non-heavy partner;
+/// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner;
+/// 4. Heavy pushable closed partition subgraph on default-first side vs a lighter selective partner.
+#[cfg(test)]
+pub(crate) fn choose_pair_partner<S>(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    buffers: &FileBuffers<S>,
+    condition: &crate::compare::types::Scalar,
+    probe: &ProbeMark,
+) -> SourceOrdinal
+where
+    S: Tables,
+{
+    choose_pair_partner_with_hints(program, node, buffers, condition, probe, None)
 }
 
 /// Choose which input ordinal (`0` or `1`) to evaluate first for `AsOf` / `OrderedMatch`.

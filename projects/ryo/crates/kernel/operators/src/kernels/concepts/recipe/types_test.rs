@@ -8,6 +8,7 @@ fn wraps_and_borrows_step_recipe() {
         name: OperatorName::Base,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
+        select_plan: crate::kernels::concepts::select_plan::service::absent_select_plan(),
     });
     assert_eq!(step.as_ref().name, OperatorName::Base);
     step.as_mut().scope = RecipeScope::Worker;

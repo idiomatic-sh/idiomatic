@@ -539,7 +539,7 @@ fn run_no_rows_of_join(
     reaches: [ryo_table::KeyReach; 2],
 ) -> Vec<(u32, u32)> {
     use super::schema::{PairContext, PairPhase};
-    use super::service::run_pair_pushed;
+    use super::service::{BandPairTarget, run_pair_pushed};
     use crate::compare::schema::ScalarCell;
     use crate::compare::types::Scalar;
     use crate::operator_catalog::collections::operators::select::types::{
@@ -564,25 +564,36 @@ fn run_no_rows_of_join(
             Scalar::Column(1.into(), 1.into(), CellKind::Number),
         ],
     };
-    let columns = vec![
-        vec![lhs.column(0.into()), lhs.column(1.into())],
-        vec![rhs.column(0.into()), rhs.column(1.into())],
-    ];
+    let left_cols = [lhs.column(0.into()), lhs.column(1.into())];
+    let right_cols = [rhs.column(0.into()), rhs.column(1.into())];
+    let columns: [&[_]; 2] = [&left_cols, &right_cols];
     let ctx = PairContext {
         columns: &columns,
         bucketed: [None, None],
         phase: PairPhase::CrossFile,
         reaches,
+        sharing: [super::schema::SourceSharing::Shared; 2],
     };
     let mut eval =
         |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, crate::OperatorFault> {
             panic!("exact single-column equijoin requires no residual eval")
         };
     let mut pairs = Vec::new();
-    run_pair_pushed(&select, probe, lhs, rhs, ctx, &mut eval, &mut |pair, _| {
-        pairs.push((u32::from(pair[0]), u32::from(pair[1])));
-        Ok(())
-    })
+    run_pair_pushed(
+        BandPairTarget {
+            select: &select,
+            probe,
+            plan: None,
+        },
+        lhs,
+        rhs,
+        ctx,
+        &mut eval,
+        &mut |pair, _| {
+            pairs.push((u32::from(pair[0]), u32::from(pair[1])));
+            Ok(())
+        },
+    )
     .expect("cross-file equijoin succeeds");
     pairs
 }
@@ -668,4 +679,168 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
         ),
         want_semi
     );
+}
+
+#[derive(Clone, Copy)]
+struct ContiguousCol<'a>(&'a [ryo_table::CellWord]);
+
+impl ryo_table::ColumnRead for ContiguousCol<'_> {
+    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+        self.0[usize::try_from(u32::from(row)).expect("row fits usize")]
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Contiguous(self.0)
+    }
+}
+
+/// Contiguous single-file test table that panics on any `ColumnIndex` lookup (`rows_of`/`matching`/`find`).
+struct ContiguousNoIndexTable<'a> {
+    cols: Vec<&'a [ryo_table::CellWord]>,
+    kinds: Vec<CellKind>,
+    rows: usize,
+}
+
+impl ryo_table::StoredRead for ContiguousNoIndexTable<'_> {
+    fn width(&self) -> ryo_table::Count {
+        self.cols.len().into()
+    }
+    fn rows(&self) -> ryo_table::RowCount {
+        self.rows.into()
+    }
+    fn kind(&self, column: ryo_table::ColumnNumber) -> CellKind {
+        self.kinds[usize::try_from(u32::from(column)).expect("col fits usize")]
+    }
+    fn cell(
+        &self,
+        row: ryo_table::RowNumber,
+        column: ryo_table::ColumnNumber,
+    ) -> ryo_table::CellWord {
+        self.cols[usize::try_from(u32::from(column)).expect("col fits usize")]
+            [usize::try_from(u32::from(row)).expect("row fits usize")]
+    }
+}
+
+impl ryo_table::TableColumns for ContiguousNoIndexTable<'_> {
+    type Cursor<'a>
+        = ContiguousCol<'a>
+    where
+        Self: 'a;
+    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+        ContiguousCol(self.cols[usize::try_from(u32::from(column)).expect("col fits usize")])
+    }
+}
+
+impl ryo_table::TableRead for ContiguousNoIndexTable<'_> {
+    fn matching(
+        &self,
+        _: ryo_table::ColumnNumber,
+        _: ryo_table::CellWord,
+        _: &mut Vec<ryo_table::RowNumber>,
+    ) {
+        panic!("single-use linear scan must not invoke matching()")
+    }
+    fn rows_of(
+        &self,
+        _: ryo_table::ColumnNumber,
+        _: ryo_table::CellWord,
+    ) -> ryo_table::MatchedRows<'_> {
+        panic!("single-use linear scan must not invoke rows_of()")
+    }
+    fn find(
+        &self,
+        _: ryo_table::ColumnNumber,
+        _: ryo_table::CellWord,
+        _: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+    ) -> ryo_table::RowHit {
+        panic!("single-use linear scan must not invoke find()")
+    }
+}
+
+#[test]
+fn single_use_linear_scan_skips_index_build_and_ignores_null_keys() {
+    use super::schema::{PairContext, PairPhase, SourceSharing};
+    use super::service::{BandPairTarget, run_pair_pushed};
+    use crate::compare::schema::ScalarCell;
+    use crate::compare::types::Scalar;
+    use crate::operator_catalog::collections::operators::select::types::{
+        Candidates, Multiplicity, Selection,
+    };
+    use ryo_table::{CellWord, KeyReach, RowNumber, TableColumns as _};
+
+    // 2 driver rows x 1_000 single-use partner rows with a single-source equality filter and NULLs:
+    // Both the single-use filter AND the 2 x 1_000 join must scan linearly with ZERO index builds!
+    let driver_keys = [CellWord::from(42_u64), CellWord::from(u64::MAX)];
+    let driver_tags = [CellWord::from(1_u64), CellWord::from(2_u64)];
+    let mut partner_keys = vec![CellWord::from(99_u64); 1_000];
+    let mut partner_tags = vec![CellWord::from(0_u64); 1_000];
+    partner_keys[10] = CellWord::from(u64::MAX);
+    partner_tags[10] = CellWord::from(7_u64);
+    partner_keys[500] = CellWord::from(42_u64);
+    partner_tags[500] = CellWord::from(7_u64);
+    partner_keys[750] = CellWord::from(42_u64);
+    partner_tags[750] = CellWord::from(9_u64);
+
+    let lhs = ContiguousNoIndexTable {
+        cols: vec![&driver_keys, &driver_tags],
+        kinds: vec![CellKind::Number, CellKind::Number],
+        rows: driver_keys.len(),
+    };
+    let rhs = ContiguousNoIndexTable {
+        cols: vec![&partner_keys, &partner_tags],
+        kinds: vec![CellKind::Number, CellKind::Number],
+        rows: partner_keys.len(),
+    };
+    let select = Selection {
+        admission: None,
+        candidates: Candidates::Pair {
+            left: 0.into(),
+            right: 0.into(),
+        },
+        multiplicity: Multiplicity::All,
+        condition: Scalar::And(
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+                Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+            )),
+            Box::new(Scalar::Compare(
+                Comparator::Equal,
+                Box::new(Scalar::Column(1.into(), 1.into(), CellKind::Number)),
+                Box::new(Scalar::Value(CellKind::Number, 7_u64.into())),
+            )),
+        ),
+        values: vec![Scalar::Column(1.into(), 0.into(), CellKind::Number)],
+    };
+    let left_cols = [lhs.column(0.into()), lhs.column(1.into())];
+    let right_cols = [rhs.column(0.into()), rhs.column(1.into())];
+    let columns: [&[_]; 2] = [&left_cols, &right_cols];
+    let ctx = PairContext {
+        columns: &columns,
+        bucketed: [None, None],
+        phase: PairPhase::SingleFile,
+        reaches: [KeyReach::EveryPiece; 2],
+        sharing: [SourceSharing::SingleUse; 2],
+    };
+    let mut eval =
+        |_term: &Scalar, _rows: &[RowNumber]| -> Result<ScalarCell, crate::OperatorFault> {
+            panic!("flat checks should handle all predicates")
+        };
+    let mut matched = Vec::new();
+    run_pair_pushed(
+        BandPairTarget {
+            select: &select,
+            probe: &ProbeMark::Unmarked,
+            plan: None,
+        },
+        &lhs,
+        &rhs,
+        ctx,
+        &mut eval,
+        &mut |pair, _| {
+            matched.push((u32::from(pair[0]), u32::from(pair[1])));
+            Ok(())
+        },
+    )
+    .expect("single-use linear scan succeeds without building any index");
+    assert_eq!(matched, vec![(0, 500)]);
 }

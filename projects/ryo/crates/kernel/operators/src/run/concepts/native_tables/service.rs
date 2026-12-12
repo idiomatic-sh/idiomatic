@@ -1,4 +1,9 @@
 //! Read a projected relation directly from the current file's native syntax data.
+use super::schema::{
+    BucketMaterialize, BucketScan, BucketedTable, KindPredicate, ProjectOptions, Projection,
+    SourcePlace, TableRetention,
+};
+use crate::kernels::concepts::select_plan::schema::ALL_COLUMNS_MASK;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;
@@ -6,16 +11,8 @@ use crate::run::interface::PlanInputs;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent, TextCarriage};
 
 use ryo_symbols::Intern as _;
-use ryo_table::{CellWord, ColumnNumber, Count, Offset, Position, Shape, TableWrite as _, Tables};
+use ryo_table::{CellWord, ColumnNumber, Count, Offset, Position, TableWrite as _, Tables};
 use ryo_tree::{TokenText, TreeRead as _, TreeText as _};
-
-/// A place in the original input, measured in physical lines and bytes.
-struct SourcePlace {
-    /// Line number beginning at one.
-    line: Count,
-    /// Byte displacement from the line's start, beginning at zero.
-    column: Count,
-}
 
 /// CR, LF and CRLF each introduce one physical line.
 fn location(
@@ -55,19 +52,6 @@ fn symbol(resources: &mut impl Resources, bytes: ryo_symbols::TextBytes<'_>) -> 
     u64::from(u32::from(resources.symbols().intern(bytes))).into()
 }
 
-/// The prepared physical columns of one native relation.
-#[derive(Clone, Copy)]
-pub(crate) struct Projection<'a> {
-    /// Stable place of the projection in the prepared plan.
-    pub writer: crate::run::types::WriterSlot,
-    /// Declared output names, kinds, and their order.
-    pub shape: &'a Shape,
-    /// Native relation providing the values.
-    pub form: TreeForm,
-    /// Explicit source ordinals, or implicit leading columns when empty.
-    pub columns: &'a [ColumnNumber],
-}
-
 /// Slice sorted tree positions to the visible file extent.
 fn cut_positions(slice: &[Position], extent: NativeExtent, limit: Position) -> &[Position] {
     match extent {
@@ -80,21 +64,109 @@ fn cut_positions(slice: &[Position], extent: NativeExtent, limit: Position) -> &
     }
 }
 
-/// Parameters for a kind/field bucket scan over a native syntax tree relation.
-#[derive(Clone, Copy)]
-pub(crate) struct BucketScan<'a> {
-    /// Physical projection descriptor.
-    pub projection: Projection<'a>,
-    /// Visible tree extent (`Own` or `Whole`).
-    pub extent: NativeExtent,
-    /// Open file word written into file columns.
-    pub file: CellWord,
-    /// Source ordinal within the select predicate.
-    pub source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
-    /// Bound select condition to inspect for kind/field literal constraints.
-    pub condition: &'a crate::compare::types::Scalar,
-    /// Optional upper bound on total bucket rows when an upstream `Base` is already materialized.
-    pub max_bucket_rows: Option<Count>,
+/// Whether `projection` exposes physical column `physical`.
+pub(crate) fn projection_projects(
+    projection: Projection<'_>,
+    physical: ColumnNumber,
+) -> ryo_tree::Presence {
+    let width = ryo_table::table::service::columns(projection.shape).len();
+    let present = if projection.columns.is_empty() {
+        usize::try_from(u32::from(physical)).is_ok_and(|index| index < width)
+    } else {
+        projection.columns.contains(&physical)
+    };
+    if present {
+        ryo_tree::Presence::Present
+    } else {
+        ryo_tree::Presence::Absent
+    }
+}
+
+/// Whether a tree token span lies within `source`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpanValidity {
+    /// Byte slice `start..end` is valid inside `source`.
+    Valid,
+    /// Span endpoints overflow or lie outside `source`.
+    Invalid,
+}
+
+/// Validate that `[start, end)` indexes a valid slice of `source`.
+#[inline]
+fn span_in_bounds(
+    start: Offset,
+    end: Offset,
+    source: crate::run::concepts::resources::types::OpenFileBytes<'_>,
+) -> SpanValidity {
+    let bytes = <&[u8]>::from(source);
+    match (
+        usize::try_from(u32::from(start)),
+        usize::try_from(u32::from(end)),
+    ) {
+        (Ok(start), Ok(end)) if bytes.get(start..end).is_some() => SpanValidity::Valid,
+        _ => SpanValidity::Invalid,
+    }
+}
+
+/// Validate that every `TextCarriage::Carries` element in `extent` has an in-bounds span,
+/// caching the per-file result in `FileBuffers::tree_spans_valid`.
+pub(crate) fn validate_tree_text_spans<S>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &impl PlanInputs<S>,
+    resources: &impl Resources,
+    extent: NativeExtent,
+) -> Result<(), OperatorFault>
+where
+    S: Tables,
+{
+    use crate::run::types::TreeSpanValidity;
+    let slot = match extent {
+        NativeExtent::Own => 0_usize,
+        NativeExtent::Whole => 1_usize,
+        NativeExtent::Filled => return Ok(()),
+    };
+    let current = buffers
+        .as_ref()
+        .tree_spans_valid
+        .get(slot)
+        .copied()
+        .unwrap_or_default();
+    match current {
+        TreeSpanValidity::Valid => return Ok(()),
+        TreeSpanValidity::Invalid => return Err(OperatorFault::InvalidSpan),
+        TreeSpanValidity::Unchecked => {}
+    }
+    let tree = inputs.tree();
+    let limit = match extent {
+        NativeExtent::Own => tree.own_end(),
+        NativeExtent::Whole => Position::from(
+            u32::try_from(usize::from(tree.element_count()))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        ),
+        NativeExtent::Filled => return Ok(()),
+    };
+    let source = resources.source();
+    let text_kinds = inputs.text_kinds();
+    for kind in ryo_tree::tree_read::service::kinds(tree.kinds_present()) {
+        if text_kinds.get(usize::from(u16::from(kind))) != Some(&TextCarriage::Carries) {
+            continue;
+        }
+        for &pos in cut_positions(tree.ids_of_kind(kind), extent, limit) {
+            if matches!(tree.decoded_of(pos), TokenText::AsWritten) {
+                let range = tree.span_of(pos);
+                if span_in_bounds(range.start, range.end, source) == SpanValidity::Invalid {
+                    if let Some(entry) = buffers.as_mut().tree_spans_valid.get_mut(slot) {
+                        *entry = TreeSpanValidity::Invalid;
+                    }
+                    return Err(OperatorFault::InvalidSpan);
+                }
+            }
+        }
+    }
+    if let Some(entry) = buffers.as_mut().tree_spans_valid.get_mut(slot) {
+        *entry = TreeSpanValidity::Valid;
+    }
+    Ok(())
 }
 
 /// Collect the matching ordered tree position slices for a kind or field bucket scan.
@@ -170,22 +242,131 @@ where
     Ok(Some(slices))
 }
 
-/// Bucket-materialized table paired with the logical column already filtered by the tree bucket index.
-pub(crate) struct BucketedTable<T> {
-    /// Temporary table holding only the matching bucket rows.
-    pub table: T,
-    /// Logical column whose positive literal constraints are already satisfied.
-    pub column: ColumnNumber,
+/// Extract pure single-column grammar-kind predicates (`Test`, `NotEqual`, negative `MemberSet`).
+fn extract_kind_predicates<'a>(
+    conjuncts: &[&'a crate::compare::types::Scalar],
+    source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    logical_column: ColumnNumber,
+) -> Vec<KindPredicate<'a>> {
+    use crate::compare::types::{Comparator, Membership, Scalar};
+    use ryo_table::CellKind;
+    let is_target = |expr: &Scalar| {
+        matches!(
+            expr,
+            Scalar::Column(src, col, CellKind::Symbol)
+                if *src == source_ordinal && *col == logical_column
+        )
+    };
+    let mut preds = Vec::new();
+    for &conj in conjuncts {
+        match conj {
+            Scalar::Test(cmp, left, scope) if is_target(left) => {
+                preds.push(KindPredicate::Test(cmp, *scope));
+            }
+            Scalar::Compare(Comparator::NotEqual, lhs, rhs) => {
+                if is_target(lhs)
+                    && let Scalar::Value(CellKind::Symbol, word) = rhs.as_ref()
+                {
+                    preds.push(KindPredicate::NotEqual(*word));
+                } else if is_target(rhs)
+                    && let Scalar::Value(CellKind::Symbol, word) = lhs.as_ref()
+                {
+                    preds.push(KindPredicate::NotEqual(*word));
+                } else {
+                    // Not a symbol-literal inequality against the target kind column.
+                }
+            }
+            Scalar::MemberSet(left, CellKind::Symbol, set, membership)
+                if is_target(left)
+                    && matches!(membership, Membership::Outside | Membership::OutsidePresent) =>
+            {
+                preds.push(KindPredicate::MemberSet(set, *membership));
+            }
+            Scalar::Column(..)
+            | Scalar::Value(..)
+            | Scalar::Compare(..)
+            | Scalar::And(..)
+            | Scalar::Or(..)
+            | Scalar::Not(_)
+            | Scalar::Member(..)
+            | Scalar::MemberSet(..)
+            | Scalar::Test(..)
+            | Scalar::RejectedPattern(..)
+            | Scalar::Call(..) => {}
+        }
+    }
+    preds
 }
 
-/// Outcome of scanning a native syntax tree kind/field bucket.
-pub(crate) enum BucketMaterialize<T> {
-    /// At least one matching tree position was materialized into a bucketed table.
-    Matched(BucketedTable<T>),
-    /// Bucket scan succeeded with zero matching positions (no table allocated).
-    Empty,
-    /// Predicate or budget was ineligible for bucket scanning; fall back to standard input.
-    Declined,
+/// Evaluate grammar-kind predicates against `tree.kinds_present()` and collect matching slices.
+fn kind_predicate_slices<'a, S, P>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &'a P,
+    resources: &mut impl Resources,
+    extent: NativeExtent,
+    preds: &[KindPredicate<'_>],
+) -> Result<Option<Vec<&'a [Position]>>, OperatorFault>
+where
+    S: Tables,
+    P: PlanInputs<S>,
+    P::Tree: 'a,
+{
+    use crate::compare::schema::ScalarCell;
+    use crate::compare::service::{evaluate_member_set, test_scalar, verdict};
+    use crate::compare::types::PredicateOutcome;
+    use ryo_table::CellKind;
+    let tree = inputs.tree();
+    let kind_words = inputs.kind_words();
+    if ryo_tree::tree_read::service::kinds(tree.kinds_present())
+        .any(|code| usize::from(u16::from(code)) >= kind_words.len())
+    {
+        return Err(OperatorFault::Unbound);
+    }
+    let limit = match extent {
+        NativeExtent::Own => tree.own_end(),
+        NativeExtent::Whole => Position::from(
+            u32::try_from(usize::from(tree.element_count()))
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?,
+        ),
+        NativeExtent::Filled => return Ok(None),
+    };
+    let mut slices = Vec::new();
+    for code in ryo_tree::tree_read::service::kinds(tree.kinds_present()) {
+        let Some(&word) = kind_words.get(usize::from(u16::from(code))) else {
+            return Err(OperatorFault::Unbound);
+        };
+        let cell = ScalarCell(CellKind::Symbol, word);
+        let holds = preds.iter().all(|pred| match pred {
+            KindPredicate::Test(cmp, scope) => {
+                verdict(test_scalar(
+                    cmp,
+                    cell,
+                    *scope,
+                    Some(&mut buffers.as_mut().answers),
+                    resources,
+                )) == PredicateOutcome::Holds
+            }
+            KindPredicate::NotEqual(val) => {
+                u64::from(word) != u64::MAX && u64::from(*val) != u64::MAX && word != *val
+            }
+            KindPredicate::MemberSet(set, membership) => {
+                verdict(evaluate_member_set(
+                    cell,
+                    CellKind::Symbol,
+                    set,
+                    *membership,
+                    resources,
+                )) == PredicateOutcome::Holds
+            }
+        });
+        if holds {
+            let slice = cut_positions(tree.ids_of_kind(code), extent, limit);
+            if !slice.is_empty() {
+                slices.push(slice);
+            }
+        }
+    }
+    Ok(Some(slices))
 }
 
 /// Validate that a native [`Projection`] matches the physical width of its [`TreeForm`].
@@ -211,6 +392,76 @@ pub(crate) fn validate_projection(projection: Projection<'_>) -> Result<Count, O
     Ok(width.into())
 }
 
+/// Resolve the logical column ordinal corresponding to `Elements.kind` or `Edges.field`.
+fn logical_bucket_column(projection: Projection<'_>) -> Option<ColumnNumber> {
+    let target_physical: ColumnNumber = match projection.form {
+        TreeForm::Elements => 1_u32.into(),
+        TreeForm::Edges => 3_u32.into(),
+        TreeForm::Places | TreeForm::TokenLinks => return None,
+    };
+    let width = ryo_table::table::service::columns(projection.shape).len();
+    if projection.columns.is_empty() {
+        let idx = usize::try_from(u32::from(target_physical)).unwrap_or(usize::MAX);
+        (idx < width).then_some(target_physical)
+    } else if let Some(pos) = projection
+        .columns
+        .iter()
+        .position(|&col| col == target_physical)
+        && let Ok(col) = u32::try_from(pos)
+    {
+        Some(ColumnNumber::from(col))
+    } else {
+        None
+    }
+}
+
+/// Project one or more sorted position slices into a temporary native table.
+fn project_bucket_slices<S>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &impl PlanInputs<S>,
+    resources: &mut impl Resources,
+    projection: Projection<'_>,
+    options: ProjectOptions,
+    slices: &[&[Position]],
+) -> Result<Option<S::Table>, OperatorFault>
+where
+    S: Tables,
+{
+    match slices {
+        [] => {
+            let _width = validate_projection(projection)?;
+            Ok(None)
+        }
+        [only] => project_with(
+            buffers,
+            inputs,
+            resources,
+            projection,
+            options,
+            only.iter().copied().map(Ok),
+        )
+        .map(Some),
+        many => {
+            let total: usize = many.iter().map(|slice| slice.len()).sum();
+            let mut merged = Vec::with_capacity(total);
+            for slice in many {
+                merged.extend_from_slice(slice);
+            }
+            merged.sort_unstable();
+            merged.dedup();
+            project_with(
+                buffers,
+                inputs,
+                resources,
+                projection,
+                options,
+                merged.into_iter().map(Ok),
+            )
+            .map(Some)
+        }
+    }
+}
+
 /// Materialize only the matching kind or field buckets of a native tree relation when `condition`
 /// constrains `syntax-tree.kind` or `syntax-child.field` to a finite set of literal spellings.
 pub(crate) fn materialize_bucket<S>(
@@ -232,38 +483,39 @@ where
         source_ordinal,
         condition,
         max_bucket_rows,
+        used_columns,
     } = scan;
     if has_fallible(condition) == Fallibility::Fallible {
         return Ok(BucketMaterialize::Declined);
     }
-    let target_physical: ColumnNumber = match projection.form {
-        TreeForm::Elements => 1_u32.into(),
-        TreeForm::Edges => 3_u32.into(),
-        TreeForm::Places | TreeForm::TokenLinks => return Ok(BucketMaterialize::Declined),
-    };
-    let width = ryo_table::table::service::columns(projection.shape).len();
-    let logical_column = if projection.columns.is_empty() {
-        let idx = usize::try_from(u32::from(target_physical)).unwrap_or(usize::MAX);
-        (idx < width).then_some(target_physical)
-    } else if let Some(pos) = projection
-        .columns
-        .iter()
-        .position(|&col| col == target_physical)
-        && let Ok(col) = u32::try_from(pos)
-    {
-        Some(ColumnNumber::from(col))
-    } else {
-        None
-    };
-    let Some(logical_column) = logical_column else {
+    let Some(logical_column) = logical_bucket_column(projection) else {
         return Ok(BucketMaterialize::Declined);
     };
     let mut conjuncts = Vec::new();
     flatten_conjuncts(condition, &mut conjuncts);
-    let Some(required) = required_column_words(&conjuncts, source_ordinal, logical_column) else {
-        return Ok(BucketMaterialize::Declined);
-    };
-    let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {
+    let (slices, satisfied_col) = if let Some(required) =
+        required_column_words(&conjuncts, source_ordinal, logical_column)
+    {
+        let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)?
+        else {
+            return Ok(BucketMaterialize::Declined);
+        };
+        (slices, Some(logical_column))
+    } else if projection.form == TreeForm::Elements {
+        let preds = extract_kind_predicates(&conjuncts, source_ordinal, logical_column);
+        if preds.is_empty() {
+            return Ok(BucketMaterialize::Declined);
+        }
+        let _width = validate_projection(projection)?;
+        if projection_projects(projection, 2.into()) == ryo_tree::Presence::Present {
+            validate_tree_text_spans(buffers, inputs, resources, extent)?;
+        }
+        let Some(slices) = kind_predicate_slices(buffers, inputs, resources, extent, &preds)?
+        else {
+            return Ok(BucketMaterialize::Declined);
+        };
+        (slices, None)
+    } else {
         return Ok(BucketMaterialize::Declined);
     };
     if let Some(budget) = max_bucket_rows {
@@ -272,41 +524,18 @@ where
             return Ok(BucketMaterialize::Declined);
         }
     }
-    let table = match slices.as_slice() {
-        [] => {
-            let _width = validate_projection(projection)?;
-            return Ok(BucketMaterialize::Empty);
-        }
-        [only] => project(
-            buffers,
-            inputs,
-            resources,
-            projection,
-            file,
-            only.iter().copied().map(Ok),
-        )?,
-        many => {
-            let total: usize = many.iter().map(|slice| slice.len()).sum();
-            let mut merged = Vec::with_capacity(total);
-            for slice in many {
-                merged.extend_from_slice(slice);
-            }
-            merged.sort_unstable();
-            merged.dedup();
-            project(
-                buffers,
-                inputs,
-                resources,
-                projection,
-                file,
-                merged.into_iter().map(Ok),
-            )?
-        }
+    let options = ProjectOptions {
+        file,
+        used_columns,
+        retention: TableRetention::Temporary,
     };
-    Ok(BucketMaterialize::Matched(BucketedTable {
-        table,
-        column: logical_column,
-    }))
+    match project_bucket_slices(buffers, inputs, resources, projection, options, &slices)? {
+        None => Ok(BucketMaterialize::Empty),
+        Some(table) => Ok(BucketMaterialize::Matched(BucketedTable {
+            table,
+            column: satisfied_col,
+        })),
+    }
 }
 
 /// Project only the requested physical columns. Text interning can borrow a decoded spelling from
@@ -355,6 +584,38 @@ pub(crate) fn project<S>(
 where
     S: Tables,
 {
+    project_with(
+        buffers,
+        inputs,
+        resources,
+        projection,
+        ProjectOptions {
+            file,
+            used_columns: ALL_COLUMNS_MASK,
+            retention: TableRetention::Temporary,
+        },
+        positions,
+    )
+}
+
+/// Write projected rows, skipping text interning for unreferenced `Elements.text` columns when
+/// `options.used_columns` proves those logical columns are never read by the consumer.
+pub(crate) fn project_with<S>(
+    buffers: &mut FileBuffers<S>,
+    inputs: &impl PlanInputs<S>,
+    resources: &mut impl Resources,
+    projection: Projection<'_>,
+    options: ProjectOptions,
+    positions: impl ExactSizeIterator<Item = Result<Position, OperatorFault>>,
+) -> Result<S::Table, OperatorFault>
+where
+    S: Tables,
+{
+    let ProjectOptions {
+        file,
+        used_columns,
+        retention,
+    } = options;
     let Projection {
         writer,
         shape,
@@ -387,7 +648,26 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                     .into(),
             };
-            let word = native_word(buffers, inputs, resources, form, at, physical, file)?;
+            let skip_text = form == TreeForm::Elements
+                && u32::from(physical) == 2
+                && ordinal < 64
+                && (used_columns.0 & (1_u64 << ordinal)) == 0;
+            let word = if skip_text {
+                let kind = usize::from(u16::from(tree.kind_of(at)));
+                if inputs.text_kinds().get(kind) == Some(&TextCarriage::Carries)
+                    && matches!(tree.decoded_of(at), TokenText::AsWritten)
+                {
+                    let range = tree.span_of(at);
+                    if span_in_bounds(range.start, range.end, resources.source())
+                        == SpanValidity::Invalid
+                    {
+                        return Err(OperatorFault::InvalidSpan);
+                    }
+                }
+                CellWord::from(0_u64)
+            } else {
+                native_word(buffers, inputs, resources, form, at, physical, file)?
+            };
             field.push(word);
         }
         Ok(())
@@ -403,7 +683,9 @@ where
         buffers.as_mut().store.release(table);
         return Err(fault);
     }
-    buffers.as_mut().temporaries.push(table.clone());
+    if retention == TableRetention::Temporary {
+        buffers.as_mut().temporaries.push(table.clone());
+    }
     Ok(table)
 }
 

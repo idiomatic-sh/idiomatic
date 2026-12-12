@@ -13,7 +13,7 @@ use crate::tables::concepts::worker_column::service::{self as column_service, Co
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::constants::{MAX_SPARE_COLUMN_CAP, NULL_WORD};
+use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;
 use ryo_table::table::service::{columns as shape_columns, run_word};
 use ryo_table::{
@@ -59,11 +59,12 @@ impl<P: ColumnPool, I> WorkerContext<P, I> {
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPool`, dropping
-    /// zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) directly.
+    /// zero-capacity and giant outlier columns (`capacity > max_fill_spare_cap`) directly.
     pub(crate) fn return_fill_columns(&self, mut columns: Vec<Vec<CellWord>>) {
+        let max_cap = usize::from(self.rooms.max_fill_spare_cap());
         columns.retain(|column| {
             let cap = column.capacity();
-            cap > 0 && cap <= MAX_SPARE_COLUMN_CAP
+            cap > 0 && cap <= max_cap
         });
         if columns.is_empty() {
             return;

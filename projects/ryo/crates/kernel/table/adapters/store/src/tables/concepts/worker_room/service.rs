@@ -12,28 +12,44 @@ use crate::tables::concepts::packed_words::service::{self as words_service, rand
 use crate::tables::concepts::packed_words::types::{
     OriginId, SequenceNumber, StoredWords, Words, WordsId,
 };
-use crate::tables::constants::NULL_WORD;
+use crate::tables::constants::{
+    MAX_DISTINCT_SCRATCH_CAP, MAX_INDEX_SPARE_ROWS, MAX_KEY_SCRATCH, MAX_KEY_SCRATCH_CAP,
+    MAX_SPARE_COLUMN_CAP, MIN_DISTINCT_SCRATCH_CAP, MIN_INDEX_SPARE_ROWS, MIN_KEY_SCRATCH,
+    MIN_KEY_SCRATCH_CAP, MIN_SPARE_COLUMN_CAP, NULL_WORD,
+};
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::service::columns;
 use ryo_table::{
     CellWord, ColumnNumber, Count, FileRenumbering, MatchedRows, RowCount, RowHit, RowNumber,
-    Shape, WordRenumbering,
+    Shape, WordRenumbering, WorkerShare,
 };
 use std::cell::{OnceCell, RefMut};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Maximum number of sorted key scratch vectors kept per worker room.
-const MAX_KEY_SCRATCH: usize = 16;
-/// Maximum retained capacity of a single recycled key scratch vector (64K cells = 512 KiB).
-const MAX_KEY_SCRATCH_CAP: usize = 65_536;
 /// Threshold above which dead weak `PieceBlock` entries are pruned before growing the cache map.
 const PIECE_BLOCK_PRUNE_THRESHOLD: usize = 1024;
 
 impl Default for RoomId {
     fn default() -> Self {
         Self(random_origin_id().0)
+    }
+}
+
+impl Default for WorkerRoom {
+    fn default() -> Self {
+        Self {
+            room_id: RoomId::default(),
+            share: WorkerShare(Count::from(1)),
+            next_id: std::cell::Cell::default(),
+            index_spare: std::cell::RefCell::default(),
+            piece_blocks: std::cell::RefCell::default(),
+            empty_packs: std::cell::RefCell::default(),
+            schemas: std::cell::RefCell::default(),
+            distinct: std::cell::RefCell::default(),
+            key_scratch: std::cell::RefCell::default(),
+        }
     }
 }
 
@@ -177,6 +193,16 @@ impl<I> RoomService<I> {
         let mut vector = self.room.key_scratch.borrow_mut().pop().unwrap_or_default();
         vector.clear();
         vector
+    }
+
+    /// Returns the share-scaled retained capacity ceiling for `DistinctScratch` buffers.
+    pub(crate) fn max_distinct_scratch_cap(&self) -> Count {
+        self.room.max_distinct_scratch_cap()
+    }
+
+    /// Returns the share-scaled retained capacity ceiling for returned fill columns.
+    pub(crate) fn max_fill_spare_cap(&self) -> Count {
+        self.room.max_fill_spare_cap()
     }
 }
 
@@ -330,15 +356,57 @@ impl<I: Instruments> RoomService<I> {
 }
 
 impl WorkerRoom {
+    /// Creates a worker room whose retained scratch caps scale inversely with `share`.
+    #[must_use = "discarding the worker room drops its scratch state"]
+    pub(crate) fn with_share(share: WorkerShare) -> Self {
+        Self {
+            share,
+            ..Self::default()
+        }
+    }
+
+    /// Active worker concurrency count clamped to at least one.
+    fn workers(&self) -> Count {
+        Count::from(usize::from(self.share.0).max(1))
+    }
+
+    /// Share-scaled maximum number of recycled key scratch vectors retained in this room.
+    pub(crate) fn max_key_scratch(&self) -> Count {
+        Count::from((MAX_KEY_SCRATCH / usize::from(self.workers())).max(MIN_KEY_SCRATCH))
+    }
+
+    /// Share-scaled maximum retained capacity of one recycled key scratch vector.
+    pub(crate) fn max_key_scratch_cap(&self) -> Count {
+        Count::from((MAX_KEY_SCRATCH_CAP / usize::from(self.workers())).max(MIN_KEY_SCRATCH_CAP))
+    }
+
+    /// Share-scaled maximum retained capacity for `DistinctScratch` buffers.
+    pub(crate) fn max_distinct_scratch_cap(&self) -> Count {
+        Count::from(
+            (MAX_DISTINCT_SCRATCH_CAP / usize::from(self.workers())).max(MIN_DISTINCT_SCRATCH_CAP),
+        )
+    }
+
+    /// Share-scaled maximum table row count allowed to reuse `index_spare`.
+    pub(crate) fn max_index_spare_rows(&self) -> Count {
+        Count::from((MAX_INDEX_SPARE_ROWS / usize::from(self.workers())).max(MIN_INDEX_SPARE_ROWS))
+    }
+
+    /// Share-scaled maximum capacity retained when returning fill columns to the pool.
+    pub(crate) fn max_fill_spare_cap(&self) -> Count {
+        Count::from((MAX_SPARE_COLUMN_CAP / usize::from(self.workers())).max(MIN_SPARE_COLUMN_CAP))
+    }
+
     /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
     /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
     pub(crate) fn return_key_scratch(&self, mut vector: Vec<CellWord>) {
-        if vector.capacity() == 0 || vector.capacity() > MAX_KEY_SCRATCH_CAP {
+        let max_cap = usize::from(self.max_key_scratch_cap());
+        if vector.capacity() == 0 || vector.capacity() > max_cap {
             return;
         }
         vector.clear();
         let mut cache = self.key_scratch.borrow_mut();
-        if cache.len() < MAX_KEY_SCRATCH {
+        if cache.len() < usize::from(self.max_key_scratch()) {
             cache.push(vector);
         }
     }

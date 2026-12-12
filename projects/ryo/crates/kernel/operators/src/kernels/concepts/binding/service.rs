@@ -350,6 +350,10 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
             bind_item(operation, inputs, symbols)
         };
         instruments_of(self).leave(start, &[]);
-        Ok(select_kernel::wrap_step(name, data?))
+        Ok(select_kernel::wrap_step(
+            name,
+            data?,
+            ryo_table::Count::from(inputs.len()),
+        ))
     }
 }

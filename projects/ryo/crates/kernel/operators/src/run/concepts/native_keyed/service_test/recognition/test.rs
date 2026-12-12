@@ -2,7 +2,8 @@
 #![cfg(test)]
 use super::super::TREE_PROBE;
 use crate::compare::types::Scalar;
-use crate::run::concepts::native_keyed::service::{Probe, lookup};
+use crate::run::concepts::native_keyed::schema::Probe;
+use crate::run::concepts::native_keyed::service::lookup;
 use crate::{Comparator, TreeForm};
 use ryo_table::CellKind;
 
