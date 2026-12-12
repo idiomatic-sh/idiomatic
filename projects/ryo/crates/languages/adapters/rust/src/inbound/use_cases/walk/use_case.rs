@@ -27,6 +27,7 @@ use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, TapeTexts};
 use crate::types::RustPoint;
+use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Builders as _, BuildersService, Connection as _, ConnectionService, Count, CountName, Elements,
@@ -313,8 +314,11 @@ where
         if self.elements_ready == Flag::Raised {
             return;
         }
-        let mut table_builder =
-            BuildersService.table_builder(self.view.elements, self.view.symbols, self.view.source);
+        let mut table_builder = TableBuilderService::new(self.instruments).table_builder(
+            self.view.elements,
+            self.view.symbols,
+            self.view.source,
+        );
         for diagnostic in self.tree.diagnostics() {
             BuildersService.diagnose(
                 &mut table_builder,

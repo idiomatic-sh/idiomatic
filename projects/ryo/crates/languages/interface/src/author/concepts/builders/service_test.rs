@@ -264,3 +264,59 @@ fn diagnostics_retain_metadata_and_reset_between_sources() {
         "validation diagnostic metadata matches"
     );
 }
+
+#[test]
+fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
+    use crate::author::concepts::names::{interface::Names as _, service::NamesService};
+    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let old = ByteSlice::from(&b"old"[..]);
+    let source = ByteSlice::from(&b"new"[..]);
+    let start = Offset::from(0_u32);
+    let end = Offset::from(3_u32);
+    let mut dirty = BuildersService.table_builder(&mut elements, &mut symbols, old);
+    BuildersService.enter_node(&mut dirty, KindBits::from(2_u16), start);
+    BuildersService.token(&mut dirty, KindBits::from(3_u16), start, end);
+    BuildersService.diagnose(&mut dirty, ReportText::from("old error"), start, end);
+    let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
+    let mut fresh = super::service::TableBuilderService::new(&kit).table_builder(
+        &mut elements,
+        &mut symbols,
+        source,
+    );
+    BuildersService.token(&mut fresh, KindBits::from(7_u16), start, end);
+    assert_eq!(
+        ElementReadsService.positions(&elements).count(),
+        1,
+        "old open node and token cleared"
+    );
+    assert_eq!(
+        usize::from(ElementReadsService.diagnostic_count(&elements)),
+        0,
+        "old diagnostics cleared"
+    );
+    assert_eq!(
+        usize::from(NamesService.name_count(&symbols)),
+        1,
+        "old symbols cleared"
+    );
+    let at = Position::from(0_u32);
+    assert_eq!(
+        ElementReadsService.kind_at(&elements, at),
+        KindBits::from(7_u16),
+        "new kind"
+    );
+    assert_eq!(
+        SymbolTableService.text_of(&symbols, source, ElementReadsService.text_at(&elements, at)),
+        SymbolText::Text(NameText::from("new")),
+        "new spelling"
+    );
+    assert_eq!(
+        *kit.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [instrumentation::PointName::from(
+            "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder"
+        )],
+        "one table initialization through the requesting worker"
+    );
+}

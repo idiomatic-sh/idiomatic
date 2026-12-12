@@ -78,6 +78,10 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/indexed_note/case.toml"),
     )?;
+    suite.run::<author_requests::ReopenReplay>(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/reopen_table/case.toml"),
+    )?;
     suite.run::<author_requests::AdoptionReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/adoption/case.toml"),

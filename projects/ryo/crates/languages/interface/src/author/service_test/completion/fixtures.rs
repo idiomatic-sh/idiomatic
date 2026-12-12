@@ -119,3 +119,31 @@ pub(super) fn name_field(
         *slot = symbol;
     }
 }
+
+/// Record author operations offered to a selecting observer, rejecting ordinary nested spans.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LeafLog(
+    pub(crate) std::sync::Arc<std::sync::Mutex<Vec<instrumentation::PointName>>>,
+);
+
+impl instrumentation::Instruments for LeafLog {
+    type Start = ();
+    fn enter(&self, _point: instrumentation::PointName) {
+        panic!("unexpected unconditional author clock")
+    }
+    fn leave(&self, (): Self::Start, _counts: &[instrumentation::MeasurementCount]) {
+        panic!("unexpected unconditional author completion")
+    }
+    fn outcome(&self, _point: instrumentation::PointName, _outcome: instrumentation::OutcomeName) {}
+    fn measure_leaf<T>(
+        &self,
+        point: instrumentation::PointName,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(point);
+        operation()
+    }
+}

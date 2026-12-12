@@ -28,6 +28,39 @@ use std::fmt::Write as _;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BuildersService;
 
+/// Open a file table on the worker hydrating the walk.
+#[derive(Debug)]
+pub struct TableBuilderService<'i, I: instrumentation::Instruments> {
+    /// Borrowed from the current walk.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> TableBuilderService<'i, I> {
+    /// Bind table initialization to this worker.
+    #[must_use = "use the bound service to open the table"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Clear the previous file's table and symbols and lend a writer over the new source.
+    #[must_use = "the builder writes the new file"]
+    pub fn table_builder<'a>(
+        &self,
+        elements: &'a mut Elements,
+        symbols: &'a mut Symbols,
+        source: ByteSlice<'a>,
+    ) -> TableBuilder<'a> {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TableBuilderService.table_builder)
+            )),
+            || BuildersService.table_builder(elements, symbols, source),
+        )
+    }
+}
+
 impl std::fmt::Write for DecodedBuffer<'_> {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         self.0.extend_from_slice(s.as_bytes());

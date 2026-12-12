@@ -169,6 +169,113 @@ fn authored_host<'a>(
     builder
 }
 
+use ryo_language::author::concepts::builders::service::TableBuilderService;
+use ryo_language::{Names as _, NamesService, ReportText};
+
+/// Time only opening the new table. A subsequent write exposes retained rows and stale symbol slots.
+pub(crate) struct ReopenReplay;
+
+impl ReplayCase<RecordingKit> for ReopenReplay {
+    const OPERATION: OperationId = OperationId::new("language.builders.reopen");
+    type Prepared = (Elements, Symbols, [u8; 3], ComponentKit);
+    type Expected = ([u8; 6], Vec<u8>);
+    type Output<'a> = (&'a Elements, &'a Symbols, &'a [u8]);
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let mut elements = Elements::default();
+        let mut symbols = Symbols::default();
+        let old = capture
+            .file("old.txt")?
+            .try_into()
+            .map_err(|error| ReplayError::new(format!("old token request {error}")))?;
+        let mut previous = authored_host(&mut elements, &mut symbols, old);
+        BuildersService.diagnose(
+            &mut previous,
+            ReportText::from("old error"),
+            Offset::from(0_u32),
+            Offset::from(3_u32),
+        );
+        if usize::from(ElementReadsService.diagnostic_count(&elements)) != 1
+            || usize::from(NamesService.name_count(&symbols)) != 3
+            || ElementReadsService.positions(&elements).count() != 6
+        {
+            return Err(ReplayError::new(
+                "expected a diagnosed table with three token spellings",
+            ));
+        }
+        let source = capture
+            .file("source.txt")?
+            .try_into()
+            .map_err(|error| ReplayError::new(format!("new token request {error}")))?;
+        let expected = capture
+            .file("state.bin")?
+            .try_into()
+            .map_err(|error| ReplayError::new(format!("table state {error}")))?;
+        let kit = kit.at_point(
+            "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder",
+        );
+        Ok(Preparation {
+            prepared: (elements, symbols, source, kit),
+            expected: (expected, capture.file("token.txt")?.to_vec()),
+        })
+    }
+
+    fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let mut writer = TableBuilderService::new(kit).table_builder(
+            elements,
+            symbols,
+            ByteSlice::from(source.as_slice()),
+        );
+        BuildersService.token(
+            &mut writer,
+            KindBits::from(7_u16),
+            Offset::from(0_u32),
+            Offset::from(3_u32),
+        );
+        (elements, symbols, source.as_slice())
+    }
+    fn verify<'a>(
+        (state, expected): &Self::Expected,
+        (elements, symbols, source): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let at = Position::from(0_u32);
+        let [rows, diagnostics, names, kind, start, end] = *state;
+        checks.check(
+            "fresh-table",
+            (ElementReadsService.positions(elements).count() == usize::from(rows)
+                && usize::from(ElementReadsService.diagnostic_count(elements))
+                    == usize::from(diagnostics)
+                && usize::from(NamesService.name_count(symbols)) == usize::from(names)
+                && ElementReadsService.kind_at(elements, at) == KindBits::from(u16::from(kind))
+                && ElementReadsService.start_at(elements, at) == Offset::from(u32::from(start))
+                && ElementReadsService.end_at(elements, at) == Offset::from(u32::from(end)))
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("unexpected retained state or token columns")),
+        );
+        let text = SymbolTableService.text_of(
+            symbols,
+            ByteSlice::from(source),
+            ElementReadsService.text_at(elements, at),
+        );
+        checks.check(
+            "token-text",
+            match text {
+                SymbolText::Text(value) if <&str>::from(value).as_bytes() == expected => Ok(()),
+                other @ (SymbolText::Text(_) | SymbolText::NoBytes | SymbolText::NotUtf8) => Err(
+                    ReplayError::new(format!("unexpected reopened token {other:?}")),
+                ),
+            },
+        );
+    }
+}
+
 /// Only adoption is timed. The subsequent write exposes the parent and next child ordinal.
 pub(crate) struct AdoptionReplay;
 
