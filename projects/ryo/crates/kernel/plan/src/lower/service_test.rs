@@ -370,3 +370,72 @@ emit j subject \"file\" key(\"span\");";
         StepNumber::from(0_usize),
     );
 }
+
+#[test]
+fn lowering_a_union_chain_keeps_only_distinct_reachable_inputs_and_one_emit() {
+    let query = r#"
+let a = select id, file, span from "syntax-tree" where kind = "alpha-root";
+let b = select id, file, span from "syntax-tree" where kind = "alpha-item";
+let c = select id, file, span from "syntax-tree" where kind = "alpha-call";
+let pair = union(left=a, right=b);
+let triple = union(left=pair, right=c);
+let result = union(left=triple, right=a);
+emit result subject "file" key("span");"#;
+    let service = lower_service();
+    let kinds = sample_kinds();
+    let plan = service.lower(LowerRequest {
+        packs: &[single_pack("pack", query)],
+        hosted: &[],
+        declared: &[],
+        kinds: &kinds,
+    });
+    assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+    let [rule] = plan.rules.as_slice() else {
+        panic!("expected one emitting rule");
+    };
+    let [
+        OperatorCall::Base(_),
+        OperatorCall::Select(_),
+        OperatorCall::Select(_),
+        OperatorCall::Select(_),
+        OperatorCall::Union(union),
+    ] = rule.steps.as_slice()
+    else {
+        panic!("expected one base, three distinct selects and one reachable union");
+    };
+    assert_eq!(union.left, StepNumber::from(1_usize));
+    assert_eq!(union.right, StepNumber::from(2_usize));
+    assert_eq!(union.extra, [StepNumber::from(3_usize)]);
+    assert!(
+        matches!(&rule.emit, crate::lower::types::RuleEmit::Written(emit) if usize::from(emit.step) == 4)
+    );
+    let verdict = service
+        .judge(&check_query(query), &kinds)
+        .expect("valid union");
+    assert_eq!(
+        usize::try_from(u64::from(verdict.steps)),
+        Ok(rule.steps.len())
+    );
+    let names: Vec<&str> = verdict.headings.iter().map(AsRef::as_ref).collect();
+    assert_eq!(names, ["id", "file", "span"]);
+}
+
+#[test]
+fn single_rule_validates_unused_kinds_before_pruning_disconnected_steps() {
+    let query = r#"
+let unused = select id, file, span from "syntax-tree" where kind = "absent-kind";
+let kept = select id, file, span from "syntax-tree" where kind = "alpha-root";
+emit kept subject "file" key("span");"#;
+    let plan = lower_service().lower(LowerRequest {
+        packs: &[single_pack("pack", query)],
+        hosted: &[],
+        declared: &[],
+        kinds: &sample_kinds(),
+    });
+    assert!(plan.rules.is_empty());
+    assert_eq!(plan.unplanned.len(), 1);
+    assert!(matches!(
+        plan.unplanned[0].reason,
+        PlanError::UnknownKind(_)
+    ));
+}
