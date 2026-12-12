@@ -1,5 +1,5 @@
 //! Verify physical provider demand collection across rules.
-use super::service::collect_demands;
+use super::interface::DemandCollection as _;
 use crate::prepare::service::logical_program;
 use crate::prepare::types::PreparedProgram;
 use rustc_hash::FxHashMap;
@@ -9,7 +9,9 @@ fn collects_empty_demands_for_empty_program() {
     let logical = logical_program();
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
-    collect_demands(&mut prepared, &logical, &faults).expect("empty program collects");
+    crate::test_worker::kernels(instrumentation::Off)
+        .collect_demands(&mut prepared, &logical, &faults)
+        .expect("empty program collects");
     assert!(prepared.as_ref().demands.is_empty());
 }
 
@@ -184,4 +186,57 @@ fn skips_wildcard_literals_in_equal_and_in() {
             "In list containing {wildcard} must not emit"
         );
     }
+}
+
+#[test]
+fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
+    use crate::prepare::service::emit;
+    use crate::prepare::types::Producer;
+    use crate::{OperatorFault, OperatorName};
+    let kit = instrumentation::recording::Recorder::default();
+    let planner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let mut work =
+        crate::test_operations::workload(OperatorName::Words, 2, instrumentation::Off).unwrap();
+    let mut logical = logical_program();
+    let missing = u32::MAX.into();
+    emit(&mut logical, 0.into(), work.node, 0.into());
+    let faults = FxHashMap::default();
+    assert_eq!(
+        planner.collect_demands(&mut PreparedProgram::default(), &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    let refused = FxHashMap::from_iter([(work.node, OperatorFault::ShapeMismatch)]);
+    planner
+        .collect_demands(&mut work.plan, &logical, &refused)
+        .unwrap();
+    assert_eq!(work.plan.as_ref().refused.len(), 1);
+    assert_eq!(
+        work.plan.as_ref().refused[0].fault,
+        OperatorFault::ShapeMismatch
+    );
+    assert!(work.plan.as_ref().demands.is_empty());
+    work.plan.as_mut().nodes[0].producers[0] = Producer::Node(missing);
+    assert_eq!(
+        planner.collect_demands(&mut work.plan, &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    work.plan.as_mut().nodes[0].producers[0] = Producer::Relation(0.into());
+    work.plan.as_mut().nodes[0].sources.clear();
+    assert_eq!(
+        planner.collect_demands(&mut work.plan, &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    work.plan.as_mut().nodes[0].source_shapes.clear();
+    assert_eq!(
+        planner.collect_demands(&mut work.plan, &logical, &faults),
+        Err(OperatorFault::MissingInput)
+    );
+    let snapshot = kit
+        .snapshot()
+        .expect("all demand collection attempts closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let measured = &points["ryo_operators::prepare::concepts::demands::service::collect_demands"];
+    assert_eq!(measured.calls, 5);
+    assert_eq!(measured.outcomes["Failed"], 4);
+    assert_eq!(measured.outcomes["Succeeded"], 1);
 }

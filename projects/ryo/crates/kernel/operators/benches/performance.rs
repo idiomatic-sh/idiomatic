@@ -31,6 +31,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     suite.run::<compare::CompareReplay>(&scalar_manifest)?;
     suite.run_corpus_matrix::<operator_catalog::CatalogReplay>(&run_dir)?;
     suite.run_corpus_matrix::<prepare::PrepareReplay>(&run_dir)?;
+    suite.run_corpus_matrix::<prepare::DemandReplay>(&run_dir)?;
     suite.run_corpus_matrix::<prepare::BindingReplay<prepare::Graph>>(&run_dir)?;
     suite.run_corpus_matrix::<prepare::BindingReplay<prepare::Project>>(&run_dir)?;
     suite.run_corpus_matrix::<stops::StopsReplay>(&run_dir)?;

@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "f09c970e37404799325e7fadd85ab9e7aeebe7d9342acaa134c0c39a06c4dc14"
 
 [components]
+"prepare.collect-demands" = "src/prepare/concepts/demands/service.rs"
 "run.resolve-input" = "src/run/concepts/inputs/service.rs"
 "run.first-rows" = "src/run/concepts/resources/service.rs"
 "kernel.bind-project" = "src/kernels/concepts/binding/service.rs"
@@ -38,6 +39,7 @@ prepare-union = "src/prepare/service.rs"
 stop-project = "src/stops/service.rs"
 
 [operations]
+"prepare.collect-demands" = 1
 "run.resolve-input" = 1
 "run.first-rows" = 1
 "kernel.bind-project" = 1
@@ -231,6 +233,20 @@ outcomes = { Succeeded = 1 }
 [[points]]
 operation = "project"
 point = "ryo_operators::run::concepts::writers::service::finish_lazy"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "prepare.collect-demands"
+point = "ryo_operators::prepare::concepts::demands::service::collect_demands"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "ryo_operators::prepare::concepts::demands::service::collect_demands"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

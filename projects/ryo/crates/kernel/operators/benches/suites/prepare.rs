@@ -135,14 +135,7 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = crate::suites::invocation(capture, false, <Self as ReplayCase<I>>::OPERATION)?;
-        let service = ops::PrepareService::new(crate::builder::kernels(kit.clone()), kit);
-        let dictionary =
-            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
-        Ok(Preparation {
-            prepared: (service, data.call, data.shapes, dictionary),
-            expected: data.oracle,
-        })
+        union_inputs(capture, kit, <Self as ReplayCase<I>>::OPERATION)
     }
     fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
         let mut logical = ops::prepare::service::logical_program();
@@ -172,6 +165,112 @@ impl<I: Instruments> ReplayCase<I> for PrepareReplay {
         Self::Prepared: 'a,
     {
         crate::suites::verify_shape(expected, actual, checks);
+    }
+}
+
+/// Restore the same two union schemas for shape and demand checks.
+fn union_inputs<I>(
+    capture: &Capture,
+    kit: I,
+    operation: OperationId,
+) -> Result<
+    Preparation<<PrepareReplay as ReplayCase<I>>::Prepared, crate::suites::Oracle>,
+    ReplayError,
+>
+where
+    I: Instruments,
+{
+    let data = crate::suites::invocation(capture, false, operation)?;
+    let service = ops::PrepareService::new(crate::builder::kernels(kit.clone()), kit);
+    let dictionary = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    Ok(Preparation {
+        prepared: (service, data.call, data.shapes, dictionary),
+        expected: data.oracle,
+    })
+}
+
+/// Demand all physical columns in the original two union operands.
+pub(crate) struct DemandReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for DemandReplay {
+    const OPERATION: OperationId = OperationId::new("prepare.collect-demands");
+    type Prepared = <PrepareReplay as ReplayCase<ryo_replay::ComponentKit>>::Prepared;
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<(ops::PreparedProgram, ops::PlanNodeId), ops::OperatorFault>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        union_inputs(
+            capture,
+            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
+            Self::OPERATION,
+        )
+    }
+    fn run((service, call, shapes, symbols): &mut Self::Prepared) -> Self::Output<'_> {
+        use ops::prepare::service as plan;
+        let mut logical = plan::logical_program();
+        let inputs = [
+            ops::PlanInput::Relation(0.into()),
+            ops::PlanInput::Relation(1.into()),
+        ];
+        for (source, shape) in inputs.iter().zip(shapes.iter()) {
+            plan::input(&mut logical, *source, shape.clone());
+        }
+        let node = plan::node(
+            &mut logical,
+            ops::LogicalNode {
+                call,
+                inputs: ops::PlanInputList(&inputs),
+                scope: ops::StepScope::PerFile,
+            },
+        );
+        plan::emit(&mut logical, 0.into(), node, 0.into());
+        service
+            .prepare(&logical, &[], symbols)
+            .map(|program| (program, node))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ops::prepare::service as plan;
+        let Ok((program, node)) = actual else {
+            checks.check(
+                "prepared-union",
+                Err(crate::suites::err("union preparation failed")),
+            );
+            return;
+        };
+        crate::suites::verify_shape(expected, Ok(plan::shape(&program, node).clone()), checks);
+        for (name, demands) in [
+            ("global-columns", plan::demands(&program)),
+            ("rule-columns", plan::rule_demands(&program, 0.into())),
+        ] {
+            let matching = demands.len() == 2
+                && demands.iter().enumerate().all(|(input, demand)| {
+                    let ops::Demand::Columns(columns) = &demand.demand else {
+                        return false;
+                    };
+                    usize::try_from(u32::from(demand.input)) == Ok(input)
+                        && columns
+                            .0
+                            .iter()
+                            .copied()
+                            .map(|column| usize::try_from(u32::from(column)))
+                            .eq((0..expected.names.len()).map(Ok))
+                });
+            checks.check(
+                name,
+                if matching {
+                    Ok(())
+                } else {
+                    Err(crate::suites::err(
+                        "expected all union columns for both relations in order",
+                    ))
+                },
+            );
+        }
     }
 }
 
