@@ -8,7 +8,7 @@ use super::interface::CheckUseCase;
 use super::service;
 use super::types::{
     Against, CheckMode, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile,
-    SelectedTools,
+    SelectedTools, TargetSelection,
 };
 use crate::application::accepted_state::types::LockChanges;
 use crate::domain::ratchet::types::Writing;
@@ -192,9 +192,9 @@ impl CheckUseCaseImpl {
             if self
                 .ports
                 .repository
-                .matching_targets(&ChangedPaths::WorkingTree, &lock_only)?
+                .matching_target_paths(&ChangedPaths::WorkingTree, &lock_only)?
                 .0
-                .contains(lock_glob)
+                .contains_key(lock_glob)
             {
                 touched = Running::Runs;
             }
@@ -285,31 +285,36 @@ impl CheckUseCaseImpl {
         Ok(perf)
     }
 
-    /// Resolves `CheckMode::Plan` without running tools or writing locks.
-    fn plan(
+    /// Resolves matched target paths and lock changes once for both `CheckMode::Plan` and `CheckMode::Run`.
+    fn resolve_selection(
         &self,
-        root: ProductRoot,
         tools: &[Tool],
         head: &Head,
         changes: Option<&ChangedPaths>,
-        request: CheckRequest,
-    ) -> Result<CheckReport, CheckError> {
-        let mut matched = MatchedTargets::default();
-        let lock_changed = if let Some(diff) = changes {
-            let lock_glob = self.ports.accepted.glob();
-            let targets = service::targets(tools, &request, &lock_glob);
-            let repo = &self.ports.repository;
-            matched = repo.matching_target_paths(diff, &targets)?;
-            let touched = matched
-                .0
-                .get(&lock_glob)
-                .map_or(Running::Skips, |_| Running::Runs);
-            self.lock_changes(diff, touched, &lock_glob, head, tools)?
-        } else {
-            LockChanges::None
+        request: &CheckRequest,
+    ) -> Result<TargetSelection, CheckError> {
+        let Some(diff) = changes else {
+            return Ok(TargetSelection {
+                matched: MatchedTargets::default(),
+                lock_changed: LockChanges::None,
+            });
         };
-        let planned = service::plan_entries(tools, &request, changes, &matched, &lock_changed);
-        Ok(service::plan_report(root, request.against, planned))
+        let lock_glob = self.ports.accepted.glob();
+        let targets = service::targets(tools, request, &lock_glob);
+        let matched = self
+            .ports
+            .repository
+            .matching_target_paths(diff, &targets)?;
+        let touched = if matched.0.contains_key(&lock_glob) {
+            Running::Runs
+        } else {
+            Running::Skips
+        };
+        let lock_changed = self.lock_changes(diff, touched, &lock_glob, head, tools)?;
+        Ok(TargetSelection {
+            matched,
+            lock_changed,
+        })
     }
 }
 
@@ -319,29 +324,15 @@ impl CheckUseCase for CheckUseCaseImpl {
         let manifest = self.ports.manifest.read(&root)?;
         let head = self.ports.repository.head()?;
         let changes = self.resolve_changes(&request.against, &head)?;
+        let selection =
+            self.resolve_selection(&manifest.tools, &head, changes.as_ref(), &request)?;
         if request.mode == CheckMode::Plan {
-            return self.plan(root, &manifest.tools, &head, changes.as_ref(), request);
+            let planned =
+                service::plan_entries(&manifest.tools, &request, changes.as_ref(), &selection);
+            return Ok(service::plan_report(root, request.against, planned));
         }
-        let lock_glob = self.ports.accepted.glob();
-        let (matched_set, lock_changed) = if let Some(diff) = &changes {
-            let targets = service::targets(&manifest.tools, &request, &lock_glob);
-            let matched = self.ports.repository.matching_targets(diff, &targets)?;
-            let touched = matched
-                .0
-                .get(&lock_glob)
-                .map_or(Running::Skips, |_| Running::Runs);
-            let delta = self.lock_changes(diff, touched, &lock_glob, &head, &manifest.tools)?;
-            (matched, delta)
-        } else {
-            (Targets::default(), LockChanges::None)
-        };
-        let SelectedTools { tools, excluded } = service::select(
-            &manifest.tools,
-            &request,
-            changes.as_ref(),
-            &matched_set,
-            &lock_changed,
-        );
+        let SelectedTools { tools, excluded } =
+            service::select(&manifest.tools, &request, changes.as_ref(), &selection);
         let failed_fixes = self.fix(&root, &tools, request.fixing);
         let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
         let tree = if matches!(request.against, Against::Staged) {

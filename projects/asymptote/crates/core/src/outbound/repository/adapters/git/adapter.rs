@@ -1,15 +1,12 @@
 //! The repository port, implemented with the git command line: one engine for every question, so the renames it
 //! carries records through are the ones git itself reports, and nothing else of git is linked.
 
-use super::connection::{
-    completed, git, git_over, previous_prefix, selected_target_paths, selected_targets, tree,
-};
+use super::connection::{completed, git, git_over, previous_prefix, selected_target_paths, tree};
 use std::path::Path;
 
 use super::constants::{
-    AT_PATH, CACHED, DIFF, DIFF_TARGET, DIFF_TARGET_NAMES, END, HEAD, INDEX, INTENT_TO_ADD,
-    LOG_ADDED, LOG_RENAMES, LS_FILES, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW,
-    UNTRACKED,
+    AT_PATH, CACHED, DIFF, DIFF_TARGET_NAMES, END, HEAD, INDEX, INTENT_TO_ADD, LOG_ADDED,
+    LOG_RENAMES, LS_FILES, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
 };
 use super::schemas::{history, introductions, is_object_id, paths, renames};
 use super::settings::RepositoryGitSettings;
@@ -118,18 +115,16 @@ fn known(root: &ProductRoot, revision: &Revision) -> Result<Revision, Repository
     })
 }
 
-/// Prepares a temporary index or diff argument list for `changes`, then runs `query` over it.
-fn with_target_query<T>(
+/// Prepares a temporary index or diff argument list for `changes`, then resolves matching target paths.
+fn query_target_paths(
     adapter: &RepositoryGitAdapter,
     changes: &crate::outbound::repository::types::ChangedPaths,
-    diff_prefix: &GitArguments<'_>,
-    run_files: impl FnOnce(&ProductRoot, &Path) -> Result<T, RepositoryError>,
-    run_diff: impl FnOnce(&ProductRoot, &GitArguments<'_>, Option<&Path>) -> Result<T, RepositoryError>,
-) -> Result<T, RepositoryError> {
+    targets: &Targets,
+) -> Result<MatchedTargets, RepositoryError> {
     use crate::outbound::repository::types::ChangedPaths;
     let root = &adapter.settings.root;
     let scratch;
-    let mut arguments = diff_prefix.0.clone();
+    let mut arguments = DIFF_TARGET_NAMES.to_vec();
     let empty;
     let index = match changes {
         ChangedPaths::Files(files) => {
@@ -142,7 +137,12 @@ fn with_target_query<T>(
                 .map_err(Clone::clone)?
                 .top;
             super::writer::explicit_index(top, files, &index, &adapter.head()?)?;
-            return run_files(root, &index);
+            return selected_target_paths(
+                root,
+                targets,
+                &GitArguments(super::constants::SELECT_FILES.to_vec()),
+                Some(&index),
+            );
         }
         ChangedPaths::WorkingTree => {
             scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
@@ -178,7 +178,7 @@ fn with_target_query<T>(
             None
         }
     };
-    run_diff(root, &GitArguments(arguments), index.as_deref())
+    selected_target_paths(root, targets, &GitArguments(arguments), index.as_deref())
 }
 
 /// Wrap an I/O error from building the temporary selection index.
@@ -220,49 +220,12 @@ impl RepositoryPort for RepositoryGitAdapter {
         }
     }
 
-    fn matching_targets(
-        &self,
-        changes: &crate::outbound::repository::types::ChangedPaths,
-        targets: &Targets,
-    ) -> Result<Targets, RepositoryError> {
-        with_target_query(
-            self,
-            changes,
-            &GitArguments(DIFF_TARGET.to_vec()),
-            |root, index| {
-                selected_targets(
-                    root,
-                    targets,
-                    &GitArguments(super::constants::SELECT_FILES.to_vec()),
-                    Some(index),
-                    GitQuery::TargetPaths,
-                )
-            },
-            |root, arguments, index| {
-                selected_targets(root, targets, arguments, index, GitQuery::TargetDiff)
-            },
-        )
-    }
-
     fn matching_target_paths(
         &self,
         changes: &crate::outbound::repository::types::ChangedPaths,
         targets: &Targets,
     ) -> Result<MatchedTargets, RepositoryError> {
-        with_target_query(
-            self,
-            changes,
-            &GitArguments(DIFF_TARGET_NAMES.to_vec()),
-            |root, index| {
-                selected_target_paths(
-                    root,
-                    targets,
-                    &GitArguments(super::constants::SELECT_FILES.to_vec()),
-                    Some(index),
-                )
-            },
-            |root, arguments, index| selected_target_paths(root, targets, arguments, index),
-        )
+        query_target_paths(self, changes, targets)
     }
 
     fn renames_to_worktree(&self, from: &Revision) -> Result<Renames, RepositoryError> {

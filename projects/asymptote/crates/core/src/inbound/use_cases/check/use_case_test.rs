@@ -878,7 +878,13 @@ fn since_lock_only(scenario: Scenario) -> Result<String, Failure> {
         sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
         repository: std::sync::Arc::new(
             crate::outbound::repository::fixtures::fake::RepositoryFake {
-                changed_targets: vec![Pathspec(".asymptote/operations/**".into())],
+                changed_target_paths: [(
+                    Pathspec(".asymptote/operations/**".into()),
+                    asymptote_values::domain::violations::types::RepoPath(
+                        ".asymptote/operations/op.lock".into(),
+                    ),
+                )]
+                .into(),
                 files: vec![
                     asymptote_values::domain::violations::types::RepoPath("docs/guide.md".into()),
                     asymptote_values::domain::violations::types::RepoPath("src/a.rs".into()),

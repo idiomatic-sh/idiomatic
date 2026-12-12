@@ -1,13 +1,15 @@
 //! The subprocess adapter of the tools port: the contract, the environment a tool sees, a tool killed at its timeout,
 //! and an empty command.
 
-use super::adapter::ToolsSubprocessAdapter;
+use super::adapter::{ToolsSubprocessAdapter, drain_capped};
 use super::connection::ToolsConnection;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::tools::fixtures::contract::check;
 use crate::outbound::tools::interface::ToolsPort as _;
 use crate::outbound::tools::types::{Ending, Invocation};
 use asymptote_values::domain::manifest::types::{Argument, Argv, ProductRoot, Seconds};
+use asymptote_values::domain::reports::types::Size;
+use std::io::Write as _;
 
 /// Which question is asked.
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +24,8 @@ enum Question {
     Empty,
     /// A tool whose group holds a second process, stopped through its connection while it runs.
     Stopped,
+    /// A chatty pipe writer past the capture cap still drains to EOF without blocking or broken pipe.
+    CappedDrain,
 }
 
 type Input = Question;
@@ -58,6 +62,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("an_empty_command_could_not_start"),
         word: Word::Succeeds,
         input: || Question::Empty,
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_pipe_past_the_capture_cap_drains_cleanly_to_eof"),
+        word: Word::Succeeds,
+        input: || Question::CappedDrain,
         expect: Expect::Value(true),
     },
 ];
@@ -140,6 +150,18 @@ fn subject(question: Input) -> Value {
                 .ending,
             Ending::Unstartable(_)
         ),
+        Question::CappedDrain => {
+            let (reader, mut writer) = std::io::pipe().expect("an OS pipe");
+            // Write 256 KiB (well over a typical 64 KiB OS pipe buffer) while capping capture at 16 bytes.
+            let payload = vec![b'x'; 256 * 1024];
+            let producer = std::thread::spawn(move || writer.write_all(&payload));
+            let captured = drain_capped(reader, Size(16));
+            producer
+                .join()
+                .expect("producer thread")
+                .expect("writer drains past cap without broken pipe");
+            &*captured.0 == "xxxxxxxxxxxxxxxx"
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::application::accepted_state::service::AcceptedState;
+use crate::application::accepted_state::types::LockChanges;
 use crate::domain::ratchet::types::Writing;
 use crate::outbound::bmf::interface::BmfPort;
 use crate::outbound::check_store::interface::CheckStorePort;
@@ -12,6 +13,7 @@ use crate::outbound::junit::interface::JunitPort;
 use crate::outbound::lock::interface::LockPort;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::repository::types::MatchedTargets;
 use crate::outbound::sarif::interface::SarifPort;
 use crate::outbound::sources::interface::SourcesPort;
 use crate::outbound::tools::interface::ToolsPort;
@@ -138,6 +140,15 @@ pub struct ToolRun {
     pub run: Run,
     /// Whether it ran now.
     pub reuse: Reuse,
+}
+
+/// The matched target globs and lock delta resolved once for both `CheckMode::Plan` and `CheckMode::Run`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TargetSelection {
+    /// Target globs that matched changed files, mapped to the first matched file path.
+    pub(super) matched: MatchedTargets,
+    /// Tools whose lock records changed across the active diff.
+    pub(super) lock_changed: LockChanges,
 }
 
 /// The configured tools split into those this check runs and those whose records it excludes.

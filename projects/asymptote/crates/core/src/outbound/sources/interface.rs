@@ -15,12 +15,15 @@ pub trait SourcesPort: std::fmt::Debug + Send + Sync {
     fn read(&self, path: &RepoPath) -> Result<SourceText, SourcesError>;
 
     /// What each of `paths`, relative to the product, is now, read from its metadata alone: its size and modification
-    /// time, or that it is absent; and the moment they were looked at, taken before any was.
+    /// time, or that it is absent (including when it lies outside the product); and the moment they were looked at,
+    /// taken before any was.
     fn stats(&self, paths: &[RepoPath]) -> Stats;
 
-    /// The digest of each of `paths`' bytes, relative to the product, reading each: the absent digest for one that is gone.
+    /// The digest of each of `paths`' bytes, relative to the product, reading each: the absent digest for one that is
+    /// gone or lies outside the product.
     fn digests(&self, paths: &[RepoPath]) -> FileDigests;
 
-    /// Where `path`, relative to the product, leads once its links are followed: outside the product, or not.
+    /// Where `path`, relative to the product, leads once its links (including broken ones) are followed: outside the
+    /// product, or not.
     fn locate(&self, path: &RepoPath) -> Located;
 }

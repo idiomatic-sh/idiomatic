@@ -1,37 +1,57 @@
-//! What every `tools` adapter must pass: a run's exit code and output come back, and a program that is not there is
-//! one that could not start.
+//! What every `tools` adapter must pass: a run's exit code and output come back (in both working
+//! and staged trees), a program that is not there is one that could not start, and a run past its
+//! timeout ends as timed out.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::tools::interface::ToolsPort;
-use crate::outbound::tools::types::{Ending, ExitCode, Invocation};
+use crate::outbound::tools::types::{Ending, ExecutionTree, ExitCode, Invocation};
 use asymptote_values::domain::manifest::types::{Argument, Argv, ProductRoot, Seconds};
 
-/// The command line.
-type Input = Vec<&'static str>;
+/// The execution tree, command line, and timeout.
+type Input = (ExecutionTree, Vec<&'static str>, Seconds);
 /// How it ended, and its stdout.
 type Value = std::borrow::Cow<'static, str>;
 /// None: a run always completes, its failures told in how it ended.
 type Failure = ();
 
-/// The contract's rows: every implementation runs them, given the commands `echo` and `false` and no `missing`.
+/// The contract's rows: every implementation runs them, given the commands `echo`, `false`, and
+/// `sleep`, and no `missing`.
 pub const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_run_that_exits_answers_its_code_and_output"),
         word: Word::Succeeds,
-        input: || vec!["echo", "out"],
+        input: || (ExecutionTree::Working, vec!["echo", "out"], Seconds(30)),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0 out")),
+    },
+    Case {
+        name: CaseName("a_staged_run_answers_its_code_and_output"),
+        word: Word::Succeeds,
+        input: || (ExecutionTree::Staged, vec!["echo", "out"], Seconds(30)),
         expect: Expect::Value(std::borrow::Cow::Borrowed("0 out")),
     },
     Case {
         name: CaseName("a_run_that_fails_answers_its_code"),
         word: Word::Succeeds,
-        input: || vec!["false"],
+        input: || (ExecutionTree::Working, vec!["false"], Seconds(30)),
         expect: Expect::Value(std::borrow::Cow::Borrowed("1 ")),
     },
     Case {
         name: CaseName("a_program_that_is_not_there_could_not_start"),
         word: Word::Succeeds,
-        input: || vec!["/nonexistent/missing-tool"],
+        input: || {
+            (
+                ExecutionTree::Working,
+                vec!["/nonexistent/missing-tool"],
+                Seconds(30),
+            )
+        },
         expect: Expect::Value(std::borrow::Cow::Borrowed("unstartable")),
+    },
+    Case {
+        name: CaseName("a_run_past_its_timeout_times_out"),
+        word: Word::Succeeds,
+        input: || (ExecutionTree::Working, vec!["sleep", "30"], Seconds(0)),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("timed-out")),
     },
 ];
 
@@ -41,21 +61,26 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
 ///
 /// When the implementation breaks the contract.
 pub fn check(adapter: &impl ToolsPort, directory: &ProductRoot) {
-    run(CASES, Word::Succeeds, |argv| -> Result<Value, Failure> {
-        let completion = adapter.run(&Invocation {
-            tree: crate::outbound::tools::types::ExecutionTree::Working,
-            argv: Argv(
-                argv.into_iter()
-                    .map(|argument| Argument(argument.into()))
-                    .collect(),
-            ),
-            directory: directory.clone(),
-            timeout: Seconds(30),
-        });
-        Ok(std::borrow::Cow::Owned(match completion.ending {
-            Ending::Exited(ExitCode(code)) => format!("{code} {}", completion.stdout.0.trim()),
-            Ending::Unstartable(_) => "unstartable".to_owned(),
-            Ending::Signalled | Ending::TimedOut => "ended".to_owned(),
-        }))
-    });
+    run(
+        CASES,
+        Word::Succeeds,
+        |(tree, argv, timeout)| -> Result<Value, Failure> {
+            let completion = adapter.run(&Invocation {
+                tree,
+                argv: Argv(
+                    argv.into_iter()
+                        .map(|argument| Argument(argument.into()))
+                        .collect(),
+                ),
+                directory: directory.clone(),
+                timeout,
+            });
+            Ok(std::borrow::Cow::Owned(match completion.ending {
+                Ending::Exited(ExitCode(code)) => format!("{code} {}", completion.stdout.0.trim()),
+                Ending::Unstartable(_) => "unstartable".to_owned(),
+                Ending::TimedOut => "timed-out".to_owned(),
+                Ending::Signalled => "signalled".to_owned(),
+            }))
+        },
+    );
 }
