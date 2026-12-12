@@ -157,8 +157,11 @@ jobs:
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
           key: cargo-bin-pr-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/install.py', 'asymptote.toml', 'tastemaker.toml') }}
-      - run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}
-      - env:
+      - id: product_lint
+        run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'lint,pr-clippy' || 'lint,clippy' }}
+      # Keep both verdicts when lint fails. Skip tests on cancellation or failed setup.
+      - if: ${{ !cancelled() && (steps.product_lint.outcome == 'success' || steps.product_lint.outcome == 'failure') }}
+        env:
           BASE_REF: ${{ github.base_ref }}
         run: asymptote check --root projects/${{ matrix.product }} --groups ${{ github.event_name == 'pull_request' && 'pr-test --diff "origin/${BASE_REF:-main}"' || 'pr-main' }}
   gate:
