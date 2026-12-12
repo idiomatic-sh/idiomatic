@@ -22,6 +22,6 @@ pub(super) const SHELL: &str = "/bin/sh";
 #[cfg(unix)]
 pub(super) const WRITE_EXECUTABLE: [&str; 3] = [
     "-c",
-    "set -eu; tmp=$(mktemp \"$1/.asymptote-hook.XXXXXX\"); trap 'rm -f -- \"$tmp\"' EXIT; cat > \"$tmp\"; chmod 755 -- \"$tmp\"; if [ -L \"$2\" ] || [ -d \"$2\" ]; then exit 1; fi; mv -f -- \"$tmp\" \"$2\"; trap - EXIT",
+    "set -eu; tmp=$(mktemp \"$1/.asymptote-hook.XXXXXX\"); trap 'rm -f -- \"$tmp\"' EXIT; cat > \"$tmp\"; chmod -- 755 \"$tmp\"; if [ -L \"$2\" ] || [ -d \"$2\" ]; then exit 1; fi; mv -f -- \"$tmp\" \"$2\"; trap - EXIT",
     "sh",
 ];
