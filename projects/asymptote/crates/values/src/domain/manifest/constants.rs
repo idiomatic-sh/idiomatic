@@ -33,3 +33,5 @@ pub const LISTED_WITH: &str = ", ";
 pub const MANIFEST: &str = "asymptote.toml";
 /// The path a workspace root's own product is printed under, from the root itself.
 pub const ROOT_PATH: &str = ".";
+/// The recursive glob segment refused in workspace member patterns.
+pub const GLOBSTAR: &str = "**";
