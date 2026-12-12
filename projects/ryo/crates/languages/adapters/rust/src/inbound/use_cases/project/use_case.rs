@@ -45,12 +45,12 @@ use crate::types::RustPoint;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, FilePackage, FilePath,
-    Files as _, FilesService, Instruments, ManifestDiagnostic, ManifestFile, ManifestName,
-    ManifestReader, MeasurementCount, ModuleIdentity, NoPerFileProject, PackageDependency,
-    PointName, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectDependency,
-    ProjectDependencyState, ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused,
-    Repository, Resolved, RootPath, SourceDependency, SourcePath, Support, ToolMessage,
-    WorkspaceMember, absent, reads_manifests,
+    Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestReader, MeasurementCount,
+    ModuleIdentity, NoPerFileProject, PackageDependency, PointName, PrimaryFileRole,
+    ProjectContext as _, ProjectContextService, ProjectDependency, ProjectDependencyState,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved,
+    RootPath, SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent,
+    reads_manifests,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -472,7 +472,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        ManifestsService.names()
+        ManifestsService::new(self.env.instruments()).names()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
@@ -482,7 +482,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
                 stringify!(::),
                 stringify!(ProjectContract.primary_role)
             )),
-            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+            || ManifestsService::new(self.env.instruments()).primary_role(path),
         )
     }
 

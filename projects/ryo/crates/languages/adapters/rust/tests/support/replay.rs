@@ -69,9 +69,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Mention at "ryo_rust::domain::mention::service::MentionService.fill" => ("named.mention", "mention", "input.rs"),
     );
     register_manifests(&mut suite)?;
-    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(
-        Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
-    )?;
+    let paths = Path::new(manifest_dir).join("tests/fixtures/paths/case.toml");
+    suite.run::<ryo_replay::rows::CapturedPath<ManifestRole>>(&paths)?;
+    suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(paths)?;
     register_grammar(&mut suite, manifest_dir)?;
     ryo_replay::note_read_case!(
         suite,
@@ -265,4 +265,17 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
         "ryo_rust::domain::language::service::LanguageService.recognizes",
     );
     Ok(())
+}
+/// The nested manifest reader runs through the same project request.
+struct ManifestRole;
+impl ryo_replay::rows::PathQuery for ManifestRole {
+    type Provider = Provider;
+    const OPERATION: ryo_replay::OperationId =
+        ryo_replay::OperationId::new("manifests.primary_role");
+    const POINT: &'static str =
+        "ryo_rust::domain::manifests::service::ManifestsService.primary_role";
+    const REFERENCE: &'static str = "primary.txt";
+    fn classify(port: &LanguageConnection, path: &str) -> &'static str {
+        ProjectRole::classify(port, path)
+    }
 }

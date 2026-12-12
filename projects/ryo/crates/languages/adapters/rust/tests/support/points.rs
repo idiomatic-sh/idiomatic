@@ -142,6 +142,7 @@ where
 
 /// Runs the `RustPoint` instrumentation check across both walk and project phases.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_manifest_roles()?;
     check_relation_writers()?;
     check_line_index_lifetime()?;
     let log = PointLog::default();
@@ -650,6 +651,39 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             .flat_map(|name| [(*name, true), (*name, false)])
             .collect();
         assert_eq!(actual, ordered, "project selection for {wanted:?}");
+    }
+    Ok(())
+}
+
+/// Check both explicit roles and the matching worker entry and exit.
+fn check_manifest_roles() -> Result<(), String> {
+    use ryo_language::PrimaryFileRole;
+    const POINT: &str = "ryo_rust::domain::manifests::service::ManifestsService.primary_role";
+    let log = PointLog::default();
+    let linked = ryo_rust::linked(log.clone()).map_err(|err| err.to_string())?;
+    for (path, expected) in [
+        ("app/Cargo.toml", PrimaryFileRole::Configuration),
+        ("src/main.rs", PrimaryFileRole::Source),
+    ] {
+        let offset = log.snapshot()?.len();
+        assert_eq!(
+            linked.project().primary_role(SourcePath::from(path)),
+            expected,
+            "role for {path}"
+        );
+        let events = log.snapshot()?;
+        let observed: Vec<_> = events
+            .iter()
+            .skip(offset)
+            .filter(|event| matches!(event, Event::Enter(POINT) | Event::Leave(POINT, _)))
+            .collect();
+        assert!(
+            matches!(
+                observed.as_slice(),
+                [Event::Enter(POINT), Event::Leave(POINT, 0)]
+            ),
+            "{path}: {observed:?}"
+        );
     }
     Ok(())
 }
