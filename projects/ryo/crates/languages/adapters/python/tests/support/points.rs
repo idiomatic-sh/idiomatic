@@ -1123,6 +1123,15 @@ fn exercise_file_writers(language: &ryo_language::LanguageConnection, log: &Poin
         ],
         [("1\n2\n", [2, 2]), ("pass\n", [0, 0])],
     );
+    exercise_batches(
+        language,
+        log,
+        [(
+            Relation::FormatSpecification,
+            "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields",
+        )],
+        [("f'{x:08d} {y:q}'\n", [2]), ("pass\n", [0])],
+    );
     let names = [
         (
             Relation::CallArgument,
@@ -1181,7 +1190,7 @@ fn exercise_batches<const N: usize>(
                     let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
                     assert_eq!(
                         answer,
-                        FactAnswer::Answered(ryo_language::FillExtent::Asked),
+                        FactAnswer::Answered(super::conformance::all_columns_extent(relation)),
                         "{relation:?}"
                     );
                     assert_eq!(

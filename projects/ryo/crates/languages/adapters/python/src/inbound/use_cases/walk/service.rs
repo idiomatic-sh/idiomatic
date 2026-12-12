@@ -668,7 +668,7 @@ where
     }
 
     fn format_specification(
-        _instruments: &impl Instruments,
+        instruments: &impl Instruments,
         file: &mut Self::File<'_>,
         words: &mut Dictionary,
         _demand: &Demand,
@@ -676,7 +676,11 @@ where
     ) -> Fill {
         let port = file.brace_format;
         with_python_file(file, |target| {
-            FormatSpecificationReader { port }.fill_spec(target, words, rows);
+            FormatSpecificationReader {
+                port,
+                facts: crate::domain::spec_facts::service::SpecFactsService::new(instruments),
+            }
+            .fill_spec(target, words, rows);
         });
         Fill::Written(FillExtent::Whole)
     }

@@ -8,7 +8,7 @@ use super::{
 };
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, FileTree, FillExtent, Intern as _,
+    ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, FileTree, Intern as _,
     LanguageConnection, LanguageNaming, NoteRequest, Position, Relation, SourcePath, Symbols,
     TextBytes, VisitRequest, WalkRequest, WordRequest,
 };
@@ -223,7 +223,7 @@ fn read_fill(
             if let Err(error) = ryo_replay::rows::validate_fill(
                 relation,
                 &answer,
-                &FactAnswer::Answered(FillExtent::Asked),
+                &FactAnswer::Answered(super::conformance::all_columns_extent(relation)),
                 &sink.columns,
                 kinds.len(),
             ) {
@@ -255,6 +255,11 @@ impl RowProvider for Provider {
         ryo_python::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
+        if (selection, file) == (Relation::FormatSpecification, Some("format_specs/input.py")) {
+            let mut rows = super::relations::format_specs_expected().rows;
+            super::conformance::normalize_rows(selection, &mut rows);
+            return Ok(rows);
+        }
         if (selection, file) == (Relation::BindingRead, Some("mutations/input.py")) {
             let mut rows = super::relations::mutations_expected().rows;
             super::conformance::normalize_rows(selection, &mut rows);
@@ -456,6 +461,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Named, Named;
         IndentRegion at "ryo_python::domain::indent_region::service::IndentRegionService.fill" => ("named.indent_region", "indent_region", "input.py"),
     );
+    suite.run::<ryo_replay::rows::CapturedRows<FormatFields>>(
+        fixtures.join("format_specs/case.toml"),
+    )?;
     register_manifests(&mut suite)?;
     suite.run::<render::Receiver>(fixtures.join("render/case.toml"))?;
     suite.run::<ryo_replay::rows::CapturedPath<ProjectRole>>(fixtures.join("paths/case.toml"))?;
@@ -735,4 +743,19 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         FunctionTerminal at "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows" => ("rows.function_terminal", "function_terminal", "input.py"),
     );
     Ok(())
+}
+
+/// Ordered field ownership observed through real standard format rows.
+struct FormatFields;
+
+impl ryo_replay::rows::RowSelection for FormatFields {
+    type Provider = Provider;
+    const OPERATION: OperationId = OperationId::new("spec.owned_fields");
+    const ENTRY_POINT: Option<&'static str> =
+        Some("ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields");
+    const SELECTION: Relation = Relation::FormatSpecification;
+    const INPUT: &'static str = "input.txt";
+    const SHOWN: &'static str = "format_specs/input.py";
+    const GROUPED: bool = true;
+    const EXPECTED_SOURCE: &'static [u8] = include_bytes!("../fixtures/format_specs/expected.rs");
 }

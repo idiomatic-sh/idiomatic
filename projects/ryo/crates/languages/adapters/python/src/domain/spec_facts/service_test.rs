@@ -37,10 +37,11 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut owned = Vec::new();
-        SpecFactsService.owned_fields(file, &mut owned);
+        let facts = SpecFactsService::new(&crate::fixtures::contract::QuietKit);
+        facts.owned_fields(file, &mut owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for each in group {
-                let parent = SpecFactsService
+                let parent = facts
                     .parent_place(file, group, *each)
                     .map_or_else(|| "-".to_owned(), |place| place.0.to_string());
                 shown.push(format!(

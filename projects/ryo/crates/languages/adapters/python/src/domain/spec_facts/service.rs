@@ -1,4 +1,4 @@
-//! The `spec_facts` service: free functions over the interpolations of a walked file. An interpolation belongs to the f-string
+//! The `spec_facts` service: queries over the interpolations of a walked file. An interpolation belongs to the f-string
 //! that holds it, through any format spec it stands in; the interpolations of one f-string are numbered in the order they are
 //! written, and one that stands in the format spec of another has that one for its parent.
 
@@ -15,10 +15,20 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::{Position, TreeRead as _};
 
 /// The `spec_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SpecFactsService;
+#[derive(Debug)]
+pub(crate) struct SpecFactsService<'i, I> {
+    /// The kit borrowed by the current request.
+    instruments: &'i I,
+}
 
-impl SpecFacts for SpecFactsService {
+impl<'i, I> SpecFactsService<'i, I> {
+    /// Bind the worker kit without copying it into any field record.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> SpecFacts for SpecFactsService<'_, I> {
     fn owner(&self, file: &SyntaxFile<'_>, at: Position) -> Option<Position> {
         let mut below = at;
         let mut above = (file.table).parent_of(at);
@@ -35,12 +45,19 @@ impl SpecFacts for SpecFactsService {
     }
 
     fn owned_fields(&self, file: &SyntaxFile<'_>, owned: &mut Vec<OwnedField>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SpecFactsService.owned_fields)
+            )));
         owned.clear();
         for field in file
             .table
             .ids_of_kind(kind_bits(Kind::Node(Node::FormattedValue)))
         {
-            if let Some(owner) = SpecFactsService.owner(file, *field) {
+            if let Some(owner) = self.owner(file, *field) {
                 owned.push(OwnedField {
                     owner,
                     field: *field,
@@ -48,6 +65,7 @@ impl SpecFacts for SpecFactsService {
             }
         }
         owned.sort_unstable();
+        self.instruments.leave(mark, &[]);
     }
 
     fn parent_place(

@@ -12,6 +12,7 @@ macro_rules! fixture_module {
     };
 }
 
+fixture_module!(format_specs, "../fixtures/format_specs/expected.rs");
 fixture_module!(mutations, "../fixtures/mutations/expected.rs");
 fixture_module!(semantic_diagnostics, "../fixtures/diagnostics/expected.rs");
 fixture_module!(python37, "../fixtures/python37/expected.rs");
@@ -281,6 +282,11 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
 #[must_use = "returns expected decoded rows for indent-region"]
 pub(crate) fn indent_region_expected() -> Expected {
     indent_region::expected()
+}
+
+/// The specification belonging to the interpolated price field.
+pub(super) fn format_specs_expected() -> Expected {
+    format_specs::expected()
 }
 
 /// Returns the diagnostics of the module containing conflicting declarations.

@@ -1,0 +1,31 @@
+corpus_revision = "1bd0fce965d057705c6b128b3ced0cefe6fdf965"
+engine_revision = "1bd0fce965d057705c6b128b3ced0cefe6fdf965"
+producer = "Provider fixture for the parsed owner, field ordinal, decimal format, and original span of a static f-string field."
+
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "6cecdb398b99159230107b6121df21117d21943322cd876fafa7cbe3b0191553"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "60b97052db8c22ef0cd7028e54748ea0ff5ba34868c852578a248194148d9434"
+
+[components]
+"spec.owned_fields" = "src/domain/spec_facts/service.rs"
+
+[operations]
+"spec.owned_fields" = 1
+
+[entry_clocks]
+"spec.owned_fields" = "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields"
+
+[expected_outputs]
+"spec.owned_fields" = ["decoded-rows"]
+
+[[points]]
+operation = "spec.owned_fields"
+point = "ryo_python::domain::spec_facts::service::SpecFactsService.owned_fields"
+calls = 1
+counts = {}
