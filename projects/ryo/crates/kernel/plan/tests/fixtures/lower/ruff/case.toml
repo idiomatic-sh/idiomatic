@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.operator-call" = "src/expansion/concepts/operators/service.rs"
 "plan.expansion.rule-scope" = "src/expansion/concepts/state/service.rs"
 "plan.expansion.outputs" = "src/expansion/concepts/pack/service.rs"
 "plan.passes.filter-expressions" = "src/passes/concepts/expressions/service.rs"
@@ -51,6 +52,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.operator-call" = 1
 "plan.expansion.rule-scope" = 1
 "plan.expansion.outputs" = 1
 "plan.passes.filter-expressions" = 1
@@ -139,6 +141,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "cca4b39994aaccbad87f07b233b22d3942310782b5cad291a36b5113575ada5b"
 
+# Preserve the requested column order, reversing the relative order in the input.
+[[files]]
+path = "controls/project.ryoql"
+roles = ["input"]
+sha256 = "74f89c93803c5eee563e9580bcab4ec257ff0064b661c89048aa58880fe0bac7"
+
 # The bound parameter must reproduce the literal in the direct scan.
 [[files]]
 path = "controls/parameter.ryoql"
@@ -186,7 +194,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "10b94f9c62bc07611c5cbe499069cd0374b1e56f72f3b04d133dfd175c0664c7"
+sha256 = "83a941d81ae748bc8adbfeb84b24429dbef0fd3cb16588e0b36e3fcb7d3e0b29"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1140,7 +1148,51 @@ point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
 calls = 2
 counts = {}
 
+# Native calls include repeated invocations before interning and exclude fragment and join dispatch.
+[[points]]
+operation = "plan.expansion.operator-call"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 65
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 65
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 130
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 65
+counts = {}
+
 [expected_outputs]
+"plan.expansion.operator-call" = ["ordered-projection"]
 "plan.expansion.rule-scope" = ["bound-scan"]
 "plan.expansion.outputs" = ["resolved-output"]
 "plan.passes.filter-expressions" = ["translated-filter"]

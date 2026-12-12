@@ -4,7 +4,7 @@ use crate::expansion::concepts::filters::service::{
     lower_constant, lower_select_condition, lower_selected_columns,
 };
 use crate::expansion::concepts::join::service::lower_join_select;
-use crate::expansion::concepts::operators::service::build_operator_call;
+use crate::expansion::concepts::operators::service::OperatorCalls;
 use crate::expansion::concepts::pack::service::{PackOutputs, new_expander, record_rule, rollback};
 use crate::expansion::concepts::relations::service::{
     classify_unbound_step, context_table_call, describe_declared_or_bound, intern_relation,
@@ -158,6 +158,8 @@ pub struct ExpansionService<C, O, I> {
     outputs: PackOutputs<I>,
     /// Bind imported modules and rule parameters.
     scopes: RuleScopes<I>,
+    /// Build typed invocations after resolving inputs.
+    calls: OperatorCalls<I>,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
@@ -173,6 +175,7 @@ where
     pub fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,
+            calls: OperatorCalls::new(instruments.clone()),
             scopes: RuleScopes::new(instruments.clone()),
             outputs: PackOutputs::new(instruments.clone()),
             operators,
@@ -666,7 +669,9 @@ where
                 value,
             });
         }
-        let op_call = build_operator_call(op_lookup, operator, lowered_args, written_inputs)
+        let op_call = self
+            .calls
+            .build_operator_call(op_lookup, operator, lowered_args, written_inputs)
             .map_err(ExpandedFailure::Lowering)?;
         self.push_step(expander, op_call, None, None, origin, call.span)
     }

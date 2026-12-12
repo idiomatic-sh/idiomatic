@@ -548,3 +548,65 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
     }
 }
+
+/// Resolve an ordered projection with a source index other than zero.
+pub(crate) struct OperatorCallsReplay;
+
+impl ReplayCase<RecordingKit> for OperatorCallsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.operator-call");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        Ok(Preparation {
+            prepared: PackInput {
+                inputs: crate::suites::kind_check::control_inputs(
+                    capture,
+                    "controls/project.ryoql",
+                )?,
+                expander: ExpansionService::new(
+                    CatalogService,
+                    OperatorCatalogService::new(Off),
+                    kit.at_point(
+                        "ryo_plan::expansion::concepts::operators::service::build_operator_call",
+                    ),
+                ),
+            },
+            expected: expected_lines(capture, "PROJECT\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_operators::OperatorCall;
+        let mut found = Vec::new();
+        if let ([rule], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
+            && let RuleEmit::Written(emit) = &rule.emit
+            && let [
+                OperatorCall::Base(_),
+                OperatorCall::Select(_),
+                OperatorCall::Project(project),
+            ] = ryo_plan::expansion::service::calls(&actual.steps)
+        {
+            let columns = project
+                .columns
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",");
+            found.push(format!(
+                "PROJECT\tfrom={}\tcolumns={columns}\temit={}",
+                usize::from(project.from),
+                usize::from(emit.step)
+            ));
+        }
+        matches_rows(checks, "ordered-projection", expected, &found);
+    }
+}

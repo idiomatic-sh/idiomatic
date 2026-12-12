@@ -19,6 +19,7 @@ use crate::expansion::constants::{
     ARG_STATE, ARG_STEP, ARG_TEXT, ARG_UPPER, ARG_WORD,
 };
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use instrumentation::Instruments;
 use ryo_operators::{
     AntijoinArguments, AsOfArguments, AxisArguments, CountedRows, CyclesArguments, ExistsMark,
     ExtendArguments, GroupCountArguments, GroupDigestArguments, GroupOrdinalArguments,
@@ -28,89 +29,106 @@ use ryo_operators::{
     WorklistArguments,
 };
 
-/// Build the typed [`OperatorCall`] for one operator call, rejecting missing/extra/malformed arguments.
-pub(crate) fn build_operator_call(
-    lookup: OperatorLookup,
-    operator: OperatorSpelling<'_>,
-    arguments: Vec<LoweredArg>,
-    written_inputs: Vec<StepNumber>,
-) -> Result<OperatorCall, PlanLoweringError> {
-    let mut given = GivenArgs {
-        operator,
-        arguments,
-        written_inputs,
-    };
-    let OperatorLookup::Named(op_name) = lookup else {
-        return Err(unknown_operator(operator));
-    };
-    let call = match op_name {
-        OperatorName::Union => OperatorCall::Union(UnionArguments {
-            left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
-            right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
-            extra: Vec::new(),
-        }),
-        OperatorName::Difference => OperatorCall::Difference(SetArguments {
-            left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
-            right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
-            written_inputs: StepInputs(given.written_inputs.clone()),
-        }),
-        OperatorName::Intersection => OperatorCall::Intersection(SetArguments {
-            left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
-            right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
-            written_inputs: StepInputs(given.written_inputs.clone()),
-        }),
-        OperatorName::Antijoin => OperatorCall::Antijoin(AntijoinArguments {
-            left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
-            right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
-            left_on: take_columns(&mut given, ArgKeyRef(ARG_LEFT_ON))?,
-            right_on: take_columns(&mut given, ArgKeyRef(ARG_RIGHT_ON))?,
-        }),
-        OperatorName::AsOf => build_as_of(&mut given)?,
-        OperatorName::OrderedMatch => build_ordered_match(&mut given)?,
-        OperatorName::Axis => OperatorCall::Axis(AxisArguments {
-            from: take_step(&mut given, ArgKeyRef(ARG_FROM))?,
-            relation: take_step(&mut given, ArgKeyRef(ARG_RELATION))?,
-            direction: take_direction(&mut given)?,
-            domain: take_step(&mut given, ArgKeyRef(ARG_DOMAIN))?,
-            exists: ExistsMark::Unmarked,
-        }),
-        OperatorName::Closure => OperatorCall::Closure(take_edges(&mut given)?),
-        OperatorName::Follow => OperatorCall::Follow(take_edges(&mut given)?),
-        OperatorName::Cycles => OperatorCall::Cycles(CyclesArguments {
-            edges: take_step(&mut given, ArgKeyRef(ARG_EDGES))?,
-            source: take_column(&mut given, ArgKeyRef(ARG_SOURCE))?,
-            destination: take_column(&mut given, ArgKeyRef(ARG_DESTINATION))?,
-        }),
-        OperatorName::OrderedDfs => build_ordered_dfs(&mut given)?,
-        OperatorName::Worklist => build_worklist(&mut given)?,
-        other @ (OperatorName::GroupCount
-        | OperatorName::GroupDigest
-        | OperatorName::GroupMin
-        | OperatorName::GroupMax
-        | OperatorName::GroupOrdinal
-        | OperatorName::Order
-        | OperatorName::Project
-        | OperatorName::Extend
-        | OperatorName::Rows
-        | OperatorName::Rank
-        | OperatorName::Words) => build_group_or_literal_call(&mut given, other)?,
-        other @ (OperatorName::SpanBounds
-        | OperatorName::SpanBetween
-        | OperatorName::Replace
-        | OperatorName::SourceMatches
-        | OperatorName::Capture
-        | OperatorName::FitsRendered
-        | OperatorName::RenderSyntax
-        | OperatorName::Prefixes
-        | OperatorName::SubtreeClass) => build_text_and_tree_call(&mut given, other)?,
-        OperatorName::Join | OperatorName::Base | OperatorName::Select => {
-            return Err(unknown_operator(operator));
-        }
-    };
-    if let Some(extra) = given.arguments.first() {
-        return Err(arg_err(&given, ArgKeyRef(&extra.name.0)));
+/// Build ordered calls from the lowered arguments of one invocation.
+#[derive(Debug)]
+pub(crate) struct OperatorCalls<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+impl<I: Instruments> OperatorCalls<I> {
+    /// Bind operator construction to the expansion service's instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    Ok(call)
+
+    /// Build the typed [`OperatorCall`] for one operator call, rejecting missing/extra/malformed arguments.
+    pub(crate) fn build_operator_call(
+        &self,
+        lookup: OperatorLookup,
+        operator: OperatorSpelling<'_>,
+        arguments: Vec<LoweredArg>,
+        written_inputs: Vec<StepNumber>,
+    ) -> Result<OperatorCall, PlanLoweringError> {
+        let point = concat!(module_path!(), stringify!(::build_operator_call)).into();
+        self.instruments.measure(point, || {
+            let mut given = GivenArgs {
+                operator,
+                arguments,
+                written_inputs,
+            };
+            let OperatorLookup::Named(op_name) = lookup else {
+                return Err(unknown_operator(operator));
+            };
+            let call = match op_name {
+                OperatorName::Union => OperatorCall::Union(UnionArguments {
+                    left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
+                    right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
+                    extra: Vec::new(),
+                }),
+                OperatorName::Difference => OperatorCall::Difference(SetArguments {
+                    left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
+                    right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
+                    written_inputs: StepInputs(given.written_inputs.clone()),
+                }),
+                OperatorName::Intersection => OperatorCall::Intersection(SetArguments {
+                    left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
+                    right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
+                    written_inputs: StepInputs(given.written_inputs.clone()),
+                }),
+                OperatorName::Antijoin => OperatorCall::Antijoin(AntijoinArguments {
+                    left: take_step(&mut given, ArgKeyRef(ARG_LEFT))?,
+                    right: take_step(&mut given, ArgKeyRef(ARG_RIGHT))?,
+                    left_on: take_columns(&mut given, ArgKeyRef(ARG_LEFT_ON))?,
+                    right_on: take_columns(&mut given, ArgKeyRef(ARG_RIGHT_ON))?,
+                }),
+                OperatorName::AsOf => build_as_of(&mut given)?,
+                OperatorName::OrderedMatch => build_ordered_match(&mut given)?,
+                OperatorName::Axis => OperatorCall::Axis(AxisArguments {
+                    from: take_step(&mut given, ArgKeyRef(ARG_FROM))?,
+                    relation: take_step(&mut given, ArgKeyRef(ARG_RELATION))?,
+                    direction: take_direction(&mut given)?,
+                    domain: take_step(&mut given, ArgKeyRef(ARG_DOMAIN))?,
+                    exists: ExistsMark::Unmarked,
+                }),
+                OperatorName::Closure => OperatorCall::Closure(take_edges(&mut given)?),
+                OperatorName::Follow => OperatorCall::Follow(take_edges(&mut given)?),
+                OperatorName::Cycles => OperatorCall::Cycles(CyclesArguments {
+                    edges: take_step(&mut given, ArgKeyRef(ARG_EDGES))?,
+                    source: take_column(&mut given, ArgKeyRef(ARG_SOURCE))?,
+                    destination: take_column(&mut given, ArgKeyRef(ARG_DESTINATION))?,
+                }),
+                OperatorName::OrderedDfs => build_ordered_dfs(&mut given)?,
+                OperatorName::Worklist => build_worklist(&mut given)?,
+                other @ (OperatorName::GroupCount
+                | OperatorName::GroupDigest
+                | OperatorName::GroupMin
+                | OperatorName::GroupMax
+                | OperatorName::GroupOrdinal
+                | OperatorName::Order
+                | OperatorName::Project
+                | OperatorName::Extend
+                | OperatorName::Rows
+                | OperatorName::Rank
+                | OperatorName::Words) => build_group_or_literal_call(&mut given, other)?,
+                other @ (OperatorName::SpanBounds
+                | OperatorName::SpanBetween
+                | OperatorName::Replace
+                | OperatorName::SourceMatches
+                | OperatorName::Capture
+                | OperatorName::FitsRendered
+                | OperatorName::RenderSyntax
+                | OperatorName::Prefixes
+                | OperatorName::SubtreeClass) => build_text_and_tree_call(&mut given, other)?,
+                OperatorName::Join | OperatorName::Base | OperatorName::Select => {
+                    return Err(unknown_operator(operator));
+                }
+            };
+            if let Some(extra) = given.arguments.first() {
+                return Err(arg_err(&given, ArgKeyRef(&extra.name.0)));
+            }
+            Ok(call)
+        })
+    }
 }
 
 /// Build an unknown-operator refusal for `operator`.

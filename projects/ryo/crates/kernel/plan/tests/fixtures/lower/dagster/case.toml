@@ -14,6 +14,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.operator-call" = "src/expansion/concepts/operators/service.rs"
 "plan.expansion.rule-scope" = "src/expansion/concepts/state/service.rs"
 "plan.expansion.outputs" = "src/expansion/concepts/pack/service.rs"
 "plan.passes.filter-expressions" = "src/passes/concepts/expressions/service.rs"
@@ -51,6 +52,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.operator-call" = 1
 "plan.expansion.rule-scope" = 1
 "plan.expansion.outputs" = 1
 "plan.passes.filter-expressions" = 1
@@ -140,6 +142,12 @@ path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "511ec0cc71a0397d1d8aafa467a70d4ad384336270af3c11b129d2685139bb9d"
 
+# Preserve the requested column order, reversing the relative order in the input.
+[[files]]
+path = "controls/project.ryoql"
+roles = ["input"]
+sha256 = "f7a8605df1d612d8414cecc514c80a5947464292df2734a5ee80c72ce0f70dfa"
+
 # The bound parameter must reproduce the literal in the direct scan.
 [[files]]
 path = "controls/parameter.ryoql"
@@ -182,7 +190,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "e218529b8552572b94aa3cc67f5946fc648ea5b718623f18b334a269ca673639"
+sha256 = "3c9e1227af80bf17440ba0c9916720e21d5eaff08ce549b02de212642028ccdc"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -1171,7 +1179,51 @@ point = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope"
 calls = 2
 counts = {}
 
+# Native calls include repeated invocations before interning and exclude fragment and join dispatch.
+[[points]]
+operation = "plan.expansion.operator-call"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 204
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 102
+counts = {}
+
 [expected_outputs]
+"plan.expansion.operator-call" = ["ordered-projection"]
 "plan.expansion.rule-scope" = ["bound-scan"]
 "plan.expansion.outputs" = ["resolved-output"]
 "plan.passes.filter-expressions" = ["translated-filter"]

@@ -13,7 +13,7 @@ fn plan_enters_every_point() {
     let service = plan_service(log.clone());
     let kinds = alpha_kinds();
 
-    let valid_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nemit hits subject \"file\" key(\"span\");";
+    let valid_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"alpha_node\";\nlet result = project(from=hits, columns=[\"file\", \"span\"]);\nemit result subject \"file\" key(\"span\");";
     let bad_kind_rule = "let hits = select id, file, span from \"syntax-tree\" where kind = \"unknown_kind\";\nemit hits subject \"file\" key(\"span\");";
     let pack = mixed_pack(valid_rule, bad_kind_rule);
 
@@ -64,6 +64,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.lower",
         "plan.lower.pack",
         "plan.expansion",
+        "ryo_plan::expansion::concepts::operators::service::build_operator_call",
         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",

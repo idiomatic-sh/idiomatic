@@ -35,3 +35,4 @@ AXIS	direction=Ancestor	exists=Marked
 AXIS	direction=Descendant	exists=Unmarked
 JOIN-FILTER	key=a.id=b.id	test=b.kind=call
 EMIT	step=1	subject=file	column=1	keys=span
+PROJECT	from=1	columns=span,file	emit=2
