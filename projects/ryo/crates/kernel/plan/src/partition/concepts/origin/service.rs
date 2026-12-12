@@ -12,6 +12,7 @@ use crate::partition::concepts::columns::types::{
 use crate::partition::concepts::origin::types::{AxisOrientation, OriginDepth, OriginKey};
 use crate::partition::constants::{CHILD_COLUMN, ID_COLUMN, PARENT_COLUMN};
 use crate::partition::types::{BaseUse, NodeDemand};
+use instrumentation::Instruments;
 use ryo_operators::{
     AxisArguments, Direction, OperatorCall, PlanExpression, SelectArguments, StepNumber,
 };
@@ -19,7 +20,7 @@ use ryo_relations::{FactForm, NodeExtent};
 use ryo_table::{CellKind, ColumnNumber, NameText};
 
 /// Maximum recursion depth when tracing a node column's file-local origin.
-pub(crate) const ORIGIN_DEPTH: OriginDepth = OriginDepth(32);
+const ORIGIN_DEPTH: OriginDepth = OriginDepth(32);
 
 /// Decrement recursion budget, returning `None` once exhausted.
 const fn step_depth(depth: OriginDepth) -> Option<OriginDepth> {
@@ -113,20 +114,39 @@ struct OriginTrace<'a> {
     active: Vec<OriginKey>,
 }
 
-/// Trace a superset of the node values `step`'s `col` can hold back to file-local steps.
-pub(crate) fn node_origin(
-    steps: &Steps,
-    local: &[Locality],
-    step: StepNumber,
-    col: ColumnNumber,
-    depth: OriginDepth,
-) -> Option<NodeDemand> {
-    let mut trace = OriginTrace {
-        steps,
-        local,
-        active: Vec::new(),
-    };
-    node_origin_inner(&mut trace, step, col, depth)
+/// Start a bounded origin search for one requested column.
+#[derive(Debug)]
+pub(crate) struct NodeOrigins<I> {
+    /// One clock covers the entire search, including recursive edges.
+    instruments: I,
+}
+
+impl<I: Instruments> NodeOrigins<I> {
+    /// Share the enclosing demand analysis adapter.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Trace the requested column back through joins, projections and axes.
+    pub(crate) fn node_origin(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        step: StepNumber,
+        col: ColumnNumber,
+    ) -> Option<NodeDemand> {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::node_origin)).into(),
+            || {
+                let mut trace = OriginTrace {
+                    steps,
+                    local,
+                    active: Vec::new(),
+                };
+                node_origin_inner(&mut trace, step, col, ORIGIN_DEPTH)
+            },
+        )
+    }
 }
 
 /// Trace `step`'s `col` with an active-path cycle guard so DAG diamonds remain traversable.

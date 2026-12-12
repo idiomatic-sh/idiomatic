@@ -1,13 +1,15 @@
 //! Unit tests for backward node-origin tracing, join-equivalence origin, and cycle safety.
 
-use crate::cases::{lower_service, sample_kinds, single_pack};
+use crate::cases::{
+    TestEventLog, count_enters, count_leaves, lower_service, sample_kinds, single_pack,
+};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
 use crate::expansion::service::{ExpansionService, calls};
 use crate::lower::interface::Lower as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::service::{
-    ORIGIN_DEPTH, axis_orientation, native_child_extent, node_origin, union_demands,
+    NodeOrigins, axis_orientation, native_child_extent, union_demands,
 };
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
@@ -56,12 +58,11 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         Some(ryo_relations::NodeExtent::Own)
     );
     let local = vec![Locality::Local; calls(&expanded.steps).len()];
-    let origin = node_origin(
+    let origin = NodeOrigins::new(Off).node_origin(
         &expanded.steps,
         &local,
         StepNumber::from(0_usize),
         ColumnNumber::from(0_u32),
-        ORIGIN_DEPTH,
     );
     assert!(origin.is_some());
 }
@@ -184,12 +185,15 @@ fn node_origin_cycle_guard_terminates_cleanly() {
         file_inventory: None,
     });
     let local = vec![Locality::Wide];
-    let result = node_origin(
+    let log = TestEventLog::default();
+    let result = NodeOrigins::new(log.clone()).node_origin(
         &steps,
         &local,
         StepNumber::from(0_usize),
         ColumnNumber::from(0_u32),
-        ORIGIN_DEPTH,
     );
+    let point = "ryo_plan::partition::concepts::origin::service::node_origin";
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(result, None, "cycle guard must terminate and return None");
 }

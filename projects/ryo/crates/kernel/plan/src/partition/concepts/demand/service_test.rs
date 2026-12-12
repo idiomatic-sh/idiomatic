@@ -10,9 +10,7 @@ use crate::lower::interface::Lower as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
-use crate::partition::concepts::demand::service::{
-    CrossingDemand, collect_ancestor_domains, collect_reach_domains,
-};
+use crate::partition::concepts::demand::service::{CrossingDemand, collect_ancestor_domains};
 use crate::partition::concepts::locality::service::compute_local_steps;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
 use instrumentation::Off;
@@ -48,7 +46,11 @@ fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     assert!(
         collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut).is_empty()
     );
-    assert!(collect_reach_domains(&expanded.steps, rule, &local, &reached, &empty_cut).is_empty());
+    assert!(
+        owner
+            .collect_reach_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
+            .is_empty()
+    );
 }
 
 /// Return the `CrossingBound` of the `syntax-child` `(parent, child, ...)` crossing for `query`.

@@ -10,9 +10,7 @@ use crate::partition::concepts::columns::service::{
 };
 use crate::partition::concepts::columns::types::{Locality, StepReach};
 use crate::partition::concepts::crossings::types::SubjectUse;
-use crate::partition::concepts::demand::service::{
-    CrossingDemand, collect_ancestor_domains, collect_reach_domains,
-};
+use crate::partition::concepts::demand::service::{CrossingDemand, collect_ancestor_domains};
 use crate::partition::concepts::filters::service::CrossingFilters;
 use crate::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
 use instrumentation::Instruments;
@@ -90,7 +88,9 @@ impl<I: Instruments> RuleCuts<I> {
                     .demand
                     .collect_keyed_domains(steps, rule, local, &reached, &input_set);
                 let ancestor = collect_ancestor_domains(steps, rule, local, &reached, &input_set);
-                let reach = collect_reach_domains(steps, rule, local, &reached, &input_set);
+                let reach = self
+                    .demand
+                    .collect_reach_domains(steps, rule, local, &reached, &input_set);
                 let subjects = compute_subject_scopes(steps, rule, &input_set);
                 let crossing = input_set
                     .iter()
