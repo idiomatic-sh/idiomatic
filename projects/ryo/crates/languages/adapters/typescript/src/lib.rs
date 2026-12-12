@@ -166,7 +166,7 @@ where
             views: FileViewService.opener(instruments.clone()),
             syntax: oxc_parser(instruments.clone()),
             embedded: TypeScriptEmbeddedReaders,
-            notes: postcard(),
+            notes: postcard(instruments.clone()),
             instruments,
         },
     }
@@ -180,10 +180,10 @@ where
     I: Instruments,
 {
     ProjectContract::new(
-        instruments,
+        instruments.clone(),
         ProjectPorts {
             readers: TypeScriptManifestReaders,
-            notes: postcard(),
+            notes: postcard(instruments),
         },
     )
 }

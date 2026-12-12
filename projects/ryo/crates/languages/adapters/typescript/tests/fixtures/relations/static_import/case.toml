@@ -12,14 +12,31 @@ path = "expected.rs"
 roles = ["expected"]
 sha256 = "5879ceec70c6a758d85205c8fce4a3fd81ad76d46b8462f135dc2b316c8d0814"
 
+# Recorded by the linked provider at 4b79d42a4 before codec instrumentation.
+[[files]]
+path = "note.bin"
+roles = ["expected"]
+sha256 = "368a48f410664ee19cbc0d1fc8e75a83cf44238967a616e311930d5779ff19dd"
+
 [components]
+"notes.write" = "src/outbound/notes/adapters/postcard/adapter.rs"
 "fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
 
 [operations]
+"notes.write" = 1
 "fill.static_import" = 1
 
 [[points]]
 operation = "fill.static_import"
 point = "ryo_typescript::domain::relations::collections::relations::static_import::item::StaticImportItem.fill"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"notes.write" = "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
+
+[[points]]
+operation = "notes.write"
+point = "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
 calls = 1
 counts = {}

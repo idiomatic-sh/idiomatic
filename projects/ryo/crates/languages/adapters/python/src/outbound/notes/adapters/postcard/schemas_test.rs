@@ -90,7 +90,8 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         Ask::RoundTrip => Ok(Box::leak(note_is_read_as_it_is_written().into_boxed_str())),
         Ask::View => Ok(Box::leak(view_holds_the_note().into_boxed_str())),
         Ask::Corrupted => {
-            let adapter = super::super::adapter::NotesPostcardAdapter;
+            let adapter =
+                crate::outbound::notes::factory::postcard(crate::fixtures::contract::QuietKit);
             let bad = ryo_language::Bytes::from(vec![0xff_u8, 0xfe_u8, 0xfd_u8]);
             let _decoded = adapter.note_in(bad.as_slice())?;
             Ok("decoded")

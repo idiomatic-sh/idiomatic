@@ -57,7 +57,7 @@ where
         ports: WalkPorts {
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(instruments.clone()),
-            notes: postcard(),
+            notes: postcard(instruments.clone()),
             instruments,
         },
     }
@@ -69,10 +69,10 @@ where
     I: Instruments,
 {
     ProjectContract::new(
-        instruments,
+        instruments.clone(),
         GoProjectPorts {
             manifest: gomod(),
-            notes: postcard(),
+            notes: postcard(instruments),
         },
     )
 }

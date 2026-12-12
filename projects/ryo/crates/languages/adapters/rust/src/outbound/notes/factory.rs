@@ -5,6 +5,9 @@
 
 /// The `postcard` notes adapter.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn postcard() -> impl crate::outbound::notes::interface::NotesPort {
-    super::adapters::postcard::adapter::NotesPostcardAdapter
+pub(crate) fn postcard<I>(instruments: I) -> impl crate::outbound::notes::interface::NotesPort
+where
+    I: ryo_language::Instruments,
+{
+    super::adapters::postcard::adapter::NotesPostcardAdapter { instruments }
 }

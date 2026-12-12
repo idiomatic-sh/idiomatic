@@ -60,7 +60,7 @@ where
     RustWalk {
         ports: WalkPorts {
             syntax: FailingSyntax,
-            notes: postcard(),
+            notes: postcard(instruments.clone()),
             instruments,
         },
     }
@@ -85,7 +85,7 @@ pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort
     RustWalk {
         ports: WalkPorts {
             syntax: FailingSyntax,
-            notes: postcard(),
+            notes: postcard(QuietKit),
             instruments: QuietKit,
         },
     }

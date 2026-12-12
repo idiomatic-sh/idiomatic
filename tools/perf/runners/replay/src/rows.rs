@@ -354,3 +354,104 @@ impl<Q: PathQuery> ReplayCase<RecordingKit> for CapturedPath<Q> {
         );
     }
 }
+
+/// Request the file note through the linked walk and check its recorded bytes.
+/// Also validate the static import rows from the same input with the provider's
+/// ordinary fixture decoder. Only the note codec's production span is timed.
+#[macro_export]
+macro_rules! note_case {
+    ($suite:expr, $root:expr, $provider:ty, $file:literal, $point:literal $(,)?) => {{
+        use ryo_language as language;
+        use $crate::rows::RowProvider as Fixture;
+        struct NoteWrite;
+        impl $crate::ReplayCase<$crate::RecordingKit> for NoteWrite {
+            const OPERATION: $crate::OperationId = $crate::OperationId::new("notes.write");
+            type Prepared = (language::LanguageConnection, Vec<u8>);
+            type Expected = Vec<u8>;
+            type Output<'a> = Result<Vec<u8>, $crate::ReplayError>;
+
+            fn prepare(
+                capture: &$crate::Capture,
+                kit: $crate::RecordingKit,
+            ) -> Result<$crate::Preparation<Self::Prepared, Self::Expected>, $crate::ReplayError>
+            {
+                let source = capture.file($file)?;
+                let note = capture.file("note.bin")?;
+                if note.is_empty()
+                    || capture.file("expected.rs")?
+                        != include_bytes!("../fixtures/relations/static_import/expected.rs")
+                {
+                    return Err($crate::ReplayError::new(
+                        "missing note or stale import oracle",
+                    ));
+                }
+                let port = <$provider as Fixture>::open(kit.at_point($point))?;
+                let selection = language::Relation::StaticImport;
+                let rows = <$provider as Fixture>::read(
+                    &port,
+                    selection,
+                    concat!("static_import/", $file),
+                    source,
+                )?;
+                if rows.is_empty() || rows != <$provider as Fixture>::expected(selection, None)? {
+                    return Err($crate::ReplayError::new(
+                        "note source disagrees with typed import rows",
+                    ));
+                }
+                Ok($crate::Preparation {
+                    prepared: (port, source.to_vec()),
+                    expected: note.to_vec(),
+                })
+            }
+
+            fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+                let request = language::VisitRequest {
+                    request: language::WalkRequest {
+                        path: language::SourcePath::from(concat!("static_import/", $file)),
+                        file: language::FileId::from(0_u32),
+                        source: language::ByteSlice::from(state.1.as_slice()),
+                        fields: language::FieldRequest::Wanted,
+                    },
+                    naming: language::LanguageNaming::Detected,
+                    notes: language::NoteRequest::Wanted,
+                    words: language::WordRequest::Wanted,
+                };
+                let mut note = Vec::new();
+                state
+                    .0
+                    .walk()
+                    .open()
+                    .visit(
+                        request,
+                        &mut language::FileTree::default(),
+                        &mut language::Symbols::default(),
+                        &mut |file, _| note.extend_from_slice(file.notes.as_slice().into()),
+                    )
+                    .map_err(|err| $crate::ReplayError::new(format!("walk failed: {err:?}")))?;
+                Ok(note)
+            }
+
+            fn verify<'a>(
+                expected: &Self::Expected,
+                actual: Self::Output<'a>,
+                checks: &mut $crate::OracleChecks,
+            ) where
+                Self::Prepared: 'a,
+            {
+                checks.check(
+                    "note-bytes",
+                    actual.and_then(|bytes| {
+                        if bytes == *expected {
+                            Ok(())
+                        } else {
+                            Err($crate::ReplayError::new(
+                                "encoded note differs from the recorded bytes",
+                            ))
+                        }
+                    }),
+                );
+            }
+        }
+        $suite.run::<NoteWrite>($root.join("static_import/case.toml"))?;
+    }};
+}

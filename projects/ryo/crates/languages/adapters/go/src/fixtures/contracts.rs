@@ -45,7 +45,7 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
         ports: WalkPorts {
             views: FileViewService.opener(QuietKit),
             syntax: tree_sitter_go(QuietKit),
-            notes: postcard(),
+            notes: postcard(QuietKit),
             instruments: QuietKit,
         },
     }
@@ -58,7 +58,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
         QuietKit,
         NativeProjectPorts {
             manifest: gomod(),
-            notes: postcard(),
+            notes: postcard(QuietKit),
         },
     )
 }

@@ -37,7 +37,7 @@ pub(crate) fn fake_project()
         crate::fixtures::contract::QuietKit,
         FakeProjectPorts {
             manifest: ManifestReadingFake,
-            notes: postcard(),
+            notes: postcard(crate::fixtures::contract::QuietKit),
         },
     )
 }

@@ -112,7 +112,7 @@ where
         ports: WalkPorts {
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
-            notes: postcard(),
+            notes: postcard(instruments.clone()),
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(),
             format_syntax: ruff_literal_cformat(),
@@ -122,7 +122,7 @@ where
     let project = ProjectContract::new(ProjectPorts {
         readers: PythonReaderFactory,
         module_context: filesystem(),
-        notes: postcard(),
+        notes: postcard(instruments.clone()),
         instruments: instruments.clone(),
     });
     ryo_language::link!(
@@ -164,7 +164,7 @@ where
         ports: WalkPorts {
             settings,
             syntax: ruff_python_parser(settings, instruments.clone()),
-            notes: postcard(),
+            notes: postcard(instruments.clone()),
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(),
             format_syntax: ruff_literal_cformat(),
@@ -174,7 +174,7 @@ where
     let project = ProjectContract::new(ProjectPorts {
         readers: PythonReaderFactory,
         module_context: filesystem(),
-        notes: postcard(),
+        notes: postcard(instruments.clone()),
         instruments: instruments.clone(),
     });
     ryo_language::link!(

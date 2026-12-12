@@ -9,14 +9,34 @@ use ryo_language::{ByteSlice, Bytes};
 
 /// The `postcard` notes adapter.
 #[derive(Debug)]
-pub(crate) struct NotesPostcardAdapter;
+pub(crate) struct NotesPostcardAdapter<I> {
+    /// Instruments selected by the linked provider.
+    pub(crate) instruments: I,
+}
 
-impl NotesPort for NotesPostcardAdapter {
+impl<I: ryo_language::Instruments> NotesPort for NotesPostcardAdapter<I> {
     fn write(&self, note: &Note<'_>, out: &mut Bytes) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NotesPostcardAdapter.write)
+            )));
         write_as(note, out);
+        self.instruments.leave(start, &[]);
     }
 
     fn note_in<'a>(&self, bytes: ByteSlice<'a>) -> Result<Note<'a>, NotesError> {
-        note_from(bytes)
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NotesPostcardAdapter.note_in)
+            )));
+        let result = note_from(bytes);
+        self.instruments.leave(start, &[]);
+        result
     }
 }
