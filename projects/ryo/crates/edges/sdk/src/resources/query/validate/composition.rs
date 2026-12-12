@@ -5,10 +5,7 @@ use super::types::{MeasuredValidation, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedSyntax};
 use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_language::{
-    FilePath, LanguageConnection, LanguageError, LanguagePort, LinkedNames, ManifestReading,
-    ProjectAnswer, ProjectEntries, ProjectToRead, Symbols, UnknownReasons,
-};
+use ryo_language::{LanguagePort, LanguagePortService, Languages};
 use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
@@ -19,82 +16,10 @@ use ryo_plan::passes::service::PassesService;
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
-use ryo_relations::{
-    CatalogService, DescriptionService, FieldWord, FixedName, KindVocabularies, KindVocabulary,
-    KindWord, RowWriter,
-};
+use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{CheckService, SyntaxService};
 use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
-
-/// Owned shared [`LanguagePort`] adapter for [`Validator`], capturing the registered language
-/// slice once at construction.
-#[derive(Clone, Debug)]
-struct OwnedLanguagePort(Arc<[LanguageConnection]>);
-
-impl LanguagePort for OwnedLanguagePort {
-    fn connections(&self) -> &[LanguageConnection] {
-        &self.0
-    }
-
-    fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(
-            self.0
-                .iter()
-                .map(|connection| {
-                    let names = connection.walk().vocabulary();
-                    KindVocabulary {
-                        language: connection.name().clone(),
-                        kinds: names
-                            .kinds
-                            .0
-                            .into_iter()
-                            .map(|name| KindWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fields: names
-                            .fields
-                            .0
-                            .into_iter()
-                            .map(|name| FieldWord::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                        fixed: names
-                            .fixed
-                            .0
-                            .into_iter()
-                            .map(|name| FixedName::from(<&str>::from(name).to_owned()))
-                            .collect(),
-                    }
-                })
-                .collect(),
-        )
-    }
-
-    fn linked(&self) -> LinkedNames {
-        LinkedNames::default()
-    }
-
-    fn project(
-        &self,
-        _project: &ProjectToRead<'_>,
-        _symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - LanguagePort contract boundary
-        _rows: &mut dyn RowWriter,
-    ) -> Result<ProjectAnswer, LanguageError> {
-        Ok(ProjectAnswer::default())
-    }
-
-    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
-        ProjectEntries::default()
-    }
-
-    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
-        ManifestReading::NotRead
-    }
-
-    fn unknown_reasons(&self) -> UnknownReasons {
-        UnknownReasons::default()
-    }
-}
 
 /// Supplied collaborator parts wired by [`compose`].
 pub(crate) struct QueryValidateParts<C, J, L, K> {
@@ -163,7 +88,7 @@ where
     let parts = QueryValidateParts {
         check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         judge: ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        language: OwnedLanguagePort(languages.into_shared()),
+        language: LanguagePortService::new(Languages(languages.connections), kit.clone()),
         kit: kit.clone(),
     };
     let inner = compose(
