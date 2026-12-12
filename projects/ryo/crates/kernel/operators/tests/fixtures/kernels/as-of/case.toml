@@ -45,6 +45,13 @@ calls = 1
 counts = {}
 outcomes = { Left = 1 }
 
+[[points]]
+operation = "item.as-of"
+point = "ryo_operators::kernels::concepts::columns::service::bind_projection"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "kernel.paired-order" = ["ordered-table-and-dictionary"]
 "kernel.as-of" = ["ordered-table-and-dictionary"]

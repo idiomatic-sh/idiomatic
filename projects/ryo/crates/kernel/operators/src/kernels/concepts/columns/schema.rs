@@ -74,3 +74,19 @@ impl<V> Clone for Single<'_, V> {
         *self
     }
 }
+
+/// A resolved output column uses the reader for its side.
+pub(crate) enum Pick<Cursor> {
+    /// A column of the left source.
+    Left(Cursor),
+    /// A column of the right source.
+    Right(Cursor),
+}
+
+/// One projected output with its bound reader and logical kind.
+pub(crate) struct ProjectedColumn<Cursor> {
+    /// Logical cell kind carried through to the output.
+    pub kind: ryo_table::CellKind,
+    /// Reader for the paired row on the selected input side.
+    pub source: Pick<Cursor>,
+}
