@@ -1,8 +1,18 @@
-//! The `literal_facts` service: free functions over the literals of the parser's tree. Every answer comes from the parser's own
+//! The `literal_facts` service: value readers and batch writers over the literals of the parser's tree. Every answer comes from the parser's own
 //! decoded payload (a number's value, a string's parts), never from reading the source spelling again; only the exactness of a
 //! float compares the digits written with the value.
 
 use super::interface::LiteralFacts;
+use super::types::LiteralWriter;
+use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::node::types::Numbered;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::unresolved_names::interface::UnresolvedNames as _;
+use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::types::Unresolved;
+
 use super::types::{LiteralPiece, NumberFacts, StringValue};
 use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
@@ -102,6 +112,14 @@ fn joined(elements: &InterpolatedStringElements, joined: &mut TextBuffer) -> Int
 pub(crate) struct LiteralFactsService;
 
 impl LiteralFacts for LiteralFactsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = LiteralWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        LiteralWriter { instruments }
+    }
+
     fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties> {
         let (no, yes) = (Flag::Lowered, Flag::Raised);
         if let AnyNodeRef::ExprStringLiteral(literal) = node {
@@ -360,5 +378,152 @@ impl LiteralFacts for LiteralFactsService {
                 }
             }
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteLiteralFacts for LiteralWriter<'_, I> {
+    fn bytes_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        owned: &[Position],
+        hex: &mut TextBuffer,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LiteralWriter.bytes_literal_rows)
+            )));
+        for Numbered { id, node } in NodeService.nodes_of_kind(syntax, Kind::Node(Node::Constant)) {
+            if LiteralFactsService.bytes_hex(node, hex).is_some() {
+                rows.write(ryo_language::BytesLiteralRow {
+                    occurrence: NodeService.node_cell(syntax, id),
+                    owner: NodeService.node_cell(
+                        syntax,
+                        match owned.get(usize::from(NodeService.index_of(id))) {
+                            Some(scope) => *scope,
+                            None => crate::domain::model_lexical::constants::MODULE,
+                        },
+                    ),
+                    hex_value: NodeService.word(words, NameText::from(hex.0.as_ref())),
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, id),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn string_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        owned: &[Position],
+        joined: &mut TextBuffer,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LiteralWriter.string_literal_rows)
+            )));
+        let tree = syntax.tree;
+        for kind in [Node::Constant, Node::JoinedStr, Node::TemplateStr] {
+            for Numbered { id, node } in
+                NodeService.semantic_nodes_of_kind(syntax, Kind::Node(kind))
+            {
+                let value = match LiteralFactsService.string_value(node, joined) {
+                    Some(StringValue::Known(text)) => NodeService.word(words, text),
+                    Some(StringValue::Interpolated) => {
+                        UnresolvedNamesService.unknown(Unresolved::InterpolatedString)
+                    }
+                    None => continue,
+                };
+                rows.write(ryo_language::StringLiteralRow {
+                    occurrence: NodeService.node_cell(syntax, id),
+                    owner: NodeService.node_cell(
+                        syntax,
+                        NodeService
+                            .place_of_id(tree, id)
+                            .and_then(|place| owned.get(usize::from(NodeService.index_of(place))))
+                            .map_or(crate::domain::model_lexical::constants::MODULE, |&scope| {
+                                NodeService.table_id(tree.segments, scope)
+                            }),
+                    ),
+                    value,
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, id),
+                    import: LiteralFactsService.specifier(syntax, id),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn interpolated_string_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LiteralWriter.interpolated_string_literal_rows)
+            )));
+        for Numbered { id, node } in NodeService.nodes_of_kind(syntax, Kind::Node(Node::JoinedStr))
+        {
+            LiteralFactsService.fragments(node, |piece| {
+                rows.write(ryo_language::InterpolatedStringLiteralRow {
+                    id: NodeService.node_cell(syntax, piece.id),
+                    owner: NodeService.node_cell(syntax, id),
+                    value: NodeService.word(words, piece.value),
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, piece.id),
+                });
+            });
+        }
+        self.instruments.leave(start, &[]);
+    }
+    fn literal_properties_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        memo: &mut crate::domain::model_names::types::FixedWords,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
+    ) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LiteralWriter.literal_properties_rows)
+            )));
+        let tree = syntax.tree;
+        let kind = kind_bits(Kind::Node(Node::Constant));
+        for &id in (syntax.table).ids_of_kind(kind) {
+            let Some(place) = NodeService.place_of_id(tree, id) else {
+                continue;
+            };
+            if let Some(node) = tree.nodes.get(usize::from(NodeService.index_of(place)))
+                && let Some(found) = LiteralFactsService.properties(*node)
+            {
+                rows.write(ryo_language::LiteralPropertiesRow {
+                    id: NodeService.node_cell(syntax, id),
+                    kind: ModelNamesService.fixed_word(words, memo, found.kind),
+                    zero: found.zero,
+                    empty: found.empty,
+                    boolean: found.boolean,
+                    file: syntax.file,
+                    span: NodeService.span_at(syntax, id),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
     }
 }

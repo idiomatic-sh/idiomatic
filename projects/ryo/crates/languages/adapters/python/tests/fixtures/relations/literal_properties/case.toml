@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "605d44fe26a31d42cc931bca85228d8c554a4f388bb7011b8e96b4b5711ec73a"
 
 [components]
+"rows.literal_properties" = "src/domain/literal_facts/service.rs"
 "fill.literal_properties" = "src/domain/relations/collections/relations/literal_properties/item.rs"
 
 [operations]
+"rows.literal_properties" = 1
 "fill.literal_properties" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.literal_properties" = ["decoded-rows"]
 "fill.literal_properties" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.literal_properties" = "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows"
+
+[[points]]
+operation = "rows.literal_properties"
+point = "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.literal_properties"
+point = "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows"
+calls = 1
+counts = {}

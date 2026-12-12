@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "89076a9710908bf2db4319598c0c27d6ac1f1ddba69c3c37395409d04bda8cac"
 
 [components]
+"rows.string_literal" = "src/domain/literal_facts/service.rs"
 "fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
 
 [operations]
+"rows.string_literal" = 1
 "fill.string_literal" = 1
 
 [[points]]
@@ -25,6 +27,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.string_literal" = ["decoded-rows"]
 "fill.string_literal" = ["decoded-rows"]
 
 [[points]]
@@ -48,5 +51,20 @@ counts = {}
 [[points]]
 operation = "fill.string_literal"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.string_literal" = "ryo_python::domain::literal_facts::service::LiteralWriter.string_literal_rows"
+
+[[points]]
+operation = "rows.string_literal"
+point = "ryo_python::domain::literal_facts::service::LiteralWriter.string_literal_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "ryo_python::domain::literal_facts::service::LiteralWriter.string_literal_rows"
 calls = 1
 counts = {}

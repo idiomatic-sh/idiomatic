@@ -651,6 +651,10 @@ fn register_semantics(suite: &mut Suite, root: &Path, mutations: &Path) -> Resul
 /// Whole-file row writers selected by their consuming production relations.
 fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        LiteralProperties at "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows" => ("rows.literal_properties", "literal_properties", "input.py"),
+        InterpolatedStringLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.interpolated_string_literal_rows" => ("rows.interpolated_string_literal", "interpolated_string_literal", "input.py"),
+        StringLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.string_literal_rows" => ("rows.string_literal", "string_literal", "input.py"),
+        BytesLiteral at "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows" => ("rows.bytes_literal", "bytes_literal", "input.py"),
         BindingEvent at "ryo_python::domain::binding_facts::service::BindingWriter.binding_event_rows" => ("rows.binding_event", "binding_event", "input.py"),
         BindingReadRows as BindingRead at "ryo_python::domain::binding_facts::service::BindingWriter.binding_read_rows" => ("rows.binding_read", "binding_read", "input.py"),
         BindingUseRows as BindingUse at "ryo_python::domain::binding_facts::service::BindingWriter.binding_use_rows" => ("rows.binding_use", "binding_use", "input.py"),

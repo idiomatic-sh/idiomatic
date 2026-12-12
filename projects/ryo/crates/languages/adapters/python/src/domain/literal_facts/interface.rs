@@ -9,6 +9,13 @@ use ryo_language::{Flag, Position};
 
 /// The `literal_facts` concept interface.
 pub(crate) trait LiteralFacts {
+    /// A writer borrowing the selected kit for one worker request.
+    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteLiteralFacts;
+    /// Bind a file writer while keeping individual literal reads stateless.
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments;
+
     /// The kind of a primitive literal and whether it is zero, empty or true, from the parser's payload; none for any other node.
     #[must_use = "caller emits literal properties or resolves literal types from this value"]
     fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties>;
@@ -57,4 +64,41 @@ pub(crate) trait LiteralFacts {
     /// The literal pieces of the f-string `node`, in the order they are written: its plain string parts and the literal text between
     /// the interpolations of its f-string parts (a format spec's pieces are its interpolation's, not the string's).
     fn fragments<'n>(&self, node: AnyNodeRef<'n>, on_piece: impl FnMut(LiteralPiece<'n>));
+}
+
+/// Stream one literal relation in syntax order for a requested file.
+pub(crate) trait WriteLiteralFacts {
+    /// Write all bytes literal rows for this syntax tree.
+    fn bytes_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        owned: &[Position],
+        hex: &mut TextBuffer,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
+    );
+    /// Write all string literal rows for this syntax tree.
+    fn string_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        owned: &[Position],
+        joined: &mut TextBuffer,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::StringLiteralRow>,
+    );
+    /// Write all interpolated string literal rows for this syntax tree.
+    fn interpolated_string_literal_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
+    );
+    /// Write all literal properties rows for this syntax tree.
+    fn literal_properties_rows(
+        &self,
+        syntax: &SyntaxFile<'_>,
+        memo: &mut crate::domain::model_names::types::FixedWords,
+        words: &mut ryo_language::Dictionary,
+        rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
+    );
 }

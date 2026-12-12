@@ -625,6 +625,7 @@ pub(crate) fn run() {
     exercise_writers(&language, &log);
     exercise_expression_passes(&language, &log);
     exercise_keyed_writers(&language, &log);
+    exercise_literal_writers(&language, &log);
     let rows = super::conformance::read_indent_region_fixture(
         &language,
         "indent_region/input.py",
@@ -1024,4 +1025,83 @@ fn keyed_writers() -> [(Relation, ryo_language::Column, &'static str); 6] {
             "ryo_python::domain::keyed_rows::service::KeyedRowsService.scope_rows_of",
         ),
     ]
+}
+
+/// One writer per demand, including files without a matching literal.
+fn exercise_literal_writers(language: &ryo_language::LanguageConnection, log: &PointLog) {
+    let mut reader = language.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let writers = [
+        (
+            Relation::BytesLiteral,
+            "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows",
+        ),
+        (
+            Relation::StringLiteral,
+            "ryo_python::domain::literal_facts::service::LiteralWriter.string_literal_rows",
+        ),
+        (
+            Relation::InterpolatedStringLiteral,
+            "ryo_python::domain::literal_facts::service::LiteralWriter.interpolated_string_literal_rows",
+        ),
+        (
+            Relation::LiteralProperties,
+            "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows",
+        ),
+    ];
+    for (source, expected) in [
+        (
+            "first = b'a'\nsecond = b'b'\ntext = 's'\nmessage = f'pre{first}post'\n",
+            [2, 2, 2, 3],
+        ),
+        ("pass\n", [0, 0, 0, 0]),
+    ] {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("literals.py"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        let mut visits = 0_usize;
+        let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
+            visits += 1;
+            for ((relation, point), count) in writers.into_iter().zip(expected) {
+                assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
+                let demand = super::conformance::all_columns_demand(relation);
+                let mut first = ColumnSink::default();
+                let mut second = ColumnSink::default();
+                for (round, rows) in [(1, &mut first), (2, &mut second)] {
+                    let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
+                    assert_eq!(
+                        answer,
+                        FactAnswer::Answered(ryo_language::FillExtent::Asked),
+                        "{relation:?}"
+                    );
+                    assert_eq!(
+                        rows.columns.first().map(Vec::len),
+                        Some(count),
+                        "{relation:?} on {source}"
+                    );
+                    assert_eq!(
+                        log.scope_count(point),
+                        round,
+                        "one batch per request for {relation:?}"
+                    );
+                }
+                assert_eq!(
+                    first.columns, second.columns,
+                    "same ordered {relation:?} rows"
+                );
+            }
+        });
+        assert_eq!(walked, Ok(()), "literal walk for {source}");
+        assert_eq!(visits, 1, "one file for {source}");
+        log.assert_balanced_and_reset("literal writers");
+    }
 }
