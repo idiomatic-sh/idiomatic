@@ -370,3 +370,28 @@ def test_selecting_one_case_does_not_disable_output_coverage(tmp_path, monkeypat
     monkeypatch.setattr(timings, "verify_output_coverage", missing)
     with pytest.raises(ValueError, match="missing expected outputs"):
         timings.run(tmp_path / "base", tmp_path / "head", tmp_path, "pkg", "probe")
+
+
+def test_consecutive_baselines_import_their_own_dispatch_helpers(tmp_path):
+    def load(revision):
+        root = tmp_path / revision
+        checks = root / "ci/scripts/checks"
+        checks.mkdir(parents=True)
+        (checks / "provider_key_replays.py").write_text(
+            f"def dispatched_key(text, *, required=False): return {revision!r}\n"
+        )
+        (checks / "component_replays.py").write_text(
+            "from .provider_key_replays import dispatched_key\n"
+            "def verify_report(op, expected, text, single_points=None): pass\n"
+        )
+        _, dispatch = timings.reference_verifier(root)
+        return dispatch
+
+    before = set(sys.modules)
+    first = load("first")
+    second = load("second")
+    assert first("") == "first"
+    assert second("") == "second"
+    assert not any(
+        name.startswith("_ryo_reference_checks") for name in set(sys.modules) - before
+    )

@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
 import tomllib
 
@@ -199,12 +200,23 @@ def reference_verifier(reference):
     path = reference / "ci/scripts/checks/component_replays.py"
     if not path.is_file():
         return None
+    # Relative imports use the package name as their cache key. Give every
+    # baseline its own namespace, including when a checkout path is reused.
     spec = importlib.util.spec_from_file_location(
-        "_ryo_reference_checks", path, submodule_search_locations=[str(path.parent)]
+        f"_ryo_reference_checks_{uuid4().hex}",
+        path,
+        submodule_search_locations=[str(path.parent)],
     )
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        # The returned functions retain their imported globals. Drop the
+        # temporary package tree even if a baseline fails during import.
+        for name in tuple(sys.modules):
+            if name == spec.name or name.startswith(spec.name + "."):
+                sys.modules.pop(name, None)
     if (
         getattr(module, "TIMING_PROTOCOL", 1) != TIMING_PROTOCOL
         or not hasattr(module, "verify_report")
