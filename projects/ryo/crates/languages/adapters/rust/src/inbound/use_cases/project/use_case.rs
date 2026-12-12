@@ -244,12 +244,16 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     self.parsed(&FileText(manifest.text.as_ref().into())),
                 )
             }));
-        let mut config_refusals: Vec<PackageRefusal> = Vec::new();
+        let mut configurations = CargoConfigurations {
+            repository: &repository,
+            parser: self.env.manifest(),
+            refused: Vec::new(),
+        };
         loop {
             let mut packages = PackagesService.read(&paths, &mut looking);
             if WorkspacesService.settled(&looking) == Settlement::Settled {
-                if !config_refusals.is_empty() {
-                    packages.refused.extend(config_refusals);
+                if !configurations.refused.is_empty() {
+                    packages.refused.extend(configurations.refused);
                     packages.refused.sort();
                     packages.refused.dedup();
                 }
@@ -285,9 +289,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
             self.fulfil_matches(&mut looking);
             PathsService.fulfil(&mut looking.configurations, |directory| match given {
                 Section::Present(_) => Vec::new(),
-                Section::Absent => {
-                    self.configurations(&repository, directory, consulted, &mut config_refusals)
-                }
+                Section::Absent => configurations.read(directory, consulted),
             });
             PathsService.fulfil(&mut looking.platforms, |platform| {
                 self.env.conditions().show(platform)
@@ -343,24 +345,32 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .read(text)
             .map_err(|error| Reason(error.to_string().into()))
     }
+}
 
-    /// Reads Cargo configurations walking upward from `directory`, following Cargo's precedence
-    /// (`.cargo/config` before `.cargo/config.toml`), recording every consulted path and surfacing
-    /// configuration parse errors in `config_refusals`.
-    fn configurations<R>(
-        &self,
-        repository: &R,
+/// Cargo configuration lookup bound to one project request.
+struct CargoConfigurations<'a, R, M> {
+    /// The same rooted repository used to discover packages.
+    repository: &'a R,
+    /// The composition root's manifest and configuration parser.
+    parser: &'a M,
+    /// Configuration errors accumulated across package discovery rounds.
+    refused: Vec<PackageRefusal>,
+}
+
+impl<R: RepositoryPort, M: ManifestPort> CargoConfigurations<'_, R, M> {
+    /// Read configurations from the nearest directory upward. At each level Cargo prefers
+    /// `.cargo/config` over `.cargo/config.toml`. Record the paths used for that decision.
+    fn read(
+        &mut self,
         directory: &RepoPath,
         consulted: &mut Vec<ConsultedRead>,
-        config_refusals: &mut Vec<PackageRefusal>,
-    ) -> Vec<WorkspaceConfiguration>
-    where
-        R: RepositoryPort,
-    {
-        let legacy = repository
+    ) -> Vec<WorkspaceConfiguration> {
+        let legacy = self
+            .repository
             .above(directory, &EntryName(LEGACY_CONFIGURATION.into()))
             .0;
-        let current = repository
+        let current = self
+            .repository
             .above(directory, &EntryName(CONFIGURATION.into()))
             .0;
         legacy
@@ -395,10 +405,10 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 let Section::Present(text) = &look.text else {
                     return None;
                 };
-                let config = match self.env.manifest().configuration(text) {
+                let config = match self.parser.configuration(text) {
                     Ok(parsed) => parsed,
                     Err(error) => {
-                        config_refusals.push(PackageRefusal {
+                        self.refused.push(PackageRefusal {
                             manifest: config_path,
                             reason: Reason(error.to_string().into()),
                         });
@@ -407,9 +417,11 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 };
                 Some(WorkspaceConfiguration {
                     target_dir: match &config.target_dir {
-                        Section::Present(written) => {
-                            Section::Present(repository.placed(directory, look.height, written))
-                        }
+                        Section::Present(written) => Section::Present(self.repository.placed(
+                            directory,
+                            look.height,
+                            written,
+                        )),
                         Section::Absent => Section::Absent,
                     },
                 })
