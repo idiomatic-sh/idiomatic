@@ -1,0 +1,297 @@
+description = "Every provider fill requires its own captured replay, including a second operation for a specialized keyed entry point."
+why = "One source can implement both ordinary and keyed dispatch. A replay of either path only exercises that entry point."
+
+query = '''
+let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
+let children = project(from="syntax-child", columns=["parent","child","ordinal"]);
+let calls = select id, file from tree where kind = "macro-call";
+let parts = select c.id as call, c.file as file, e.child as node from calls as c join children as e on c.id = e.parent;
+let paths = select p.call as call, t.id as node from parts as p join tree as t on p.node = t.id where t.kind = "path";
+let segments = select p.call as call, e.child as node from paths as p join children as e on p.node = e.parent;
+let refs = select p.call as call, e.child as node from segments as p join children as e on p.node = e.parent;
+let names = select p.call as call, e.child as node from refs as p join children as e on p.node = e.parent;
+let fills = select n.call as call from names as n join tree as t on n.node = t.id where t.text = "fills";
+let args = select p.call as call, p.file as file, t.id as node from parts as p join tree as t on p.node = t.id where t.kind = "token-tree";
+let fill-args = select p.call as call, p.file as file, p.node as node from args as p join fills as f on p.call = f.call;
+let tokens = select a.call as call, a.file as file, e.child as node, e.ordinal as pos from fill-args as a join children as e on a.node = e.parent;
+let direct = select d.call as call, d.file as file, d.node as node, d.pos as pos, t.kind as kind, t.text as text from tokens as d join tree as t on d.node = t.id;
+let words = select call, file, pos, text as item from direct where kind = "ident" and text != "method";
+let later = select a.call as call, a.pos as pos from words as a join words as b on a.call = b.call where a.pos > b.pos;
+let heads = antijoin(left=words, right=later, left-on=["call","pos"], right-on=["call","pos"]);
+let required = select file, item from heads;
+let groups = select call, node, pos from direct where kind = "token-tree";
+let delimiters = select g.call as call, g.pos as pos, e.child as node from groups as g join children as e on g.node = e.parent where e.ordinal = 0;
+let bodies = select d.call as call, d.pos as pos from delimiters as d join tree as t on d.node = t.id where t.text = "{";
+let key-words = select call, pos from direct where text = "key";
+let keyed-calls = select k.call as call from key-words as k join bodies as b on k.call = b.call where k.pos > b.pos;
+let specialized = select h.file as file, h.item as item from heads as h join keyed-calls as k on h.call = k.call;
+let files = project(from="filesystem.file", columns=["path"]);
+let cases = capture(from=files, path="path", pattern="{*crate}/tests/fixtures/{*case}/case.toml", captures=["crate","case"]);
+let local = capture(from=files, path="path", pattern="tests/fixtures/{*case}/case.toml", captures=["case"]);
+let entries = project(from="entry", columns=["file","owner","occurrence","key","kind","text","decoded"]);
+let root = select id from tree where kind = "toml";
+let sections = select e.file as file, e.key as section, e.occurrence as entry from entries as e join root as r on e.owner = r.id;
+let owners = select s.file as file, m.id as id from sections as s join "mapping" as m on s.entry = m.owner where s.section = "components";
+let sources = select o.file as manifest, e.key as op, e.decoded as source from owners as o join entries as e on o.id = e.owner where e.kind = "string";
+let ops-tables = select m.id as id from sections as s join "mapping" as m on s.entry = m.owner where s.section = "operations";
+let declared = select e.file as manifest, e.key as op from entries as e join ops-tables as t on e.owner = t.id where e.kind = "integer" and e.text = "1";
+let claims = select c.manifest as manifest, c.op as op, c.source as source from sources as c join declared as d on c.manifest = d.manifest where c.op = d.op;
+let item-paths = capture(from=required, path="file", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
+let local-items = capture(from=required, path="file", pattern="src/{*role}", captures=["role"]);
+let top-items = extend(from=local-items, values={"crate":"/"});
+let items = union(left=item-paths, right=top-items);
+let member-claims = select c.manifest as manifest, c.op as op, c.source as source, p.crate as crate from claims as c join cases as p on c.manifest = p.path;
+let local-claims = select c.manifest as manifest, c.op as op, c.source as source from claims as c join local as p on c.manifest = p.path;
+let top-claims = extend(from=local-claims, values={"crate":"/"});
+let all-claims = union(left=member-claims, right=top-claims);
+let roles = capture(from=all-claims, path="source", pattern="src/{*role}", captures=["role"]);
+let owned = select c.manifest as manifest, c.op as op, i.file as file, i.item as item from roles as c join items as i on c.role = i.role where c.crate = i.crate;
+let points = select s.entry as entry from sections as s where s.section = "points";
+let elements = select e.occurrence as occurrence from "sequence-element" as e join points as p on e.owner = p.entry;
+let tables = select m.id as id from "mapping" as m join elements as e on m.owner = e.occurrence where m.kind = "sequence-member";
+let fields = select f.file as manifest, f.owner as owner, f.key as key, f.decoded as value, f.text as raw from entries as f join tables as t on f.owner = t.id;
+let op = select manifest, owner, value as operation from fields where key = "operation";
+let point = select owner, value as point from fields where key = "point";
+let once = select owner from fields where key = "calls" and raw = "1";
+let singles = select p.owner as owner, p.point as point from point as p join once as c on p.owner = c.owner;
+let recorded = select o.manifest as manifest, o.operation as op, s.point as point from op as o join singles as s on o.owner = s.owner;
+let scoped = select c.file as file, c.item as item, c.op as op, r.point as point from owned as c join recorded as r on c.manifest = r.manifest where c.op = r.op;
+let ordinary = select file, item, op from scoped where ends_with(point, concat("::", item, ".fill"));
+let keyed = select file, item, op from scoped where ends_with(point, concat("::", item, ".fill_key"));
+let only-ordinary = antijoin(left=ordinary, right=keyed, left-on=["file","op"], right-on=["file","op"]);
+let only-keyed = antijoin(left=keyed, right=ordinary, left-on=["file","op"], right-on=["file","op"]);
+let missing-ordinary = antijoin(left=required, right=only-ordinary, left-on=["file","item"], right-on=["file","item"]);
+let missing-keyed = antijoin(left=specialized, right=only-keyed, left-on=["file","item"], right-on=["file","item"]);
+let missing = union(left=missing-ordinary, right=missing-keyed);
+emit missing subject "file" key("file","item");
+'''
+
+[diagnostic]
+primary = "file"
+message = "provider fill {item} lacks an independently replayed entry point"
+help = "Declare distinct captured operations for the two production calls and verify the returned rows from each demand."
+
+[given]
+include = ["**"]
+files.'demo/Cargo.toml' = '[package]'
+files.'demo/src/thing/item.rs' = 'ryo_language::fills! { Thing => Kind, walk(Walk) |file, words, rows| {} key(Column::A) |file, words, key, rows| {} }'
+
+[[scenarios]]
+id = 'distinct-operations'
+scenario = 'distinct operations'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+"by_key" = "src/thing/item.rs"
+[operations]
+"all" = 1
+"by_key" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "by_key"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+
+[[scenarios]]
+id = 'ordinary-only'
+scenario = 'ordinary only'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+[operations]
+"all" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'keyed-only'
+scenario = 'keyed only'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"by_key" = "src/thing/item.rs"
+[operations]
+"by_key" = 1
+[[points]]
+operation = "by_key"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'one-selector-for-both'
+scenario = 'one selector for both'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+[operations]
+"all" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'sibling-package'
+scenario = 'sibling package'
+given.files.'sibling/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+"by_key" = "src/thing/item.rs"
+[operations]
+"all" = 1
+"by_key" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "by_key"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'different-source'
+scenario = 'different source'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/other/item.rs"
+"by_key" = "src/other/item.rs"
+[operations]
+"all" = 1
+"by_key" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "by_key"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = "whole-fill-only"
+scenario = "An ordinary fill body can use a local key without implementing keyed dispatch."
+given.files.'demo/src/thing/item.rs' = 'ryo_language::fills! { Thing => Kind, walk(Walk) |file, key, rows| { let key = 1; } }'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+all = "src/thing/item.rs"
+[operations]
+all = 1
+[[points]]
+operation = "all"
+point = "demo::Thing.fill"
+calls = 1
+"""
+
+[[scenarios]]
+id = "ordinary-reader-missing"
+scenario = "A fill defined in a walk reader has a replay obligation even outside the collection."
+given.files.'demo/src/thing/item.rs' = ''
+given.files.'demo/src/walk/readers/novel/composition.rs' = 'fills! { Novel => Novel, walk(Walk) |file, words, rows| {} }'
+then.findings = [{ path = "demo/src/walk/readers/novel/composition.rs" }]
+
+[[scenarios]]
+id = "undeclared-selector"
+scenario = "Points for a selector absent from the operation inventory cannot satisfy the keyed entry point."
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+all = "src/thing/item.rs"
+keyed = "src/thing/item.rs"
+[operations]
+all = 1
+[[points]]
+operation = "all"
+point = "demo::Thing.fill"
+calls = 1
+[[points]]
+operation = "keyed"
+point = "demo::Thing.fill_key"
+calls = 1
+"""
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'wrong-item-point'
+scenario = 'A different item in the same crate cannot supply production points.'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+"by_key" = "src/thing/item.rs"
+[operations]
+"all" = 1
+"by_key" = 1
+[[points]]
+operation = "all"
+point = "provider::Other.fill"
+calls = 1
+[[points]]
+operation = "by_key"
+point = "provider::Other.fill_key"
+calls = 1
+"""
+
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'two-implementations-one-file'
+scenario = 'Each implementation in a single source needs its own recorded operation.'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+"by_key" = "src/thing/item.rs"
+[operations]
+"all" = 1
+"by_key" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "by_key"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+
+given.files.'demo/src/thing/item.rs' = 'fills! { Thing => Kind, walk(Walk) |f,w,r| {} } fills! { Other => Else, walk(Walk) |f,w,r| {} }'
+then.findings = [{ path = "demo/src/thing/item.rs" }]
+
+[[scenarios]]
+id = 'provider-local-fill-method'
+scenario = 'The provider-local method form uses the declared item identity.'
+given.files.'demo/tests/fixtures/thing/case.toml' = """
+[components]
+"all" = "src/thing/item.rs"
+"by_key" = "src/thing/item.rs"
+[operations]
+"all" = 1
+"by_key" = 1
+[[points]]
+operation = "all"
+point = "provider::Thing.fill"
+calls = 1
+[[points]]
+operation = "by_key"
+point = "provider::Thing.fill_key"
+calls = 1
+"""
+
+given.files.'demo/src/thing/item.rs' = 'fills! { method Thing; fn fill(file: File) {} }'
