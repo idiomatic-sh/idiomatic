@@ -87,3 +87,60 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
         );
     }
 }
+
+/// Verify the contract input, remapped source and substituted filter literal together.
+pub(crate) struct ArgumentsReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for ArgumentsReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.arguments");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        super::check::invocation(
+            capture,
+            kit.at_point("ryo_ryoql::binding::service::bind_arguments"),
+            "bound-call",
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_ryoql::syntax::service::{
+            written_literal_text, written_name_text, written_relation_text,
+        };
+        use ryo_ryoql::{ArgumentValue, Condition, Expression, SourceReference, WrittenOperand};
+        super::check::compare(
+            expected,
+            actual,
+            checks,
+            "bound-input-and-scalar",
+            |query, rows| {
+                if let [contract] = query.linked.fragment_contracts.as_slice()
+                    && let [input] = contract.inputs.as_slice()
+                    && let ArgumentValue::Text(value) = &input.value
+                    && let [step] = query.linked.steps.as_slice()
+                    && let Expression::Select(select) = &step.expression
+                    && let SourceReference::Relation(source) = &select.from.reference
+                    && let [Condition::Test(filter)] = select.filters.as_slice()
+                    && let WrittenOperand::Text(literal) = &filter.right
+                {
+                    rows.push(format!(
+                        "bound-call\t{}\t{}\t{}\t{}\t{}",
+                        <&str>::from(written_name_text(&input.name)),
+                        <&str>::from(written_literal_text(value)),
+                        step.name.0,
+                        <&str>::from(written_relation_text(source)),
+                        <&str>::from(written_literal_text(literal))
+                    ));
+                }
+            },
+        );
+    }
+}

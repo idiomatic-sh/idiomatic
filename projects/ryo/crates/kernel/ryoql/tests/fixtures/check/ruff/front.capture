@@ -881,3 +881,4 @@ locate	rust/clippy/binary-operands	150	167
 input-columns	invalid observation inputs: observation input `observed` has a blank or repeated column `id`
 invocation	invoke	shared/filter	0	33
 invocation	invoke	shared/filter	45	89
+bound-call	nodes	syntax-tree	hits	syntax-tree	bin-expr

@@ -13,109 +13,139 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepName;
 use crate::syntax::types::ParameterType;
+use instrumentation::Instruments;
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-/// Binds a call's named inputs and scalar parameters to a fragment signature.
-pub(crate) fn bind_arguments(
-    source: &QuerySourceId,
-    fragment: &FragmentProgram,
-    call: &Call,
-    preceding: &[StepName],
-    inherited: &BoundArguments,
-    root_parameters: &[crate::program::types::ParameterDeclaration],
-    trace: &[QueryTraceSite],
-) -> Result<BoundArguments, LinkingError> {
-    let mut given = BTreeMap::new();
-    for argument in &call.arguments {
-        if given
-            .insert(
-                super::types::SuppliedName(crate::program::service::spelling(&argument.name)),
-                &argument.value,
-            )
-            .is_some()
-        {
-            return Err(located(
-                source,
-                call.span,
-                trace,
-                format!(
-                    "argument `{}` is given more than once",
-                    crate::program::service::spelling(&argument.name)
-                ),
-            ));
+/// Bind required relation inputs and scalar parameters for a fragment invocation.
+#[derive(Debug)]
+pub(crate) struct ArgumentBinder<'i, I> {
+    /// Instruments supplied by the checker.
+    instruments: &'i I,
+    /// Parameter declarations visible at the root of this expansion.
+    root_parameters: &'i [crate::program::types::ParameterDeclaration],
+}
+impl<'i, I: Instruments> ArgumentBinder<'i, I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(crate) const fn new(
+        instruments: &'i I,
+        root_parameters: &'i [crate::program::types::ParameterDeclaration],
+    ) -> Self {
+        Self {
+            instruments,
+            root_parameters,
         }
     }
-    validate_names(source, fragment, call, &given, trace)?;
-    let mut inputs = Bindings::default();
-    for input in &fragment.inputs {
-        let value = given
-            .get(crate::program::service::spelling(&input.name))
-            .ok_or_else(|| {
-                located(
-                    source,
-                    call.span,
-                    trace,
-                    format!(
-                        "missing relation input `{}`",
-                        crate::program::service::spelling(&input.name)
+    /// Binds a call's named inputs and scalar parameters to a fragment signature.
+    pub(crate) fn bind_arguments(
+        &self,
+        source: &QuerySourceId,
+        fragment: &FragmentProgram,
+        call: &Call,
+        preceding: &[StepName],
+        inherited: &BoundArguments,
+        trace: &[QueryTraceSite],
+    ) -> Result<BoundArguments, LinkingError> {
+        let point = concat!(module_path!(), stringify!(::bind_arguments)).into();
+        self.instruments.measure(point, || {
+            let mut given = BTreeMap::new();
+            for argument in &call.arguments {
+                if given
+                    .insert(
+                        super::types::SuppliedName(crate::program::service::spelling(
+                            &argument.name,
+                        )),
+                        &argument.value,
+                    )
+                    .is_some()
+                {
+                    return Err(located(
+                        source,
+                        call.span,
+                        trace,
+                        format!(
+                            "argument `{}` is given more than once",
+                            crate::program::service::spelling(&argument.name)
+                        ),
+                    ));
+                }
+            }
+            validate_names(source, fragment, call, &given, trace)?;
+            let mut inputs = Bindings::default();
+            for input in &fragment.inputs {
+                let value = given
+                    .get(crate::program::service::spelling(&input.name))
+                    .ok_or_else(|| {
+                        located(
+                            source,
+                            call.span,
+                            trace,
+                            format!(
+                                "missing relation input `{}`",
+                                crate::program::service::spelling(&input.name)
+                            ),
+                        )
+                    })?;
+                let value = bind_relation_argument(value, &inherited.inputs, preceding);
+                if !matches!(
+                    value,
+                    ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
+                ) {
+                    return Err(located(
+                        source,
+                        call.span,
+                        trace,
+                        format!(
+                            "relation input `{}` must name a relation or step",
+                            crate::program::service::spelling(&input.name)
+                        ),
+                    ));
+                }
+                let _previous_input = inputs.0.insert(
+                    FragmentBindingKey(crate::program::service::spelling(&input.name).into()),
+                    value,
+                );
+            }
+            let mut parameters = Bindings::default();
+            for parameter in &fragment.parameters {
+                let value = given
+                    .get(crate::program::service::spelling(&parameter.parameter))
+                    .ok_or_else(|| {
+                        located(
+                            source,
+                            call.span,
+                            trace,
+                            format!(
+                                "missing scalar parameter `{}`",
+                                crate::program::service::spelling(&parameter.parameter)
+                            ),
+                        )
+                    })?;
+                let value = substitute_value(value, &inherited.parameters);
+                if scalar_matches(&parameter.kind, &value, self.root_parameters)
+                    == ScalarMatch::Differs
+                {
+                    return Err(located(
+                        source,
+                        call.span,
+                        trace,
+                        format!(
+                            "parameter `{}` has a value of the wrong type",
+                            crate::program::service::spelling(&parameter.parameter)
+                        ),
+                    ));
+                }
+                let _previous_parameter = parameters.0.insert(
+                    FragmentBindingKey(
+                        crate::program::service::spelling(&parameter.parameter).into(),
                     ),
-                )
-            })?;
-        let value = bind_relation_argument(value, &inherited.inputs, preceding);
-        if !matches!(
-            value,
-            ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
-        ) {
-            return Err(located(
-                source,
-                call.span,
-                trace,
-                format!(
-                    "relation input `{}` must name a relation or step",
-                    crate::program::service::spelling(&input.name)
-                ),
-            ));
-        }
-        let _previous_input = inputs.0.insert(
-            FragmentBindingKey(crate::program::service::spelling(&input.name).into()),
-            value,
-        );
+                    value,
+                );
+            }
+            Ok(BoundArguments { inputs, parameters })
+        })
     }
-    let mut parameters = Bindings::default();
-    for parameter in &fragment.parameters {
-        let value = given
-            .get(crate::program::service::spelling(&parameter.parameter))
-            .ok_or_else(|| {
-                located(
-                    source,
-                    call.span,
-                    trace,
-                    format!(
-                        "missing scalar parameter `{}`",
-                        crate::program::service::spelling(&parameter.parameter)
-                    ),
-                )
-            })?;
-        let value = substitute_value(value, &inherited.parameters);
-        if scalar_matches(&parameter.kind, &value, root_parameters) == ScalarMatch::Differs {
-            return Err(located(
-                source,
-                call.span,
-                trace,
-                format!(
-                    "parameter `{}` has a value of the wrong type",
-                    crate::program::service::spelling(&parameter.parameter)
-                ),
-            ));
-        }
-        let _previous_parameter = parameters.0.insert(
-            FragmentBindingKey(crate::program::service::spelling(&parameter.parameter).into()),
-            value,
-        );
-    }
-    Ok(BoundArguments { inputs, parameters })
 }
 
 /// Resolves a relation argument against inherited bindings and visible preceding steps.

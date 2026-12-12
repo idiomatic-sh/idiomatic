@@ -7,7 +7,7 @@ use super::{
         QuerySummary,
     },
 };
-use crate::binding::service::bind_arguments;
+use crate::binding::service::ArgumentBinder;
 use crate::binding::types::BoundArguments;
 use crate::checking::service::FragmentChecker;
 use crate::checking::types::{FragmentChecks, ImportIndex};
@@ -394,15 +394,8 @@ impl<E: CheckEnv> CheckService<E> {
                 ),
             )
         })?;
-        let bound = bind_arguments(
-            source,
-            fragment,
-            call,
-            preceding,
-            inherited,
-            state.root_parameters,
-            trace,
-        )?;
+        let bound = ArgumentBinder::new(&self.instruments, state.root_parameters)
+            .bind_arguments(source, fragment, call, preceding, inherited, trace)?;
         let step_identities =
             identities(fragment, source, result_name, trace, state.next, call.span)?;
         let mut expanded = Vec::new();

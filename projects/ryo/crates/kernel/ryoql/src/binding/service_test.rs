@@ -74,3 +74,58 @@ fn a_bound_parameter_is_replaced_by_its_value() {
 fn an_unbound_parameter_is_left_as_written() {
     assert!(subject(Scenario::UnboundParameter));
 }
+
+#[test]
+fn binding_keeps_the_scalar_type_and_refuses_a_missing_actual() {
+    use crate::{
+        Check as _, CheckError,
+        cases::{catalog, checker, request},
+    };
+    let kit = instrumentation::recording::Recorder::default();
+    let service = checker(kit.clone());
+    let modules = catalog(&[(
+        "filter",
+        "param wanted: string; output relation<file:file>; let hits=select file from \"function\" where kind=$wanted; return hits;",
+    )]);
+    let root = |args: &str| {
+        format!(
+            "import keep from \"filter\"; let result=keep({args}); emit result subject file key(file);"
+        )
+    };
+    let answer = service
+        .check(request(&root("wanted=\"node\""), &modules))
+        .expect("a string argument binds");
+    let crate::Expression::Select(select) = &answer.linked.steps[0].expression else {
+        panic!("expected a linked select");
+    };
+    let [crate::Condition::Test(filter)] = select.filters.as_slice() else {
+        panic!("expected exactly one filter");
+    };
+    let crate::WrittenOperand::Text(value) = &filter.right else {
+        panic!("the bound argument must be a string");
+    };
+    assert_eq!(crate::program::service::spelling(value), "node");
+
+    for (args, expected) in [
+        ("", "missing scalar parameter `wanted`"),
+        (
+            "wanted=1",
+            "parameter `wanted` has a value of the wrong type",
+        ),
+    ] {
+        let Err(CheckError::Located { origin, error }) =
+            service.check(request(&root(args), &modules))
+        else {
+            panic!("expected a located binding refusal for {args}");
+        };
+        let CheckError::Invalid { span, message } = *error else {
+            panic!("expected invalid argument for {args}");
+        };
+        assert_eq!(message.to_string(), expected);
+        assert_eq!(origin.span, span);
+    }
+    let snapshot = kit.snapshot().expect("balanced argument checks");
+    let thread = &snapshot.threads[&std::thread::current().id()];
+    let point = &thread.points["ryo_ryoql::binding::service::bind_arguments"];
+    assert_eq!(point.calls, 3);
+}

@@ -12,6 +12,7 @@ request_sha256 = "103d8040bf635bf065329124b15893c74473a0062762d6769eaff7f609e940
 findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
 
 [components]
+"ryoql.arguments" = "src/binding/service.rs"
 "ryoql.call-link" = "src/linking/service.rs"
 "ryoql.first-use" = "src/operation_shapes/service.rs"
 "ryoql.missing-emit" = "src/validation/service.rs"
@@ -25,6 +26,7 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.arguments" = 1
 "ryoql.call-link" = 1
 "ryoql.first-use" = 1
 "ryoql.missing-emit" = 1
@@ -128,7 +130,7 @@ sha256 = "b7f739eaba09b54315637e7168061ffa417d8a93b8fc66696917e69cdda1d2f0"
 [[files]]
 path = "front.capture"
 roles = ["expected"]
-sha256 = "cabe8e4159afe25608079a6c127aac4e86597c4c27369cda9b6d19bee8e2cc11"
+sha256 = "c0fd737babb7fecf8713f42153588b66b354c1a402677b13040b0c0ff9db3aeb"
 
 [[files]]
 path = "roots.list"
@@ -1435,7 +1437,104 @@ point = "ryo_ryoql::linking::service::link_call"
 calls = 7
 counts = {}
 
+[[points]]
+operation = "ryoql.arguments"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 13
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::binding::service::bind_arguments"
+calls = 7
+counts = {}
+
 [expected_outputs]
+"ryoql.arguments" = ["bound-input-and-scalar"]
 "ryoql.call-link" = ["import-and-call-sites"]
 "ryoql.first-use" = ["first-use-operator-roles"]
 "ryoql.missing-emit" = ["missing-emit-location"]
