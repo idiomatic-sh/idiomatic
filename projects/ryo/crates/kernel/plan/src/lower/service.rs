@@ -19,7 +19,7 @@ use crate::lower::concepts::intern::service::{
     failure_to_plan_error, intern_steps, record_observing_pack_refusal, remap_pack_relations,
 };
 use crate::lower::concepts::intern::types::{RelationKey, SharedPlanData};
-use crate::lower::concepts::judge::service::build_judge_pack;
+use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::concepts::merge::service::{
     finish_logical_builder, finish_worker_rule, intern_merged_node, intern_merged_node_owned,
@@ -129,6 +129,8 @@ pub struct LowerService<E: LowerEnv> {
     partition: E::Partition,
     /// Count the distinct dependencies of each emitted result.
     reachability: StepReachability<E::Instruments>,
+    /// Assemble the declarations, parameters and program of a standalone query.
+    query_packs: QueryPacks<E::Instruments>,
     /// Measuring adapter.
     instruments: E::Instruments,
 }
@@ -157,6 +159,7 @@ impl<E: LowerEnv> LowerService<E> {
             passes,
             partition,
             reachability: StepReachability::new(instruments.clone()),
+            query_packs: QueryPacks::new(instruments.clone()),
             instruments,
         }
     }
@@ -520,7 +523,7 @@ impl<E: LowerEnv> LowerService<E> {
             });
         }
 
-        let JudgePack { pack, declared } = build_judge_pack(query);
+        let JudgePack { pack, declared } = self.query_packs.build_judge_pack(query);
         let mut expanded = self.expand.expand(ExpandRequest {
             pack: &pack,
             hosted: &query.hosted,

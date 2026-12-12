@@ -240,6 +240,17 @@ impl JudgeTarget for ReachableSteps {
     }
 }
 
+/// Assemble the declarations, parameters and program of a standalone query.
+pub(crate) struct QueryPack;
+impl JudgeTarget for QueryPack {
+    const OPERATION: OperationId = OperationId::new("plan.query-pack");
+    const PRIMARY_ONLY: bool = true;
+    type Kit = ryo_replay::ComponentKit;
+    fn kit(kit: ryo_replay::RecordingKit) -> Self::Kit {
+        kit.at_point("ryo_plan::lower::concepts::judge::service::build_judge_pack")
+    }
+}
+
 /// Replay a typed query judgment over checked corpus queries.
 pub(crate) struct JudgeReplay<I>(PhantomData<I>);
 

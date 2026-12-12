@@ -281,6 +281,13 @@ emit used subject \"file\" key(\"span\");";
     assert_eq!(
         count_enters(
             &log.events(),
+            "ryo_plan::lower::concepts::judge::service::build_judge_pack"
+        ),
+        0
+    );
+    assert_eq!(
+        count_enters(
+            &log.events(),
             "ryo_plan::lower::concepts::split::service::count_reachable_steps"
         ),
         0
