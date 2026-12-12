@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #510. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #536. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -17,7 +17,9 @@ This is the enforcement review for the open stack through #510. The [plan](PLAN.
 
 ## What the later replay checks proved
 
-The local scan of the published #510 revision found declarations for 525 of 770 executable placements, up from 402 at #373. One placement can own several operations. Count the source inventory separately from the runnable selectors. At #510 the runner verified 613 component selectors and 60 workflows locally.
+The local scan of the published #536 revision found declarations for 555 of 770 executable placements, up from 402 at #373. One placement can own several operations. Count the source inventory separately from the runnable selectors. The local integration run verified 643 component selectors and 60 workflows. The planner reran after a shared test helper moved. See the plan for the two revisions.
+
+The SDK checks report bytes across two rounds, validation steps and names, ordered cache replacement and the complete file query result. Each wrong answer failed after its digest was updated. The edge dependency scenarios also fail if an SDK or CLI production dependency imports the replay runner, including under another name. These are local checks. A matching fixture digest alone cannot establish that an answer is correct.
 
 The four validation placements now have separate checks for front checks, judging, dispatch and schema merging. Changing the winning declaration while preserving the number of columns failed the expected output on each saved corpus. Provider replays check that lazy work runs once across dependent fills. The planner checks that compatible projections actually share one physical scan. These controls detect redundant work or wrong answers before a wall time comparison.
 
