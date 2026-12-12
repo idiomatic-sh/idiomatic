@@ -95,25 +95,34 @@ fn pack_narrow(values: &[CellWord]) -> Option<Words> {
     let span = high - low;
     let base = CellWord::from(low);
     if span <= MAX_BYTE_DELTA {
-        let deltas: Box<[ByteDelta]> = values
-            .iter()
-            .map(|&word| ByteDelta(u8::try_from(u64::from(word) - low).unwrap_or_default()))
-            .collect();
-        return Some(Words::Byte(base, deltas));
+        let mut deltas = Vec::with_capacity(values.len());
+        for &word in values {
+            let Ok(delta) = u8::try_from(u64::from(word) - low) else {
+                return None;
+            };
+            deltas.push(ByteDelta(delta));
+        }
+        return Some(Words::Byte(base, deltas.into_boxed_slice()));
     }
     if span <= MAX_SHORT_DELTA {
-        let deltas: Box<[ShortDelta]> = values
-            .iter()
-            .map(|&word| ShortDelta(u16::try_from(u64::from(word) - low).unwrap_or_default()))
-            .collect();
-        return Some(Words::Short(base, deltas));
+        let mut deltas = Vec::with_capacity(values.len());
+        for &word in values {
+            let Ok(delta) = u16::try_from(u64::from(word) - low) else {
+                return None;
+            };
+            deltas.push(ShortDelta(delta));
+        }
+        return Some(Words::Short(base, deltas.into_boxed_slice()));
     }
     if span <= MAX_INT_DELTA {
-        let deltas: Box<[IntDelta]> = values
-            .iter()
-            .map(|&word| IntDelta(u32::try_from(u64::from(word) - low).unwrap_or_default()))
-            .collect();
-        return Some(Words::Int(base, deltas));
+        let mut deltas = Vec::with_capacity(values.len());
+        for &word in values {
+            let Ok(delta) = u32::try_from(u64::from(word) - low) else {
+                return None;
+            };
+            deltas.push(IntDelta(delta));
+        }
+        return Some(Words::Int(base, deltas.into_boxed_slice()));
     }
     None
 }

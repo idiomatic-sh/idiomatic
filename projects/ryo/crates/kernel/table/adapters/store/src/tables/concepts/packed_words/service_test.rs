@@ -193,3 +193,27 @@ fn every_packed_form_reads_back_the_word_written() {
         NULL_WORD
     );
 }
+
+#[test]
+fn deltas_at_and_above_each_width_retain_exact_high_words() {
+    for (span, bytes) in [
+        (255_u64, 1_usize),
+        (256, 2),
+        (65535, 2),
+        (65536, 4),
+        (u64::from(u32::MAX), 4),
+        (1_u64 << 32_u32, 8),
+    ] {
+        let input = [
+            NULL_WORD,
+            CellWord::from(u64::MAX - span),
+            CellWord::from(u64::MAX - 1),
+        ];
+        for packed in [pack_slice(&input), pack_owned(input.to_vec())] {
+            assert_eq!(usize::from(payload_bytes(&packed)), bytes * input.len());
+            let mut decoded = Vec::new();
+            append(&packed, RowCount::from(input.len()), &mut decoded);
+            assert_eq!(decoded, input);
+        }
+    }
+}
