@@ -28,7 +28,7 @@ pub(crate) trait LexicalFacts {
     fn scope_row(&self, read: ModelRead<'_>, at: Position) -> Option<ScopeRow>;
 
     /// Writes one row per scope.
-    fn scope_rows<V>(&self, file: &mut V, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>)
+    fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
     where
         V: SemanticsAccess;
 

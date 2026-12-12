@@ -245,7 +245,7 @@ impl LexicalFacts for LexicalFactsService {
         })
     }
 
-    fn scope_rows<V>(&self, file: &mut V, _words: &mut Dictionary, rows: &mut impl Rows<ScopeRow>)
+    fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
     where
         V: SemanticsAccess,
     {

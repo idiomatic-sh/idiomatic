@@ -11,8 +11,8 @@ use crate::domain::model_view::types::PythonWalk;
 pub(crate) struct ScopeItem;
 
 ryo_language::fills! {
-    ScopeItem => ryo_language::Scope, walk(PythonWalk) |file, words, rows| {
-        LexicalFactsService.scope_rows(file, words, rows);
+    ScopeItem => ryo_language::Scope, walk(PythonWalk) |file, _words, rows| {
+        LexicalFactsService.scope_rows(file, rows);
     }
     key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows| {
         KeyedRowsService.scope_rows_of(file, key, rows);
