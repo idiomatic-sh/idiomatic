@@ -47,6 +47,7 @@ fn make_group(bound: ryo_programs::BoundPrograms, walk: LanguageWalkSnapshot) ->
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
+        reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),

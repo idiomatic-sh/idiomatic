@@ -652,3 +652,163 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
         assert_joined_equivalent(&baseline, &candidate, workers);
     }
 }
+
+fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handover<TestStore> {
+    use crate::scan::concepts::outcomes::types::PartialRead;
+    use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
+    use ryo_relations::{Missing, RelationName};
+
+    let mut handover =
+        Handover::<TestStore>::new(&FrozenDictionary::default(), AbsentWord::Missing, &[]);
+    // File 0: partial-free empty frontier must be completely omitted (silent intake).
+    {
+        let mut sink = handover.file();
+        sink.frontier(
+            FileId::from(0_u32),
+            b0,
+            req0,
+            CutFrontier::Empty { partial: &[] },
+        );
+    }
+    assert_eq!(
+        usize::from(handover.record_count()),
+        0_usize,
+        "partial-free Empty frontier must not allocate a FileHandoverRecord"
+    );
+    // File 1: Empty frontier WITH a PartialRead must be preserved for Unknown/Antijoin soundness.
+    let partial_reads = [PartialRead::named(
+        RelationName::from("decl".to_owned()),
+        PartialCause::from("partial".to_owned()),
+        Missing::Any,
+    )];
+    {
+        let mut sink = handover.file();
+        sink.frontier(
+            FileId::from(1_u32),
+            b0,
+            req0,
+            CutFrontier::Empty {
+                partial: &partial_reads,
+            },
+        );
+    }
+    // File 2: SyntaxRejected must be preserved.
+    {
+        let mut sink = handover.file();
+        sink.frontier(FileId::from(2_u32), b0, req0, CutFrontier::SyntaxRejected);
+    }
+    // File 3: Refused must be preserved.
+    let refusal = FileRefusal::Project(ProjectRefusal::from("boom".to_owned()));
+    {
+        let mut sink = handover.file();
+        sink.frontier(
+            FileId::from(3_u32),
+            b0,
+            req0,
+            CutFrontier::Refused(&refusal),
+        );
+    }
+    handover
+}
+
+#[test]
+fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_refused_are_retained()
+{
+    use crate::cross_file::concepts::joined::service::build_joined_frontiers;
+    use ryo_plan::{Crossing, CrossingBound, Cut};
+
+    let factory = Store::default();
+    let carry_svc = CarryService::new(Off);
+    let b0 = BindingPlace(Count::from(0_usize));
+    let req0 = RequestPlace::from(0_u32);
+    let handover = build_mixed_frontier_handover(b0, req0);
+
+    let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
+    let joined = carry_svc
+        .join_handovers(Handovers(vec![handover]), None, &mut coord)
+        .expect("join succeeds");
+    assert_eq!(usize::from(joined.live_frontier_count()), 3_usize);
+    let slot_for = |file: u32| FrontierSlotKey {
+        file: FileId::from(file),
+        binding: b0,
+        request: req0,
+    };
+    assert!(joined.get_frontier(&slot_for(0_u32)).is_none());
+    assert!(matches!(
+        joined.get_frontier(&slot_for(1_u32)).as_deref(),
+        Some(OwnedCutFrontier::Empty { partial: kept }) if kept.len() == 1_usize
+    ));
+    assert!(matches!(
+        joined.get_frontier(&slot_for(2_u32)).as_deref(),
+        Some(OwnedCutFrontier::SyntaxRejected)
+    ));
+    assert!(matches!(
+        joined.get_frontier(&slot_for(3_u32)).as_deref(),
+        Some(OwnedCutFrontier::Refused(_))
+    ));
+
+    let cut = Cut {
+        steps: Vec::new(),
+        crossing: vec![Crossing {
+            step: ryo_operators::StepNumber::from(0_usize),
+            columns: ryo_operators::ColumnSet(Box::new([ColumnNumber::from(0_u32)])),
+            keys: Vec::new(),
+            bound: CrossingBound::All,
+            subject: ryo_operators::SubjectScope::AllRows,
+            shape: carry_shape(),
+        }],
+        emit: ryo_operators::StepScope::CrossFile,
+    };
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let tables = build_joined_frontiers(
+        &cut,
+        &[
+            FileId::from(0_u32),
+            FileId::from(1_u32),
+            FileId::from(2_u32),
+        ],
+        b0,
+        req0,
+        &joined,
+        &mut buffers,
+    )
+    .expect("implicit empty + partial empty + syntax rejected must build empty population cleanly");
+    let tbl = tables
+        .get(&ryo_operators::InputNumber::from(0_usize))
+        .expect("crossing 0 table");
+    assert_eq!(
+        usize::from(ryo_operators::run::service::read(&mut buffers, tbl).rows()),
+        0_usize
+    );
+    let err = build_joined_frontiers(
+        &cut,
+        &[FileId::from(0_u32), FileId::from(3_u32)],
+        b0,
+        req0,
+        &joined,
+        &mut buffers,
+    )
+    .expect_err("Refused frontier must still propagate as Err");
+    assert_eq!(
+        err,
+        crate::scan::errors::FileRefusal::Project(crate::scan::errors::ProjectRefusal::from(
+            "boom".to_owned()
+        ))
+    );
+    let missing_err = build_joined_frontiers(
+        &cut,
+        &[FileId::from(0_u32), FileId::from(99_u32)],
+        b0,
+        req0,
+        &joined,
+        &mut buffers,
+    )
+    .expect_err("never-dispatched file must fail closed with missing file frontier");
+    assert_eq!(
+        missing_err,
+        crate::scan::errors::FileRefusal::Project(crate::scan::errors::ProjectRefusal::from(
+            crate::cross_file::constants::MSG_MISSING_FRONTIER.to_owned()
+        ))
+    );
+}

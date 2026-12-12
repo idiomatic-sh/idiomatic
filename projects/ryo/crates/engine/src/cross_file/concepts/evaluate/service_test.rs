@@ -252,6 +252,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
         frontiers: RwLock::new(FxHashMap::default()),
+        dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     };
@@ -346,6 +347,7 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
         frontiers: RwLock::new(FxHashMap::default()),
+        dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     };

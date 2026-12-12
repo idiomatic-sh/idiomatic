@@ -20,6 +20,7 @@ use ryo_relations::Relation;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{Count, ReservedWords, Shape, Tables};
 use ryo_tree::{FileTree, Presence};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -110,6 +111,8 @@ pub(crate) struct PreparedGroup {
     pub absent: AbsentWord,
     /// Reserved unknown-reason word IDs in canonical order for this language.
     pub reserved_ids: Box<[TextId]>,
+    /// Shared reserved symbol translations built against `dictionary` (`Arc`-backed, zero-copy).
+    pub reserved: ReservedWords,
     /// Static kind words indexed by language `KindBits`.
     pub kind_words: WordSlice,
     /// Static fixed field words indexed by `FieldCode` (empty if per-file).
@@ -176,7 +179,7 @@ impl<P> Default for SharedHostTables<P> {
 pub struct SharedScan<'p, H, P> {
     /// Core frozen scan preparation borrowed by worker passes.
     pub(crate) frozen: FrozenScan<'p, H>,
-    /// Host tables materialized once per group during `share`.
+    /// Host tables materialized once per load during `share`.
     pub(crate) host_tables: SharedHostTables<P>,
 }
 
@@ -295,6 +298,24 @@ where
     pub lines_interned: Presence,
 }
 
+/// Worker-local lazy opener that materializes [`GroupWorkerState`] and attaches shared host
+/// tables on the first visited file of each [`FileLanguage`].
+pub(crate) struct LazyGroupOpener<'s, S>
+where
+    S: Tables,
+{
+    /// Uncolored lightweight operator buffers popped lazily when a language group first opens.
+    pub spare_buffers: Vec<FileBuffers<S>>,
+    /// Shared host tables materialized once per load during `share_with_hosts`.
+    pub shared_hosts: &'s SharedHostTables<S::Packed>,
+    /// Deduplicated job-referenced host sources grouped by load ordinal.
+    pub host_sources_by_load: BTreeMap<Count, Box<[HostSource]>>,
+    /// Static catalog relation count for sizing [`FileFactCache`].
+    pub rel_count: Count,
+    /// Languages whose groups have already been opened on this worker.
+    pub opened_languages: FxHashSet<FileLanguage>,
+}
+
 /// Core per-worker state independent of the concrete language worker type `W`.
 pub(crate) struct ScanScratchCore<'s, S, L, H>
 where
@@ -306,7 +327,7 @@ where
     pub locator: WorkerLocator<L>,
     /// Lightweight store handle used for read-only `ScreenFile::facts` lending.
     pub reader_store: S,
-    /// Dedicated buffers holding job-referenced host tables populated at `open`.
+    /// Dedicated buffers holding job-referenced host tables attached lazily per visited language.
     pub host_buffers: FileBuffers<S>,
     /// Per-source host refusals for demand-time refusal lookup (no throwaway `Ok` tables kept).
     pub host_refusals: BTreeMap<HostSource, FileRefusal>,
@@ -314,8 +335,12 @@ where
     pub group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
     /// Shared empty host-table map borrowed when a group references no host tables.
     pub empty_hosts: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
-    /// Per-group mutable worker states.
+    /// Per-group mutable worker states (populated lazily per visited language in production).
     pub groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
+    /// Language of the next file recorded during `resolve_file_demand` for lazy group opening.
+    pub pending_language: Cell<Option<FileLanguage>>,
+    /// Optional lazy group opener installed by `open_core_with_hosts`.
+    pub lazy_opener: Option<LazyGroupOpener<'s, S>>,
     /// Reusable empty syntax tree for unclaimed files or failed reads.
     pub empty_tree: FileTree,
     /// Reusable syntax tree overwritten by each claimed file walk.

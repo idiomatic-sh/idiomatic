@@ -45,6 +45,7 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
         frontiers: RwLock::new(FxHashMap::default()),
+        dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     };

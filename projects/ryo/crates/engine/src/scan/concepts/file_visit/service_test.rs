@@ -487,6 +487,36 @@ fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) ->
     }
 }
 
+fn counting_host_visit_service() -> FileVisitService<
+    Store,
+    RefusingBind,
+    EmptyScreen,
+    LocateService<Off>,
+    CatalogService,
+    TermsService,
+    Off,
+> {
+    FileVisitService::new(
+        Store::default(),
+        RefusingBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
+    )
+}
+
+fn counting_symbol_host() -> CountingHost {
+    CountingHost {
+        shapes: vec![Shape::from(vec![ShapeColumn {
+            name: ColumnName::from("sym".to_owned()),
+            kind: CellKind::Symbol,
+        }])],
+        fills: AtomicUsize::new(0_usize),
+    }
+}
+
 #[test]
 fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
     let (prog_a, prog_b) = (empty_test_programs(), empty_test_programs());
@@ -520,22 +550,8 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
         language: FileLanguage::Unclaimed,
         bindings: &places,
     }];
-    let hosts = [CountingHost {
-        shapes: vec![Shape::from(vec![ShapeColumn {
-            name: ColumnName::from("sym".to_owned()),
-            kind: CellKind::Symbol,
-        }])],
-        fills: AtomicUsize::new(0_usize),
-    }];
-    let visit = FileVisitService::new(
-        Store::default(),
-        RefusingBind,
-        EmptyScreen,
-        LocateService::new(Off),
-        CatalogService,
-        TermsService,
-        Off,
-    );
+    let hosts = [counting_symbol_host()];
+    let visit = counting_host_visit_service();
     let shared = visit.share_with_hosts(ScanInputs {
         loads: &loads,
         bindings: &bindings,
@@ -544,18 +560,16 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
         paths: &[],
         hosted: &hosts,
     });
-    assert_eq!(
-        hosts[0].fills.load(Ordering::SeqCst),
-        2_usize,
-        "share_with_hosts must materialize host tables exactly once per prepared group"
-    );
+    assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 2_usize);
 
     for _worker in 0_usize..4_usize {
-        let core = visit.open_core_with_hosts(
+        let mut core = visit.open_core_with_hosts(
             &shared,
             WorkerShare(Count::from(4_usize)),
             JobRules(&places),
         );
+        assert!(core.groups.is_empty());
+        core.ensure_language_groups_opened(FileLanguage::Unclaimed);
         for load_idx in 0_usize..2_usize {
             let key = GroupKey {
                 load: Count::from(load_idx),
@@ -577,7 +591,6 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             assert_eq!(
                 wg.dictionary.text(text_id),
                 TextBytes::from(&b"shared_host_token"[..]),
-                "worker dictionary must resolve shared host TextId without re-interning"
             );
         }
         let counters = core.open_counters;
@@ -585,11 +598,7 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
         scratch.close();
     }
-    assert_eq!(
-        hosts[0].fills.load(Ordering::SeqCst),
-        2_usize,
-        "opening 4 workers must perform zero additional HostTables::fill calls"
-    );
+    assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 2_usize);
 }
 
 #[test]
@@ -649,7 +658,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
     });
     assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 1_usize);
 
-    let core = visit.open_core_with_hosts(
+    let mut core = visit.open_core_with_hosts(
         &shared,
         WorkerShare(Count::from(2_usize)),
         JobRules(&all_places),
@@ -658,9 +667,12 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         core.host_refusals.is_empty(),
         "group without host references must never poison host_refusals for sibling language groups"
     );
+    let claimed_lang = FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32));
+    core.ensure_language_groups_opened(claimed_lang);
+    core.ensure_language_groups_opened(FileLanguage::Unclaimed);
     let claimed_key = GroupKey {
         load: Count::from(0_usize),
-        language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+        language: claimed_lang,
     };
     let claimed_table = core
         .group_host_tables
@@ -685,5 +697,90 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
     let counters = core.open_counters;
     let scratch: ScanScratch<'_, _, _, _, (), Off> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
+    scratch.close();
+}
+
+#[test]
+fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_groups_lazily() {
+    let prog = empty_test_programs();
+    let req = ScreenRequirements::for_programs(&prog);
+    let loads = [ScanLoad {
+        programs: &prog,
+        requirements: &req,
+    }];
+    let host_src = crate::scan::types::HostSource {
+        supplier: Count::from(0_usize),
+        table: HostedNumber::from(0_u32),
+    };
+    let bindings = [hosted_test_binding(0_usize, host_src)];
+    let places = [BindingPlace(Count::from(0_usize))];
+    let lang0 = FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32));
+    let lang1 = FileLanguage::Claimed(ryo_language::LanguageNumber::from(1_u32));
+    let lang2 = FileLanguage::Claimed(ryo_language::LanguageNumber::from(2_u32));
+    let targets = [
+        ScanTarget {
+            language: lang0,
+            bindings: &places,
+        },
+        ScanTarget {
+            language: lang1,
+            bindings: &places,
+        },
+        ScanTarget {
+            language: lang2,
+            bindings: &places,
+        },
+        ScanTarget {
+            language: FileLanguage::Unclaimed,
+            bindings: &places,
+        },
+    ];
+    let hosts = [counting_symbol_host()];
+    let visit = counting_host_visit_service();
+    let shared = visit.share_with_hosts(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: &targets,
+        paths: &[],
+        hosted: &hosts,
+    });
+    assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 1_usize);
+    let k0 = GroupKey {
+        load: Count::from(0_usize),
+        language: lang0,
+    };
+    let k1 = GroupKey {
+        load: Count::from(0_usize),
+        language: lang1,
+    };
+    assert!(Arc::ptr_eq(
+        shared.host_tables.groups.get(&k0).expect("k0 hosts"),
+        shared.host_tables.groups.get(&k1).expect("k1 hosts"),
+    ));
+
+    let core = visit.open_core_with_hosts(
+        &shared,
+        WorkerShare(Count::from(1_usize)),
+        JobRules(&places),
+    );
+    assert!(core.groups.is_empty());
+    let mut demands = FxHashMap::default();
+    let _demand = resolve_file_demand(
+        &mut demands,
+        &core,
+        lang1,
+        EnabledRules {
+            selection: SelectionNumber::from(0_u32),
+            rules: &[],
+        },
+    );
+    let counters = core.open_counters;
+    let mut scratch: ScanScratch<'_, _, _, _, (), Off> =
+        ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
+    let core_ref = scratch.core_mut().expect("core present");
+    assert_eq!(core_ref.groups.len(), 1_usize);
+    assert!(core_ref.groups.contains_key(&k1));
+    assert!(!core_ref.groups.contains_key(&k0));
     scratch.close();
 }

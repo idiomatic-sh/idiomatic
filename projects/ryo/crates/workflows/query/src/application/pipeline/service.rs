@@ -98,10 +98,10 @@ use ryo_engine::{
     SelectionNumber, TransferVocabulary, WorkerState as _,
 };
 use ryo_language::{
-    Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
-    LanguageNaming, LanguageNumber, LanguagePort, ManifestReading, ObservedEntries,
-    ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness, ProjectSearchScope,
-    RootPath, SourcePath, ToolMessage,
+    Bytes, Coverage, EntryObservation, FilePath, FileProject, GivenProjectInventory,
+    LanguageConnection, LanguageNaming, LanguageNumber, LanguagePort, ManifestReading,
+    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectInventoryCompleteness,
+    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::RuleRole;
@@ -110,7 +110,7 @@ use ryo_programs::{
 };
 use ryo_relations::{
     Catalog as _, CatalogService, Description as _, DescriptionService, FileId, NameRef,
-    Provenance, RelationLookup,
+    Provenance, Relation, RelationLookup, RelationNotes, RowScope,
 };
 use ryo_ryoql::QueryModuleCatalog;
 use ryo_ryoql::syntax::service::identity as catalog_identity;
@@ -441,6 +441,118 @@ impl<C: CorpusPort> CrossFileSource for PhysicalProject<'_, C> {
     }
 }
 
+/// Active closed-rule project relation demand broken down into which languages actually need
+/// per-file notes and which languages need manifest texts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ClosedProjectNeeds {
+    /// Languages whose `project` engine supplies at least one `needs_notes` project relation
+    /// requested by an active closed rule.
+    pub(super) notes_languages: BTreeSet<LanguageNumber>,
+    /// Languages whose `project` engine supplies at least one project relation requested by an
+    /// active closed rule (gating manifest forwarding).
+    pub(super) manifest_languages: BTreeSet<LanguageNumber>,
+}
+
+/// Computes which languages need per-file notes and which need manifests from `closed_rules`.
+pub(super) fn compute_closed_project_needs(
+    closed_rules: &[ryo_engine::ClosedRule],
+    programs: &Programs,
+    connections: &[LanguageConnection],
+) -> ClosedProjectNeeds {
+    if closed_rules.is_empty() {
+        return ClosedProjectNeeds::default();
+    }
+    let mut wanted_project_rels: BTreeSet<Relation> = BTreeSet::new();
+    for closed in closed_rules {
+        for base in program_bases(programs, closed.rule) {
+            if let RelationLookup::Found(rel) =
+                CatalogService.relation_named(NameRef::from(base.name.as_ref()))
+                && CatalogService.scope_of(rel) == RowScope::Project
+            {
+                let _inserted = wanted_project_rels.insert(rel);
+            }
+        }
+    }
+    if wanted_project_rels.is_empty() {
+        return ClosedProjectNeeds::default();
+    }
+    let mut needs = ClosedProjectNeeds::default();
+    for (idx, conn) in connections.iter().enumerate() {
+        let lang_num = LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        for &rel in &wanted_project_rels {
+            if !matches!(conn.project().coverage(rel), Coverage::Absent(_)) {
+                let _ins_manifest = needs.manifest_languages.insert(lang_num);
+                if DescriptionService.needs_notes(rel) == RelationNotes::Needed {
+                    let _ins_notes = needs.notes_languages.insert(lang_num);
+                }
+            }
+        }
+    }
+    needs
+}
+
+/// Checks whether `path` is a manifest recognized by any language in `manifest_languages`.
+fn wanted_manifest_role(
+    path: &FilePath,
+    manifest_languages: &BTreeSet<LanguageNumber>,
+    connections: &[LanguageConnection],
+) -> ManifestRole {
+    if manifest_languages.is_empty() {
+        return ManifestRole::NotManifest;
+    }
+    let spelling = path.as_ref();
+    let file_name = Path::new(spelling)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or(spelling);
+    let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+    let reads = manifest_languages.iter().any(|&lang_num| {
+        connections
+            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+            .is_some_and(|conn| {
+                conn.project()
+                    .manifest_names()
+                    .iter()
+                    .any(|manifest| <&str>::from(*manifest) == basename)
+            })
+    });
+    if reads {
+        ManifestRole::Manifest
+    } else {
+        ManifestRole::NotManifest
+    }
+}
+
+/// Increments slot-level batch counters for one admitted program slot.
+fn bump_slot_counters(counters: &mut BatchCounters, rule_count: Count, file_count: Count) {
+    counters.programs = Count::from(usize::from(counters.programs).saturating_add(1_usize));
+    counters.bindings =
+        Count::from(usize::from(counters.bindings).saturating_add(usize::from(rule_count)));
+    counters.sources =
+        Count::from(usize::from(counters.sources).saturating_add(usize::from(file_count)));
+}
+
+/// Computes whether a scanned file needs project notes or manifest capture under `needs`.
+fn project_notes_for_file(
+    file_lang: FileLanguage,
+    path: &FilePath,
+    needs: &ClosedProjectNeeds,
+    connections: &[LanguageConnection],
+) -> ProjectNotes {
+    let wants_notes = matches!(
+        file_lang,
+        FileLanguage::Claimed(lang_num) if needs.notes_languages.contains(&lang_num)
+    );
+    let manifest_role = wanted_manifest_role(path, &needs.manifest_languages, connections);
+    if wants_notes || manifest_role == ManifestRole::Manifest {
+        ProjectNotes::Wanted {
+            manifest: manifest_role,
+        }
+    } else {
+        ProjectNotes::Unwanted
+    }
+}
+
 /// Borrowed inputs passed into parallel scan shard execution.
 struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     /// Admitted slot under execution.
@@ -463,6 +575,8 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     overlay_project: &'a OverlayProject<'a, E::Corpus>,
     /// Single-element project population table slice.
     project_tables: &'a [<E::Scan as ScanWorkers>::Project],
+    /// Selective per-language project note and manifest demand for active closed rules.
+    closed_project_needs: &'a ClosedProjectNeeds,
 }
 
 /// Canonical sorted file-index set identifying a shared cross-file request group.
@@ -2292,11 +2406,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
     ) -> Result<ExecutedSlotReport, PipelineError> {
-        let rule_count = slot.specs.len();
-        let file_count = slot.files.len();
-        counters.programs = Count::from(usize::from(counters.programs).saturating_add(1_usize));
-        counters.bindings = Count::from(usize::from(counters.bindings).saturating_add(rule_count));
-        counters.sources = Count::from(usize::from(counters.sources).saturating_add(file_count));
+        let (rules, files) = (Count::from(slot.specs.len()), Count::from(slot.files.len()));
+        bump_slot_counters(counters, rules, files);
         let selected_per_rule = self.select_rule_files(slot);
         let observation_log = DiskObservationLog::default();
         let overlay_path_set: BTreeSet<FilePath> = slot.listed.overlays.keys().cloned().collect();
@@ -2329,35 +2440,37 @@ impl<E: PipelineEnv> PipelineService<E> {
         let GroupedCrossFileRequests {
             rule_requests,
             groups: cf_groups,
-        } = group_cross_file_requests(
-            &plan.closed_rules,
-            &selected_per_rule,
-            Count::from(rule_count),
-        );
-        let routed = self.route_slot_shards(
-            slot,
-            &selected_per_rule,
-            &loaded.programs,
-            plan.scan_bindings.as_slice(),
-            &rule_requests,
-        );
+        } = group_cross_file_requests(&plan.closed_rules, &selected_per_rule, rules);
         let file_languages =
             classify_slot_languages(&slot.files, slot.source_language, connections);
-        let project_tables = [population];
-        let scan_ctx = ScanRunContext {
-            slot,
-            loaded,
-            plan: &plan,
-            connections,
-            prepared_languages,
-            file_languages: &file_languages,
-            selections: &routed.selections,
-            selection_per_file: &routed.selection_per_file,
-            overlay_project: &overlay_project,
-            project_tables: &project_tables,
+        let mut shard_outputs = {
+            let routed = self.route_slot_shards(
+                slot,
+                &selected_per_rule,
+                &loaded.programs,
+                plan.scan_bindings.as_slice(),
+                &rule_requests,
+            );
+            let closed_project_needs =
+                compute_closed_project_needs(&plan.closed_rules, &loaded.programs, connections);
+            let project_tables = [population];
+            let scan_ctx = ScanRunContext {
+                slot,
+                loaded,
+                plan: &plan,
+                connections,
+                prepared_languages,
+                file_languages: &file_languages,
+                selections: &routed.selections,
+                selection_per_file: &routed.selection_per_file,
+                overlay_project: &overlay_project,
+                project_tables: &project_tables,
+                closed_project_needs: &closed_project_needs,
+            };
+            self.run_scan_shards(&scan_ctx, routed.shards, counters)?
         };
-        let mut shard_outputs = self.run_scan_shards(&scan_ctx, routed.shards, counters)?;
         let closed_answers_list = if cf_groups.is_empty() {
+            drop(shard_outputs.handovers);
             Vec::new()
         } else {
             physical_project.scanned_digests = &shard_outputs.file_digests;
@@ -2374,16 +2487,16 @@ impl<E: PipelineEnv> PipelineService<E> {
             };
             self.run_cross_file_phase(&cf_ctx, shard_outputs.handovers)?
         };
+        shard_outputs.file_digests.clear();
         merge_disk_read_failures(&observation_log, &mut shard_outputs.read_failures);
-        let slot_outputs = ExecutedSlotOutputs {
-            file_outcomes: &shard_outputs.file_outcomes,
-            closed_answers: &closed_answers_list,
-            worker_failures: &shard_outputs.read_failures,
-        };
         self.decode_and_finalize_slot(
             slot,
             &loaded.programs,
-            &slot_outputs,
+            &ExecutedSlotOutputs {
+                file_outcomes: &shard_outputs.file_outcomes,
+                closed_answers: &closed_answers_list,
+                worker_failures: &shard_outputs.read_failures,
+            },
             &file_languages,
             &observation_log,
         )
@@ -2594,7 +2707,9 @@ impl<E: PipelineEnv> PipelineService<E> {
                 screen,
             })
             .collect();
-        let notes_req = if ctx.plan.closed_rules.is_empty() {
+        let notes_req = if ctx.closed_project_needs.notes_languages.is_empty()
+            && ctx.closed_project_needs.manifest_languages.is_empty()
+        {
             NotesRequirement::Unwanted
         } else {
             NotesRequirement::Wanted
@@ -2869,15 +2984,12 @@ impl<E: PipelineEnv> PipelineService<E> {
             .selections
             .get(usize::try_from(u32::from(selection)).unwrap_or(usize::MAX))
             .map_or(&[][..], Vec::as_slice);
-        let project_notes = if ctx.plan.closed_rules.is_empty() {
-            ProjectNotes::Unwanted
-        } else {
-            let role = match self.parts.language.reads_manifest(&held.path) {
-                ManifestReading::Read => ManifestRole::Manifest,
-                ManifestReading::NotRead => ManifestRole::NotManifest,
-            };
-            ProjectNotes::Wanted { manifest: role }
-        };
+        let project_notes = project_notes_for_file(
+            file_lang,
+            &held.path,
+            ctx.closed_project_needs,
+            ctx.connections,
+        );
         let record_digest = if ctx.plan.closed_rules.is_empty() {
             DigestRecording::Skip
         } else {

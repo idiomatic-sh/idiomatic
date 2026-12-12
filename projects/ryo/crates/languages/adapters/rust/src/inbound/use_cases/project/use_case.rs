@@ -155,7 +155,9 @@ impl<E: ProjectPorts> ProjectContract<E> {
         results
     }
 
-    /// Resolves cross-file links from the manifests and per-file notes across worker threads.
+    /// Resolves cross-file links from the manifests and per-file notes across worker threads,
+    /// keeping per-file deserialized notes transient and releasing completed stage structures
+    /// before allocating the next stage so peak resident memory stays minimal.
     fn linked(
         &self,
         request: &ProjectRequest<'_>,
@@ -163,20 +165,16 @@ impl<E: ProjectPorts> ProjectContract<E> {
     ) -> Result<Linked, NotesError> {
         let kept = PackageIndexService.kept_files(request.files, &packages.outputs);
         let owners = PackageIndexService.index(&kept, &packages.roots);
-        let notes = self
-            .spread(request.notes, &|place, _| {
-                let bytes = request
-                    .notes
-                    .get(place.0)
-                    .copied()
-                    .filter(|each| !<&[u8]>::from(*each).is_empty());
-                bytes.map(|each| self.env.notes().note_in(each)).transpose()
+        let declared = self
+            .spread(request.notes, &|_, raw| {
+                if <&[u8]>::from(*raw).is_empty() {
+                    return Ok(None);
+                }
+                let note = self.env.notes().note_in(*raw)?;
+                Ok(Some(LinksService.declared_in(&note)))
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
-        let declared = self.spread(&notes, &|_, note| {
-            note.as_ref().map(|item| LinksService.declared_in(item))
-        });
         let externs = LinksService.externs_in(packages);
         let names: BTreeSet<ModuleSegment> = declared
             .into_iter()
@@ -189,10 +187,17 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     .flat_map(|each| each.keys().cloned()),
             )
             .collect();
-        let facts = self.spread(&notes, &|_, note| {
-            note.as_ref()
-                .map(|each| LinksService.facts_in(each, &names))
-        });
+        let facts = self
+            .spread(request.notes, &|_, raw| {
+                if <&[u8]>::from(*raw).is_empty() {
+                    return Ok(None);
+                }
+                let note = self.env.notes().note_in(*raw)?;
+                Ok(Some(LinksService.facts_in(&note, &names)))
+            })
+            .into_iter()
+            .collect::<Result<Vec<_>, NotesError>>()?;
+        drop(names);
         let run = LinkRun {
             kept: &kept,
             files: request.files,
@@ -208,7 +213,11 @@ impl<E: ProjectPorts> ProjectContract<E> {
         let examined = self.spread(request.files, &|place, file| {
             LinksService.examine(run, &owners, &trees, &externs, place, file)
         });
-        Ok(LinksService.merged(run, LinksService.gaps_in(&trees), examined))
+        let gaps = LinksService.gaps_in(&trees);
+        drop(trees);
+        drop(externs);
+        drop(owners);
+        Ok(LinksService.merged(run, gaps, examined))
     }
 
     /// Reads packages either from disk or from a host-supplied file list.

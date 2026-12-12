@@ -11,7 +11,7 @@ use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosi
 use super::types::{
     FileDictionary, ReservedDictionary, wrap_cell_word, wrap_count, wrap_name, wrap_position,
 };
-use std::rc::Rc;
+use std::sync::Arc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
 // including the hasher call boundaries for empty and multiword slices.
@@ -82,7 +82,7 @@ pub fn reserved_words(absent: CellWord) -> ReservedWords {
     assert!(number.is_ok(), "absent word exceeds a run identifier");
     ReservedDictionary {
         absent: Half::from(number.unwrap_or_default()),
-        words: Rc::default(),
+        words: Arc::default(),
     }
     .into()
 }
@@ -99,7 +99,7 @@ pub fn reserve(reserved: &mut ReservedWords, file_word: CellWord, run_word: Cell
         file.is_ok() && run.is_ok(),
         "reserved word exceeds a dictionary identifier"
     );
-    let _previous = Rc::make_mut(&mut reserved.as_mut().words).insert(
+    let _previous = Arc::make_mut(&mut reserved.as_mut().words).insert(
         Half::from(file.unwrap_or_default()),
         Half::from(run.unwrap_or_default()),
     );
