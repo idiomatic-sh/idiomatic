@@ -35,7 +35,7 @@ use crate::inbound::use_cases::walk::use_case::{
     EmbeddedReaders, WalkPorts, blocks_to_stretches, markup_of,
 };
 use crate::outbound::embedded::factory::{svelte, vue};
-use crate::outbound::embedded::interface::EmbeddedPort as _;
+use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
@@ -46,15 +46,19 @@ use ryo_language::{
 };
 
 /// Static composition of TypeScript's Vue and Svelte embedded-script host adapters.
-#[derive(Clone, Copy, Debug, Default)]
-struct TypeScriptEmbeddedReaders;
+struct TypeScriptEmbeddedReaders<V, S> {
+    /// Script reader for Vue components.
+    vue: V,
+    /// Script reader for Svelte components.
+    svelte: S,
+}
 
-impl EmbeddedReaders for TypeScriptEmbeddedReaders {
+impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
+    for TypeScriptEmbeddedReaders<V, S>
+{
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
-        let vue_adapter = vue();
-        let svelte_adapter = svelte();
-        if vue_adapter.claims(path) == Recognition::Reads
-            || svelte_adapter.claims(path) == Recognition::Reads
+        if self.vue.claims(path) == Recognition::Reads
+            || self.svelte.claims(path) == Recognition::Reads
         {
             Recognition::Reads
         } else {
@@ -67,15 +71,11 @@ impl EmbeddedReaders for TypeScriptEmbeddedReaders {
         path: SourcePath<'_>,
         source: ByteSlice<'a>,
     ) -> Option<Vec<Stretch<'a>>> {
-        let vue_adapter = vue();
-        if vue_adapter.claims(path) == Recognition::Reads {
-            return Some(blocks_to_stretches(&vue_adapter.blocks(markup_of(source))));
+        if self.vue.claims(path) == Recognition::Reads {
+            return Some(blocks_to_stretches(&self.vue.blocks(markup_of(source))));
         }
-        let svelte_adapter = svelte();
-        if svelte_adapter.claims(path) == Recognition::Reads {
-            return Some(blocks_to_stretches(
-                &svelte_adapter.blocks(markup_of(source)),
-            ));
+        if self.svelte.claims(path) == Recognition::Reads {
+            return Some(blocks_to_stretches(&self.svelte.blocks(markup_of(source))));
         }
         None
     }
@@ -159,7 +159,7 @@ fn build_walk<I>(
 ) -> TypeScriptWalk<
     WalkPorts<
         impl outbound::syntax::interface::SyntaxPort,
-        TypeScriptEmbeddedReaders,
+        impl EmbeddedReaders,
         impl outbound::notes::interface::NotesPort,
         I,
     >,
@@ -171,7 +171,10 @@ where
         ports: WalkPorts {
             views: FileViewService.opener(instruments.clone()),
             syntax: oxc_parser(instruments.clone()),
-            embedded: TypeScriptEmbeddedReaders,
+            embedded: TypeScriptEmbeddedReaders {
+                vue: vue(instruments.clone()),
+                svelte: svelte(instruments.clone()),
+            },
             notes: WalkNotes {
                 facts: FactNotesService.extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),

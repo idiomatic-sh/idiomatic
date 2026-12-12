@@ -23,6 +23,7 @@ fixture_module!(
     call_argument,
     "../fixtures/relations/call_argument/expected.rs"
 );
+fixture_module!(embedded, "../fixtures/relations/embedded/expected.rs");
 fixture_module!(comment, "../fixtures/relations/comment/expected.rs");
 fixture_module!(
     compiler_feature,
@@ -138,6 +139,7 @@ pub(crate) fn item_fixtures() -> Vec<(Relation, &'static str, Expected)> {
 pub(crate) fn catalog_fixtures() -> Vec<(Relation, &'static str, Expected)> {
     let mut cases = item_fixtures();
     cases.extend([
+        (Relation::Comment, "embedded", embedded::expected()),
         fixture(Relation::SemanticChild, semantic_child::expected()),
         fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
         fixture(Relation::SourceLocation, source_location::expected()),
