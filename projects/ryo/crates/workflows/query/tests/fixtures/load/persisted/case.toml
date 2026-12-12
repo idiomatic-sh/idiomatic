@@ -87,6 +87,12 @@ counts = {}
 
 [[points]]
 operation = "query.load.miss"
+point = "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
 calls = 1
 counts = {}

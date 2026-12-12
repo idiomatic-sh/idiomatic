@@ -492,8 +492,8 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
 }
 
 use crate::operator_catalog::{PrefixInput, SyntaxQuery, prefix_shape, prefix_steps};
-/// Bind and activate the original file's syntax prefix.
-fn prefix_work(
+/// Compile a captured prefix before activating any file-local matchers.
+fn compile_prefix(
     input: &PrefixInput,
     kit: ryo_replay::ComponentKit,
 ) -> Result<crate::builder::Work<ryo_replay::ComponentKit>, ops::OperatorFault> {
@@ -550,23 +550,9 @@ fn prefix_work(
         &mut dictionary,
     )?;
     let tree = input.tree();
-    let mut worker =
+    let worker =
         ops::run::service::open(&Store::<false>::default(), ryo_table::WorkerShare(1.into()));
     let text_policy = input.text_policy();
-    ops::prefix::begin_active_selection(&mut worker);
-    ops::prefix::activate_root(&mut worker, &plan, node);
-    ops::prefix::PrefixService::new(kit.clone()).execute_active_pass(
-        &plan,
-        &ops::PrefixPassInput {
-            tree: &tree,
-            source: input.source.as_bytes().into(),
-            kind_words: grammar_kinds.vocabulary_words(),
-            field_words: grammar_fields.vocabulary_words(),
-            text_kinds: &text_policy,
-        },
-        |_| ops::NativeExtent::Own,
-        &mut worker,
-    );
     Ok(builder::Work {
         driver: ops::RunService::new(kernels, ops::StopsService::new(kit.clone()), kit),
         plan,
@@ -590,6 +576,37 @@ fn prefix_work(
         },
         node,
     })
+}
+
+/// Activate a fresh worker against either the original plan or its validated snapshot.
+fn activate_prefix(
+    work: &mut crate::builder::Work<ryo_replay::ComponentKit>,
+    scan: &ops::prefix::PrefixService<ryo_replay::ComponentKit>,
+) {
+    ops::prefix::begin_active_selection(&mut work.worker);
+    ops::prefix::activate_root(&mut work.worker, &work.plan, work.node);
+    scan.execute_active_pass(
+        &work.plan,
+        &ops::PrefixPassInput {
+            tree: &work.input.tree,
+            source: work.context.bytes.as_slice().into(),
+            kind_words: work.input.grammar_kinds.vocabulary_words(),
+            field_words: work.input.grammar_fields.vocabulary_words(),
+            text_kinds: &work.input.text_policy,
+        },
+        |_| ops::NativeExtent::Own,
+        &mut work.worker,
+    );
+}
+
+/// Bind and activate the original file's syntax prefix.
+fn prefix_work(
+    input: &PrefixInput,
+    kit: ryo_replay::ComponentKit,
+) -> Result<crate::builder::Work<ryo_replay::ComponentKit>, ops::OperatorFault> {
+    let mut work = compile_prefix(input, kit.clone())?;
+    activate_prefix(&mut work, &ops::prefix::PrefixService::new(kit));
+    Ok(work)
 }
 
 /// Decode one captured file and its independently recorded node IDs.
@@ -676,5 +693,52 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for HitReplay<T> {
         Self::Prepared: 'a,
     {
         crate::suites::verify(expected, actual, checks);
+    }
+}
+
+/// Extract a compiled graph, reconstruct it and check the restored graph's actual rows.
+pub(crate) struct SnapshotReplay<T>(std::marker::PhantomData<T>);
+impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T> {
+    const OPERATION: OperationId = T::OPERATION;
+    type Prepared = (
+        crate::builder::Work<ryo_replay::ComponentKit>,
+        ops::PreparedSnapshots<ryo_replay::ComponentKit>,
+        ops::prefix::PrefixService<ryo_replay::ComponentKit>,
+    );
+    type Expected = crate::suites::Oracle;
+    type Output<'a> = Result<
+        Result<ops::NodeTable<crate::tables::TestTable>, ops::OperatorFault>,
+        ops::PreparedRestoreFault,
+    >;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (input, expected) = prefix_fixture(capture, Self::OPERATION)?;
+        let observer = kit.at_point(T::POINT);
+        let work = compile_prefix(&input, observer.clone()).map_err(crate::suites::err)?;
+        Ok(Preparation {
+            prepared: (
+                work,
+                ops::PreparedSnapshots::new(observer.clone()),
+                ops::prefix::PrefixService::new(observer),
+            ),
+            expected,
+        })
+    }
+    fn run((work, snapshots, scan): &mut Self::Prepared) -> Self::Output<'_> {
+        let snapshot = snapshots.snapshot_prepared(&work.plan);
+        work.plan = ops::restore_prepared(snapshot)?;
+        activate_prefix(work, scan);
+        Ok(crate::builder::execute(work))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(rows) => crate::suites::verify(expected, rows, checks),
+            Err(fault) => checks.check("restore", Err(crate::suites::err(format!("{fault:?}")))),
+        }
     }
 }
