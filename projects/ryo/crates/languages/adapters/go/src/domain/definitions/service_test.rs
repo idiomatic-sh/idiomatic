@@ -51,7 +51,8 @@ fn subject(node: Input) -> Value {
         source: ByteSlice::from(b"".as_slice()),
         file: FileId::from(0_u32),
     };
-    DefinitionsService.shape(&tree, Position::from(0_u32))
+    DefinitionsService::new(&crate::fixtures::contract::QuietKit)
+        .shape(&tree, Position::from(0_u32))
 }
 
 #[test]

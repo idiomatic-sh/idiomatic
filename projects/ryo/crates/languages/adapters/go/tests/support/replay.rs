@@ -86,6 +86,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "notes.extract",
         "ryo_go::domain::fact_notes::service::FactNotesService.noted"
     );
+    register_definition_rows(&mut suite, &root)?;
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxChild at "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into" => ("syntax.shapes", "syntax_child", "input.go"),
     );
@@ -176,6 +177,16 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared" as "parser.gomod.valid";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-module",
             "ryo_go::outbound::manifest_reading::adapters::gomod::adapter::ManifestReadingGomodAdapter.declared" as "parser.gomod.invalid";
+    );
+    Ok(())
+}
+
+/// Replay each file-wide projection with its complete typed row oracle.
+fn register_definition_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        DefinesRows as Defines at "ryo_go::domain::definitions::service::DefinitionsService.defines_rows" => ("rows.defines", "defines", "input.go"),
+        AssignsRows as Assigns at "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows" => ("rows.assigns", "assigns", "input.go"),
+        AnnotatesRows as Annotates at "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows" => ("rows.annotates", "annotates", "input.go"),
     );
     Ok(())
 }

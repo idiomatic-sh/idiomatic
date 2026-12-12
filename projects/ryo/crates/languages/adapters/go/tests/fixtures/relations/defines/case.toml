@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "9f255c2de2f58a349f4d1d6bc22501958f7e4fb3e06c6b6d3975b975f2b62699"
 
 [components]
+"rows.defines" = "src/domain/definitions/service.rs"
 "fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
 
 [operations]
+"rows.defines" = 1
 "fill.defines" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.defines" = ["decoded-rows"]
 "fill.defines" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.defines" = "ryo_go::domain::definitions::service::DefinitionsService.defines_rows"
+
+[[points]]
+operation = "rows.defines"
+point = "ryo_go::domain::definitions::service::DefinitionsService.defines_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "ryo_go::domain::definitions::service::DefinitionsService.defines_rows"
+calls = 1
+counts = {}

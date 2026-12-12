@@ -11,7 +11,7 @@ use ryo_language::{
 use std::sync::{Arc, Mutex};
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -118,8 +118,124 @@ fn assert_all_points_paired(events: &[Event]) {
     }
 }
 
+/// Key requests fall back to the same complete streamed batches as ordinary fills.
+fn check_definition_demands() -> Result<(), String> {
+    use super::contract::all_columns;
+    use super::tables_fake::ColumnSink;
+    use ryo_language::{
+        Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer, FillExtent,
+        Relation,
+    };
+
+    let log = PointLog::default();
+    let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("definitions.go"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(
+                &b"package p\nvar first string = \"x\"\nvar second string = \"y\"\n"[..],
+            ),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    let batches = [
+        (
+            Relation::Defines,
+            "ryo_go::domain::definitions::service::DefinitionsService.defines_rows",
+            "ryo_go::domain::relations::collections::relations::defines::item::DefinesItem.fill",
+        ),
+        (
+            Relation::Assigns,
+            "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows",
+            "ryo_go::domain::relations::collections::relations::assigns::item::AssignsItem.fill",
+        ),
+        (
+            Relation::Annotates,
+            "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows",
+            "ryo_go::domain::relations::collections::relations::annotates::item::AnnotatesItem.fill",
+        ),
+    ];
+    linked
+        .walk()
+        .open()
+        .visit(
+            request,
+            &mut FileTree::default(),
+            &mut Symbols::default(),
+            &mut |file, _| {
+                for (relation, ..) in batches {
+                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let mut ordinary = ColumnSink::default();
+                    let answer = file
+                        .facts
+                        .fill(relation, &demand, file.fact_words, &mut ordinary);
+                    assert_eq!(
+                        answer,
+                        FactAnswer::Answered(FillExtent::Asked),
+                        "ordinary {relation:?}"
+                    );
+                    assert_eq!(
+                        ordinary.columns.first().map(Vec::len),
+                        Some(2),
+                        "two declaration sites for {relation:?}"
+                    );
+                    // Node zero is the module, outside the declaration sites.
+                    let key = Demand::Key {
+                        column: ColumnNumber::from(0_u32),
+                        key: CellWord::from(0_u64),
+                    };
+                    let mut keyed = ColumnSink::default();
+                    let fallback = file.facts.fill(relation, &key, file.fact_words, &mut keyed);
+                    assert_eq!(
+                        fallback,
+                        FactAnswer::Answered(FillExtent::Whole),
+                        "keyed fallback for {relation:?}"
+                    );
+                    assert_eq!(
+                        ordinary.columns, keyed.columns,
+                        "keyed rows differ for {relation:?}"
+                    );
+                }
+            },
+        )
+        .map_err(|err| format!("definition walk failed: {err:?}"))?;
+    let events = log.snapshot()?;
+    for (_, point, item) in batches {
+        assert_batch_boundaries(&events, point, item);
+    }
+    Ok(())
+}
+
+/// Both the ordinary request and keyed fallback execute one complete writer.
+fn assert_batch_boundaries(events: &[Event], point: &'static str, item: &'static str) {
+    let seen: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            let (Event::Enter(name) | Event::Leave(name, _)) = event;
+            *name == point || *name == item
+        })
+        .cloned()
+        .collect();
+    let boundary = [
+        Event::Enter(item),
+        Event::Enter(point),
+        Event::Leave(point, 0),
+        Event::Leave(item, 0),
+    ];
+    assert_eq!(
+        seen,
+        [boundary.clone(), boundary].concat(),
+        "one nested batch per demand for {point}"
+    );
+}
+
 /// Runs the `GoPoint` instrumentation check across `.go`, `go.mod`, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_definition_demands()?;
     let log = PointLog::default();
     let linked =
         ryo_go::linked(log.clone()).map_err(|err| format!("ryo_go::linked failed: {err}"))?;

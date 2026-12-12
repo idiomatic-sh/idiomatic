@@ -27,14 +27,27 @@ use crate::domain::signatures::types::{Listing, SignatureRefinement};
 use crate::domain::specs::interface::Specs as _;
 use crate::domain::specs::service::SpecsService;
 use crate::domain::specs::types::{Declares, Underlying};
-use crate::domain::syntax::service::{ancestors, before, kind, nodes, parent, token, word};
+use crate::domain::syntax::service::{
+    ancestors, before, kind, kind_bits, node_cell, nodes, parent, span_of, spanned, token, word,
+};
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
-use ryo_language::{DeclarationKind, NameText, Position, Symbol};
+use ryo_language::{DeclarationKind, NameText, Position, Rows, Symbol, TreeRead as _};
 
-/// Stateless service implementing `Definitions`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DefinitionsService;
+/// One streamed definition request on the current worker.
+#[derive(Debug)]
+pub(crate) struct DefinitionsService<'i, I> {
+    /// The provider kit bound by the relation filler.
+    instruments: &'i I,
+}
+
+impl<'i, I> DefinitionsService<'i, I> {
+    /// Bind once before walking the file's selected syntax kinds.
+    #[must_use = "returns the definition reader"]
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// What a declaration is: its shared kind and Go's word for it.
 const fn defined(kind: DeclarationKind, word: SignatureRefinement) -> Defined {
@@ -89,7 +102,104 @@ fn meaning(tree: &WalkedTree<'_>, field: Position) -> Option<Meaning> {
     Some(Meaning { kind, word, owner })
 }
 
-impl Definitions for DefinitionsService {
+impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
+    fn defines_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl Rows<ryo_language::DefinesRow>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DefinitionsService.defines_rows)
+            )));
+        for wanted in [
+            Kind::Node(Node::FuncDecl),
+            Kind::Node(Node::TypeSpec),
+            Kind::Node(Node::ValueSpec),
+            Kind::Node(Node::ImportSpec),
+            Kind::Node(Node::Field),
+            Kind::Node(Node::AssignStmt),
+            Kind::Node(Node::RangeStmt),
+            Kind::Node(Node::LabeledStmt),
+        ] {
+            for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
+                for declared in self.declarations(tree, at) {
+                    let Some(name) = self.declared_name(tree, words, &declared) else {
+                        continue;
+                    };
+                    rows.write(ryo_language::DefinesRow {
+                        id: node_cell(tree, at),
+                        kind: declared.defined.kind,
+                        refinement: self.word(words, declared.defined.word),
+                        name,
+                        owner: node_cell(tree, declared.owner),
+                        file: tree.file,
+                        span: span_of(tree, declared.named),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+
+    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<ryo_language::AssignsRow>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DefinitionsService.assigns_rows)
+            )));
+        for wanted in [Kind::Node(Node::AssignStmt), Kind::Node(Node::ValueSpec)] {
+            for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
+                for assigned in self.assignments(tree, at) {
+                    rows.write(ryo_language::AssignsRow {
+                        occurrence: node_cell(tree, at),
+                        binding: node_cell(tree, assigned.binding),
+                        value: node_cell(tree, assigned.value),
+                        owner: ScopesService.owner(tree, at),
+                        file: tree.file,
+                        span: span_of(tree, assigned.value),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+
+    fn annotates_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        words: &WalkWords<'_>,
+        rows: &mut impl Rows<ryo_language::AnnotatesRow>,
+    ) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DefinitionsService.annotates_rows)
+            )));
+        for wanted in [Kind::Node(Node::Field), Kind::Node(Node::ValueSpec)] {
+            for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
+                for annotated in self.annotations(tree, at) {
+                    rows.write(ryo_language::AnnotatesRow {
+                        occurrence: node_cell(tree, annotated.annotation),
+                        owner: node_cell(tree, annotated.target),
+                        annotation: spanned(tree, words, annotated.annotation),
+                        file: tree.file,
+                        span: span_of(tree, annotated.annotation),
+                    });
+                }
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+
     fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol {
         word(symbols, NameText::from(text.0))
     }

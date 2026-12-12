@@ -4,34 +4,13 @@
 use crate::domain::definitions::interface::Definitions as _;
 use crate::domain::definitions::service::DefinitionsService;
 use crate::domain::file_view::types::GoWalk;
-use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
-use crate::domain::syntax::types::Kind;
-use ryo_language::{Assigns, RelationsItem, TreeRead as _};
+use ryo_language::Assigns;
 
 /// The reader the `parse` contract hands the `assigns` relation to, which reads its rows from a file's tree.
 pub(crate) struct AssignsItem;
 
 ryo_language::fills! {
-    AssignsItem => Assigns, walk(GoWalk) |file, _words, rows| {
-        /// One row of the relation.
-        type Row = <Assigns as RelationsItem>::Row;
-        let tree = file.tree;
-        for wanted in [Kind::Node(Node::AssignStmt), Kind::Node(Node::ValueSpec)] {
-            for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
-                for assigned in DefinitionsService.assignments(&tree, at) {
-                    rows.write(Row {
-                        occurrence: node_cell(&tree, at),
-                        binding: node_cell(&tree, assigned.binding),
-                        value: node_cell(&tree, assigned.value),
-                        owner: ScopesService.owner(&tree, at),
-                        file: tree.file,
-                        span: span_of(&tree, assigned.value),
-                    });
-                }
-            }
-        }
+    AssignsItem => Assigns, walk(GoWalk) |file, _words, rows, kit| {
+        DefinitionsService::new(kit).assigns_rows(&file.tree, rows);
     }
 }
