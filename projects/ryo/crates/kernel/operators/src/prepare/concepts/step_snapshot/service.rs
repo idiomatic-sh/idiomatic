@@ -1,5 +1,6 @@
 //! Deduplicating pool encoder/decoder and [`PreparedStep`] snapshot helpers.
 
+use super::types::{PoolEncoder, SnapshotShapeKey};
 use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, OwnedGlobText, TextGlobProgram,
 };
@@ -14,50 +15,31 @@ use crate::operator_catalog::collections::operators::rank::types::{RankLayers, R
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::arguments::types::FileDomain;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix_snapshot::types::{
     GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord,
 };
 use crate::prepare::concepts::snapshot::types::{
-    BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId, CandidatesSnapshot,
-    FloatBitPattern, GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MembershipSnapshot,
-    MultiplicitySnapshot, OptionalAdmission, OptionalFloatBits, OptionalSuccessor, PatternString,
-    PreparedRestoreFault, PreparedStepSnapshot, RankMappingSnapshot, RecipeScopeSnapshot,
-    ScalarSnapshot, SelectionSnapshot, ShapePoolId, SuccessorValue, SymbolSetPoolId, WordList,
+    BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
+    CandidatesSnapshot, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot, FloatBitPattern,
+    GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MembershipSnapshot,
+    MultiplicityBlindnessSnapshot, MultiplicitySnapshot, NodeProfileSnapshot, OptionalAdmission,
+    OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep, OptionalSuccessor, PatternString,
+    PreparedRestoreFault, PreparedStepSnapshot, ProbeReachabilitySnapshot, ProducerSnapshot,
+    RankMappingSnapshot, RecipeScopeSnapshot, RelationDepsMask, RelationOverflowSnapshot,
+    ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot, ShapePoolId, StopDepsSnapshot,
+    StopFlagsBits, SubgraphWeightValue, SuccessorValue, SymbolSetPoolId, TraversalCostSnapshot,
+    WordList,
 };
 use crate::prepare::concepts::steps::types::PlanNodeId;
+use crate::prepare::types::{
+    BoundNode, Consumers, FaultRisk, MultiplicityBlindness, NodeProfile, ProbeReachability,
+    Producer, RelationOverflow, ScanSelectivity, StopDeps, TraversalCost,
+};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_table::{Count, Shape, ShapeColumn};
+use ryo_table::{Count, Shape};
 use std::sync::Arc;
-
-/// Newtype key wrapping schema columns for pool deduplication.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SnapshotShapeKey(Vec<ShapeColumn>);
-
-/// Deduplicating pool builder used while snapshotting a [`crate::PreparedProgram`].
-#[derive(Default)]
-pub(crate) struct PoolEncoder {
-    /// Interned schemas in insertion order.
-    pub(crate) shapes: Vec<Shape>,
-    /// Lookup from column slice to `ShapePoolId`.
-    pub(crate) shape_index: FxHashMap<SnapshotShapeKey, ShapePoolId>,
-    /// Interned regex patterns in insertion order.
-    pub(crate) regexes: Vec<PatternString>,
-    /// Lookup from regex pattern string to `RegexPoolId`.
-    pub(crate) regex_index: FxHashMap<PatternString, RegexPoolId>,
-    /// Interned glob entries in insertion order.
-    pub(crate) globs: Vec<GlobPoolEntry>,
-    /// Lookup from `GlobPoolEntry` to `GlobPoolId`.
-    pub(crate) glob_index: FxHashMap<GlobPoolEntry, GlobPoolId>,
-    /// Interned operator calls in insertion order.
-    pub(crate) calls: Vec<OperatorCall>,
-    /// Lookup from `OperatorCall` to `CallPoolId`.
-    pub(crate) call_index: FxHashMap<OperatorCall, CallPoolId>,
-    /// Interned sorted word lists for `SymbolSet`s.
-    pub(crate) symbol_sets: Vec<WordList>,
-    /// Lookup from word list to `SymbolSetPoolId`.
-    pub(crate) symbol_set_index: FxHashMap<WordList, SymbolSetPoolId>,
-}
 
 /// Restored shared pools indexed during prepared-program restoration.
 pub(crate) struct RestoredPools {
@@ -622,4 +604,112 @@ pub(crate) fn restore_step(
         data,
         scope,
     })))
+}
+
+/// Snapshot a [`NodeProfile`] into [`NodeProfileSnapshot`].
+const fn snap_profile(profile: NodeProfile) -> NodeProfileSnapshot {
+    NodeProfileSnapshot {
+        heavy_traversal: match profile.heavy_traversal {
+            TraversalCost::Light => TraversalCostSnapshot::Light,
+            TraversalCost::Heavy => TraversalCostSnapshot::Heavy,
+        },
+        subgraph_weight: SubgraphWeightValue(profile.subgraph_weight.0),
+        unfiltered_scan: match profile.unfiltered_scan {
+            ScanSelectivity::Selective => ScanSelectivitySnapshot::Selective,
+            ScanSelectivity::Unfiltered => ScanSelectivitySnapshot::Unfiltered,
+        },
+        subgraph_may_fault: match profile.subgraph_may_fault {
+            FaultRisk::Clean => FaultRiskSnapshot::Clean,
+            FaultRisk::MayFault => FaultRiskSnapshot::MayFault,
+        },
+        file_domain: match profile.file_domain {
+            FileDomain::General => FileDomainSnapshot::General,
+            FileDomain::SingleFileClean => FileDomainSnapshot::SingleFileClean,
+        },
+        multiplicity_blind: match profile.multiplicity_blind {
+            MultiplicityBlindness::Observing => MultiplicityBlindnessSnapshot::Observing,
+            MultiplicityBlindness::BlindDirectDedup => {
+                MultiplicityBlindnessSnapshot::BlindDirectDedup
+            }
+            MultiplicityBlindness::Blind => MultiplicityBlindnessSnapshot::Blind,
+        },
+        relation_deps_mask: RelationDepsMask(profile.relation_deps.mask.0),
+        relation_deps_overflow: match profile.relation_deps.overflow {
+            RelationOverflow::Bounded => RelationOverflowSnapshot::Bounded,
+            RelationOverflow::Overflow => RelationOverflowSnapshot::Overflow,
+        },
+        probe_reachable: match profile.probe_reachable {
+            ProbeReachability::None => ProbeReachabilitySnapshot::None,
+            ProbeReachability::HeavyPartition => ProbeReachabilitySnapshot::HeavyPartition,
+        },
+    }
+}
+
+/// Snapshot a [`BoundNode`] using `pools`.
+fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
+    BoundNodeSnapshot {
+        call_id: intern_call(pools, &node.call),
+        shape_id: intern_shape(pools, &node.shape),
+        node_inputs: node.inputs.clone(),
+        node_sources: node.sources.clone(),
+        subject_scope: node.scope,
+        step_summary: node.summary.clone(),
+        consumer_class: match node.consumers {
+            Consumers::Unused => ConsumersSnapshot::Unused,
+            Consumers::Single => ConsumersSnapshot::Single,
+            Consumers::Shared => ConsumersSnapshot::Shared,
+        },
+        consumers_total: node.consumer_count,
+        node_producers: node
+            .producers
+            .iter()
+            .map(|prod| match *prod {
+                Producer::Node(id) => ProducerSnapshot::Node(id),
+                Producer::Relation(rel) => ProducerSnapshot::Relation(rel),
+                Producer::Frontier(place) => ProducerSnapshot::Frontier(place),
+                Producer::Hosted(host) => ProducerSnapshot::Hosted(host),
+                Producer::Supplied(idx) => ProducerSnapshot::Supplied(idx),
+                Producer::Observation(obs) => ProducerSnapshot::Observation(obs),
+            })
+            .collect(),
+        input_shapes: node
+            .source_shapes
+            .iter()
+            .map(|shape| intern_shape(pools, shape))
+            .collect(),
+        step_binding: match node.binding.as_deref() {
+            None => OptionalPreparedStep::Absent,
+            Some(step) => OptionalPreparedStep::Step(snap_step(step, pools)),
+        },
+        node_fault: match &node.fault {
+            None => OptionalNodeFault::Absent,
+            Some(fault) => OptionalNodeFault::Fault(fault.clone()),
+        },
+        step_lifetime: node.lifetime,
+        node_profile: snap_profile(node.profile),
+        node_stop_flags: StopFlagsBits(node.stop_flags.0),
+        node_stop_deps: match &node.stop_deps {
+            StopDeps::None => StopDepsSnapshot::None,
+            StopDeps::One(id) => StopDepsSnapshot::One(*id),
+            StopDeps::AnyTwo(left, right) => StopDepsSnapshot::AnyTwo(*left, *right),
+            StopDeps::AnyMany(ids) => StopDepsSnapshot::AnyMany(ids.to_vec()),
+            StopDeps::AllOf(ids) => StopDepsSnapshot::AllOf(ids.to_vec()),
+        },
+    }
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::StepSnapshots for Owner
+{
+    fn snapshot_nodes(
+        &self,
+        nodes: &[BoundNode],
+        pools: &mut PoolEncoder,
+    ) -> Vec<BoundNodeSnapshot> {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::snapshot_nodes)).into(),
+            || nodes.iter().map(|node| snap_node(node, pools)).collect(),
+        )
+    }
 }

@@ -398,6 +398,10 @@ fn assert_single_snapshot(recorder: &Recorder) {
         calls("ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix"),
         1
     );
+    assert_eq!(
+        calls("ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"),
+        1
+    );
 }
 
 #[test]

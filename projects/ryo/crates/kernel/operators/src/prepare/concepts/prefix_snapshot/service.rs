@@ -24,7 +24,8 @@ use crate::prepare::concepts::prefix_pattern_snapshot::service::{
     restore_condition, restore_tree_pattern, snap_condition,
 };
 use crate::prepare::concepts::snapshot::types::{PatternString, PreparedRestoreFault};
-use crate::prepare::concepts::step_snapshot::service::{PoolEncoder, intern_glob, intern_regex};
+use crate::prepare::concepts::step_snapshot::service::{intern_glob, intern_regex};
+use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 use crate::prepare::types::BoundNode;
 use ryo_table::Count;
 

@@ -2,7 +2,7 @@
 use super::types::{PrefixMatcherSnapshot, SyntaxPrefixSnapshot};
 use crate::prepare::concepts::prefix::types::PrefixMatcher;
 use crate::prepare::concepts::prefix::types::SyntaxPrefixProgram;
-use crate::prepare::concepts::step_snapshot::service::PoolEncoder;
+use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
 
 /// Project compiled matchers into their persistent representation.
 pub(crate) trait PrefixSnapshots {
