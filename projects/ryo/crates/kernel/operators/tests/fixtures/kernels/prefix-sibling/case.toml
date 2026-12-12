@@ -1,0 +1,32 @@
+corpus_revision = "d384b3abf7ca2ef53d0da27777efeedf9f7559f4"
+engine_revision = "d384b3abf7ca2ef53d0da27777efeedf9f7559f4"
+operator = "prefix-sibling"
+producer = "Transcribed from multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity in projects/ryo/crates/kernel/operators/src/run/service_test/differential/prefix/multihop/test.rs."
+workload = "Join an identifier edge with its token using an existence probe. Require a later sibling of the matching child."
+schema = "The two identifiers share a parent. The first spells eval and has a later sibling, so its edge is the only answer."
+
+[[files]]
+path = "input.capture"
+roles = ["input"]
+sha256 = "bfa0d6eb70e05e5bad0659a06cd8663ba4113eb02f1eaafd6449748d17ece848"
+
+[[files]]
+path = "expected.capture"
+roles = ["expected"]
+sha256 = "6e05c580178b84de8e86e8b2054b4dfd41e3b9842dc2f96d4eca5774345a28dc"
+
+[components]
+"prepare.unify-probe" = "src/prepare/concepts/prefix_semijoins/service.rs"
+
+[operations]
+"prepare.unify-probe" = 1
+
+[[points]]
+operation = "prepare.unify-probe"
+point = "ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"
+calls = 1
+counts = {}
+outcomes = { Unified = 1 }
+
+[expected_outputs]
+"prepare.unify-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

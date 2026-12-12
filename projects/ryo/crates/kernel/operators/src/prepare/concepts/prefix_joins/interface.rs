@@ -1,10 +1,19 @@
 //! Compile a two-input syntax selection.
 use super::schema::PairSelectCtx;
 use crate::prepare::concepts::prefix::schema::{ChainState, PrefixCompiler};
+use crate::prepare::concepts::prefix_patterns::schema::ResolvedInputChain;
 use ryo_symbols::Lookup;
 
 /// Bind an inner join or probed semijoin to a syntax pattern.
 pub(crate) trait PairCompilation {
+    /// Merge already-resolved chains and lower the requested join.
+    fn compile_pair(
+        &self,
+        ctx: &PairSelectCtx<'_>,
+        sources: [ResolvedInputChain; 2],
+        symbols: &impl Lookup,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState>;
     /// Decline when the join needs a general table evaluation.
     fn compile_select_pair(
         &self,

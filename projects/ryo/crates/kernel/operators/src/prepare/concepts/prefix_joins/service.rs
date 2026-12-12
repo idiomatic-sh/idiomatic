@@ -24,9 +24,9 @@ use crate::prepare::concepts::prefix_patterns::service::{
     resolve_out_col,
 };
 use crate::prepare::concepts::prefix_predicates::service::{and_expr, resolve_col_map};
-use crate::prepare::concepts::prefix_semijoins::service::{
-    ProbedJoinSpec, compile_probed_semijoin, refresh_unfiltered_text,
-};
+use crate::prepare::concepts::prefix_semijoins::interface::ProbedJoin as _;
+use crate::prepare::concepts::prefix_semijoins::schema::ProbedJoinSpec;
+use crate::prepare::concepts::prefix_semijoins::service::refresh_unfiltered_text;
 use crate::prepare::types::RelationInput;
 use ryo_symbols::Lookup;
 use ryo_table::Count;
@@ -616,7 +616,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             None
         } else {
             self.resolve_pair_inputs(ctx.graph, ctx.bound, ctx.chains, ctx.tree_source_fn)
-                .and_then(|sources| compile_pair(ctx, sources, symbols, compiler))
+                .and_then(|sources| self.compile_pair(ctx, sources, symbols, compiler))
         };
         let outcome = if result.is_some() {
             stringify!(Bound)
@@ -627,71 +627,75 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         kit.leave(start, &[]);
         result
     }
-}
 
-/// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).
-fn compile_pair(
-    ctx: &PairSelectCtx<'_>,
-    [left_res, right_res]: [ResolvedInputChain; 2],
-    symbols: &impl Lookup,
-    compiler: &mut PrefixCompiler,
-) -> Option<ChainState> {
-    let left = left_res.chain;
-    let right = right_res.chain;
-    if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct {
-        return None;
-    }
-    let elements_rel = merged_rel_option(merge_opt_rel(left.elements_rel, right.elements_rel)?);
-    let edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, right.edges_rel)?);
-
-    let probed_side = match ctx.args.probe {
-        ProbeMark::Probed(ord) if usize::from(ord) < 2 => Some(ord),
-        ProbeMark::Unmarked | ProbeMark::Filtered(_) => None,
-        ProbeMark::Probed(_) => return None,
-    };
-    if let Some(probed) = probed_side {
-        let kept_dedup = if usize::from(probed) == 0 {
-            right.dedup
-        } else {
-            left.dedup
-        };
-        if kept_dedup == PrefixDedup::Distinct && ctx.selection.multiplicity == Multiplicity::All {
+    /// Compile one 2-source `Select` step joining two [`ChainState`]s (inner join or `ProbeMark::Probed`).
+    fn compile_pair(
+        &self,
+        ctx: &PairSelectCtx<'_>,
+        [left_res, right_res]: [ResolvedInputChain; 2],
+        symbols: &impl Lookup,
+        compiler: &mut PrefixCompiler,
+    ) -> Option<ChainState> {
+        let left = left_res.chain;
+        let right = right_res.chain;
+        if left.mode != PrefixMaterializeMode::Direct || right.mode != PrefixMaterializeMode::Direct
+        {
             return None;
         }
-        return compile_probed_semijoin(
-            &ProbedJoinSpec {
+        let elements_rel = merged_rel_option(merge_opt_rel(left.elements_rel, right.elements_rel)?);
+        let edges_rel = merged_rel_option(merge_opt_rel(left.edges_rel, right.edges_rel)?);
+
+        let probed_side = match ctx.args.probe {
+            ProbeMark::Probed(ord) if usize::from(ord) < 2 => Some(ord),
+            ProbeMark::Unmarked | ProbeMark::Filtered(_) => None,
+            ProbeMark::Probed(_) => return None,
+        };
+        if let Some(probed) = probed_side {
+            let kept_dedup = if usize::from(probed) == 0 {
+                right.dedup
+            } else {
+                left.dedup
+            };
+            if kept_dedup == PrefixDedup::Distinct
+                && ctx.selection.multiplicity == Multiplicity::All
+            {
+                return None;
+            }
+            return self.compile_probed_semijoin(
+                &ProbedJoinSpec {
+                    left: &left,
+                    right: &right,
+                    probed_side: probed,
+                    selection: ctx.selection,
+                    elements_rel,
+                    edges_rel,
+                    probed_direct: if usize::from(probed) == 0 {
+                        left_res.is_direct
+                    } else {
+                        right_res.is_direct
+                    },
+                },
+                symbols,
+                compiler,
+            );
+        }
+        if (left.dedup == PrefixDedup::Distinct || right.dedup == PrefixDedup::Distinct)
+            && ctx.selection.multiplicity == Multiplicity::All
+        {
+            return None;
+        }
+        compile_inner_join_pair(
+            &InnerJoinInputs {
                 left: &left,
                 right: &right,
-                probed_side: probed,
-                selection: ctx.selection,
+                left_direct: left_res.is_direct,
+                right_direct: right_res.is_direct,
                 elements_rel,
                 edges_rel,
-                probed_direct: if usize::from(probed) == 0 {
-                    left_res.is_direct
-                } else {
-                    right_res.is_direct
-                },
+                selection: ctx.selection,
             },
             symbols,
             compiler,
-        );
+        )
     }
-    if (left.dedup == PrefixDedup::Distinct || right.dedup == PrefixDedup::Distinct)
-        && ctx.selection.multiplicity == Multiplicity::All
-    {
-        return None;
-    }
-    compile_inner_join_pair(
-        &InnerJoinInputs {
-            left: &left,
-            right: &right,
-            left_direct: left_res.is_direct,
-            right_direct: right_res.is_direct,
-            elements_rel,
-            edges_rel,
-            selection: ctx.selection,
-        },
-        symbols,
-        compiler,
-    )
 }

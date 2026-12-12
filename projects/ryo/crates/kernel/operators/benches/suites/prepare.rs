@@ -524,7 +524,7 @@ fn prefix_work(
     plan::input(&mut logical, source, shape.clone());
     if matches!(
         input.query,
-        SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. }
+        SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. } | SyntaxQuery::Sibling { .. }
     ) {
         plan::input(&mut logical, edges, prefix_shape(ops::TreeForm::Edges));
     }
@@ -604,7 +604,9 @@ fn prefix_fixture(
     let input: PrefixInput = serde_json::from_slice(capture.file("input.capture")?).map_err(err)?;
     let dimensions = match input.query {
         SyntaxQuery::Single { .. } => (4, 3),
-        SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. } => (7, 2),
+        SyntaxQuery::Union { .. } | SyntaxQuery::Edge { .. } | SyntaxQuery::Sibling { .. } => {
+            (7, 2)
+        }
     };
     if (input.kinds.len(), input.tokens.len()) != dimensions {
         return Err(err("captured grammar or token count differs"));
@@ -695,6 +697,14 @@ pub(crate) fn syntax_replays(
     let aliases = Capture::manifest(&directory.join("prefix-aliases"));
     let union = Capture::manifest(&directory.join("prefix-union"));
     let edge = Capture::manifest(&directory.join("prefix-edge"));
+    let sibling = Capture::manifest(&directory.join("prefix-sibling"));
+    register!(
+        PrefixReplay,
+        UnifyProbe,
+        sibling,
+        "prepare.unify-probe",
+        "ryo_operators::prepare::concepts::prefix_semijoins::service::unify_single_reg_probed"
+    );
     register!(
         HitReplay,
         EvaluatePattern,
