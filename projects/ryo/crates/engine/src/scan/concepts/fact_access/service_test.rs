@@ -61,3 +61,20 @@ fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
         .expect("render ok");
     assert!(matches!(rendered, RenderOutcome::NotApplicable));
 }
+
+#[test]
+fn bound_facts_preserves_provider_refusal() {
+    let mut source = NoFactSource;
+    let mut bound = super::service::BoundFacts::new(&mut source, &instrumentation::Off);
+    let mut store = Store::default();
+    let prepared = Tables::prepare(&mut store, &Shape::from(Vec::new()));
+    let mut filler = Tables::write_filled(&mut store, &prepared);
+    let mut dict = layer(&FrozenDictionary::default());
+    let answer = bound.fill(
+        Relation::SyntaxTree,
+        &Demand::Exists,
+        &mut dict,
+        &mut filler,
+    );
+    assert_eq!(answer, FactAnswer::Refused(AbsenceCause::NoSuchConstruct));
+}

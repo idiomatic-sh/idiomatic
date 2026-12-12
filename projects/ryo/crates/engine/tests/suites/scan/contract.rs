@@ -182,6 +182,7 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             ProjectNotes::Unwanted,
         );
         res_alpha.status.expect("alpha scan ok");
+        assert_eq!(log.pair("execute.facts.fill"), (1, 1));
         assert_eq!(res_alpha.counters.certified, RuleCount::from(2_u64));
         assert_rows(&answers_alpha.rules[0].answer, 2_usize, "certified rule 0");
         assert_rows(&answers_alpha.rules[1].answer, 1_usize, "select rule 1");
@@ -214,6 +215,8 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             ProjectNotes::Unwanted,
         );
         res_dup.status.expect("dup scan ok");
+        // Both row policies share one provider fill on the second file.
+        assert_eq!(log.pair("execute.facts.fill"), (2, 2));
         assert_rows(&answers_dup.rules[0].answer, 2_usize, "EveryRow keeps both");
         assert_rows(
             &answers_dup.rules[1].answer,

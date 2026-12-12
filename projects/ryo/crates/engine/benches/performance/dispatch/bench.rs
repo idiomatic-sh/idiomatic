@@ -274,3 +274,10 @@ single_dispatch!(
     "execute.rule.coverage",
     <scan::ScanReplay<1> as ReplayCase<ComponentKit>>::prepare
 );
+single_dispatch!(
+    FillCatalog,
+    scan::ScanReplay<1>,
+    "engine.scan.facts.fill",
+    "execute.facts.fill",
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit>>::prepare
+);

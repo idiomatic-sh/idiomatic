@@ -204,3 +204,6 @@ pub(crate) const WIRE_OUTCOME_REUSED: &[u8] = b"reused";
 
 /// Publish one split rule frontier and account for its local answer.
 pub(crate) const POINT_EXECUTE_RULE_FRONTIER: &[u8] = b"execute.rule.frontier";
+
+/// Fill one uncached catalog relation from a lent fact source.
+pub(crate) const POINT_EXECUTE_FACTS_FILL: &[u8] = b"execute.facts.fill";
