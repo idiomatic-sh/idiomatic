@@ -18,6 +18,7 @@ counts = {}
 outcomes = { complete = 1 }
 
 [operations]
+miscounted-dispatch = 2
 nested-entry = 1
 verifier-only = 1
 component-read = 1
@@ -25,6 +26,7 @@ wrong-component = 1
 extra-calls = 1
 
 [components]
+miscounted-dispatch = "src/registration_test.rs"
 nested-entry = "src/registration_test.rs"
 verifier-only = "src/registration_test.rs"
 component-read = "src/registration_test.rs"
@@ -67,5 +69,11 @@ counts = {}
 [[points]]
 operation = "nested-entry"
 point = "component.outer"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "miscounted-dispatch"
+point = "component.read"
 calls = 1
 counts = {}
