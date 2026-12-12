@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.sequence_element" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.sequence_element"
+point = "ryo_toml::domain::walked_documents::service::FileViews.build"
+calls = 1
+counts = {}

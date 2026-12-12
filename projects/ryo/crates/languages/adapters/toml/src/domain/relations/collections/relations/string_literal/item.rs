@@ -16,10 +16,10 @@ use ryo_language::{
 };
 
 /// The filler of the `string_literal` relation, which reads its rows from a file's tree.
-pub(crate) struct StringLiteralItem;
+pub(crate) struct StringLiteralItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem => StringLiteral, walk(TomlWalk) |file, words, rows| {
+    StringLiteralItem<I> => StringLiteral, walk(TomlWalk<(), I>) |file, words, rows| {
         let syntax = file.syntax;
         for kind in [
             Token::BasicString,

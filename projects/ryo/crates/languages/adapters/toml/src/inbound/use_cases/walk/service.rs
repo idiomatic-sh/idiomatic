@@ -2,7 +2,7 @@
 //! (its `fills!` item), or that it is not in the language, with the cause; and the names TOML states for the whole run: its kinds
 //! and its fields. TOML's fillers write no fixed name.
 
-use crate::domain::file_view::types::{TomlFile, TomlWalk};
+use crate::domain::file_view::types::{FileViews, TomlFile, TomlWalk};
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, entry::item::EntryItem, mapping::item::MappingItem,
     sequence_element::item::SequenceElementItem, source_location::item::SourceLocationItem,
@@ -57,22 +57,26 @@ macro_rules! absent {
     };
 }
 
-impl<P: Send + Sync + 'static> Fillers for TomlWalk<P> {
+impl<P, I> Fillers for TomlWalk<P, I>
+where
+    P: Send + Sync + 'static,
+    I: ryo_language::Instruments,
+{
     type File<'f>
-        = TomlFile<'f>
+        = TomlFile<'f, FileViews<I>>
     where
         Self: 'f;
 
     type Renderer = NoSyntaxRenderer;
 
     written! {
-        comment: Comment => CommentItem;
-        entry: Entry => EntryItem;
-        mapping: Mapping => MappingItem;
-        sequence_element: SequenceElement => SequenceElementItem;
-        source_location: SourceLocation => SourceLocationItem;
-        string_literal: StringLiteral => StringLiteralItem;
-        syntax_error: SyntaxError => SyntaxErrorItem;
+        comment: Comment => CommentItem<I>;
+        entry: Entry => EntryItem<I>;
+        mapping: Mapping => MappingItem<I>;
+        sequence_element: SequenceElement => SequenceElementItem<I>;
+        source_location: SourceLocation => SourceLocationItem<I>;
+        string_literal: StringLiteral => StringLiteralItem<I>;
+        syntax_error: SyntaxError => SyntaxErrorItem<I>;
     }
 
     absent! {

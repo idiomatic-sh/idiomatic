@@ -15,10 +15,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{Entry, EntryRow, Missing, NO_SYMBOL, ReportText, ValueKind};
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
-pub(crate) struct EntryItem;
+pub(crate) struct EntryItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem => Entry, walk(TomlWalk) |file, words, rows| {
+    EntryItem<I> => Entry, walk(TomlWalk<(), I>) |file, words, rows| {
         let ModelledFile { model, syntax } = WalkedDocumentsService.modelled(file);
         for fact in &model.entries {
             let value = fact.value;

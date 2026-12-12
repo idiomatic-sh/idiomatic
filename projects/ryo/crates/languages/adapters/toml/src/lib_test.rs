@@ -107,7 +107,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Fixtures => {
-            check::<CommentItem>(&reading::<CommentItem>("# hello\n"));
+            check::<CommentItem<QuietKit>>(&reading::<CommentItem<QuietKit>>("# hello\n"));
             let fixtures = crate::fixtures::expected();
             let shape_ok = match fixtures.shape {
                 Some(crate::fixtures::contract::Shape::Walk(walk)) => {

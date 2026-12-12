@@ -7,9 +7,11 @@ use ryo_language::{ByteSlice, ByteSpan, Count, FileId, FileTree, Offset};
 use std::collections::HashMap;
 
 /// The TOML language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names
-/// the language with none (`TomlWalk`), and the same fillers serve the walk an edge composes over its ports.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TomlWalk<P = ()> {
+/// the language with none (`TomlWalk<(), I>`), and the same fillers serve the walk an edge composes over its ports.
+#[derive(Debug)]
+pub(crate) struct TomlWalk<P, I> {
+    /// Bound file operations shared across visits.
+    pub(crate) views: FileViews<I>,
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -29,7 +31,9 @@ pub(crate) struct TomlSyntax<'f> {
 
 /// One walked file as the fillers read it: its syntax in place, its model, and reusable line-start offsets.
 #[derive(Debug)]
-pub(crate) struct TomlFile<'f> {
+pub(crate) struct TomlFile<'f, V> {
+    /// Borrowed file operations for computing the model on first demand.
+    pub(crate) views: &'f V,
     /// The file tree and the text.
     pub(crate) syntax: TomlSyntax<'f>,
     /// The model, lent from the worker's buffers.

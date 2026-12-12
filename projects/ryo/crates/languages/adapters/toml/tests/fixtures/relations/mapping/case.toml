@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "a20afdb82375dd3300e2fe6be183e5c07adb56c3110be38820a8fb49aea0c875"
 
 [components]
+"document.build" = "src/domain/walked_documents/service.rs"
 "fill.mapping" = "src/domain/relations/collections/relations/mapping/item.rs"
 
 [operations]
+"document.build" = 1
 "fill.mapping" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"document.build" = ["decoded-rows"]
 "fill.mapping" = ["decoded-rows"]
+
+[entry_clocks]
+"document.build" = "ryo_toml::domain::walked_documents::service::FileViews.build"
+
+[[points]]
+operation = "document.build"
+point = "ryo_toml::domain::walked_documents::service::FileViews.build"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.mapping"
+point = "ryo_toml::domain::walked_documents::service::FileViews.build"
+calls = 1
+counts = {}

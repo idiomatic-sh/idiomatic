@@ -7,12 +7,17 @@ use ryo_language::Position;
 
 /// Operations constructing the logical TOML document model from a walked syntax tree.
 pub(crate) trait WalkedDocuments {
-    /// Refills `model` with the model of the file of `tree`, worked out in one pass over its top-level elements.
-    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel);
-
     /// The model of the file, worked out on first use and cached for the rest of the file's fills.
-    fn modelled<'a>(&self, file: &'a mut TomlFile<'_>) -> ModelledFile<'a>;
+    fn modelled<'a, V>(&self, file: &'a mut TomlFile<'_, V>) -> ModelledFile<'a>
+    where
+        V: BuildDocument;
 
     /// The text of the key the part at `at` says: a bare key is itself, a quoted one is what the library decoded.
     fn key_text<'a>(&self, tree: &TomlSyntax<'a>, at: Position) -> KeyText<'a>;
+}
+
+/// Resolve the file model once when the first dependent relation requests it.
+pub(crate) trait BuildDocument {
+    /// Refills `model` with the model of the file of `tree`, worked out in one pass over its top-level elements.
+    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel);
 }

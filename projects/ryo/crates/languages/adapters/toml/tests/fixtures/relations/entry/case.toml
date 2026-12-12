@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.entry" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.entry"
+point = "ryo_toml::domain::walked_documents::service::FileViews.build"
+calls = 1
+counts = {}

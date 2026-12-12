@@ -9,10 +9,10 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{Comment, CommentRow, Flag, NameText, TreeRead as _};
 
 /// The filler of the `comment` relation, which reads its rows from a file's tree.
-pub(crate) struct CommentItem;
+pub(crate) struct CommentItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem => Comment, walk(TomlWalk) |file, words, rows| {
+    CommentItem<I> => Comment, walk(TomlWalk<(), I>) |file, words, rows| {
         let syntax = file.syntax;
         for &id in syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::Comment))) {
             // The comment's text is what follows its `#`.

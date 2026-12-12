@@ -11,10 +11,10 @@ use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::{SequenceElement, SequenceElementRow, ValueKind};
 
 /// The filler of the `sequence_element` relation, which reads its rows from a file's tree.
-pub(crate) struct SequenceElementItem;
+pub(crate) struct SequenceElementItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SequenceElementItem => SequenceElement, walk(TomlWalk) |file, words, rows| {
+    SequenceElementItem<I> => SequenceElement, walk(TomlWalk<(), I>) |file, words, rows| {
         let ModelledFile { model, syntax } = WalkedDocumentsService.modelled(file);
         for fact in &model.elements {
             let at = Some(fact.occurrence);

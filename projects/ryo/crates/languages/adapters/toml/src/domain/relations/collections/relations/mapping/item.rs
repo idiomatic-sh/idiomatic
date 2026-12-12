@@ -9,10 +9,10 @@ use crate::domain::walked_documents::service::WalkedDocumentsService;
 use ryo_language::{Mapping, MappingRow};
 
 /// The filler of the `mapping` relation, which reads its rows from a file's tree.
-pub(crate) struct MappingItem;
+pub(crate) struct MappingItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    MappingItem => Mapping, walk(TomlWalk) |file, _words, rows| {
+    MappingItem<I> => Mapping, walk(TomlWalk<(), I>) |file, _words, rows| {
         let ModelledFile { model, syntax } = WalkedDocumentsService.modelled(file);
         for fact in &model.mappings {
             rows.write(MappingRow {

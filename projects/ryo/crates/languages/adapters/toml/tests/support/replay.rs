@@ -49,6 +49,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxError at "ryo_toml::outbound::syntax::adapters::toml_parser::walk::service::TomlPasses.publish" => ("toml.publish", "syntax_error", "input.toml"),
+        Mapping at "ryo_toml::domain::walked_documents::service::FileViews.build" => ("document.build", "mapping", "input.toml"),
         Comment at "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events" => ("toml.events", "comment", "input.toml"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

@@ -5,13 +5,14 @@
 //! its most recent member, as TOML says. An ordinal counts among the entries of the owner the entry resolves to.
 //! The pass is made once for a file, by the first fill that needs it.
 
-use super::interface::WalkedDocuments;
+use super::interface::{BuildDocument, WalkedDocuments};
 use crate::domain::documents::interface::Documents as _;
 use crate::domain::documents::service::DocumentsService;
 use crate::domain::documents::types::Keyness;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::FileViews;
 use crate::domain::file_view::types::{Modelled, ModelledFile, TomlFile, TomlSyntax};
 use crate::domain::key_slots::interface::KeySlots as _;
 use crate::domain::key_slots::service::KeySlotsService;
@@ -33,51 +34,13 @@ use std::collections::HashMap;
 pub(crate) struct WalkedDocumentsService;
 
 impl WalkedDocuments for WalkedDocumentsService {
-    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel) {
-        ModelService.clear(model);
-        let root = Position::from(0_u32);
-        // The document is a table of keys: its root mapping, `standard`, anchored at the root and owned by it.
-        record_mapping(
-            model,
-            root,
-            MappingKind::Standard,
-            root,
-            Count::from(0_usize),
-        );
-        let mut within = Some(root);
-        for each in FileViewService.children(tree, root) {
-            let found = FileViewService.kind(tree, each);
-            if found == Kind::Node(Node::Keyval) {
-                if let Some(owner) = within {
-                    pair(tree, model, owner, each);
-                }
-            } else if found == Kind::Node(Node::StdTable) {
-                within = table(tree, model, each);
-            } else if found == Kind::Node(Node::ArrayTable) {
-                within = member(tree, model, each);
-            } else {
-                continue;
-            }
-            // A header's node holds the key-values below it.
-            if let Some(owner) = within
-                && FileViewService.kind(tree, each) != Kind::Node(Node::Keyval)
-            {
-                for below in FileViewService.children(tree, each) {
-                    if FileViewService.kind(tree, below) == Kind::Node(Node::Keyval) {
-                        pair(tree, model, owner, below);
-                    }
-                }
-            }
-        }
-        model.mappings.sort_unstable_by_key(|each| each.id);
-        model.entries.sort_unstable_by_key(|each| each.occurrence);
-        model.elements.sort_unstable_by_key(|each| each.occurrence);
-    }
-
-    fn modelled<'a>(&self, file: &'a mut TomlFile<'_>) -> ModelledFile<'a> {
+    fn modelled<'a, V>(&self, file: &'a mut TomlFile<'_, V>) -> ModelledFile<'a>
+    where
+        V: BuildDocument,
+    {
         let syntax = file.syntax;
         if file.modelled == Modelled::Waiting {
-            self.build(&syntax, file.model);
+            file.views.build(&syntax, file.model);
             file.modelled = Modelled::Done;
         }
         ModelledFile {
@@ -422,5 +385,56 @@ fn find_slot(
             }
             Some(_) => probe.0 += 1,
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> BuildDocument for FileViews<I> {
+    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViews.build)
+            )));
+        ModelService.clear(model);
+        let root = Position::from(0_u32);
+        // The document is a table of keys: its root mapping, `standard`, anchored at the root and owned by it.
+        record_mapping(
+            model,
+            root,
+            MappingKind::Standard,
+            root,
+            Count::from(0_usize),
+        );
+        let mut within = Some(root);
+        for each in FileViewService.children(tree, root) {
+            let found = FileViewService.kind(tree, each);
+            if found == Kind::Node(Node::Keyval) {
+                if let Some(owner) = within {
+                    pair(tree, model, owner, each);
+                }
+            } else if found == Kind::Node(Node::StdTable) {
+                within = table(tree, model, each);
+            } else if found == Kind::Node(Node::ArrayTable) {
+                within = member(tree, model, each);
+            } else {
+                continue;
+            }
+            // A header's node holds the key-values below it.
+            if let Some(owner) = within
+                && FileViewService.kind(tree, each) != Kind::Node(Node::Keyval)
+            {
+                for below in FileViewService.children(tree, each) {
+                    if FileViewService.kind(tree, below) == Kind::Node(Node::Keyval) {
+                        pair(tree, model, owner, below);
+                    }
+                }
+            }
+        }
+        model.mappings.sort_unstable_by_key(|each| each.id);
+        model.entries.sort_unstable_by_key(|each| each.occurrence);
+        model.elements.sort_unstable_by_key(|each| each.occurrence);
+        self.instruments.leave(start, &[]);
     }
 }

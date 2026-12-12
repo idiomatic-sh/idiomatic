@@ -8,7 +8,7 @@ use ryo_language::{
 };
 
 /// Fills the `source_location` rows of one TOML file from its file tree.
-pub(crate) struct SourceLocationItem;
+pub(crate) struct SourceLocationItem<I>(std::marker::PhantomData<I>);
 
 /// One-based line and zero-based byte column within a TOML source file.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +49,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem => SourceLocation, walk(TomlWalk) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, walk(TomlWalk<(), I>) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let starts: &[Offset] = file.line_starts;

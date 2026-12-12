@@ -4,6 +4,11 @@ use super::interface::WalkedDocuments as _;
 use super::service::WalkedDocumentsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{Decodings, TomlSyntax};
+use crate::domain::file_view::{
+    interface::FileView as _,
+    service::FileViewService,
+    types::{Modelled, TomlFile},
+};
 use crate::domain::model::types::TomlModel;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
@@ -26,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
     expect: Expect::Value((1, 1, 0)),
 }];
 
-/// Runs `WalkedDocumentsService::build` over a hand-built `a = 1` tree.
+/// Runs `WalkedDocumentsService::modelled` over a hand-built `a = 1` tree.
 fn subject((): Input) -> Value {
     let mut file_tree = FileTree::default();
     let mut writer = ryo_language::writer(&mut file_tree, Count::from(32_usize));
@@ -75,7 +80,22 @@ fn subject((): Input) -> Value {
         decodings: &decodings,
     };
     let mut model = TomlModel::default();
-    WalkedDocumentsService.build(&syntax, &mut model);
+    let views = CountedReader {
+        reader: FileViewService.opener(crate::fixtures::contract::QuietKit),
+        calls: std::cell::Cell::new(0),
+    };
+    let mut file = TomlFile {
+        views: &views,
+        syntax,
+        modelled: Modelled::Waiting,
+        line_starts: &mut Vec::new(),
+        model: &mut model,
+    };
+    assert_eq!(views.calls.get(), 0);
+    let _first = WalkedDocumentsService.modelled(&mut file);
+    assert_eq!(views.calls.get(), 1);
+    let _again = WalkedDocumentsService.modelled(&mut file);
+    assert_eq!(views.calls.get(), 1);
     (
         model.mappings.len(),
         model.entries.len(),
@@ -86,4 +106,19 @@ fn subject((): Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Delegates to the production reader and observes whether repeat fills use the cache.
+struct CountedReader<R> {
+    reader: R,
+    calls: std::cell::Cell<usize>,
+}
+
+impl<R: crate::domain::walked_documents::interface::BuildDocument>
+    crate::domain::walked_documents::interface::BuildDocument for CountedReader<R>
+{
+    fn build(&self, tree: &TomlSyntax<'_>, model: &mut TomlModel) {
+        self.calls.set(self.calls.get() + 1);
+        self.reader.build(tree, model);
+    }
 }
