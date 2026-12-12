@@ -35,6 +35,23 @@ impl PointLog {
             .map(|guard| guard.clone())
             .map_err(|err| format!("point log poisoned: {err}"))
     }
+
+    /// Ordered events attributable to the selected operations in one request.
+    fn selected(
+        &self,
+        offset: usize,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Event>, String> {
+        Ok(self
+            .snapshot()?
+            .into_iter()
+            .skip(offset)
+            .filter(|event| {
+                let (Event::Enter(name) | Event::Leave(name, _)) = event;
+                include(name)
+            })
+            .collect())
+    }
 }
 
 impl Instruments for PointLog {
@@ -294,6 +311,7 @@ fn check_writer_cases<const N: usize, const M: usize>(
     use super::tables_fake::ColumnSink;
     use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent};
     const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
+    const TOKEN: &str = "ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text";
     const NOTE: &str =
         "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note";
     for (source, counts, builds) in cases {
@@ -340,21 +358,21 @@ fn check_writer_cases<const N: usize, const M: usize>(
                 },
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
-        let actual: Vec<_> = log
-            .snapshot()?
-            .into_iter()
-            .filter(|event| {
-                let (Event::Enter(name) | Event::Leave(name, _)) = event;
-                matches!(*name, INDEX | NOTE)
-                    || writers
-                        .iter()
-                        .any(|(_, item, point)| name == item || name == point)
-            })
-            .collect();
+        let actual = log.selected(0, |name| {
+            matches!(name, INDEX | NOTE | TOKEN)
+                || writers
+                    .iter()
+                    .any(|(_, item, point)| name == *item || name == *point)
+        })?;
         let mut expected = Vec::new();
-        for (relation, item, point) in writers {
+        for ((relation, item, point), count) in writers.into_iter().zip(counts) {
             for attempt in 0..2 {
                 expected.extend([Event::Enter(item), Event::Enter(point)]);
+                if relation == Relation::Function {
+                    for _ in 0..count {
+                        expected.extend([Event::Enter(TOKEN), Event::Leave(TOKEN, 0)]);
+                    }
+                }
                 // Only the first inheritance fill indexes the fixture's single struct.
                 if relation == Relation::Inherits && attempt < builds {
                     expected.extend([
@@ -739,18 +757,11 @@ fn check_manifest_roles() -> Result<(), String> {
             expected,
             "role for {path}"
         );
-        let events = log.snapshot()?;
-        let observed: Vec<_> = events
-            .iter()
-            .skip(offset)
-            .filter(|event| matches!(event, Event::Enter(POINT) | Event::Leave(POINT, _)))
-            .collect();
-        assert!(
-            matches!(
-                observed.as_slice(),
-                [Event::Enter(POINT), Event::Leave(POINT, 0)]
-            ),
-            "{path}: {observed:?}"
+        let observed = log.selected(offset, |name| name == POINT)?;
+        assert_eq!(
+            observed,
+            [Event::Enter(POINT), Event::Leave(POINT, 0)],
+            "{path}"
         );
     }
     Ok(())
@@ -770,26 +781,15 @@ fn check_field_names() -> Result<(), String> {
             .collect();
         let actual: Vec<_> = names.0.into_iter().map(<&str>::from).collect();
         assert_eq!(actual, expected, "ordered Rust field names");
-        let events = log.snapshot()?;
-        let selected: Vec<_> = events
-            .iter()
-            .skip(offset)
-            .filter(|event| {
-                matches!(
-                    event,
-                    Event::Enter(KINDS | FIELDS) | Event::Leave(KINDS | FIELDS, _)
-                )
-            })
-            .collect();
-        if !matches!(
-            selected.as_slice(),
-            [
+        let selected = log.selected(offset, |name| matches!(name, KINDS | FIELDS))?;
+        if selected
+            != [
                 Event::Enter(KINDS),
                 Event::Leave(KINDS, 0),
                 Event::Enter(FIELDS),
-                Event::Leave(FIELDS, 0)
+                Event::Leave(FIELDS, 0),
             ]
-        ) {
+        {
             return Err(format!("unexpected Rust grammar sequence {selected:?}"));
         }
     }

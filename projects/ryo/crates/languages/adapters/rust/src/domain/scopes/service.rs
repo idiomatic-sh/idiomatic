@@ -7,7 +7,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, named, start};
+use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, start};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Cells as _, Dictionary, ElementReads as _, FunctionRow, Rows, ScopeRow, Tree};
 
@@ -147,12 +147,19 @@ impl<I: ryo_language::Instruments> super::interface::WriteScopes for ScopeWriter
                 stringify!(ScopeWriter.function_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
+        let tokens = ryo_language::author::concepts::element_reads::service::FirstTokenService::new(
+            self.instruments,
+        );
         let fn_kind = kind_bits(Kind::Node(Node::Fn));
         for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
             if ryo_language::ElementReadsService.kind_at(tree.elements, at) != fn_kind {
                 continue;
             }
-            let Some(name) = named(&tree, at) else {
+            let Some(node) = child(&tree, at, Kind::Node(Node::Name)) else {
+                continue;
+            };
+            let ryo_language::FirstToken::Text(name) = tokens.first_token_text(tree.elements, node)
+            else {
                 continue;
             };
             rows.write(FunctionRow {

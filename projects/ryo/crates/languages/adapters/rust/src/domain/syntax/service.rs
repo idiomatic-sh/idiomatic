@@ -12,8 +12,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells as _, CellsService, ChildOrdinal, Diagnostic, ElementReads as _,
-    ElementReadsService, FirstToken, Flag, NameText, Names as _, NamesService, NodeId, Offset,
-    Position, Symbol, SymbolTable as _, SymbolTableService, Symbols, TOKEN, Tree,
+    ElementReadsService, Flag, NameText, Names as _, NamesService, NodeId, Offset, Position,
+    Symbol, SymbolTable as _, SymbolTableService, Symbols, TOKEN, Tree,
 };
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Other));
@@ -249,17 +249,6 @@ pub(crate) fn has_child(tree: &Tree<'_>, at: Position, wanted: Kind) -> Offsprin
         Offspring::Has
     } else {
         Offspring::Lacks
-    }
-}
-
-/// The name a `NAME` child of the element at `at` holds: its first token.
-#[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn named(tree: &Tree<'_>, at: Position) -> Option<Symbol> {
-    match ElementReadsService
-        .first_token_text(tree.elements, child(tree, at, Kind::Node(Node::Name))?)
-    {
-        FirstToken::Text(symbol) => Some(symbol),
-        FirstToken::NoToken => None,
     }
 }
 

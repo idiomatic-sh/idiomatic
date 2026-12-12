@@ -114,13 +114,14 @@ fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
         None,
         "absent child kind returns none"
     );
+    let tokens = super::service::FirstTokenService::new(&instrumentation::Off);
     assert_eq!(
-        ElementReadsService.first_token_text(&elements, Position::from(0_u32)),
+        tokens.first_token_text(&elements, Position::from(0_u32)),
         FirstToken::Text(ElementReadsService.text_at(&elements, Position::from(1_u32))),
         "first direct token child supplies text"
     );
     assert_eq!(
-        ElementReadsService.first_token_text(&elements, Position::from(1_u32)),
+        tokens.first_token_text(&elements, Position::from(1_u32)),
         FirstToken::NoToken,
         "leaf token has no child token"
     );

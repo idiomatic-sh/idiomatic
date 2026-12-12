@@ -1,4 +1,4 @@
-//! Stateless service implementing read-only queries over an `Elements` table.
+//! Services implementing read-only queries over an `Elements` table.
 
 use super::interface::ElementReads;
 use super::types::{
@@ -88,6 +88,36 @@ impl<'a> ElementCompletion<'a> {
 /// Stateless unit service for `ElementReads` operations.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ElementReadsService;
+
+/// Read the first direct token of a syntax node with a worker's kit.
+#[derive(Debug)]
+pub struct FirstTokenService<'i, I: instrumentation::Instruments> {
+    /// The owning walk observes token searches through its selected instruments.
+    instruments: &'i I,
+}
+
+impl<'i, I: instrumentation::Instruments> FirstTokenService<'i, I> {
+    /// Borrow the caller's kit for token searches.
+    #[must_use = "use the bound reader to search direct tokens"]
+    pub const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+
+    /// Return the first token child, skipping entire nested nodes.
+    #[must_use = "the token supplies the node's spelling"]
+    pub fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
+        let mark = self
+            .instruments
+            .enter(instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FirstTokenService.first_token_text)
+            )));
+        let answer = ElementReadsService.first_token_text(elements, of);
+        self.instruments.leave(mark, &[]);
+        answer
+    }
+}
 
 impl ElementReads for ElementReadsService {
     fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e> {

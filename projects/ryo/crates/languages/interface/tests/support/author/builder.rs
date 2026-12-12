@@ -232,3 +232,63 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
         );
     }
 }
+
+use ryo_language::author::concepts::element_reads::service::FirstTokenService;
+use ryo_language::{FirstToken, SymbolTable as _, SymbolTableService, SymbolText};
+
+/// Search the same mixed tree shape that an expansion host uses.
+pub(crate) struct TokenReplay;
+
+impl ReplayCase<RecordingKit> for TokenReplay {
+    const OPERATION: OperationId = OperationId::new("language.elements.first_token");
+    type Prepared = (Elements, Symbols, [u8; 3], ComponentKit);
+    type Expected = Vec<u8>;
+    type Output<'a> = (FirstToken, &'a Symbols, &'a [u8]);
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let source = capture
+            .file("source.txt")?
+            .try_into()
+            .map_err(|error| ReplayError::new(format!("expected three tokens {error}")))?;
+        let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+        let _builder = authored_host(&mut elements, &mut symbols, &source);
+        let kit = kit.at_point("ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text");
+        Ok(Preparation {
+            prepared: (elements, symbols, source, kit),
+            expected: capture.file("token.txt")?.to_vec(),
+        })
+    }
+
+    fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        let token = FirstTokenService::new(kit).first_token_text(elements, Position::from(1_u32));
+        (token, symbols, source.as_slice())
+    }
+
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (token, symbols, source): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        let observed = match token {
+            FirstToken::Text(symbol) => {
+                Some(SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol))
+            }
+            FirstToken::NoToken => None,
+        };
+        checks.check(
+            "direct-token",
+            match observed {
+                Some(SymbolText::Text(text)) if <&str>::from(text).as_bytes() == expected => Ok(()),
+                other => Err(ReplayError::new(format!(
+                    "unexpected first token {other:?}"
+                ))),
+            },
+        );
+    }
+}
