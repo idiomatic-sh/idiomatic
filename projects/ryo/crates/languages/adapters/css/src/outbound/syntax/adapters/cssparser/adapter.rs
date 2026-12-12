@@ -1,12 +1,11 @@
 //! The syntax port, implemented with `cssparser`, Servo's CSS Syntax Level 3 parser.
 
-use super::constants::{BYTE_ORDER_MARK, CHARSET, CUSTOM_PROPERTY, NOT_UTF8};
-use super::types::{Body, ByteIndex, Contents, CssText, TargetScratch, WriterBuffers};
+use super::constants::{CHARSET, CUSTOM_PROPERTY};
+use super::types::{Body, ByteIndex, Contents, SheetWriter, TargetScratch, WriterBuffers};
 use super::walk::{HeldBuffers, Numbered};
 use super::writer::service::Writer;
 use super::writer::{Out, body_of, contents, place};
-use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{CssScratch, OpenClosing, OpenFrame};
+use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
@@ -18,14 +17,13 @@ use cssparser::{
 };
 use ryo_language::{
     ByteSlice, FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance, TreeWrite as _,
-    Trees as _, TreesService,
 };
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
 pub(crate) struct SyntaxCssparserAdapter<I> {
     /// The instrument kit supplied by the language composition root.
-    pub(crate) instruments: I,
+    pub(crate) writer: SheetWriter<I>,
 }
 
 impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
@@ -130,65 +128,6 @@ impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
     }
 }
 
-/// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
-fn sheet_into<O>(
-    out: O,
-    text: SyntaxSource<'_>,
-    at: SourcePath<'_>,
-    buffers: WriterBuffers<'_>,
-) -> O
-where
-    O: Out,
-{
-    let readable: &str = TreesService.readable_text(ByteSlice::from(text.0)).0.into();
-    let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
-        Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),
-        None => (0, readable),
-    };
-    let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
-    buffers.open.clear();
-    buffers.open.push(OpenFrame {
-        node: Node::Stylesheet,
-        closing: OpenClosing::AtContent,
-    });
-    buffers.error_text.0.clear();
-    buffers.targets.url_text.0.clear();
-    buffers.targets.resolved_text.0.clear();
-    buffers.targets.joined_text.0.clear();
-    buffers.targets.path_parts.clear();
-    let mut writer = Writer {
-        out,
-        text: CssText(sheet),
-        location: at,
-        base: ByteIndex(base),
-        written: ByteIndex(0),
-        content_end: ByteIndex(0),
-        open: buffers.open,
-        error_text: buffers.error_text,
-        targets: buffers.targets,
-    };
-    if base > 0 {
-        writer.out.token(
-            Kind::Extra(Extra::ByteOrderMark),
-            Offset::from(0_u32),
-            Offset::from(u32::try_from(base).unwrap_or(u32::MAX)),
-            None,
-        );
-    }
-    let mut parser = Parser::new(sheet);
-    writer.stylesheet(&mut parser);
-    writer.advance(ByteIndex(sheet.len()));
-    let read = writer.offset(ByteIndex(sheet.len()));
-    if read < length {
-        writer
-            .out
-            .token(Kind::Extra(Extra::Error), read, length, None);
-        writer.out.diagnose(NameText::from(NOT_UTF8), read, length);
-    }
-    writer.out.leave(length);
-    writer.out
-}
-
 impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
     fn read(
         &self,
@@ -198,6 +137,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
         builder: &mut FileTreeWriter<'_>,
     ) {
         let mark = self
+            .writer
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -225,7 +165,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
                 path_parts: &mut scratch.buffers.path_parts,
             },
         };
-        let out = sheet_into(
+        let out = self.writer.sheet_into(
             Numbered::new(
                 builder,
                 ByteSlice::from(text.0),
@@ -242,6 +182,6 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxCssparserAdapter<I> {
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.instruments.leave(mark, &[]);
+        self.writer.instruments.leave(mark, &[]);
     }
 }

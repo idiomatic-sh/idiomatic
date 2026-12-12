@@ -2,10 +2,13 @@
 //! parameter from the edge that composes. A factory builds nothing else, chooses nothing, and is called
 //! only by an edge.
 
+use super::adapters::cssparser::types::SheetWriter;
 use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `cssparser` syntax adapter: Servo's CSS parser.
 #[must_use = "discarding the constructed adapter drops the parser"]
 pub(crate) fn cssparser(instruments: impl ryo_language::Instruments) -> impl SyntaxPort {
-    super::adapters::cssparser::adapter::SyntaxCssparserAdapter { instruments }
+    super::adapters::cssparser::adapter::SyntaxCssparserAdapter {
+        writer: SheetWriter { instruments },
+    }
 }

@@ -1,6 +1,5 @@
 //! Test support split from `adapter_test`: Shape, shape, Line and more.
 
-use super::super::adapter::SyntaxCssparserAdapter;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
@@ -8,6 +7,7 @@ use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::service::mirror;
 use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, finished, writer};
@@ -259,10 +259,7 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     let mut table = FileTree::default();
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    SyntaxCssparserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    }
-    .read(
+    cssparser(crate::fixtures::contract::QuietKit).read(
         SyntaxSource(text.as_bytes()),
         SourcePath::from("a.css"),
         &mut scratch,

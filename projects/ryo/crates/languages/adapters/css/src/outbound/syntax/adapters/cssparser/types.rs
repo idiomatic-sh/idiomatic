@@ -105,3 +105,10 @@ pub(super) struct CssText<'a>(pub &'a str);
 /// The part of the text a rule or a declaration the library recovered from spans, as the library hands it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Recovered<'a>(pub &'a str);
+
+/// Whole-file stylesheet writer bound to the provider kit.
+#[derive(Debug)]
+pub(crate) struct SheetWriter<I> {
+    /// Measuring kit supplied by the language composition root.
+    pub(crate) instruments: I,
+}

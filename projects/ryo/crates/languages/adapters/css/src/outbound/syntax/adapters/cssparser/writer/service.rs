@@ -1,15 +1,19 @@
 //! The stateful `Writer` driving `cssparser`'s stylesheet and rule-body parsers into `Out`.
 
+use super::super::constants::{BYTE_ORDER_MARK, NOT_UTF8};
 use super::super::schemas::{decoded_text, error_message, met, pieces, token_kind};
 use super::super::types::{
     ByteIndex, CssText, Met, Pieces, Recovered, RecoveryList, TargetMatch, TargetScratch,
 };
+use super::super::types::{SheetWriter, WriterBuffers};
 use super::{Out, closer, place, recovered_start, target};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::outbound::syntax::types::SyntaxSource;
 use cssparser::{ParseError, Parser, RuleBodyParser, StyleSheetParser};
+use ryo_language::{ByteSlice, Trees as _, TreesService};
 use ryo_language::{Count, NameText, Offset, ReportText, SourcePath};
 
 /// The writer of the tree: the library's callbacks, and the tokens between them.
@@ -290,5 +294,75 @@ impl<O: Out> Writer<'_, '_, O> {
             }
             sheet.parser.close_to(mark, at);
         }
+    }
+}
+
+impl<I: ryo_language::Instruments> SheetWriter<I> {
+    /// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
+    pub(in super::super) fn sheet_into<O>(
+        &self,
+        out: O,
+        text: SyntaxSource<'_>,
+        at: SourcePath<'_>,
+        buffers: WriterBuffers<'_>,
+    ) -> O
+    where
+        O: Out,
+    {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SheetWriter.sheet_into)
+            )));
+        let readable: &str = TreesService.readable_text(ByteSlice::from(text.0)).0.into();
+        let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
+            Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),
+            None => (0, readable),
+        };
+        let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
+        buffers.open.clear();
+        buffers.open.push(OpenFrame {
+            node: Node::Stylesheet,
+            closing: OpenClosing::AtContent,
+        });
+        buffers.error_text.0.clear();
+        buffers.targets.url_text.0.clear();
+        buffers.targets.resolved_text.0.clear();
+        buffers.targets.joined_text.0.clear();
+        buffers.targets.path_parts.clear();
+        let mut writer = Writer {
+            out,
+            text: CssText(sheet),
+            location: at,
+            base: ByteIndex(base),
+            written: ByteIndex(0),
+            content_end: ByteIndex(0),
+            open: buffers.open,
+            error_text: buffers.error_text,
+            targets: buffers.targets,
+        };
+        if base > 0 {
+            writer.out.token(
+                Kind::Extra(Extra::ByteOrderMark),
+                Offset::from(0_u32),
+                Offset::from(u32::try_from(base).unwrap_or(u32::MAX)),
+                None,
+            );
+        }
+        let mut parser = Parser::new(sheet);
+        writer.stylesheet(&mut parser);
+        writer.advance(ByteIndex(sheet.len()));
+        let read = writer.offset(ByteIndex(sheet.len()));
+        if read < length {
+            writer
+                .out
+                .token(Kind::Extra(Extra::Error), read, length, None);
+            writer.out.diagnose(NameText::from(NOT_UTF8), read, length);
+        }
+        writer.out.leave(length);
+        self.instruments.leave(mark, &[]);
+        writer.out
     }
 }

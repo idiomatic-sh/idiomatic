@@ -1,9 +1,9 @@
 //! The `cssparser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
-use super::adapter::SyntaxCssparserAdapter;
 use super::fixtures::projection::{differences, dumped, projected};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
+use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use std::path::{Path, PathBuf};
 
@@ -39,6 +39,14 @@ enum Seen {
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_byte_order_mark_preserves_comments_inside_and_outside_the_rule"),
+        word: Word::Succeeds,
+        input: || Given::Tree("\u{feff}/*outer*/a{/*inner*/}"),
+        expect: Expect::Value(Seen::Elements(
+            "stylesheet byte-order-mark comment qualified-rule ident-token {-token comment }-token",
+        )),
+    },
     Case {
         name: CaseName("a_rule_holds_its_prelude_and_its_declarations"),
         word: Word::Succeeds,
@@ -181,16 +189,11 @@ fn agrees(text: &str, print: &str) -> bool {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            let shown = elements_of(
-                &SyntaxCssparserAdapter {
-                    instruments: crate::fixtures::contract::QuietKit,
-                },
-                text,
-            )
-            .iter()
-            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-            .collect::<Vec<_>>()
-            .join(" ");
+            let shown = elements_of(&cssparser(crate::fixtures::contract::QuietKit), text)
+                .iter()
+                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+                .collect::<Vec<_>>()
+                .join(" ");
             Ok(Seen::Elements(Box::leak(shown.into_boxed_str())))
         }
         Given::Standard(text, print) => {
@@ -235,8 +238,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&SyntaxCssparserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    });
+    check(&cssparser(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);
 }
