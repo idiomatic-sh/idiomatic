@@ -42,6 +42,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             },
         }),
     },
+    Case {
+        name: CaseName("reads_the_project_without_the_declared_child"),
+        word: Word::Succeeds,
+        input: || RepositoryCase::MissingChild,
+        expect: Expect::Value(Wrote {
+            relation: ryo_language::Relation::FilePackage,
+            reading: Reading {
+                rows: &[
+                    &[want_file("Cargo.toml"), want_file("Cargo.toml")],
+                    &[want_file("a/Cargo.toml"), want_file("a/Cargo.toml")],
+                    &[want_file("a/src/c.rs"), want_file("a/Cargo.toml")],
+                    &[want_file("a/src/lib.rs"), want_file("a/Cargo.toml")],
+                    &[want_file("b/Cargo.toml"), want_file("b/Cargo.toml")],
+                ],
+                causes: &[],
+            },
+        }),
+    },
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
@@ -51,4 +69,5 @@ fn subject(input: Input) -> Result<Value, Failure> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    crate::fixtures::project::check_links(&FilePackageItem, CASES);
 }

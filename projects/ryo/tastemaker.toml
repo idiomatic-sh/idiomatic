@@ -122,3 +122,8 @@ params = { checker = "crate::cases::check_operator", entry = "operator_contract"
 spec = "idiomatic.ryo/collection-contracts"
 include = ["crates/kernel/operators/src/compare/collections/functions"]
 params = { checker = "crate::cases::check_function", entry = "function_contract" }
+
+[[specs]]
+spec = "idiomatic.ryo/collection-contracts"
+include = ["crates/languages/adapters/rust/src/domain/links/collections/links"]
+params = { checker = "crate::fixtures::project::check_links", entry = "succeeds" }

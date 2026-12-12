@@ -396,8 +396,68 @@ pub(crate) fn use_case(
 pub(crate) enum RepositoryCase {
     /// Two packages, with a source link between modules of package a.
     Linked,
+    /// The linked repository without the declared child module b.
+    MissingChild,
     /// A listed Cargo.toml with an unclosed table.
     Broken,
+}
+
+/// Prepend an unrelated file at the workspace root to shift every file ID. Both the complete
+/// project and the one with a missing module must still yield the same paths and partial reports.
+/// Require explicit expectations for both so dropping either scenario cannot yield a receipt.
+pub(crate) fn check_links<Item>(
+    subject: &Item,
+    cases: &[crate::cases::Case<RepositoryCase, Wrote, ryo_language::ProjectError>],
+) where
+    Item: ryo_language::ManifestItem<Derived = crate::domain::links::types::Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    super::contract::Collect:
+        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+{
+    use crate::cases::{Expect, Word};
+    let mut complete = false;
+    let mut missing = false;
+    for case in cases {
+        let input = (case.input)();
+        let Expect::Value(expected) = &case.expect else {
+            continue;
+        };
+        assert_eq!(case.word, Word::Succeeds);
+        let actual = read_inventory::<Item>(input, Inventory::WithUnrelatedFile)
+            .expect("resolve the project for the link reader");
+        assert_eq!(actual.relation, expected.relation, "{:?}", case.name);
+        assert_eq!(
+            actual.reading.causes, expected.reading.causes,
+            "{:?}",
+            case.name
+        );
+        // The extra file belongs to the root package whenever its manifest was accepted.
+        let extra = [want_file("000.txt"), want_file("Cargo.toml")];
+        let mut rows = expected.reading.rows.to_vec();
+        if expected.relation == ryo_language::Relation::FilePackage
+            && !matches!(input, RepositoryCase::Broken)
+        {
+            rows.insert(0, &extra);
+        }
+        assert_eq!(actual.reading.rows, rows, "{:?}", case.name);
+        match input {
+            RepositoryCase::Linked => {
+                assert!(
+                    !expected.reading.rows.is_empty(),
+                    "the linked project must exercise the reader"
+                );
+                assert_eq!(actual.reading.causes.len(), 0);
+                complete = true;
+            }
+            RepositoryCase::MissingChild => missing = true,
+            RepositoryCase::Broken => {}
+        }
+    }
+    assert!(
+        complete && missing,
+        "link readers require complete and missing-child cases"
+    );
+    ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_links::<Item>), subject);
 }
 
 /// Resolve the repository, then call the selected item's own typed reader and decode every row.
@@ -408,11 +468,38 @@ where
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
 {
+    read_inventory::<Item>(case, Inventory::Original)
+}
+
+#[derive(Clone, Copy)]
+enum Inventory {
+    Original,
+    WithUnrelatedFile,
+}
+
+fn read_inventory<Item>(
+    case: RepositoryCase,
+    inventory: Inventory,
+) -> Result<Wrote, ryo_language::ProjectError>
+where
+    Item: ryo_language::ManifestItem<Derived = crate::domain::links::types::Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    super::contract::Collect:
+        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+{
     use ryo_language::RelationsItem as _;
     use ryo_language::project::interface::ProjectUseCase as _;
-    let (held, notes, files) = match case {
-        RepositoryCase::Linked => {
-            let (notes, files) = linked();
+    let (held, mut notes, mut files) = match case {
+        RepositoryCase::Linked | RepositoryCase::MissingChild => {
+            let (mut notes, mut files) = linked();
+            if matches!(case, RepositoryCase::MissingChild) {
+                let child = files
+                    .iter()
+                    .position(|path| AsRef::<str>::as_ref(path) == "a/src/b.rs")
+                    .expect("the linked repository includes module b");
+                drop(files.remove(child));
+                drop(notes.remove(child));
+            }
             (workspace(), notes, files)
         }
         RepositoryCase::Broken => (
@@ -421,6 +508,10 @@ where
             vec![ryo_language::FilePath::from("Cargo.toml".to_owned())],
         ),
     };
+    if matches!(inventory, Inventory::WithUnrelatedFile) {
+        files.insert(0, ryo_language::FilePath::from("000.txt".to_owned()));
+        notes.insert(0, ryo_language::Bytes::default());
+    }
     let manifests: Vec<_> = held
         .iter()
         .map(|(path, text)| manifest(path, text))
