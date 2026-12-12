@@ -153,10 +153,10 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
                 path: SourcePath::from(path),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(source),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
         reader

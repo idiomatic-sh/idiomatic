@@ -16,7 +16,7 @@ use crate::scan::constants::{FILE_COLUMN_NAME, NULL_WORD, WRONG_NAMED_TABLE_COUN
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use rustc_hash::FxHashMap;
-use ryo_language::{FileProject, FileRelation, FileRows, NamedRequest};
+use ryo_language::{FileRelation, FileRows, NamedRequest};
 use ryo_operators::FileBuffers;
 use ryo_relations::{
     Catalog, DIAGNOSTIC_BASE, Expansions, FactForm, Missing, NO_SPAN, NameRef, NodeExtent,
@@ -708,11 +708,11 @@ where
 }
 
 /// Validates one named relation filler against `ctx.bounds`, binding words on its first symbol column.
-fn finish_named_schema<S, O>(
+fn finish_named_schema<S>(
     schema: &FileRelation,
     rel_name: RelationName,
     filler: S::Filler,
-    ctx: &NamedReadContext<'_, O>,
+    ctx: &NamedReadContext<'_>,
     reserved: &ReservedWords,
     words: &mut FillWordState<'_>,
     buffers: &mut FileBuffers<S>,
@@ -755,15 +755,14 @@ where
 
 /// Reads all surviving language-declared named relations once in name order, retaining separate
 /// results, errors, and partials per schema.
-pub(crate) fn read_named_tables<S, F, O>(
+pub(crate) fn read_named_tables<S, F>(
     facts: &mut F,
-    ctx: &NamedReadContext<'_, O>,
+    ctx: &NamedReadContext<'_>,
     state: &mut NamedReadBuffers<'_, S>,
 ) -> NamedReadResult<S::Table>
 where
     S: Tables,
     F: FactAccess,
-    O: FileProject,
 {
     let mut out = NamedReadResult::default();
     if ctx.schemas.is_empty() {
@@ -779,12 +778,8 @@ where
         ));
     }
     let request = NamedRequest {
-        tree: ctx.tree,
         relations: ctx.schemas,
-        request: ctx.walk,
-        project: ctx.observe,
         words: state.named_words,
-        symbols: state.symbols,
     };
     let answers = facts.named(request, &mut fillers);
     if answers.len() != ctx.schemas.len() {

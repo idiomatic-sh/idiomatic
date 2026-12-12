@@ -1,14 +1,13 @@
 //! Test support for the JSON `walk` use case: column sink, full-column demand builder, and walk runner.
 
 use crate::domain::file_view::types::JsonScratch;
-use crate::fixtures::contract::{ColumnSink, EmptyProject};
+use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource, FieldRequest,
-    FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, LanguageNaming,
-    NamedRequest, NoteRequest, Relation, SourcePath, Symbols, WalkError, WalkRequest, layer,
-    writer,
+    FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, NamedRequest,
+    Relation, SourcePath, WalkError, WalkRequest, layer, writer,
 };
 
 /// Summary of one `fill_with` invocation.
@@ -83,8 +82,6 @@ where
         path,
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.0),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut visitor = SingleFillVisitor {
@@ -97,32 +94,24 @@ where
 }
 
 /// Visitor probing `FactSource::named` for an unsupported named relation.
-pub(crate) struct UnsupportedNamedVisitor<'a> {
-    /// Original walk request.
-    pub(crate) request: WalkRequest<'a>,
+pub(crate) struct UnsupportedNamedVisitor {
     /// Named relation to request.
     pub(crate) unknown: FileRelation,
     /// Raised when `FactSource::named` returns `[Err(WalkError::Unsupported)]`.
     pub(crate) unsupported: Flag,
 }
 
-impl FileVisit for UnsupportedNamedVisitor<'_> {
+impl FileVisit for UnsupportedNamedVisitor {
     fn visit<F>(&mut self, file: FileFacts<'_, F>)
     where
         F: FactSource,
     {
         let mut words = layer(&FrozenDictionary::default());
-        let mut symbols = Symbols::default();
         let mut sink = ColumnSink::default();
-        let project = EmptyProject::default();
         let relations = [&self.unknown];
         let req = NamedRequest {
-            tree: file.tree,
             relations: &relations,
-            request: self.request,
-            project: &project,
             words: &mut words,
-            symbols: &mut symbols,
         };
         let answers = file.facts.named(req, &mut [&mut sink]);
         if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {

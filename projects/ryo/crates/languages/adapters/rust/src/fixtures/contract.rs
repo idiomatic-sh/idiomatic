@@ -3,35 +3,12 @@
 
 use super::decode::{Cell, DecodeContext, Point, decode_word, offset_to_point};
 use ryo_language::{
-    Catalog as _, CatalogService, CellKind, CellWord, FileId, FilePath, FileProject,
-    FrozenDictionary, Instruments, Integer, KindBits, MeasurementCount, Missing, ObservedEntries,
-    ObservedEntryState, Offset, OutcomeName, PointName, Position, ProjectError, ProjectRequest,
-    ProjectSearchScope, Relation, RelationsItem, ReportText, Resolved, Rows, SourcePath, Symbols,
-    TableFill, UnknownName,
+    Catalog as _, CatalogService, CellKind, CellWord, FileId, FrozenDictionary, Instruments,
+    Integer, KindBits, MeasurementCount, Missing, Offset, OutcomeName, PointName, Position,
+    ProjectError, ProjectRequest, Relation, RelationsItem, ReportText, Resolved, Rows, SourcePath,
+    Symbols, TableFill, UnknownName,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
-
-/// Empty `FileProject` double for per-file unit tests without repository observations.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
 
 /// Measuring kit that records nothing, for tests that do not inspect points.
 #[derive(Clone, Copy, Debug, Default)]

@@ -1,10 +1,8 @@
 //! Local test-support contract types owned by the Python language provider.
 
 use ryo_language::{
-    ByteSlice, FilePath, FileProject, Instruments, KindBits, LanguageConnection, MeasurementCount,
-    ObservedEntries, ObservedEntryState, OutcomeName, PointName, ProjectSearchScope,
+    ByteSlice, Instruments, KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName,
 };
-use std::path::Path;
 
 /// Quiet `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -18,27 +16,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty `FileProject` implementation for unit tests without project entries.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Undeclared search scope retained so `search_scope` can return a reference.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// Text showing a single syntax kind in fixture verification.
@@ -196,10 +173,10 @@ where
             path,
             file: ryo_language::FileId::from(0_u32),
             source: ByteSlice::from(source.0.as_bytes()),
-            naming: ryo_language::LanguageNaming::Detected,
-            notes: ryo_language::NoteRequest::Unwanted,
             fields: ryo_language::FieldRequest::Wanted,
         },
+        naming: ryo_language::LanguageNaming::Detected,
+        notes: ryo_language::NoteRequest::Unwanted,
         words: ryo_language::WordRequest::Unwanted,
     };
     let mut summary = Reading::default();

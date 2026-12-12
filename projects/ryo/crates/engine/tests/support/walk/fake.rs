@@ -8,8 +8,8 @@ use ryo_language::{
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FilePath, FileProject, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
     FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
-    LanguageBuild, LanguageConnection, LanguageNaming, ManifestName, Missing, NO_FIELD, NameText,
-    NamedRequest, NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
+    LanguageBuild, LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NamedRequest,
+    NumberedWalk, ObservedEntries, ObservedEntryState, Offset, OptionalCapability,
     ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
     ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse, Recognition,
     Relation, RenderOutcome, RenderRequest, ReportText, Resolved, Rows, SkippedDirectory,
@@ -224,7 +224,7 @@ impl WalkUseCase for DemoWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Reads
     }
     fn skips(&self) -> &'static [SkippedDirectory] {

@@ -5,7 +5,7 @@
 //! - walks every pinned `.rs` file in `tests/fixtures/suite/` and `tests/fixtures/corpus/`.
 
 use super::contract::{
-    Cell, EmptyProject, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
+    Cell, Point, QuietKit, all_columns, decode_columns, decoded_collected_with_bytes,
     load_unreachable_kinds, offset_to_point, record_spelled_kinds, verify_spelled_kind_coverage,
 };
 use super::relations::{catalog_fixtures, mention_expected};
@@ -246,10 +246,10 @@ fn read_catalog_fixture(
             path: SourcePath::from(shown),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
@@ -322,32 +322,27 @@ fn read_mention_fixture(
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let project = EmptyProject::default();
     let named = [mention_decl];
     let walk_req = WalkRequest {
         path: SourcePath::from(shown),
         file: FileId::from(0_u32),
         source: ByteSlice::from(source),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let visit = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut out = Vec::new();
     reader
-        .visit(visit, &mut tree, &mut symbols, &mut |file, syms| {
+        .visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
             let dfs_map = dfs_order_map(file.tree);
             let mut sink = ColumnSink::default();
             let req = NamedRequest {
-                tree: file.tree,
                 relations: &named,
-                request: walk_req,
-                project: &project,
                 words: file.named_words,
-                symbols: syms,
             };
             let answers = file.facts.named(req, &mut [&mut sink]);
             assert_eq!(answers.len(), 1, "expected one named answer for mention");
@@ -857,10 +852,10 @@ where
                     path: SourcePath::from(rel_str.as_str()),
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(raw_bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             };
             reader
@@ -994,10 +989,10 @@ fn check_suite_and_corpus(
                     path: SourcePath::from(shown.as_str()),
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Unwanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
                 words: WordRequest::Wanted,
             };
             reader

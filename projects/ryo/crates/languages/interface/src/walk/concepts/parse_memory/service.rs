@@ -1,14 +1,19 @@
 //! Uniform syntax-only parse-memory multiplier contract check shared by every language adapter.
 
 use super::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
-use super::errors::ParseMemoryError;
-use super::types::{HeapBytes, ParseMemoryReport, ParseMemorySample};
+use super::errors::{NamingContractError, ParseMemoryError, ScratchShrinkError};
+use super::types::{
+    HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport, ScratchShrinkSample,
+};
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{ByteSlice, SourcePath};
+use crate::connection::concepts::language_connection::interface::NumberedReader;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::errors::WalkError;
 use crate::connection::types::{
-    FieldRequest, FillCompleteness, LanguageNaming, NoteRequest, VisitRequest, WalkRequest,
-    WordRequest,
+    FieldRequest, FileCompleteness, FillCompleteness, LanguageNaming, NoteRequest, Recognition,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use core::hint::black_box;
 use ryo_relations::FileId;
@@ -73,10 +78,10 @@ where
             path: sample.path,
             file: FileId::from(0_u32),
             source: sample.source,
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
 
@@ -127,4 +132,224 @@ where
     }
 
     Ok(report)
+}
+
+/// Runs one shrink-contract file visit with fresh `FileTree` and `Symbols` that drop on return.
+fn run_shrink_visit<R>(
+    reader: &mut R,
+    path: SourcePath<'_>,
+    file_id: FileId,
+    source: ByteSlice<'_>,
+) -> Result<Count, ScratchShrinkError>
+where
+    R: NumberedReader + ?Sized,
+{
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let mut elements = Count::from(0_usize);
+    let visit = VisitRequest {
+        request: WalkRequest {
+            path,
+            file: file_id,
+            source,
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Wanted,
+        words: WordRequest::Wanted,
+    };
+    reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+        elements = file.tree.element_count();
+        let _notes = black_box(file.notes);
+        let _words = black_box(file.words);
+    })?;
+    if usize::from(elements) == 0_usize {
+        return Err(ScratchShrinkError::EmptyTree);
+    }
+    Ok(elements)
+}
+
+/// Runs a large file (`>= MIN_PARSE_MEMORY_SAMPLE_BYTES`) followed by a tiny file through a single
+/// reused worker reader (`notes = Wanted`, `words = Wanted`, `fields = Wanted`) and verifies that
+/// retained reader scratch heap bytes (`live_heap_bytes`) shrink back below `sample.max_retained_bytes`.
+///
+/// An initial warm-up walk of `sample.tiny_source` establishes the baseline so one-time lazy parser
+/// initialization is excluded. Per-visit `FileTree` and `Symbols` are dropped before sampling so the
+/// delta isolates retained reader/adapter scratch.
+///
+/// # Errors
+///
+/// Returns [`ScratchShrinkError`] if the samples are invalid, any walk fails or produces an empty
+/// tree, or retained reader heap bytes exceed `sample.max_retained_bytes`.
+pub fn check_scratch_high_water_shrink<L>(
+    linked: &LanguageConnection,
+    sample: ScratchShrinkSample<'_>,
+    mut live_heap_bytes: L,
+) -> Result<ScratchShrinkReport, ScratchShrinkError>
+where
+    L: FnMut() -> HeapBytes,
+{
+    let large_bytes = <&[u8]>::from(sample.large_source).len();
+    if large_bytes < MIN_PARSE_MEMORY_SAMPLE_BYTES {
+        return Err(ScratchShrinkError::SampleTooSmall {
+            source_bytes: Count::from(large_bytes),
+            min_bytes: Count::from(MIN_PARSE_MEMORY_SAMPLE_BYTES),
+        });
+    }
+    if <&[u8]>::from(sample.tiny_source).is_empty() {
+        return Err(ScratchShrinkError::EmptyTinySample);
+    }
+
+    let mut reader = linked.walk().open();
+    let _warmup = run_shrink_visit(
+        reader.as_mut(),
+        sample.path,
+        FileId::from(0_u32),
+        sample.tiny_source,
+    )?;
+    let baseline = usize::from(live_heap_bytes());
+
+    let large_elements = run_shrink_visit(
+        reader.as_mut(),
+        sample.path,
+        FileId::from(1_u32),
+        sample.large_source,
+    )?;
+    let retained_after_large =
+        HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
+
+    let _tiny = run_shrink_visit(
+        reader.as_mut(),
+        sample.path,
+        FileId::from(2_u32),
+        sample.tiny_source,
+    )?;
+    let retained_after_tiny =
+        HeapBytes::from(usize::from(live_heap_bytes()).saturating_sub(baseline));
+
+    let peak_retained = if retained_after_large > retained_after_tiny {
+        retained_after_large
+    } else {
+        retained_after_tiny
+    };
+    if peak_retained > sample.max_retained_bytes {
+        return Err(ScratchShrinkError::RetainedExceeded {
+            large_source_bytes: Count::from(large_bytes),
+            retained_after_large,
+            retained_after_tiny,
+            max_retained_bytes: sample.max_retained_bytes,
+            retained_bytes: peak_retained,
+        });
+    }
+
+    Ok(ScratchShrinkReport {
+        large_source_bytes: Count::from(large_bytes),
+        large_elements,
+        retained_after_large,
+        retained_after_tiny,
+        max_retained_bytes: sample.max_retained_bytes,
+    })
+}
+
+/// Summary returned by one naming-routing walk check.
+#[derive(Clone, Copy)]
+struct ObservedWalk {
+    /// Number of projected tree elements.
+    elements: Count,
+    /// Completeness reported by the adapter.
+    completeness: FileCompleteness,
+}
+
+/// Verifies the C2 uniform `LanguageNaming` contract on `linked`:
+/// 1. `recognizes(recognized_path) == Reads` and `recognizes(unrecognized_path) == Declines`.
+/// 2. `recognized_path` produces identical element count and completeness under `Detected` and `Named`.
+/// 3. `unrecognized_path` is refused with `WalkError::Unsupported` under `Detected`.
+/// 4. `unrecognized_path` succeeds with a non-empty tree under `Named`.
+///
+/// # Errors
+///
+/// Returns [`NamingContractError`] if any routing or parity invariant fails.
+pub fn check_naming_routing(
+    linked: &LanguageConnection,
+    recognized_path: SourcePath<'_>,
+    unrecognized_path: SourcePath<'_>,
+    source: ByteSlice<'_>,
+) -> Result<(), NamingContractError> {
+    if linked.walk().recognizes(recognized_path) != Recognition::Reads {
+        return Err(NamingContractError::RecognizedPathDeclined);
+    }
+    if linked.walk().recognizes(unrecognized_path) != Recognition::Declines {
+        return Err(NamingContractError::UnrecognizedPathAccepted);
+    }
+
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+
+    let mut walk_with = |path: SourcePath<'_>,
+                         file_id: FileId,
+                         naming: LanguageNaming|
+     -> Result<ObservedWalk, WalkError> {
+        let mut observed = None;
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path,
+                file: file_id,
+                source,
+                fields: FieldRequest::Unwanted,
+            },
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        reader.visit(visit, &mut tree, &mut symbols, &mut |file, _syms| {
+            observed = Some(ObservedWalk {
+                elements: file.tree.element_count(),
+                completeness: file.completeness,
+            });
+        })?;
+        observed.ok_or(WalkError::Unsupported)
+    };
+
+    let detected = walk_with(
+        recognized_path,
+        FileId::from(0_u32),
+        LanguageNaming::Detected,
+    )
+    .map_err(NamingContractError::DetectedRecognizedFailed)?;
+    if usize::from(detected.elements) == 0_usize {
+        return Err(NamingContractError::EmptyTree);
+    }
+
+    let named = walk_with(recognized_path, FileId::from(1_u32), LanguageNaming::Named)
+        .map_err(NamingContractError::NamedRecognizedFailed)?;
+    if detected.elements != named.elements || detected.completeness != named.completeness {
+        return Err(NamingContractError::DetectedVsNamedDiverged {
+            detected_elements: detected.elements,
+            named_elements: named.elements,
+        });
+    }
+
+    match walk_with(
+        unrecognized_path,
+        FileId::from(2_u32),
+        LanguageNaming::Detected,
+    ) {
+        Err(WalkError::Unsupported) => {}
+        Ok(_) | Err(WalkError::Library) => {
+            return Err(NamingContractError::DetectedUnrecognizedNotRefused);
+        }
+    }
+
+    let unrecognized_named = walk_with(
+        unrecognized_path,
+        FileId::from(3_u32),
+        LanguageNaming::Named,
+    )
+    .map_err(NamingContractError::NamedUnrecognizedFailed)?;
+    if usize::from(unrecognized_named.elements) == 0_usize {
+        return Err(NamingContractError::EmptyTree);
+    }
+
+    Ok(())
 }

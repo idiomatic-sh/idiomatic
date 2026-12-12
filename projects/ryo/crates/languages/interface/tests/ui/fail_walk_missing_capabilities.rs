@@ -4,7 +4,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FileCompleteness,
     FileRelation, FileRows, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
-    LanguageNaming, NamedRequest, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    NamedRequest, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     RenderOutcome, RenderRequest, SkippedDirectory, SourcePath, SourceWords,
     SyntaxCompleteness, TableFill, TextCarriage, UnknownName, WalkError, WalkRequest,
     WalkVocabulary,
@@ -76,7 +76,7 @@ impl WalkUseCase for MissingCapabilities {
         &[]
     }
 
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
 

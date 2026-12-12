@@ -19,7 +19,7 @@ use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers,
-    FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageNaming,
+    FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild,
     LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NamedRequest, NumberedWalk,
     ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
     PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
@@ -194,7 +194,7 @@ impl WalkUseCase for AllocDemoWalk {
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if std::path::Path::new(path.as_ref())
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))

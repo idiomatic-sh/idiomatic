@@ -6,7 +6,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FLOAT_TEXT_BYTES,
     FileCompleteness, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
-    FillCompleteness, Fillers, KindBits, LanguageNaming, ManifestName, ManifestReader,
+    FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
     NamedRequest, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
     PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
     Relation, RenderOutcome, RenderRequest, Resolved, RowWriter, SkippedDirectory,
@@ -98,7 +98,7 @@ impl WalkUseCase for WordsWalk {
         &[]
     }
 
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Reads
     }
 

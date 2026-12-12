@@ -120,10 +120,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 path: SourcePath::from(*path),
                 file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(*bytes),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
         reader
@@ -139,10 +139,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             path: SourcePath::from("unsupported.rs"),
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"fn main() {}\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let declined = reader.visit(declined_visit, &mut tree, &mut symbols, &mut |_f, _s| {});

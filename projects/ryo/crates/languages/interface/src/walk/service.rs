@@ -1,5 +1,10 @@
 //! Macros expanding per-relation `Fillers` methods, `fills!` items, and `FactSource` fill arms.
 
+impl super::interface::WalkScratch for () {
+    #[inline]
+    fn reset_after_file(&mut self) {}
+}
+
 /// Declares how a language fills one catalog relation from its per-file state.
 ///
 /// Expands to an implementation of `FillItem`, and when one or more `key(...)` clauses are

@@ -180,6 +180,10 @@ impl Builders for BuildersService {
         Ok(())
     }
 
+    fn clear_elements(&self, elements: &mut Elements) {
+        clear_elements(elements);
+    }
+
     fn table_builder<'a>(
         &self,
         elements: &'a mut Elements,

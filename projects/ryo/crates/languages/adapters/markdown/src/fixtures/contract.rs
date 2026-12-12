@@ -1,11 +1,10 @@
 //! Local test support for the Markdown language crate: typed fixture expectations,
-//! `ColumnSink`, `EmptyProject`, and `QuietKit`.
+//! `ColumnSink`, and `QuietKit`.
 
 use ryo_language::{
-    CellWord, FilePath, FileProject, Instruments, KindBits, MeasurementCount, ObservedEntries,
-    ObservedEntryState, Offset, OutcomeName, PointName, ProjectSearchScope, Relation, TableFill,
+    CellWord, Instruments, KindBits, MeasurementCount, Offset, OutcomeName, PointName, Relation,
+    TableFill,
 };
-use std::path::Path;
 
 /// Simple columnar sink implementing `TableFill` for per-file unit test fills.
 #[derive(Debug, Default)]
@@ -22,27 +21,6 @@ impl TableFill for ColumnSink {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.columns
             .push(cells.into_iter().map(u64::from).collect());
-    }
-}
-
-/// Empty `FileProject` double for per-file unit tests without repository observations.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
     }
 }
 

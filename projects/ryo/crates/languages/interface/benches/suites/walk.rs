@@ -250,7 +250,7 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Reads
     }
 
@@ -274,9 +274,10 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
         &self,
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_>,
-        _scratch: &mut Self::Scratch,
+        scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
+        ryo_language::WalkScratch::reset_after_file(scratch);
         let Some(record) = self.files.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
@@ -455,13 +456,13 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                             path: SourcePath::from(path.as_str()),
                             file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                             source: ByteSlice::from(source.as_slice()),
-                            naming: LanguageNaming::Detected,
-                            notes: NoteRequest::Wanted,
                             fields: FieldRequest::Unwanted,
                         };
                         let _visited = reader.visit(
                             VisitRequest {
                                 request,
+                                naming: LanguageNaming::Detected,
+                                notes: NoteRequest::Wanted,
                                 words: WordRequest::Wanted,
                             },
                             &mut tree,
@@ -617,13 +618,13 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
             path: SourcePath::from(first_path.as_str()),
             file: FileId::from(0_u32),
             source: ByteSlice::from(first_source.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Wanted,
             fields: FieldRequest::Unwanted,
         };
         let visit_res = boxed_reader.visit(
             VisitRequest {
                 request: probe_req,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
                 words: WordRequest::Wanted,
             },
             &mut probe_tree,
@@ -658,13 +659,13 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 path: SourcePath::from(path.as_str()),
                 file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 source: ByteSlice::from(source.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Wanted,
                 fields: FieldRequest::Unwanted,
             };
             let _visited = reader.visit(
                 VisitRequest {
                     request,
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Wanted,
                     words: WordRequest::Wanted,
                 },
                 &mut tree,

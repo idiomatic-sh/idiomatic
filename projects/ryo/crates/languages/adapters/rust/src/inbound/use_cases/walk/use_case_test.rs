@@ -27,7 +27,7 @@ enum Given {
     KindCount,
     /// Verifies `Ident` carries text while `Error` omits it.
     Spells,
-    /// Verifies `.rs` files are recognized on `Detected`, non-Rust files and `Named` are declined.
+    /// Verifies `.rs` files are recognized while non-Rust files are declined.
     Recognition,
     /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
     CoverageAbsent,
@@ -39,8 +39,8 @@ enum Given {
     UnsupportedNamed,
     /// Verifies requesting `mention` with a mismatched column list returns `WalkError::Unsupported`.
     MismatchedNamedColumns,
-    /// Verifies `walk` declines `LanguageNaming::Named` with `WalkError::Unsupported`.
-    WalkDeclinesNamed,
+    /// Verifies the linked walk wrapper accepts `LanguageNaming::Named` on Rust files.
+    WalkAcceptsNamed,
     /// Verifies `WalkError::Library` propagates when the syntax port fails.
     LibraryError,
     /// Verifies `rust.walk.syntax` instrument span is closed even when syntax reading returns `Err`.
@@ -105,10 +105,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("unsupported"),
     },
     Case {
-        name: CaseName("walk_declines_named_path_with_unsupported"),
-        word: Word::Refuses,
-        input: || Given::WalkDeclinesNamed,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+        name: CaseName("walk_accepts_named_path"),
+        word: Word::Succeeds,
+        input: || Given::WalkAcceptsNamed,
+        expect: Expect::Value("walked"),
     },
     Case {
         name: CaseName("a_failing_syntax_port_propagates_library_error"),
@@ -160,8 +160,6 @@ where
         path: SourcePath::from("sample.rs"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"fn f() {}".as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
@@ -171,7 +169,6 @@ where
         ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
     );
     let mut visitor = UnsupportedNamedVisitor {
-        request,
         unknown,
         unsupported: Flag::Lowered,
     };
@@ -195,32 +192,36 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
     }
 }
 
-/// Verifies that `walk` refuses `LanguageNaming::Named`.
-fn probe_declines_named<W>(instance: &W) -> Result<&'static str, WalkError>
-where
-    W: WalkUseCase<Scratch = crate::inbound::use_cases::walk::use_case::RustScratch>,
-{
-    let mut scratch = crate::inbound::use_cases::walk::use_case::RustScratch::default();
-    let mut file_tree = FileTree::default();
-    let mut tree = ryo_language::writer(
+/// Verifies that the linked walk wrapper accepts `LanguageNaming::Named` on Rust files.
+fn probe_accepts_named() -> Result<&'static str, WalkError> {
+    let linked =
+        crate::linked(crate::fixtures::contract::QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let (mut file_tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let mut visited = false;
+    reader.visit(
+        ryo_language::VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("sample.rs"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"fn f() {}".as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Named,
+            notes: NoteRequest::Unwanted,
+            words: ryo_language::WordRequest::Unwanted,
+        },
         &mut file_tree,
-        ryo_language::count_from_le_bytes(kinds().count().to_le_bytes()),
-    );
-    let request = WalkRequest {
-        path: SourcePath::from("sample.rs"),
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(b"fn f() {}".as_slice()),
-        naming: LanguageNaming::Named,
-        notes: NoteRequest::Unwanted,
-        fields: FieldRequest::Wanted,
-    };
-    let mut visitor = UnsupportedNamedVisitor {
-        request,
-        unknown: MENTION,
-        unsupported: Flag::Lowered,
-    };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
-    Ok("unexpected")
+        &mut symbols,
+        &mut |_, _| {
+            visited = true;
+        },
+    )?;
+    if visited {
+        Ok("walked")
+    } else {
+        Ok("unexpected")
+    }
 }
 
 /// Verifies a failing syntax port still closes its `rust.walk.syntax` instrument span.
@@ -264,10 +265,10 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::Recognition => {
-            let rs = instance.recognizes(SourcePath::from("src/lib.rs"), LanguageNaming::Detected);
-            let py = instance.recognizes(SourcePath::from("app.py"), LanguageNaming::Detected);
-            let named = instance.recognizes(SourcePath::from("src/lib.rs"), LanguageNaming::Named);
-            let label = match (rs, py, named) {
+            let rs = instance.recognizes(SourcePath::from("src/lib.rs"));
+            let py = instance.recognizes(SourcePath::from("app.py"));
+            let txt = instance.recognizes(SourcePath::from("README.md"));
+            let label = match (rs, py, txt) {
                 (Recognition::Reads, Recognition::Declines, Recognition::Declines) => {
                     "reads,declines,declines"
                 }
@@ -321,7 +322,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 columns: &[],
             },
         ),
-        Given::WalkDeclinesNamed => probe_declines_named(&instance),
+        Given::WalkAcceptsNamed => probe_accepts_named(),
         Given::LibraryError => {
             let bad = failing_walk();
             drop(fill_with(

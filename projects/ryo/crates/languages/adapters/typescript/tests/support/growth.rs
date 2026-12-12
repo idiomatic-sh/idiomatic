@@ -58,10 +58,10 @@ fn measure_size(linked: &LanguageConnection, count: usize) -> Result<(usize, usi
             path: SourcePath::from("growth.ts"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut total_rows = 0_usize;

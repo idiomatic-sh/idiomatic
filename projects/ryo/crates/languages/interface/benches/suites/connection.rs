@@ -13,13 +13,12 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
     ColumnNumber, ColumnSet, Connection as _, ConnectionService, Coverage, Demand, DiagnosticCode,
-    DiagnosticMetadata, DiagnosticPhase, FactAnswer, FactSource as _, FieldRequest, FileColumn,
-    FileCompleteness, FileId, FileNote, FilePath, FileProject, FileRelation, FileRows, FileTree,
-    FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames, FixedWord,
-    GivenProjectInventory, KindBits, LanguageNaming, LanguageNumber, LanguagePort as _,
-    LanguagePortService, Languages, ManifestFile, ManifestName, ManifestReader, ManifestReading,
-    ManifestText, Missing, NO_FIELD, NameText, NamedRequest, NodeId, NoteRequest, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, Position, PrimaryFileRole, ProjectEntries,
+    DiagnosticMetadata, DiagnosticPhase, FactAnswer, FactSource as _, FileColumn, FileCompleteness,
+    FileId, FileNote, FilePath, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit, Fill,
+    FillCompleteness, Fillers, FixedNames, FixedWord, GivenProjectInventory, KindBits,
+    LanguageNumber, LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestName,
+    ManifestReader, ManifestReading, ManifestText, Missing, NO_FIELD, NameText, NamedRequest,
+    NodeId, ObservedEntries, Offset, OptionalCapability, Position, PrimaryFileRole, ProjectEntries,
     ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse,
     Recognition, Relation, RenderContext, RenderOutcome, RenderReason, RenderRequest, ReportText,
     Repository, Resolved, RootPath, RowWriter, Rows, SourcePath, SourceWords, Support, Symbols,
@@ -33,7 +32,6 @@ use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{Count, Shape, ShapeColumn, StoredRead as _, Tables as _};
 use ryo_tree::tree_write;
 use std::hint::black_box;
-use std::path::Path;
 
 /// Declared columns for the benchmark named file-scope relation.
 static NAMED_COLUMNS: &[FileColumn] = &[
@@ -63,23 +61,6 @@ static MANIFEST_NAMES: &[ManifestName] = &[
     ManifestName::literal(b"package.json"),
     ManifestName::literal(b"Cargo.toml"),
 ];
-
-/// Empty `FileProject` adapter for connection benchmarks.
-struct EmptyFileProject(ProjectSearchScope);
-
-impl FileProject for EmptyFileProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.0
-    }
-}
 
 /// Per-file state lent to `ConnectionService::file_source` during connection benchmarks.
 struct ConnFileState {
@@ -185,7 +166,7 @@ impl Fillers for ConnWalk {
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         let mut replies = Vec::with_capacity(request.relations.len());
-        let file_word = CellWord::from(u64::from(u32::from(request.request.file)));
+        let file_word = CellWord::from(u64::from(u32::from(file.file)));
         for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
             let label_word = request
                 .words
@@ -263,7 +244,7 @@ impl WalkUseCase for ConnWalk {
         std::slice::from_ref(&NAMED_SCHEMA)
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Reads
     }
 
@@ -711,7 +692,6 @@ where
 
     let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
     let context = RenderContext::from("expr".to_owned());
-    let project = EmptyFileProject(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut symbols = Symbols::default();
@@ -765,19 +745,8 @@ where
 
         let mut named_sink = store.write_filled(&named_prepared);
         let named_req = NamedRequest {
-            tree: &tree,
             relations: &[&NAMED_SCHEMA],
-            request: WalkRequest {
-                path: SourcePath::from(file.path.as_str()),
-                file: file_id,
-                source: ByteSlice::from(file.source.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Unwanted,
-            },
-            project: &project,
             words: &mut named_words,
-            symbols: &mut symbols,
         };
         let replies = source.named(named_req, &mut [&mut named_sink]);
         if replies.first() == Some(&Ok(FileRows::Complete))
@@ -910,11 +879,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| (idx, idx.saturating_add(1_u32)))
         .collect();
     let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-    let tree = FileTree::default();
-    let project = EmptyFileProject(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
     let mut named_words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let mut symbols = Symbols::default();
     let mut state = ConnFileState {
         file: FileId::from(1_u32),
         links,
@@ -935,19 +901,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
 
         let mut named_sink = store.write_filled(&named_prepared);
         let req = NamedRequest {
-            tree: &tree,
             relations: &[&NAMED_SCHEMA],
-            request: WalkRequest {
-                path: SourcePath::from("bench/file.py"),
-                file: FileId::from(1_u32),
-                source: ByteSlice::from(&b"alpha beta"[..]),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Unwanted,
-            },
-            project: &project,
             words: &mut named_words,
-            symbols: &mut symbols,
         };
         let _replies = source.named(req, &mut [&mut named_sink]);
         let named = store.filled(named_sink).map_or(0_usize, |slot| {

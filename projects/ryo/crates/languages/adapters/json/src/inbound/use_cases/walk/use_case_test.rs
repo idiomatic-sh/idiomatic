@@ -18,7 +18,7 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
     FileRelation, FileTree, FillExtent, Fillers, Flag, LanguageNaming, NoteRequest, Recognition,
-    Relation, SourcePath, TextCarriage, WalkError, WalkRequest,
+    Relation, SourcePath, Symbols, TextCarriage, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Scenarios exercised against JSON's `WalkUseCase` and `Fillers`.
@@ -170,15 +170,12 @@ where
         path: SourcePath::from("sample.json"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"{\"a\": 1}".as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = JsonScratch::default();
     let mut file_tree = FileTree::default();
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
-        request,
         unknown: FileRelation {
             name: ryo_language::name_ref_literal(b"not-a-json-relation"),
             columns: &[],
@@ -237,10 +234,10 @@ where
             _ => "unexpected",
         },
         Given::Recognition => match (
-            instance.recognizes(SourcePath::from("package.json"), LanguageNaming::Detected),
-            instance.recognizes(SourcePath::from("settings.jsonc"), LanguageNaming::Named),
-            instance.recognizes(SourcePath::from("main.rs"), LanguageNaming::Detected),
-            instance.recognizes(SourcePath::from("main.rs"), LanguageNaming::Named),
+            instance.recognizes(SourcePath::from("package.json")),
+            instance.recognizes(SourcePath::from("settings.jsonc")),
+            instance.recognizes(SourcePath::from("main.rs")),
+            instance.recognizes(SourcePath::from("notes.txt")),
         ) {
             (
                 Recognition::Reads,
@@ -309,13 +306,24 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::UnsupportedNamed => probe_unsupported_named(&instance),
         Given::DeclinesNonJson => {
-            let demand = all_columns(Count::from(14_usize));
-            let _summary = fill_with(
-                &instance,
-                SourcePath::from("main.rs"),
-                SyntaxSource(b"fn main() {}"),
-                Relation::Entry,
-                &demand,
+            let linked = crate::linked(QuietKit).map_err(|_fixed| WalkError::Library)?;
+            let mut reader = linked.walk().open();
+            let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+            reader.visit(
+                VisitRequest {
+                    request: WalkRequest {
+                        path: SourcePath::from("main.rs"),
+                        file: FileId::from(0_u32),
+                        source: ByteSlice::from(b"fn main() {}".as_slice()),
+                        fields: FieldRequest::Wanted,
+                    },
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: WordRequest::Unwanted,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {},
             )?;
             Ok("unexpected")
         }

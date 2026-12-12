@@ -283,10 +283,10 @@ fn check_relation_fixtures(
                 path: SourcePath::from(shown.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let mut actual_rows: Option<Vec<Vec<Cell>>> = None;
@@ -393,10 +393,10 @@ fn walk_pinned_files(
                 path: SourcePath::from(rel.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         reader

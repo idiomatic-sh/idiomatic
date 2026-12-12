@@ -12,12 +12,12 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, LanguageNaming, OptionalCapability, ParseConfigurationIdentity,
-    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    UnknownName, WalkError, WalkRequest,
+    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
+    WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -28,6 +28,29 @@ pub(crate) struct WalkPorts<S, I> {
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
+}
+
+/// Maximum line-start offset capacity retained in `HtmlScratch` across files.
+const SOFT_CAP_LINE_STARTS: usize = 4_096;
+
+/// Maximum text scratch byte capacity retained in `HtmlScratch` across files (`16 KiB`).
+const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
+
+impl WalkScratch for HtmlScratch {
+    fn reset_after_file(&mut self) {
+        let Self {
+            line_starts,
+            text_scratch,
+        } = self;
+        line_starts.clear();
+        if line_starts.capacity() > SOFT_CAP_LINE_STARTS {
+            line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
+        }
+        text_scratch.0.clear();
+        if text_scratch.0.capacity() > SOFT_CAP_TEXT_BYTES {
+            text_scratch.0.shrink_to(SOFT_CAP_TEXT_BYTES);
+        }
+    }
 }
 
 impl<S, I> WalkUseCase for HtmlWalk<WalkPorts<S, I>>
@@ -140,12 +163,8 @@ where
         &[]
     }
 
-    /// Declines a path named explicitly: only the extension says a file is HTML.
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        match naming {
-            LanguageNaming::Named => Recognition::Declines,
-            LanguageNaming::Detected => reads(path),
-        }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        reads(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -171,9 +190,6 @@ where
         scratch: &mut HtmlScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if self.recognizes(request.path, request.naming) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         let bytes = <&[u8]>::from(request.source);
         {
             let start = self

@@ -2,13 +2,13 @@
 
 use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::syntax::service::kinds;
-use crate::fixtures::contract::{ColumnSink, EmptyProject};
+use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FieldRequest, FileFacts, FileId,
-    FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, LanguageNaming, NamedRequest,
-    NoteRequest, Relation, SourcePath, Symbols, WalkError, WalkRequest, layer, writer,
+    FileRelation, FileTree, FileVisit, Flag, FrozenDictionary, NamedRequest, Relation, SourcePath,
+    WalkError, WalkRequest, layer, writer,
 };
 
 /// Summary of one filled catalog relation.
@@ -79,8 +79,6 @@ where
         path,
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.0),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = MarkdownScratch::default();
@@ -96,32 +94,24 @@ where
 }
 
 /// Visitor probing `FactSource::named` with an unsupported named relation.
-pub(crate) struct UnsupportedNamedVisitor<'a> {
-    /// Original walk request.
-    pub(crate) request: WalkRequest<'a>,
+pub(crate) struct UnsupportedNamedVisitor {
     /// Named relation to probe.
     pub(crate) unknown: FileRelation,
     /// Raised when `named` returns `Err(WalkError::Unsupported)`.
     pub(crate) unsupported: Flag,
 }
 
-impl FileVisit for UnsupportedNamedVisitor<'_> {
+impl FileVisit for UnsupportedNamedVisitor {
     fn visit<F>(&mut self, file: FileFacts<'_, F>)
     where
         F: ryo_language::FactSource,
     {
         let mut words = layer(&FrozenDictionary::default());
-        let mut symbols = Symbols::default();
-        let project = EmptyProject::default();
         let mut sink = ColumnSink::default();
         let relations = [&self.unknown];
         let named_req = NamedRequest {
-            tree: file.tree,
             relations: &relations,
-            request: self.request,
-            project: &project,
             words: &mut words,
-            symbols: &mut symbols,
         };
         let answers = file.facts.named(named_req, &mut [&mut sink]);
         if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {

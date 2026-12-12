@@ -216,10 +216,10 @@ fn read_catalog_fixture(
             path: SourcePath::from(shown),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut result_rows: Option<Vec<Vec<Cell>>> = None;
@@ -374,9 +374,7 @@ fn walk_pinned_dir(
         let Some(name) = path.file_name().and_then(|file_name| file_name.to_str()) else {
             continue;
         };
-        if walk.recognizes(SourcePath::from(name), LanguageNaming::Detected)
-            != ryo_language::Recognition::Reads
-        {
+        if walk.recognizes(SourcePath::from(name)) != ryo_language::Recognition::Reads {
             continue;
         }
         let bytes =
@@ -386,10 +384,10 @@ fn walk_pinned_dir(
                 path: SourcePath::from(name),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         reader

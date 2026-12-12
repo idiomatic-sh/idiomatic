@@ -145,12 +145,12 @@ fn read<R>(
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     };
     let visit = VisitRequest {
         request: walk_req,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut rows_total = 0_usize;

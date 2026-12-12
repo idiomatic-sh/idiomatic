@@ -1,12 +1,12 @@
 //! Test support for the per-file `walk` use case: helper visitor for exercising `WalkUseCase::walk`.
 
-use crate::fixtures::contract::{ColumnSink, EmptyProject};
+use crate::fixtures::contract::ColumnSink;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
-    FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, LanguageNaming,
-    NamedRequest, NoteRequest, Relation, SourcePath, Symbols, WalkError, WalkRequest,
+    FieldRequest, FileFacts, FileId, FileRelation, FileTree, FileVisit, Flag, NamedRequest,
+    Relation, SourcePath, WalkError, WalkRequest,
 };
 
 /// Summary of one relation fill produced by `fill_with`.
@@ -79,8 +79,6 @@ where
         path,
         file: FileId::from(0_u32),
         source: ByteSlice::from(source.0),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     walk.walk(request, &mut tree, &mut scratch, &mut visitor)?;
@@ -95,32 +93,24 @@ where
 }
 
 /// Visitor probing an unsupported named relation request.
-pub(crate) struct UnsupportedNamedVisitor<'a> {
-    /// Original walk request forwarded to `NamedRequest`.
-    pub(crate) request: WalkRequest<'a>,
+pub(crate) struct UnsupportedNamedVisitor {
     /// Unknown relation descriptor sent to `FactSource::named`.
     pub(crate) unknown: FileRelation,
     /// Whether `WalkError::Unsupported` was returned.
     pub(crate) unsupported: Flag,
 }
 
-impl FileVisit for UnsupportedNamedVisitor<'_> {
+impl FileVisit for UnsupportedNamedVisitor {
     fn visit<F>(&mut self, file: FileFacts<'_, F>)
     where
         F: FactSource,
     {
         let mut words = ryo_language::layer(&ryo_language::FrozenDictionary::default());
-        let mut symbols = Symbols::default();
-        let project = EmptyProject::default();
         let mut sink = ColumnSink::default();
         let results = file.facts.named(
             NamedRequest {
-                tree: file.tree,
                 relations: &[&self.unknown],
-                request: self.request,
-                project: &project,
                 words: &mut words,
-                symbols: &mut symbols,
             },
             &mut [&mut sink],
         );

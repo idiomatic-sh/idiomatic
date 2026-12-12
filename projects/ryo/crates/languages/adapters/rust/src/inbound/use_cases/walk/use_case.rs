@@ -24,16 +24,16 @@ use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, TapeTexts};
 use crate::types::RustPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Builders as _, BuildersService, Connection as _, ConnectionService, Count, CountName, Elements,
     EmbeddedMapping, EmbeddedText, ExpansionId, ExpansionMarks as _, ExpansionMarksService,
     Expansions, FieldRequest, FileFacts, FileRelation, FileTree, FileTreeWriter, FileVisit, Flag,
-    Instruments, KindBits, LanguageNaming, MeasurementCount, NO_FIELD, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, PointName, Position, ProjectUse, PropertyId,
-    PropertyText, Recognition, Relation, ReportText, SkippedDirectory, SourcePath, SourceWords,
-    Symbols, TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError,
-    WalkRequest, classify_written_fields,
+    Instruments, KindBits, MeasurementCount, NO_FIELD, NameText, Offset, OptionalCapability,
+    ParseConfigurationIdentity, PointName, Position, ProjectUse, PropertyId, PropertyText,
+    Recognition, Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, SymbolTable as _,
+    SymbolTableService, Symbols, TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _,
+    UnknownName, WalkError, WalkRequest, classify_written_fields,
 };
 use std::fmt::Write as _;
 use strum::EnumCount as _;
@@ -75,6 +75,41 @@ pub(crate) struct RustScratch {
     pub(crate) token_bits: Vec<TokenBitWord>,
     /// Reusable open-node stack used while lazily hydrating `elements` from `FileTree`.
     pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
+}
+
+/// Maximum line-start offset capacity retained in `RustScratch` across files.
+const SOFT_CAP_LINE_STARTS: usize = 8_192;
+
+/// Maximum scratch text byte capacity retained in `RustScratch` across files (`32 KiB`).
+const SOFT_CAP_SCRATCH_TEXT_BYTES: usize = 32 * 1024;
+
+/// Maximum token-bitset word capacity retained in `RustScratch` across files (`1_024` words = `65_536` elements).
+const SOFT_CAP_TOKEN_BITS: usize = 1_024;
+
+/// Maximum hydrate stack capacity retained in `RustScratch` across files.
+const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
+
+impl WalkScratch for RustScratch {
+    fn reset_after_file(&mut self) {
+        BuildersService.clear_elements(&mut self.elements);
+        SymbolTableService.clear_symbols(&mut self.symbols);
+        ModelService.clear(&mut self.model);
+        if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
+            self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
+        }
+        self.scratch_text.0.clear();
+        if self.scratch_text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
+            self.scratch_text.0.shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
+        }
+        self.token_bits.clear();
+        if self.token_bits.capacity() > SOFT_CAP_TOKEN_BITS {
+            self.token_bits.shrink_to(SOFT_CAP_TOKEN_BITS);
+        }
+        self.hydrate_open.clear();
+        if self.hydrate_open.capacity() > SOFT_CAP_HYDRATE_OPEN {
+            self.hydrate_open.shrink_to(SOFT_CAP_HYDRATE_OPEN);
+        }
+    }
 }
 
 /// Walked file lent to `Fillers`, pairing the finished `FileTree` with lazily hydrated `RustFile`
@@ -495,12 +530,8 @@ where
         &DECLARATIONS
     }
 
-    /// Declines a path named explicitly: only the extension says a file is Rust.
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        match naming {
-            LanguageNaming::Named => Recognition::Declines,
-            LanguageNaming::Detected => reads(path),
-        }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        reads(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -526,9 +557,6 @@ where
         scratch: &mut RustScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if self.recognizes(request.path, request.naming) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         let bytes: &[u8] = request.source.into();
         scratch.token_bits.clear();
         let written_elements: Position;

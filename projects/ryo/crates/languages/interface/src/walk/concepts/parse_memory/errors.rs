@@ -45,3 +45,80 @@ pub enum ParseMemoryError {
         budget_bytes: HeapBytes,
     },
 }
+
+/// Why a language adapter failed the Shield C high-water scratch shrink contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ScratchShrinkError {
+    /// Large sample was smaller than the minimum realistic file size required by the contract.
+    #[error("scratch-shrink large sample too small: {} bytes < minimum {} bytes", usize::from(*.source_bytes), usize::from(*.min_bytes))]
+    SampleTooSmall {
+        /// Actual large sample length in bytes.
+        source_bytes: Count,
+        /// Minimum required length in bytes.
+        min_bytes: Count,
+    },
+    /// Tiny sample was empty.
+    #[error("scratch-shrink tiny sample must be non-empty")]
+    EmptyTinySample,
+    /// Walk failed during warm-up, large, or tiny phase.
+    #[error("scratch-shrink walk failed: {0}")]
+    WalkFailed(#[from] WalkError),
+    /// Walk emitted zero elements into `FileTree`.
+    #[error("scratch-shrink walk produced zero FileTree elements")]
+    EmptyTree,
+    /// Reader retained more live heap bytes than permitted after walking a large file.
+    #[error(
+        "reader retained {retained_bytes} after {} byte file (after_large={retained_after_large}, after_tiny={retained_after_tiny}) > ceiling {max_retained_bytes}",
+        usize::from(*.large_source_bytes)
+    )]
+    RetainedExceeded {
+        /// Large input source length in bytes.
+        large_source_bytes: Count,
+        /// Live heap delta retained immediately after the large file.
+        retained_after_large: HeapBytes,
+        /// Live heap delta retained after the subsequent tiny file.
+        retained_after_tiny: HeapBytes,
+        /// Maximum permitted retained live heap delta.
+        max_retained_bytes: HeapBytes,
+        /// The offending retained byte observation.
+        retained_bytes: HeapBytes,
+    },
+}
+
+/// Why a language adapter failed the C2 uniform `LanguageNaming` routing contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NamingContractError {
+    /// Adapter did not recognize its own sample path.
+    #[error("expected recognizes(recognized_path) == Reads, got Declines")]
+    RecognizedPathDeclined,
+    /// Adapter erroneously recognized the foreign/unrecognized path.
+    #[error("expected recognizes(unrecognized_path) == Declines, got Reads")]
+    UnrecognizedPathAccepted,
+    /// Walking the recognized path under `LanguageNaming::Detected` failed.
+    #[error("walk of recognized path under Detected failed: {0}")]
+    DetectedRecognizedFailed(WalkError),
+    /// Walking the recognized path under `LanguageNaming::Named` failed.
+    #[error("walk of recognized path under Named failed: {0}")]
+    NamedRecognizedFailed(WalkError),
+    /// Walking the recognized path produced different element counts or completeness under `Detected` vs `Named`.
+    #[error(
+        "Detected vs Named diverged on recognized path: detected_elements={} named_elements={}",
+        usize::from(*.detected_elements),
+        usize::from(*.named_elements)
+    )]
+    DetectedVsNamedDiverged {
+        /// Element count observed under `LanguageNaming::Detected`.
+        detected_elements: Count,
+        /// Element count observed under `LanguageNaming::Named`.
+        named_elements: Count,
+    },
+    /// Walking an unrecognized path under `LanguageNaming::Detected` did not return `WalkError::Unsupported`.
+    #[error("expected WalkError::Unsupported for unrecognized path under Detected")]
+    DetectedUnrecognizedNotRefused,
+    /// Walking an unrecognized path under `LanguageNaming::Named` failed.
+    #[error("walk of unrecognized path under Named failed: {0}")]
+    NamedUnrecognizedFailed(WalkError),
+    /// Walk produced an empty `FileTree`.
+    #[error("naming contract walk produced zero FileTree elements")]
+    EmptyTree,
+}

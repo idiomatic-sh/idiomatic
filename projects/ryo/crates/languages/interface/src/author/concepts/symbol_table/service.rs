@@ -9,7 +9,7 @@ use ryo_relations::{
     CROSS_FILE, CROSS_PLACE, NO_FILE, NO_SYMBOL, Name, NamePlace, Origin, Symbol, SymbolMeaning,
     Terms as _, TermsService, TextHash,
 };
-use ryo_table::{ByteSpan, NameText, Offset};
+use ryo_table::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::KindBits;
 use std::hash::Hasher as _;
 
@@ -38,19 +38,58 @@ impl Symbols {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SymbolTableService;
 
+/// Symbol-table capacity above which vectors shrink back to `RETAIN_SYMBOLS` (hysteresis).
+const TRIGGER_SYMBOLS: usize = 65_536;
+
+/// Retained symbol-table capacity after shrinking an oversized table.
+const RETAIN_SYMBOLS: usize = 4_096;
+
+/// Derived-text byte capacity above which the buffer shrinks back to `RETAIN_DERIVED_BYTES` (`256 KiB`).
+const TRIGGER_DERIVED_BYTES: usize = 256 * 1024;
+
+/// Retained derived-text byte capacity after shrinking (`32 KiB`).
+const RETAIN_DERIVED_BYTES: usize = 32 * 1024;
+
+/// Sparse vocabulary/note vector capacity above which buffers shrink back to `RETAIN_SPARSE_SYMBOLS`.
+const TRIGGER_SPARSE_SYMBOLS: usize = 4_096;
+
+/// Retained sparse vocabulary/note capacity after shrinking.
+const RETAIN_SPARSE_SYMBOLS: usize = 512;
+
+/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
+    vec.clear();
+    if vec.capacity() > usize::from(trigger) {
+        vec.shrink_to(usize::from(retain));
+    }
+}
+
 impl SymbolTable for SymbolTableService {
     fn clear_symbols(&self, symbols: &mut Symbols) {
+        let trigger_syms = Count::from(TRIGGER_SYMBOLS);
+        let retain_syms = Count::from(RETAIN_SYMBOLS);
+        let trigger_sparse = Count::from(TRIGGER_SPARSE_SYMBOLS);
+        let retain_sparse = Count::from(RETAIN_SPARSE_SYMBOLS);
         let engine = symbols.engine_mut();
-        engine.start.clear();
-        engine.end.clear();
-        engine.hash.clear();
-        engine.index.clear();
-        engine.storage.clear();
-        engine.derived.as_mut_vec().clear();
-        engine.vocabulary.clear();
-        engine.places.clear();
-        engine.notes.indexed.clear();
-        engine.notes.listed.clear();
+        clear_and_shrink_vec(&mut engine.start, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.hash, trigger_syms, retain_syms);
+        if engine.index.capacity() > TRIGGER_SYMBOLS {
+            engine.index = hashbrown::HashTable::new();
+        } else {
+            engine.index.clear();
+        }
+        clear_and_shrink_vec(&mut engine.storage, trigger_syms, retain_syms);
+        clear_and_shrink_vec(
+            engine.derived.as_mut_vec(),
+            Count::from(TRIGGER_DERIVED_BYTES),
+            Count::from(RETAIN_DERIVED_BYTES),
+        );
+        clear_and_shrink_vec(&mut engine.vocabulary, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut engine.places, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.notes.indexed, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut engine.notes.listed, trigger_sparse, retain_sparse);
     }
 
     fn intern_derived(

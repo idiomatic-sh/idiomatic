@@ -15,9 +15,7 @@ use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
-};
+use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, VisitRequest};
 use ryo_operators::TextCarriage;
 use ryo_relations::{
     AbsenceCause, Expansions, FileId, LanguageName, OptionalCapability, Relation, RowWriter,
@@ -65,7 +63,7 @@ impl WalkEngine for StubWalk {
     fn projections(&self) -> &'static [Relation] {
         &[]
     }
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
     fn skips(&self) -> &'static [SkippedDirectory] {

@@ -17,12 +17,12 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
-    FileRelation, FileTreeWriter, FileVisit, Instruments, LanguageNaming, MeasurementCount,
-    OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
+    FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
+    ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
+    SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes, finished,
 };
 use strum::EnumCount as _;
@@ -78,13 +78,13 @@ pub(crate) struct WalkPorts<S, E, N, I> {
 }
 
 /// Soft capacity retained in control-flow, decoded-entry, and sibling stacks between files.
-const SOFT_CAP_WALK_ITEMS: usize = 4_096;
+const SOFT_CAP_WALK_ITEMS: usize = 2_048;
 
 /// Soft capacity retained in parsed regex pattern carrier lists between files.
 const SOFT_CAP_PATTERNS: usize = 256;
 
-/// Soft byte capacity retained in decoded token text arena between files (`32 KiB`).
-const SOFT_CAP_DECODED_BYTES: usize = 32 * 1024;
+/// Soft byte capacity retained in decoded token text arena between files (`16 KiB`).
+const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
 
 /// Shrink an already-cleared `Vec` back to `cap` only when its capacity exceeds `cap`.
 #[inline]
@@ -146,6 +146,14 @@ pub(crate) struct TypeScriptScratch<P = ()> {
     pub(crate) syntax: P,
 }
 
+impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
+    fn reset_after_file(&mut self) {
+        ModelService.clear(&mut self.model);
+        clear_and_shrink_walk_buffers(&mut self.walk);
+        self.syntax.reset_after_file();
+    }
+}
+
 /// Walk use case implementation for TypeScript.
 impl<S, E, N, I> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I>>
 where
@@ -160,18 +168,13 @@ where
         (Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT).to_le_bytes(),
     );
 
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        match naming {
-            LanguageNaming::Named => Recognition::Declines,
-            LanguageNaming::Detected => {
-                if reads(path) == Recognition::Reads
-                    || self.ports.embedded.claims(path) == Recognition::Reads
-                {
-                    Recognition::Reads
-                } else {
-                    Recognition::Declines
-                }
-            }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if reads(path) == Recognition::Reads
+            || self.ports.embedded.claims(path) == Recognition::Reads
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
         }
     }
 
@@ -306,8 +309,9 @@ where
             self.ports.instruments.leave(mark, &[]);
             found
         };
-        let recognition = recognized(reads(request.path), stretches.as_deref());
-        if request.naming == LanguageNaming::Detected && recognition != Recognition::Reads {
+        if let Some(blocks) = stretches.as_deref()
+            && recognized(reads(request.path), Some(blocks)) != Recognition::Reads
+        {
             return Err(WalkError::Unsupported);
         }
         let scripting = reading_of(request.path, request.source, stretches.as_deref());
@@ -327,7 +331,6 @@ where
             &mut scratch.syntax,
         );
         if let Err(err) = walk_result {
-            clear_and_shrink_walk_buffers(&mut scratch.walk);
             self.ports.instruments.leave(
                 syntax_mark,
                 &[MeasurementCount {
@@ -381,8 +384,6 @@ where
                 facts: &mut source,
             });
         }
-        ModelService.clear(&mut scratch.model);
-        clear_and_shrink_walk_buffers(&mut scratch.walk);
         Ok(())
     }
 }

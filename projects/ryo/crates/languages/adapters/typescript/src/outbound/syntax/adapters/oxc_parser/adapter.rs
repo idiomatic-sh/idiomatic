@@ -2,11 +2,11 @@
 //! lazy `oxc_semantic` binding, CFG, and regex-pattern passes invoked only on demand.
 
 use super::arena::service::{
-    alloc_node, append_child, node_at, node_at_mut, node_handle, push_decoded, push_prop,
+    alloc_node, append_child, clear_and_shrink_arena_scratch, clear_and_shrink_leaf_scratch,
+    node_at, node_at_mut, node_handle, push_decoded, push_prop, return_allocator, take_allocator,
 };
 use super::constants::{
-    ARENA_RETAIN_ITEMS, ARENA_RETAIN_TEXT_BYTES, IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET,
-    NO_INDEX, NOT_UTF8, SCRATCH_RETAIN_LIMIT,
+    IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, SCRATCH_RETAIN_LIMIT,
 };
 use super::flow::service::{assign_flow_positions, drafted_flow};
 use super::patterns::service::collect_patterns;
@@ -30,7 +30,6 @@ use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SiblingHandle, SyntaxSource, WalkBuffers};
-use oxc_allocator::Allocator;
 use oxc_ast::{
     AstKind,
     ast::{
@@ -304,8 +303,16 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
         scratch: &mut Self::Scratch,
         out: &mut SemanticFacts,
     ) {
-        collect_semantics(text, dialect, tree, &mut scratch.sorted_idents, out);
-        clear_and_shrink_lazy_scratch(scratch);
+        let allocator = take_allocator(scratch);
+        collect_semantics(
+            text,
+            dialect,
+            tree,
+            &allocator,
+            &mut scratch.sorted_idents,
+            out,
+        );
+        return_allocator(scratch, allocator);
     }
 
     fn read_flow(
@@ -318,7 +325,6 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
         semantics_out: Option<&mut SemanticFacts>,
     ) {
         collect_flow(text, dialect, tree, scratch, out, semantics_out);
-        clear_and_shrink_lazy_scratch(scratch);
     }
 
     fn read_patterns(
@@ -338,54 +344,6 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
             columns: &[],
         }
     }
-}
-
-/// Shrinks an already-cleared `Vec` back to `cap` when its capacity exceeds `cap`.
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
-    let limit = usize::from(cap);
-    if vec.capacity() > limit {
-        vec.shrink_to(limit);
-    }
-}
-
-/// Clears and shrinks temporary leaf/decoded staging scratch right after `attach_leaves`.
-fn clear_and_shrink_leaf_scratch(scratch: &mut OxcWalkScratch) {
-    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
-    scratch.decoded.clear();
-    shrink_vec(&mut scratch.decoded, items_cap);
-    scratch.raw_leaves.clear();
-    shrink_vec(&mut scratch.raw_leaves, items_cap);
-}
-
-/// Clears and shrinks `FlatArena` scratch right after `out.tree(...)` completes.
-fn clear_and_shrink_arena_scratch(scratch: &mut OxcWalkScratch) {
-    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
-    scratch.arena.nodes.clear();
-    shrink_vec(&mut scratch.arena.nodes, items_cap);
-    scratch.arena.leaves.clear();
-    shrink_vec(&mut scratch.arena.leaves, items_cap);
-    scratch.arena.properties.clear();
-    shrink_vec(&mut scratch.arena.properties, items_cap);
-    scratch.arena.text_pool.0.clear();
-    if scratch.arena.text_pool.0.capacity() > ARENA_RETAIN_TEXT_BYTES {
-        scratch.arena.text_pool.0.shrink_to(ARENA_RETAIN_TEXT_BYTES);
-    }
-    scratch.arena.decoded_ranges.clear();
-    shrink_vec(&mut scratch.arena.decoded_ranges, items_cap);
-    scratch.arena.node_ids.clear();
-    shrink_vec(&mut scratch.arena.node_ids, items_cap);
-}
-
-/// Clears and shrinks lazy-pass scratch buffers after the file's visit callback finishes.
-fn clear_and_shrink_lazy_scratch(scratch: &mut OxcWalkScratch) {
-    let items_cap = Count::from(ARENA_RETAIN_ITEMS);
-    clear_and_shrink_arena_scratch(scratch);
-    scratch.sorted_idents.clear();
-    shrink_vec(&mut scratch.sorted_idents, items_cap);
-    scratch.flow_open.clear();
-    shrink_vec(&mut scratch.flow_open, items_cap);
-    scratch.flow_sibling.clear();
-    shrink_vec(&mut scratch.flow_sibling, items_cap);
 }
 
 /// Creates a projection stack backed by reused `arena`/`decoded` storage and scratch handles.
@@ -672,13 +630,16 @@ fn project(
     let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
     let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
     let root = {
-        let allocator = Allocator::default();
+        let allocator = take_allocator(scratch);
         let parsed = Parser::new(&allocator, source_str, source_type)
             .with_options(parse_options())
             .with_config(TokensParserConfig)
             .parse();
         report_parser_diagnostics(&parsed, readable, length, out);
-        project_program(&parsed, source, source_type, length, out, scratch)
+        let root = project_program(&parsed, source, source_type, length, out, scratch);
+        drop(parsed);
+        return_allocator(scratch, allocator);
+        root
     };
     clear_and_shrink_leaf_scratch(scratch);
     out.tree(&scratch.arena, root, source);
@@ -702,7 +663,7 @@ fn collect_flow(
     let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
     let source_str = <&str>::from(readable);
     let source_type = source_type_of(dialect);
-    let allocator = Allocator::default();
+    let allocator = take_allocator(scratch);
     let parsed = Parser::new(&allocator, source_str, source_type)
         .with_options(parse_options())
         .parse();
@@ -749,6 +710,8 @@ fn collect_flow(
         projection.visit_program(&parsed.program);
         projection.root.unwrap_or(NodeIndex(0_u32))
     };
+    drop(parsed);
+    return_allocator(scratch, allocator);
     scratch.flow_sibling.clear();
     let mut next_node = Position::from(0_u32);
     assign_flow_positions(

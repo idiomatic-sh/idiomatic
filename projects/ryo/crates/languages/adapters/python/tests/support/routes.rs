@@ -5,12 +5,11 @@
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Expansions, FactAnswer, FieldRequest,
-    FileId, FilePath, FileProject, FileRelation, FileRows, FileTree, Flag, Instruments,
-    LanguageNaming, Lookup as _, MeasurementCount, NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest,
-    ObservedEntries, ObservedEntryState, OutcomeName, PointName, Position, ProjectSearchScope,
-    Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService, Symbols,
-    TableFill, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName, Value,
-    VisitRequest, WalkEngine, WalkRequest, WordRequest, kind_codes,
+    FileId, FileRelation, FileRows, FileTree, Flag, Instruments, LanguageNaming, Lookup as _,
+    MeasurementCount, NO_FILE, NO_SYMBOL, NamedRequest, NoteRequest, OutcomeName, PointName,
+    Position, Recognition, Relation, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
+    Symbols, TableFill, Terms as _, TermsService, TextCarriage, TextId, TreeRead as _, UnknownName,
+    Value, VisitRequest, WalkEngine, WalkRequest, WordRequest, kind_codes,
 };
 
 use super::table_fill::ColumnSink;
@@ -31,27 +30,6 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Empty project bridge for standalone file walks.
-#[derive(Clone, Debug, Default)]
-struct EmptyProject {
-    /// Empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Unknown
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(Vec::new())
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
 }
 
 /// 1-based line and byte-column coordinates matching build-139 frozen digests.
@@ -707,10 +685,10 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
                 path: SourcePath::from(sample.path.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(sample.bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let _visit_result: Result<(), ryo_language::WalkError> =
@@ -821,10 +799,7 @@ fn collect_metadata(walk: &dyn WalkEngine, samples: &[Sample]) -> Vec<String> {
         actual_metadata.push(format!(
             "recognizes\t{}\t{}",
             sample.path,
-            walk.recognizes(
-                SourcePath::from(sample.path.as_str()),
-                LanguageNaming::Detected
-            ) == Recognition::Reads
+            walk.recognizes(SourcePath::from(sample.path.as_str())) == Recognition::Reads
         ));
     }
     actual_metadata
@@ -881,15 +856,11 @@ struct SampleRowConfig<'a> {
     indent_region_decl: Option<&'a FileRelation>,
     /// Column kinds for `indent-region`.
     indent_region_kinds: &'a [CellKind],
-    /// Standalone empty project bridge.
-    project: &'a EmptyProject,
 }
 
 /// Fills and hashes Python's named `indent-region` relation, distinguishing `Err` from empty rows.
 fn collect_indent_region_row(
     file: &mut ryo_language::NumberedFile<'_>,
-    visit_symbols: &mut Symbols,
-    walk_request: WalkRequest<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
     key_of: &impl Fn(u32) -> (u32, u32, u16),
@@ -898,12 +869,8 @@ fn collect_indent_region_row(
     let mut sink = ColumnSink::default();
     let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
     let req = NamedRequest {
-        tree: file.tree,
         relations: &[decl],
-        request: walk_request,
-        project: config.project,
         words: file.named_words,
-        symbols: visit_symbols,
     };
     let results = file.facts.named(req, &mut sinks);
     assert_eq!(
@@ -953,8 +920,6 @@ fn collect_indent_region_row(
 /// Fills every answered catalog relation and `indent-region` for one visited route sample.
 fn collect_sample_rows(
     file: &mut ryo_language::NumberedFile<'_>,
-    visit_symbols: &mut Symbols,
-    walk_request: WalkRequest<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
 ) -> Vec<(String, usize, String)> {
@@ -1007,9 +972,7 @@ fn collect_sample_rows(
         sample_rows.push((format!("{relation:?}"), row_count, hex));
     }
 
-    if let Some(named_row) =
-        collect_indent_region_row(file, visit_symbols, walk_request, sample, config, &key_of)
-    {
+    if let Some(named_row) = collect_indent_region_row(file, sample, config, &key_of) {
         sample_rows.push(named_row);
     }
     sample_rows
@@ -1030,7 +993,6 @@ fn walk_route_samples(
         .unwrap_or_default();
 
     let mut outputs = RouteOutputs::default();
-    let project = EmptyProject::default();
     let mut reader = walk.open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
@@ -1045,12 +1007,12 @@ fn walk_route_samples(
             path: SourcePath::from(sample.path.as_str()),
             file: FileId::from(0_u32),
             source: ByteSlice::from(sample.bytes.as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         };
         let request = VisitRequest {
             request: walk_request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
         let visited = reader.visit(
@@ -1066,15 +1028,8 @@ fn walk_route_samples(
                     unknowns,
                     indent_region_decl,
                     indent_region_kinds: &indent_region_kinds,
-                    project: &project,
                 };
-                sample_rows = collect_sample_rows(
-                    &mut file,
-                    visit_symbols,
-                    walk_request,
-                    sample,
-                    &row_config,
-                );
+                sample_rows = collect_sample_rows(&mut file, sample, &row_config);
                 sample_adapter = adapter_digests(
                     walk,
                     file.tree,

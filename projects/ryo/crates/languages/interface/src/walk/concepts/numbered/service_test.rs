@@ -7,20 +7,22 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
+use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::Fillers;
+use crate::connection::interface::{Connection as _, Fillers};
+use crate::connection::service::ConnectionService;
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, FillCompleteness,
     LanguageNaming, NamedRequest, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
     WordRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkScratch, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::{RenderOutcome, RenderRequest, TextCarriage};
 use ryo_relations::{
@@ -29,6 +31,10 @@ use ryo_relations::{
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Offset, Position, TableFill};
 use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 macro_rules! stub_walk {
     ($name:ident, fixed: $fixed:expr, outcome: $outcome:expr) => {
@@ -104,7 +110,7 @@ macro_rules! stub_walk {
             fn named_declarations(&self) -> &'static [FileRelation] {
                 &[]
             }
-            fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+            fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
                 Recognition::Reads
             }
             fn skips(&self) -> &'static [SkippedDirectory] {
@@ -223,7 +229,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
 }
 
 #[test]
-fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
+fn a_parser_failure_propagates_library_error_through_numbered_walk() {
     let walk =
         NumberedWalk::new(SpelledWalk, Off).expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
@@ -233,13 +239,13 @@ fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
         path: SourcePath::from("bad.src"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(&b"bad"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     };
     let visited = reader.visit(
         VisitRequest {
             request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
         &mut tree,
@@ -248,13 +254,13 @@ fn a_parser_failure_is_answered_as_unsupported_through_numbered_walk() {
     );
     assert_eq!(
         visited,
-        Err(WalkError::Unsupported),
-        "numbered visit maps parser failure to WalkError::Unsupported"
+        Err(WalkError::Library),
+        "numbered visit propagates WalkError::Library intact instead of erasing it"
     );
     assert_eq!(
-        WalkError::Unsupported.to_string(),
-        "the language does not read this file",
-        "Unsupported prints build 139 message"
+        WalkError::Library.to_string(),
+        "the parser failed",
+        "Library prints its diagnostic message"
     );
 }
 
@@ -269,13 +275,13 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
         path: SourcePath::from("silent.src"),
         file: FileId::from(1_u32),
         source: ByteSlice::from(&b"ok"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Unwanted,
     };
     let visited = reader.visit(
         VisitRequest {
             request,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         },
         &mut tree,
@@ -286,5 +292,233 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
         visited,
         Err(WalkError::Unsupported),
         "walk returning Ok(()) without invoking FileVisit::visit fails with Unsupported"
+    );
+}
+
+#[derive(Default)]
+struct TrackingScratch {
+    resets: usize,
+    buf: Vec<u8>,
+}
+
+impl WalkScratch for TrackingScratch {
+    fn reset_after_file(&mut self) {
+        self.resets += 1_usize;
+        self.buf.clear();
+        if self.buf.capacity() > 64_usize {
+            self.buf.shrink_to(64_usize);
+        }
+    }
+}
+
+struct GatedWalk {
+    observed_resets_before_walk: Arc<AtomicUsize>,
+    observed_buf_cap_before_walk: Arc<AtomicUsize>,
+}
+
+impl Fillers for GatedWalk {
+    type File<'f> = ();
+    ryo_relations::each_relation!(crate::no_fillers);
+    fn completeness((): &()) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn coverage(_: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+    fn fills_are_complete((): &()) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn named(
+        (): &mut (),
+        request: NamedRequest<'_, '_>,
+        _: &mut [&mut dyn TableFill],
+    ) -> Vec<Result<FileRows, WalkError>> {
+        request
+            .relations
+            .iter()
+            .map(|_| Err(WalkError::Unsupported))
+            .collect()
+    }
+    fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn render(
+        (): &mut (),
+        _: RenderRequest<'_>,
+        _: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+    fn spells(_: KindBits) -> TextCarriage {
+        TextCarriage::Omitted
+    }
+    fn vocabulary() -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(vec![NameText::from("root")]),
+            fields: FieldNames(vec![NameText::from("")]),
+            fixed: FixedNames(Vec::new()),
+        }
+    }
+}
+
+impl WalkUseCase for GatedWalk {
+    type Scratch = TrackingScratch;
+    const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        NO_CONFIGURATION
+    }
+    fn includes_expansions(&self, _: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if std::path::Path::new(<&str>::from(path))
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("demo"))
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_>,
+        scratch: &mut Self::Scratch,
+        visit: &mut impl FileVisit,
+    ) -> Result<(), WalkError> {
+        self.observed_resets_before_walk
+            .store(scratch.resets, Ordering::SeqCst);
+        self.observed_buf_cap_before_walk
+            .store(scratch.buf.capacity(), Ordering::SeqCst);
+        scratch.buf.resize(4096_usize, 1_u8);
+        if <&str>::from(request.path) == "fail.demo" {
+            return Err(WalkError::Library);
+        }
+        tree.enter_node(KindBits::from(0_u16), NO_FIELD, Offset::from(0_u32));
+        tree.leave_node(Offset::from(1_u32));
+        let finished = tree_write::service::finished(tree);
+        let mut state = ();
+        let mut facts = ConnectionService.file_source::<Self, Off>(&mut state, &Off);
+        visit.visit(FileFacts {
+            tree: finished,
+            source: request.source,
+            path: request.path,
+            file: request.file,
+            facts: &mut facts,
+        });
+        Ok(())
+    }
+}
+
+fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_> {
+    VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from(path),
+            file: FileId::from(file),
+            source: ByteSlice::from(&b"x"[..]),
+            fields: FieldRequest::Unwanted,
+        },
+        naming,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    }
+}
+
+#[test]
+fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
+    let resets_seen = Arc::new(AtomicUsize::new(0_usize));
+    let cap_seen = Arc::new(AtomicUsize::new(0_usize));
+    let walk = NumberedWalk::new(
+        GatedWalk {
+            observed_resets_before_walk: Arc::clone(&resets_seen),
+            observed_buf_cap_before_walk: Arc::clone(&cap_seen),
+        },
+        Off,
+    )
+    .expect("construct walk");
+    let mut reader = walk.open();
+    let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+
+    let foreign_detected = reader.visit(
+        test_visit("foreign.txt", 0_u32, LanguageNaming::Detected),
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    );
+    assert_eq!(
+        foreign_detected,
+        Err(WalkError::Unsupported),
+        "Detected gates unrecognized path in TypedWalkReader::visit"
+    );
+
+    let foreign_named = reader.visit(
+        test_visit("foreign.txt", 1_u32, LanguageNaming::Named),
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    );
+    assert_eq!(foreign_named, Ok(()), "Named bypasses extension gating");
+    assert_eq!(
+        resets_seen.load(Ordering::SeqCst),
+        0_usize,
+        "gate-refused Detected visit does not invoke walk or reset_after_file"
+    );
+
+    let failed = reader.visit(
+        test_visit("fail.demo", 2_u32, LanguageNaming::Detected),
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    );
+    assert_eq!(
+        failed,
+        Err(WalkError::Library),
+        "WalkError::Library propagates intact"
+    );
+    assert_eq!(
+        resets_seen.load(Ordering::SeqCst),
+        1_usize,
+        "reset_after_file ran after first Ok walk"
+    );
+    assert!(
+        cap_seen.load(Ordering::SeqCst) <= 64_usize,
+        "TrackingScratch shrunk oversized buf back to <= 64 bytes after Ok walk"
+    );
+
+    let third = reader.visit(
+        test_visit("ok.demo", 3_u32, LanguageNaming::Detected),
+        &mut tree,
+        &mut symbols,
+        &mut |_, _| {},
+    );
+    assert_eq!(third, Ok(()));
+    assert_eq!(
+        resets_seen.load(Ordering::SeqCst),
+        2_usize,
+        "reset_after_file also ran after Err(WalkError::Library) walk"
+    );
+    assert!(
+        cap_seen.load(Ordering::SeqCst) <= 64_usize,
+        "TrackingScratch shrunk oversized buf back to <= 64 bytes after Err walk"
     );
 }

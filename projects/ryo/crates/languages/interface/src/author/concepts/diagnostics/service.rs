@@ -10,16 +10,34 @@ use ryo_relations::ReportText;
 use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{Diagnostic, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 
-/// Empties recorded diagnostics while retaining vector allocations.
+/// Maximum diagnostic entry capacity retained between files.
+const SOFT_CAP_DIAGNOSTICS: usize = 256;
+
+/// Maximum diagnostic message text byte capacity retained between files (`4 KiB`).
+const SOFT_CAP_DIAGNOSTIC_TEXT_BYTES: usize = 4 * 1024;
+
+/// Clears `vec` and shrinks it back to `SOFT_CAP_DIAGNOSTICS` when oversized.
+#[inline]
+fn shrink_diag_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > SOFT_CAP_DIAGNOSTICS {
+        vec.shrink_to(SOFT_CAP_DIAGNOSTICS);
+    }
+}
+
+/// Empties recorded diagnostics and shrinks oversized buffers back to soft caps.
 pub(crate) fn clear(found: &mut Diagnostics) {
     found.text.0.clear();
-    found.from.clear();
-    found.to.clear();
-    found.start.clear();
-    found.end.clear();
-    found.code.clear();
-    found.phase.clear();
-    found.impact.clear();
+    if found.text.0.capacity() > SOFT_CAP_DIAGNOSTIC_TEXT_BYTES {
+        found.text.0.shrink_to(SOFT_CAP_DIAGNOSTIC_TEXT_BYTES);
+    }
+    shrink_diag_vec(&mut found.from);
+    shrink_diag_vec(&mut found.to);
+    shrink_diag_vec(&mut found.start);
+    shrink_diag_vec(&mut found.end);
+    shrink_diag_vec(&mut found.code);
+    shrink_diag_vec(&mut found.phase);
+    shrink_diag_vec(&mut found.impact);
 }
 
 /// Records one diagnostic with its producer stage, stable code, and tree impact.

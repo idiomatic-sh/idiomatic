@@ -3,6 +3,7 @@
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::types::SiblingHandle;
+use oxc_allocator::Allocator;
 use oxc_span::Span;
 use ryo_language::{Count, FloatBits, NameText, Offset, Position, PropertyId};
 
@@ -126,8 +127,10 @@ pub(super) struct ArenaCapacity {
 }
 
 /// Reusable per-worker scratch buffers owned by `SyntaxOxcParserAdapter` across file walks.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct OxcWalkScratch {
+    /// Reusable Oxc AST bump allocator kept across normal files and released when oversized.
+    pub allocator: Allocator,
     /// Flat projection arena reused across files.
     pub arena: FlatArena,
     /// Parser-decoded values reused across files.
@@ -140,6 +143,18 @@ pub(crate) struct OxcWalkScratch {
     pub flow_open: Vec<SiblingHandle>,
     /// Sibling sort stack reused during lazy CFG position translation.
     pub flow_sibling: Vec<SiblingHandle>,
+}
+
+impl core::fmt::Debug for OxcWalkScratch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct(stringify!(OxcWalkScratch))
+            .field(
+                super::constants::DEBUG_FIELD_ALLOCATOR_CAPACITY,
+                &self.allocator.capacity(),
+            )
+            .field(super::constants::DEBUG_FIELD_ARENA, &self.arena)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One AST node in the flat projection arena, using intrusive singly-linked child and property lists.

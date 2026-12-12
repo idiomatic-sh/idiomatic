@@ -499,6 +499,7 @@ pub(crate) struct AuthorPrepared {
 /// Runs `BuildersService` events for one file into `elements` and `symbols`.
 fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureFile) {
     let builders = AuthorService::builders();
+    builders.clear_elements(elements);
     let mut table =
         builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
     for event in &file.events {

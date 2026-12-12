@@ -148,10 +148,10 @@ fn read(
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(text.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut rows = 0_usize;

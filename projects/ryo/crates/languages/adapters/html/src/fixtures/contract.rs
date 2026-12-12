@@ -2,32 +2,9 @@
 //! `TableFill` sink, oracle row types, and quiet measuring kit.
 
 use ryo_language::{
-    CellWord, FilePath, FileProject, Instruments, Integer, KindBits, MeasurementCount,
-    ObservedEntries, ObservedEntryState, Offset, OutcomeName, PointName, Position,
-    ProjectSearchScope, Relation, TableFill,
+    CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
+    Position, Relation, TableFill,
 };
-use std::path::Path;
-
-/// Empty `FileProject` double for per-file unit tests without repository observations.
-#[derive(Debug, Default)]
-pub(crate) struct EmptyProject {
-    /// Default empty search scope.
-    scope: ProjectSearchScope,
-}
-
-impl FileProject for EmptyProject {
-    fn entry(&self, _path: &Path) -> ObservedEntryState {
-        ObservedEntryState::Missing
-    }
-
-    fn entries(&self, _paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::default()
-    }
-
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &self.scope
-    }
-}
 
 /// Measuring kit that records nothing, for tests that do not inspect points.
 #[derive(Clone, Copy, Debug, Default)]

@@ -162,14 +162,14 @@ pub(in super::super) fn collect_semantics(
     text: SyntaxSource<'_>,
     dialect: Dialect,
     tree: &FileTree,
+    allocator: &Allocator,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
 ) {
     let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
     let source_str = <&str>::from(readable);
     let source_type = source_type_of(dialect);
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source_str, source_type)
+    let parsed = Parser::new(allocator, source_str, source_type)
         .with_options(parse_options())
         .parse();
     let semantic = oxc_semantic::SemanticBuilder::new()

@@ -12,12 +12,12 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::TomlPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, Instruments, LanguageNaming, OptionalCapability, ParseConfigurationIdentity,
-    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    UnknownName, WalkError, WalkRequest,
+    FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
+    WalkRequest,
 };
 use strum::EnumCount as _;
 
@@ -28,6 +28,67 @@ pub(crate) struct WalkPorts<S, I> {
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
+}
+
+/// Maximum decoded-token map and model capacity retained in `TomlScratch` across files.
+const SOFT_CAP_ITEMS: usize = 2_048;
+
+/// Maximum decoded-text byte capacity retained in `TomlScratch` across files (`16 KiB`).
+const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
+
+/// Maximum line-start offset capacity retained in `TomlScratch` across files.
+const SOFT_CAP_LINE_STARTS: usize = 4_096;
+
+/// Maximum parser stack capacity retained in `TomlScratch` across files.
+const SOFT_CAP_PARSER_STACK: usize = 512;
+
+/// Maximum parser scratch text byte capacity retained in `TomlScratch` across files (`4 KiB`).
+const SOFT_CAP_PARSER_TEXT_BYTES: usize = 4 * 1024;
+
+/// Clears `vec` and shrinks it back to `cap` when oversized.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    vec.clear();
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+impl WalkScratch for TomlScratch {
+    fn reset_after_file(&mut self) {
+        let items_cap = Count::from(SOFT_CAP_ITEMS);
+        let stack_cap = Count::from(SOFT_CAP_PARSER_STACK);
+        self.decodings.places.clear();
+        if self.decodings.places.capacity() > SOFT_CAP_ITEMS {
+            self.decodings.places.shrink_to(SOFT_CAP_ITEMS);
+        }
+        self.decodings.text.0.clear();
+        if self.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
+            self.decodings.text.0.shrink_to(SOFT_CAP_DECODED_BYTES);
+        }
+        clear_and_shrink_vec(&mut self.model.mappings, items_cap);
+        clear_and_shrink_vec(&mut self.model.entries, items_cap);
+        clear_and_shrink_vec(&mut self.model.elements, items_cap);
+        self.model.children.clear();
+        if self.model.children.capacity() > SOFT_CAP_ITEMS {
+            self.model.children.shrink_to(SOFT_CAP_ITEMS);
+        }
+        self.model.counts.clear();
+        if self.model.counts.capacity() > SOFT_CAP_ITEMS {
+            self.model.counts.shrink_to(SOFT_CAP_ITEMS);
+        }
+        clear_and_shrink_vec(&mut self.line_starts, Count::from(SOFT_CAP_LINE_STARTS));
+        clear_and_shrink_vec(&mut self.parser.writer_open, stack_cap);
+        clear_and_shrink_vec(&mut self.parser.held, stack_cap);
+        clear_and_shrink_vec(&mut self.parser.numbered_open, stack_cap);
+        for buf in [&mut self.parser.decode_buf.0, &mut self.parser.digit_buf.0] {
+            buf.clear();
+            if buf.capacity() > SOFT_CAP_PARSER_TEXT_BYTES {
+                buf.shrink_to(SOFT_CAP_PARSER_TEXT_BYTES);
+            }
+        }
+    }
 }
 
 impl<S, I> WalkUseCase for TomlWalk<WalkPorts<S, I>>
@@ -141,7 +202,7 @@ where
         &[]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         reads(path)
     }
 
@@ -168,9 +229,6 @@ where
         scratch: &mut TomlScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if self.recognizes(request.path, request.naming) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         let bytes: &[u8] = request.source.into();
         scratch.decodings.places.clear();
         scratch.decodings.text.0.clear();

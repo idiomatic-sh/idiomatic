@@ -8,9 +8,7 @@ use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
-};
+use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, VisitRequest};
 use ryo_operators::TextCarriage;
 use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
 use ryo_table::Count;
@@ -60,8 +58,8 @@ pub trait WalkEngine: Send + Sync {
     /// Native tree relations projected directly from the file tree.
     fn projections(&self) -> &'static [Relation];
 
-    /// Whether the language reads `path` under the given naming mode.
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition;
+    /// Whether the language recognizes `path` by its path, filename, or extension.
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
 
     /// Directories skipped at any depth for this language.
     fn skips(&self) -> &'static [SkippedDirectory];

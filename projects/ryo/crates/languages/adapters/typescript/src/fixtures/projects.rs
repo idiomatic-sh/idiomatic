@@ -79,10 +79,10 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(text.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Wanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Wanted,
         words: WordRequest::Unwanted,
     };
     let _visited = reader.visit(request, &mut tree, &mut symbols, &mut |file, _symbols| {

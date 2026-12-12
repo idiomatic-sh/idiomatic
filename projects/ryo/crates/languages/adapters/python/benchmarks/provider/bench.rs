@@ -162,10 +162,10 @@ fn read(
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(text.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut total_rows = 0_usize;
@@ -296,10 +296,10 @@ fn fillers_whole_and_by_key(bencher: divan::Bencher<'_, '_>, functions: usize) {
                 path: SourcePath::from("generated.py"),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(text.as_bytes()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
         let mut total_rows = 0_usize;

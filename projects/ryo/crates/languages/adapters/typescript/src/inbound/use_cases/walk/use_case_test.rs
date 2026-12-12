@@ -210,41 +210,35 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// No-op visitor for refusal and zero-fill checks.
-struct DiscardVisit;
-
-impl FileVisit for DiscardVisit {
-    fn visit<F>(&mut self, _facts: FileFacts<'_, F>)
-    where
-        F: FactSource,
-    {
-    }
-}
-
 /// Runs one `walk` use-case row.
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fake_walk();
     match given {
-        Given::Recognizes(path) => Ok(Outcome::Recognized(
-            walk.recognizes(SourcePath::from(path), LanguageNaming::Detected),
-        )),
+        Given::Recognizes(path) => Ok(Outcome::Recognized(walk.recognizes(SourcePath::from(path)))),
         Given::UsesProject => {
             assert_eq!(walk.uses_project(), ProjectUse::Ignores);
             Ok(Outcome::Recognized(Recognition::Reads))
         }
         Given::WalkDeclined(path) => {
-            let mut tree = FileTree::default();
-            let mut tree_writer = writer(&mut tree, Count::from(1_usize));
-            let mut scratch = TypeScriptScratch::default();
-            let request = WalkRequest {
-                path: SourcePath::from(path),
-                file: FileId::from(0_u32),
-                source: ByteSlice::from(b"fn main() {}".as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                fields: FieldRequest::Unwanted,
-            };
-            walk.walk(request, &mut tree_writer, &mut scratch, &mut DiscardVisit)?;
+            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+            let mut reader = linked.walk().open();
+            let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+            reader.visit(
+                ryo_language::VisitRequest {
+                    request: WalkRequest {
+                        path: SourcePath::from(path),
+                        file: FileId::from(0_u32),
+                        source: ByteSlice::from(b"fn main() {}".as_slice()),
+                        fields: FieldRequest::Unwanted,
+                    },
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: ryo_language::WordRequest::Unwanted,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {},
+            )?;
             Ok(Outcome::Recognized(Recognition::Reads))
         }
         Given::LazyProbe(source, relations) => probe_lazy_walk(source, relations),
@@ -418,8 +412,6 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             path: SourcePath::from("lazy.ts"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
         &mut tree_writer,

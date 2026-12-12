@@ -18,8 +18,9 @@ use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Count, Coverage, FactAnswer, FieldCode,
     FieldRequest, FileId, FileTree, FileTreeWriter, HeapBytes, KindBits, LanguageConnection,
     LanguageNaming, NoteRequest, NumberedReader, Offset, ParseMemoryMultiplier, ParseMemorySample,
-    Relation, SourcePath, Symbols, TableFill, TreeWrite as _, VisitRequest, WalkRequest,
-    WordRequest, check_parse_memory_multiplier, finished, writer,
+    Relation, ScratchShrinkSample, SourcePath, Symbols, TableFill, TreeWrite as _, VisitRequest,
+    WalkRequest, WordRequest, check_naming_routing, check_parse_memory_multiplier,
+    check_scratch_high_water_shrink, finished, writer,
 };
 use std::path::{Path, PathBuf};
 
@@ -268,10 +269,10 @@ where
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut called = false;
@@ -348,10 +349,10 @@ fn paired_allocation_comparison(
                 path: SourcePath::from(name.as_str()),
                 file: FileId::from(0_u32),
                 source: ByteSlice::from(bytes.as_slice()),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
                 fields: FieldRequest::Unwanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
 
@@ -451,10 +452,10 @@ where
             path: SourcePath::from("reuse.css"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(src.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let demand = all_columns(CatalogService.kinds(rel).len());
@@ -500,10 +501,10 @@ where
             path: SourcePath::from("negative_control.css"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut control_called = false;
@@ -638,10 +639,10 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             path: SourcePath::from("columns.css"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source.as_bytes()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let mut called = false;
@@ -755,6 +756,43 @@ fn check_parse_memory_budget() -> Result<(), String> {
     Ok(())
 }
 
+/// Maximum retained live scratch heap bytes after walking a large file followed by a tiny file.
+const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
+
+/// Verifies the Shield C high-water scratch shrink contract and C2 naming routing contract.
+fn check_scratch_shrink_and_naming() -> Result<(), String> {
+    let large_source = generated_stylesheet(1_000);
+    let tiny_source = b"body { color: red; margin: 0; padding: 1px; }\n";
+    let linked =
+        ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
+    check_naming_routing(
+        &linked,
+        SourcePath::from("routing.css"),
+        SourcePath::from("routing.unknown"),
+        ByteSlice::from(tiny_source.as_slice()),
+    )
+    .map_err(|err| format!("css naming routing contract failed: {err}"))?;
+    let report = {
+        let _shrink_profiler = dhat::Profiler::builder().testing().build();
+        check_scratch_high_water_shrink(
+            &linked,
+            ScratchShrinkSample {
+                path: SourcePath::from("shrink.css"),
+                large_source: ByteSlice::from(large_source.as_bytes()),
+                tiny_source: ByteSlice::from(tiny_source.as_slice()),
+                max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
+        )
+    }
+    .map_err(|err| format!("css scratch high-water shrink contract failed: {err}"))?;
+    assert!(
+        usize::from(report.large_elements) > 0,
+        "css scratch high-water shrink sample must project non-empty syntax tree: {report:?}"
+    );
+    Ok(())
+}
+
 /// Runs all DHAT paired parser comparison, column reuse, crossing, leak-freedom, and linear
 /// allocation scaling checks.
 pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
@@ -847,5 +885,6 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
     );
     drop(profiler);
     check_parse_memory_budget()?;
+    check_scratch_shrink_and_naming()?;
     Ok(())
 }

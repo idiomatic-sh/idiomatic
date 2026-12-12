@@ -3,13 +3,13 @@
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
-    FileTree, KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguageNaming,
-    LanguagePort, LinkedNames, ManifestName, ManifestReading, NameRef, NumberedFile,
-    NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectToRead, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory,
-    SourcePath, SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest,
-    WalkEngine, WalkError, WalkVocabulary,
+    FileTree, KindBits, LanguageBuild, LanguageConnection, LanguageError, LanguagePort,
+    LinkedNames, ManifestName, ManifestReading, NameRef, NumberedFile, NumberedReader,
+    ObservedEntries, OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,
+    ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectToRead, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
+    SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine,
+    WalkError, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::service::LowerEnv;
@@ -207,7 +207,7 @@ impl WalkEngine for CorpusWalk {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
 

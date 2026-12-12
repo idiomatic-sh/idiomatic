@@ -8,10 +8,10 @@ use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, FactSource, FieldRequest, FileFacts, FileId,
-    FilePackageRow, FilePath, FileTree, FileVisit, Flag, GivenProjectInventory, LanguageNaming,
+    FilePackageRow, FilePath, FileTree, FileVisit, Flag, GivenProjectInventory,
     ManifestDiagnosticRow, ManifestFile, ManifestInput, ManifestItem, ManifestText, Missing,
-    NoteRequest, ObservedEntries, PackageDependencyRow, ProjectRequest, ProjectSearchScope,
-    Relation, ReportText, Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol,
+    ObservedEntries, PackageDependencyRow, ProjectRequest, ProjectSearchScope, Relation,
+    ReportText, Repository, RootPath, Rows, SourceDependencyRow, SourcePath, Symbol,
     SymbolTable as _, SymbolTableService, SymbolText, Symbols, WorkspaceMemberRow,
 };
 
@@ -196,6 +196,9 @@ impl FileVisit for NoteCapture {
 #[must_use = "returns the per-file notes bytes captured from walking the file"]
 pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
     let walker = walk();
+    if walker.recognizes(SourcePath::from(path)) != ryo_language::Recognition::Reads {
+        return Bytes::default();
+    }
     let mut scratch = crate::inbound::use_cases::walk::use_case::GoScratch::default();
     let mut file_tree = FileTree::default();
     let mut tree = ryo_language::writer(
@@ -213,8 +216,6 @@ pub(crate) fn notes_of(path: &str, text: &str) -> Bytes {
         path: SourcePath::from(path),
         file: FileId::from(0_u32),
         source: ByteSlice::from(text.as_bytes()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Wanted,
         fields: FieldRequest::Unwanted,
     };
     match walker.walk(request, &mut tree, &mut scratch, &mut capture) {

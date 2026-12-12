@@ -64,14 +64,14 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
             path: SourcePath::from(path),
             file: FileId::from(u32::try_from(idx + 1_usize).expect("file id fits u32")),
             source: ByteSlice::from(bytes),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         };
         reader
             .visit(
                 VisitRequest {
                     request: req,
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
                     words: WordRequest::Wanted,
                 },
                 &mut tree,

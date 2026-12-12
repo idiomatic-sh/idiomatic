@@ -11,8 +11,8 @@ use crate::connection::concepts::vocabulary::types::{
 use crate::connection::errors::WalkError;
 use crate::connection::interface::Fillers;
 use crate::connection::types::{
-    Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, LanguageNaming,
-    NamedRequest, ProjectUse, Recognition, WalkRequest,
+    Coverage, FileCompleteness, FileRelation, FileRows, FillCompleteness, NamedRequest, ProjectUse,
+    Recognition, WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::WalkUseCase;
@@ -78,7 +78,7 @@ impl WalkUseCase for StubWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
         Recognition::Declines
     }
     fn skips(&self) -> &'static [SkippedDirectory] {

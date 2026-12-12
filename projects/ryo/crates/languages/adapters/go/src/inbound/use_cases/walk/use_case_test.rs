@@ -23,7 +23,7 @@ enum Given {
     KindCount,
     /// Verifies `Ident` carries text while `Node::File` omits it.
     Spells,
-    /// Verifies `.go` and `go.mod` files are recognized on `Detected`, non-Go files and `Named` are declined.
+    /// Verifies `.go` and `go.mod` files are recognized while non-Go files are declined.
     Recognition,
     /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
     CoverageAbsent,
@@ -35,9 +35,9 @@ enum Given {
     GoModWalk,
     /// Verifies requesting an unknown named relation returns `WalkError::Unsupported`.
     UnsupportedNamed,
-    /// Verifies `walk` declines `LanguageNaming::Named` with `WalkError::Unsupported`.
-    WalkDeclinesNamed,
-    /// Verifies `walk` declines an unrecognized path with `WalkError::Unsupported`.
+    /// Verifies the linked walk wrapper accepts `LanguageNaming::Named` on Go files.
+    WalkAcceptsNamed,
+    /// Verifies the linked walk wrapper declines an unrecognized path under `Detected`.
     WalkDeclinesOtherPath,
 }
 
@@ -99,10 +99,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value("unsupported"),
     },
     Case {
-        name: CaseName("walk_declines_named_path_with_unsupported"),
-        word: Word::Refuses,
-        input: || Given::WalkDeclinesNamed,
-        expect: Expect::Refusal(|err| selects(Matched(matches!(err, WalkError::Unsupported)))),
+        name: CaseName("walk_accepts_named_path"),
+        word: Word::Succeeds,
+        input: || Given::WalkAcceptsNamed,
+        expect: Expect::Value("walked"),
     },
     Case {
         name: CaseName("walk_declines_non_go_path_with_unsupported"),
@@ -148,15 +148,12 @@ where
         path: SourcePath::from("sample.go"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = W::Scratch::default();
     let mut file_tree = FileTree::default();
     let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
-        request,
         unknown,
         unsupported: Flag::Lowered,
     };
@@ -188,36 +185,39 @@ fn classify_fill(summary: &FillSummary, cols: usize, rows: usize) -> &'static st
     }
 }
 
-/// Verifies that `walk` refuses `request`.
-fn probe_declined<W>(
-    instance: &W,
+/// Drives one linked visit with `path` and `naming` through the numbered walk wrapper.
+fn probe_linked_naming(
     path: &'static str,
     naming: LanguageNaming,
-) -> Result<&'static str, WalkError>
-where
-    W: WalkUseCase,
-{
-    let mut scratch = W::Scratch::default();
-    let mut file_tree = FileTree::default();
-    let mut tree = ryo_language::writer(&mut file_tree, W::KIND_COUNT);
-    let request = WalkRequest {
-        path: SourcePath::from(path),
-        file: FileId::from(0_u32),
-        source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
-        naming,
-        notes: NoteRequest::Unwanted,
-        fields: FieldRequest::Wanted,
-    };
-    let mut visitor = UnsupportedNamedVisitor {
-        request,
-        unknown: FileRelation {
-            name: ryo_language::name_ref_literal(b"not-a-go-relation"),
-            columns: &[],
+) -> Result<&'static str, WalkError> {
+    let linked =
+        crate::linked(crate::fixtures::contract::QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let (mut file_tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let mut visited = false;
+    reader.visit(
+        ryo_language::VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(path),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: ryo_language::WordRequest::Unwanted,
         },
-        unsupported: Flag::Lowered,
-    };
-    instance.walk(request, &mut tree, &mut scratch, &mut visitor)?;
-    Ok("unexpected")
+        &mut file_tree,
+        &mut symbols,
+        &mut |_, _| {
+            visited = true;
+        },
+    )?;
+    if visited {
+        Ok("walked")
+    } else {
+        Ok("unexpected")
+    }
 }
 
 /// Executes one `walk` behavioral scenario.
@@ -241,14 +241,11 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::Recognition => {
-            let go = instance.recognizes(
-                SourcePath::from("cmd/app/main.go"),
-                LanguageNaming::Detected,
-            );
-            let gomod = instance.recognizes(SourcePath::from("go.mod"), LanguageNaming::Detected);
-            let py = instance.recognizes(SourcePath::from("app.py"), LanguageNaming::Detected);
-            let named = instance.recognizes(SourcePath::from("main.go"), LanguageNaming::Named);
-            let label = match (go, gomod, py, named) {
+            let go = instance.recognizes(SourcePath::from("cmd/app/main.go"));
+            let gomod = instance.recognizes(SourcePath::from("go.mod"));
+            let py = instance.recognizes(SourcePath::from("app.py"));
+            let rs = instance.recognizes(SourcePath::from("lib.rs"));
+            let label = match (go, gomod, py, rs) {
                 (
                     Recognition::Reads,
                     Recognition::Reads,
@@ -308,10 +305,8 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 columns: &[],
             },
         ),
-        Given::WalkDeclinesNamed => probe_declined(&instance, "sample.go", LanguageNaming::Named),
-        Given::WalkDeclinesOtherPath => {
-            probe_declined(&instance, "README.md", LanguageNaming::Detected)
-        }
+        Given::WalkAcceptsNamed => probe_linked_naming("sample.go", LanguageNaming::Named),
+        Given::WalkDeclinesOtherPath => probe_linked_naming("README.md", LanguageNaming::Detected),
     }
 }
 

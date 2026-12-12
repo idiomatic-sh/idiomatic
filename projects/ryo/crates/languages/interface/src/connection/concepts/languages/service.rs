@@ -3,7 +3,7 @@
 use super::types::Languages;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;
-use crate::connection::types::{LanguageNaming, Recognition};
+use crate::connection::types::Recognition;
 use ryo_relations::LanguageName;
 use std::collections::BTreeMap;
 
@@ -11,9 +11,11 @@ impl Languages {
     /// Reports whether any linked language detects and reads `path`.
     #[must_use = "discarding the recognition drops the path check result"]
     pub fn reads(&self, path: SourcePath<'_>) -> Recognition {
-        if self.0.iter().any(|language| {
-            language.walk().recognizes(path, LanguageNaming::Detected) == Recognition::Reads
-        }) {
+        if self
+            .0
+            .iter()
+            .any(|language| language.walk().recognizes(path) == Recognition::Reads)
+        {
             Recognition::Reads
         } else {
             Recognition::Declines

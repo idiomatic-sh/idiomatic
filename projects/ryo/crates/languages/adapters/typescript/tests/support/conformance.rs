@@ -235,10 +235,10 @@ fn read_relation_file(
             path: SourcePath::from(shown),
             file: FileId::from(0_u32),
             source: ByteSlice::from(source),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Wanted,
     };
     let mut actual: Vec<Vec<Cell>> = Vec::new();
@@ -522,18 +522,16 @@ fn collect_project_fixture(
             });
         }
         let mut note = Bytes::default();
-        if walk.recognizes(SourcePath::from(rel_str.as_str()), LanguageNaming::Detected)
-            == Recognition::Reads
-        {
+        if walk.recognizes(SourcePath::from(rel_str.as_str())) == Recognition::Reads {
             let visit = VisitRequest {
                 request: WalkRequest {
                     path: SourcePath::from(rel_str.as_str()),
                     file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                     source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Wanted,
                     fields: FieldRequest::Unwanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Wanted,
                 words: WordRequest::Unwanted,
             };
             reader
@@ -959,9 +957,7 @@ fn walk_pinned_directories(
                 .to_str()
                 .ok_or_else(|| format!("non-utf8 path: {}", rel.display()))?
                 .replace('\\', "/");
-            if walk.recognizes(SourcePath::from(rel_str.as_str()), LanguageNaming::Detected)
-                != Recognition::Reads
-            {
+            if walk.recognizes(SourcePath::from(rel_str.as_str())) != Recognition::Reads {
                 continue;
             }
             let full = dir.join(&rel);
@@ -972,10 +968,10 @@ fn walk_pinned_directories(
                     path: SourcePath::from(rel_str.as_str()),
                     file: FileId::from(0_u32),
                     source: ByteSlice::from(bytes.as_slice()),
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
                     fields: FieldRequest::Wanted,
                 },
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
                 words: WordRequest::Wanted,
             };
             let mut visited = false;

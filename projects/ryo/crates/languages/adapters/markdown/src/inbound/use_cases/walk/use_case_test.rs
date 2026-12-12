@@ -169,15 +169,12 @@ where
         path: SourcePath::from("sample.md"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(&b"# a\n"[..]),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let mut scratch = MarkdownScratch::default();
     let mut file_tree = FileTree::default();
     let mut tree = writer(&mut file_tree, Count::from(kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
-        request,
         unknown: FileRelation {
             name: ryo_language::name_ref_literal(b"not-a-markdown-relation"),
             columns: &[],
@@ -243,13 +240,11 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             })
         }
         Given::Recognition => {
-            let md = instance.recognizes(SourcePath::from("README.md"), LanguageNaming::Detected);
-            let named_md =
-                instance.recognizes(SourcePath::from("README.md"), LanguageNaming::Named);
-            let txt = instance.recognizes(SourcePath::from("notes.txt"), LanguageNaming::Detected);
-            let named_txt =
-                instance.recognizes(SourcePath::from("notes.txt"), LanguageNaming::Named);
-            Ok(match (md, named_md, txt, named_txt) {
+            let md = instance.recognizes(SourcePath::from("README.md"));
+            let markdown = instance.recognizes(SourcePath::from("guide.markdown"));
+            let txt = instance.recognizes(SourcePath::from("notes.txt"));
+            let rs = instance.recognizes(SourcePath::from("lib.rs"));
+            Ok(match (md, markdown, txt, rs) {
                 (
                     Recognition::Reads,
                     Recognition::Reads,
@@ -292,13 +287,25 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::UnsupportedNamed => check_unsupported_named(&instance),
         Given::DeclinesNonMarkdown => {
-            drop(fill_with(
-                &instance,
-                SourcePath::from("notes.txt"),
-                SyntaxSource(b"hello\n"),
-                Relation::Comment,
-                &Demand::Exists,
-            )?);
+            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+            let mut reader = linked.walk().open();
+            let (mut tree, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+            reader.visit(
+                ryo_language::VisitRequest {
+                    request: WalkRequest {
+                        path: SourcePath::from("notes.txt"),
+                        file: FileId::from(0_u32),
+                        source: ByteSlice::from(&b"hello\n"[..]),
+                        fields: FieldRequest::Wanted,
+                    },
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: ryo_language::WordRequest::Unwanted,
+                },
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {},
+            )?;
             Ok("unexpected")
         }
     }

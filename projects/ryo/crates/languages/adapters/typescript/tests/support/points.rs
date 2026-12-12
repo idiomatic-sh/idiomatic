@@ -93,10 +93,10 @@ where
             path: SourcePath::from("unsupported.rs"),
             file: FileId::from(99_u32),
             source: ByteSlice::from(&b"fn main() {}\n"[..]),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Unwanted,
         },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     let declined = reader.visit(bad_visit, tree, symbols, &mut |_file, _syms| {});
@@ -132,10 +132,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
                 path: SourcePath::from(*path),
                 file: file_id,
                 source: ByteSlice::from(*bytes),
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Wanted,
                 fields: FieldRequest::Wanted,
             },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
             words: WordRequest::Unwanted,
         };
         let mut captured = Bytes::default();

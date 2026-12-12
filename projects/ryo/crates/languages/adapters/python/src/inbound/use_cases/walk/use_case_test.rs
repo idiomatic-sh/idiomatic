@@ -463,8 +463,6 @@ where
             path: SourcePath::from("module.py"),
             file: number,
             source: ByteSlice::from(b"x = 1\n".as_slice()),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
         &mut tree_writer,
@@ -487,8 +485,6 @@ where
         path: SourcePath::from("module.py"),
         file: FileId::from(3_u32),
         source: ByteSlice::from(SOURCE),
-        naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
         fields: FieldRequest::Wanted,
     };
     let (mut own, mut numbering) = (FileTree::default(), Numbering(None));
@@ -510,6 +506,8 @@ where
     let mut lent_id = None;
     let visit_request = VisitRequest {
         request,
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
     reader.visit(
@@ -549,18 +547,6 @@ where
     Ok(differences)
 }
 
-/// Counts visits during a path-recognition walk.
-struct VisitCounter(u32);
-
-impl FileVisit for VisitCounter {
-    fn visit<F>(&mut self, _file: FileFacts<'_, F>)
-    where
-        F: FactSource,
-    {
-        self.0 = self.0.saturating_add(1_u32);
-    }
-}
-
 /// Verifies `fills_are_complete` reports `Complete` on clean Python without building deferred parts.
 fn check_non_eager_completeness() -> Result<Value, Failure> {
     use ryo_language::FillCompleteness;
@@ -598,6 +584,40 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
         issues.push("fills_are_complete eagerly built flow model".to_owned());
     }
     Ok(issues.join("\n"))
+}
+
+/// Verifies `TypedWalkReader::visit` path gating under `LanguageNaming::Detected`.
+fn check_detected_path(path: &str) -> Result<Value, Failure> {
+    let connection = match crate::linked(QuietKit) {
+        Ok(connection) => connection,
+        Err(error) => return Ok(format!("linked failed: {error}")),
+    };
+    let mut reader = connection.walk().open();
+    let (mut table, mut symbols) = (FileTree::default(), ryo_language::Symbols::default());
+    let mut visits = 0_u32;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(path),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"x = 1\n".as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut table,
+        &mut symbols,
+        &mut |_, _| {
+            visits += 1_u32;
+        },
+    )?;
+    Ok(if visits == 1_u32 {
+        String::new()
+    } else {
+        format!("visited {visits} times")
+    })
 }
 
 fn subject(asked: Input) -> Result<Value, Failure> {
@@ -669,23 +689,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         }
         Given::NonEagerCompleteness => check_non_eager_completeness(),
         Given::FlowIncompletePartial => Ok(flow_incomplete::check_flow_incomplete_partial()),
-        Given::Path(path) => {
-            let (mut table, mut scratch) = (FileTree::default(), PythonWalkScratch::default());
-            let mut visits = VisitCounter(0_u32);
-            walked_with(
-                &walk,
-                path,
-                b"x = 1\n",
-                &mut table,
-                &mut scratch,
-                &mut visits,
-            )?;
-            Ok(if visits.0 == 1_u32 {
-                String::new()
-            } else {
-                format!("visited {} times", visits.0)
-            })
-        }
+        Given::Path(path) => check_detected_path(path),
     }
 }
 

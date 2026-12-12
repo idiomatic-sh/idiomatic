@@ -14,8 +14,9 @@ use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Catalog as _, CatalogService, Count, Demand, FactAnswer, Fillers, LanguageNaming, Recognition,
-    Relation, SourcePath, WalkError,
+    ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
+    FileTree, Fillers, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.
@@ -105,13 +106,9 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Given::WalkBehavior => {
             let css_walk = walk();
-            let recognizes_ok = css_walk
-                .recognizes(SourcePath::from("a.css"), LanguageNaming::Named)
+            let recognizes_ok = css_walk.recognizes(SourcePath::from("a.css"))
                 == Recognition::Reads
-                && css_walk.recognizes(SourcePath::from("a.scss"), LanguageNaming::Named)
-                    == Recognition::Declines
-                && css_walk.recognizes(SourcePath::from("a.css"), LanguageNaming::Detected)
-                    == Recognition::Reads;
+                && css_walk.recognizes(SourcePath::from("a.scss")) == Recognition::Declines;
             let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
             let by_columns = fill_with(
                 &css_walk,
@@ -134,19 +131,24 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 && by_exists.row_count == 1)
         }
         Given::UnsupportedFile => {
-            let fake_walk = CssWalk {
-                ports: WalkPorts {
-                    syntax: SyntaxFake,
-                    instruments: QuietKit,
+            let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+            let mut reader = linked.walk().open();
+            let (mut tree, mut symbols) = (FileTree::default(), Symbols::default());
+            reader.visit(
+                VisitRequest {
+                    request: WalkRequest {
+                        path: SourcePath::from("a.scss"),
+                        file: FileId::from(0_u32),
+                        source: ByteSlice::from(&b"/* hi */"[..]),
+                        fields: FieldRequest::Wanted,
+                    },
+                    naming: LanguageNaming::Detected,
+                    notes: NoteRequest::Unwanted,
+                    words: WordRequest::Unwanted,
                 },
-            };
-            let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
-            let _summary = fill_with(
-                &fake_walk,
-                SourcePath::from("a.scss"),
-                SyntaxSource(b"/* hi */"),
-                Relation::Comment,
-                all_columns(cols),
+                &mut tree,
+                &mut symbols,
+                &mut |_, _| {},
             )?;
             Ok(true)
         }

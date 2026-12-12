@@ -5,8 +5,8 @@ use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CheckedNames, Column, ColumnNumber,
     ColumnSet, Demand, Dictionary, FieldRequest, FileId, FileTree, FileVisit, FrozenDictionary,
-    Intern as _, LanguageNaming, NoteRequest, Relation, RelationsItem, SourcePath, TextBytes,
-    TreeRead as _, WalkError, WalkRequest, freeze, layer, writer,
+    Intern as _, Relation, RelationsItem, SourcePath, TextBytes, TreeRead as _, WalkError,
+    WalkRequest, freeze, layer, writer,
 };
 
 /// How many elements the file's own tree has in the walk's table: its nodes, then its tokens; the embedded segments follow.
@@ -131,8 +131,6 @@ where
             path: SourcePath::from(path),
             file: FileId::from(0_u32),
             source: ByteSlice::from(bytes),
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
             fields: FieldRequest::Wanted,
         },
         &mut builder,

@@ -18,9 +18,7 @@ use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::types::{
-    Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, VisitRequest,
-};
+use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, VisitRequest};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{
@@ -74,7 +72,7 @@ impl WalkEngine for ExtWalk {
     fn projections(&self) -> &'static [Relation] {
         &[]
     }
-    fn recognizes(&self, path: SourcePath<'_>, _naming: LanguageNaming) -> Recognition {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(self.extension) {
             Recognition::Reads
         } else {

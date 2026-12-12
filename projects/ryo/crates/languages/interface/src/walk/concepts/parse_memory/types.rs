@@ -75,3 +75,31 @@ pub struct ParseMemoryReport {
     /// Configured ceiling multiplier checked against `peak_heap_bytes / source_bytes`.
     pub max_multiplier: ParseMemoryMultiplier,
 }
+
+/// Inputs for the Shield C high-water scratch shrink contract check.
+#[derive(Clone, Copy, Debug)]
+pub struct ScratchShrinkSample<'a> {
+    /// Logical path recognized by the language adapter (for example `"large.rs"`).
+    pub path: SourcePath<'a>,
+    /// Large source file (`>= MIN_PARSE_MEMORY_SAMPLE_BYTES`) used to grow per-worker scratch.
+    pub large_source: ByteSlice<'a>,
+    /// Tiny source file walked before (warm-up) and after the large file.
+    pub tiny_source: ByteSlice<'a>,
+    /// Maximum permitted retained live heap delta on the reader after the large/tiny sequence.
+    pub max_retained_bytes: HeapBytes,
+}
+
+/// Measured retained-heap report returned when a language adapter satisfies its scratch shrink ceiling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScratchShrinkReport {
+    /// Large input source length in bytes.
+    pub large_source_bytes: Count,
+    /// Number of syntax tree elements projected for the large sample.
+    pub large_elements: Count,
+    /// Retained live heap bytes above warm-up baseline immediately after the large file.
+    pub retained_after_large: HeapBytes,
+    /// Retained live heap bytes above warm-up baseline after the subsequent tiny file.
+    pub retained_after_tiny: HeapBytes,
+    /// Configured maximum retained live heap ceiling.
+    pub max_retained_bytes: HeapBytes,
+}

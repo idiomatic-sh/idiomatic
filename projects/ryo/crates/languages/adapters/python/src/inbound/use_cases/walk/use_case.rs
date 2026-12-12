@@ -4,10 +4,14 @@ use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::language::service::reads;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
+use crate::domain::model::interface::Model as _;
+use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{Analysed, PythonScratch, PythonWalk, PythonWalkFile};
+use crate::domain::model_view::types::{
+    Analysed, PythonScratch, PythonWalk, PythonWalkFile, SemanticModel,
+};
 use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
 use crate::domain::nodes::types::Node;
 use crate::domain::qualification::constants::{
@@ -27,14 +31,13 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::types::PythonPoint;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, FixedNames, IdentifierTest, Instruments,
-    LanguageNaming, MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity,
-    PointName, Position, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
-    SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes,
-    finished,
+    MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity, PointName,
+    Position, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    TreeRead as _, UnknownName, WalkError, WalkRequest, WordForm, count_from_le_bytes, finished,
 };
 use std::collections::HashSet;
 use strum::EnumCount as _;
@@ -129,6 +132,94 @@ impl Default for PythonWalkScratch {
             forms: FormImports::default(),
             path: QualifiedPath::default(),
             walk: WalkBuffers::default(),
+        }
+    }
+}
+
+/// Maximum per-element vector capacity retained in `PythonWalkScratch` across files.
+const SOFT_CAP_ELEMENTS: usize = 16_384;
+
+/// Maximum auxiliary vector capacity retained in `PythonWalkScratch` across files.
+const SOFT_CAP_AUX: usize = 2_048;
+
+/// Maximum string/path scratch capacity retained in `PythonWalkScratch` across files (`16 KiB`).
+const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
+
+/// Maximum interned name text byte capacity retained in `SemanticModel` across files (`64 KiB`).
+const SOFT_CAP_MODEL_TEXT_BYTES: usize = 64 * 1024;
+
+/// Clears `vec` and shrinks it back to `cap` when oversized.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
+    let limit = usize::from(cap);
+    vec.clear();
+    if vec.capacity() > limit {
+        vec.shrink_to(limit);
+    }
+}
+
+impl WalkScratch for PythonWalkScratch {
+    fn reset_after_file(&mut self) {
+        let elem_cap = Count::from(SOFT_CAP_ELEMENTS);
+        let aux_cap = Count::from(SOFT_CAP_AUX);
+        clear_and_shrink_vec(&mut self.walk.parents, elem_cap);
+        clear_and_shrink_vec(&mut self.walk.ends, elem_cap);
+        clear_and_shrink_vec(&mut self.walk.strings, aux_cap);
+        clear_and_shrink_vec(&mut self.walk.imports, aux_cap);
+        clear_and_shrink_vec(&mut self.walk.segments, aux_cap);
+        clear_and_shrink_vec(&mut self.walk.open_ends, aux_cap);
+        clear_and_shrink_vec(&mut self.walk.hosts, aux_cap);
+        clear_and_shrink_vec(&mut self.forms.typing, aux_cap);
+        clear_and_shrink_vec(&mut self.forms.generic, aux_cap);
+        self.path.0.clear();
+        if self.path.0.capacity() > SOFT_CAP_TEXT_BYTES {
+            self.path.0.shrink_to(SOFT_CAP_TEXT_BYTES);
+        }
+
+        let buffers = &mut self.file.buffers;
+        buffers.text.0.clear();
+        if buffers.text.0.capacity() > SOFT_CAP_TEXT_BYTES {
+            buffers.text.0.shrink_to(SOFT_CAP_TEXT_BYTES);
+        }
+        clear_and_shrink_vec(&mut buffers.brackets, aux_cap);
+        clear_and_shrink_vec(&mut buffers.links.next, elem_cap);
+        clear_and_shrink_vec(&mut buffers.links.previous, elem_cap);
+        clear_and_shrink_vec(&mut buffers.links.pair, elem_cap);
+        clear_and_shrink_vec(&mut buffers.links.around, elem_cap);
+        clear_and_shrink_vec(&mut buffers.regions, aux_cap);
+        clear_and_shrink_vec(&mut buffers.lines.0, elem_cap);
+        clear_and_shrink_vec(&mut buffers.types, elem_cap);
+        ModelService.clear_key_table(&mut buffers.keys);
+        clear_and_shrink_vec(&mut buffers.keys.classes, elem_cap);
+        clear_and_shrink_vec(&mut buffers.keys.pending, aux_cap);
+        ModelService.clear_key_table(&mut buffers.shapes);
+        clear_and_shrink_vec(&mut buffers.shapes.classes, elem_cap);
+        clear_and_shrink_vec(&mut buffers.shapes.pending, aux_cap);
+        clear_and_shrink_vec(&mut buffers.owned, aux_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.class, elem_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.bodies, aux_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.excluded, elem_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.nearest, elem_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.done, elem_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.chain, aux_cap);
+        clear_and_shrink_vec(&mut buffers.annotations.clauses, aux_cap);
+        clear_and_shrink_vec(&mut buffers.positions, aux_cap);
+        clear_and_shrink_vec(&mut buffers.open_regions, aux_cap);
+        clear_and_shrink_vec(&mut buffers.format_parses, aux_cap);
+
+        let model = &mut self.file.model;
+        let model_oversized = model.names.entries.capacity() > SOFT_CAP_ELEMENTS
+            || model.names.texts.0.capacity() > SOFT_CAP_MODEL_TEXT_BYTES
+            || model.names.slots.capacity() > SOFT_CAP_ELEMENTS
+            || model.lexical.scope_of.capacity() > SOFT_CAP_ELEMENTS
+            || model.schedule.steps.capacity() > SOFT_CAP_ELEMENTS
+            || model.flow.events.capacity() > SOFT_CAP_ELEMENTS
+            || model.words.get_mut().names.0.capacity() > SOFT_CAP_ELEMENTS
+            || model.qualified_path.get_mut().0.capacity() > SOFT_CAP_TEXT_BYTES;
+        if model_oversized {
+            let declared = std::mem::take(&mut model.words.get_mut().fixed.declared);
+            *model = SemanticModel::default();
+            model.words.get_mut().fixed.declared = declared;
         }
     }
 }
@@ -246,11 +337,8 @@ where
         &[INDENT_REGION]
     }
 
-    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition {
-        match naming {
-            LanguageNaming::Named => Recognition::Reads,
-            LanguageNaming::Detected => reads(path),
-        }
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        reads(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -279,9 +367,6 @@ where
         scratch: &mut PythonWalkScratch,
         visit: &mut impl FileVisit,
     ) -> Result<(), WalkError> {
-        if request.naming == LanguageNaming::Detected && reads(request.path) != Recognition::Reads {
-            return Err(WalkError::Unsupported);
-        }
         let mut elements_written = 0_u64;
         let syntax_mark = self
             .ports

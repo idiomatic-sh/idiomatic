@@ -7,7 +7,7 @@ mod private_language {
     use ryo_language::{
         AbsenceCause, ByteSlice, Bytes, Count, Coverage, Dictionary, Expansions, FLOAT_TEXT_BYTES,
         FileCompleteness, FileId, FileRelation, FileRows, FileTree, FileTreeWriter, FileVisit,
-        FillCompleteness, Fillers, KindBits, LanguageConnection, LanguageNaming, ManifestName,
+        FillCompleteness, Fillers, KindBits, LanguageConnection, ManifestName,
         ManifestReader, NamedRequest, ObservedEntries, OptionalCapability,
         ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest,
         ProjectUse, Recognition, Relation, RenderOutcome, RenderRequest, Resolved,
@@ -103,7 +103,7 @@ mod private_language {
             &[]
         }
 
-        fn recognizes(&self, _: SourcePath<'_>, _: LanguageNaming) -> Recognition {
+        fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
             Recognition::Declines
         }
 
