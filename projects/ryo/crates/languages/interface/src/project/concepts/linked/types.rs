@@ -1,6 +1,5 @@
 //! Storage type for `LinkedProject`.
 
-use super::interface::ManifestRoute;
 use crate::project::interface::ProjectUseCase;
 use core::fmt;
 use instrumentation::Instruments;
@@ -12,11 +11,11 @@ where
     I: Instruments,
 {
     /// Static routing plan chosen by the provider composition root.
-    pub(super) dispatch: core::marker::PhantomData<fn() -> D>,
+    pub(super) plan: core::marker::PhantomData<fn() -> D>,
     /// Underlying language project use case.
     pub(super) project: P,
     /// Measuring adapter injected at link time.
-    pub(super) instruments: I,
+    pub(super) dispatcher: ManifestDispatcher<I>,
 }
 
 impl<P, I, D> fmt::Debug for LinkedProject<P, I, D>
@@ -31,7 +30,7 @@ where
 }
 
 /// Use the existing registered reader for a project or an individual relation.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct RegisteredManifest;
 
 /// Require every catalog route to accept the owning project's derived model.
@@ -45,13 +44,17 @@ macro_rules! manifest_plan {
         pub trait ManifestPlan<P: ProjectUseCase>: Send + Sync {
             $(
                 #[doc = stringify!($module)]
-                type $variant: ManifestRoute<ryo_relations::$module::$variant, P::Derived> + Default;
+                type $variant;
             )*
-        }
-        impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
-            $(type $variant = RegisteredManifest;)*
         }
     }
 }
 
 ryo_relations::each_relation!(manifest_plan);
+
+/// All manifest readers in a linked project share the kit chosen at construction.
+#[derive(Debug)]
+pub struct ManifestDispatcher<I> {
+    /// Injected by the connection root.
+    pub(super) instruments: I,
+}

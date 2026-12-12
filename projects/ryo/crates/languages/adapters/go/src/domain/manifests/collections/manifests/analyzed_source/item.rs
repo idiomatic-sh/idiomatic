@@ -4,7 +4,6 @@ use crate::domain::links::types::Linked;
 use ryo_language::AnalyzedSource;
 
 /// The reader the `project` contract hands the `analyzed_source` relation to, which reads its rows from the repository's manifests.
-#[derive(Default)]
 pub(crate) struct AnalyzedSourceItem;
 
 // Every Go file the parse noted is examined whole, but one in a module whose `go.mod` was refused: an import it writes that names no

@@ -27,7 +27,6 @@ struct MemberPair {
     package: FileId,
 }
 
-#[derive(Default)]
 struct MembersReader;
 
 crate::reads! {
@@ -566,6 +565,7 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     assert_eq!(sink.members.len(), 0);
     assert_eq!(
         engine
+            .dispatcher
             .instruments
             .0
             .load(std::sync::atomic::Ordering::Relaxed),
@@ -577,6 +577,7 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     assert_eq!(sink.members.len(), 2);
     assert_eq!(
         engine
+            .dispatcher
             .instruments
             .0
             .load(std::sync::atomic::Ordering::Relaxed),
@@ -586,6 +587,14 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
 
 #[test]
 fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
+    assert_eq!(
+        size_of::<LinkedProject<MockProjectUseCase, MemberProbe, MemberPlan>>(),
+        size_of::<LinkedProject<MockProjectUseCase, MemberProbe>>(),
+    );
+    assert_eq!(
+        size_of::<crate::ManifestDispatcher<MemberProbe>>(),
+        size_of::<MemberProbe>()
+    );
     assert_eq!(
         size_of::<LinkedProject<MockProjectUseCase, Off, MemberPlan>>(),
         size_of::<MockProjectUseCase>()

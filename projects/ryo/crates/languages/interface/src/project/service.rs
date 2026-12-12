@@ -79,21 +79,19 @@ macro_rules! reads {
             }
         }
 
-        impl $crate::ManifestRoute<$relation, $derived> for $item {
+        impl<Kit: $crate::Instruments> $crate::ManifestRoute<$item, $relation, $derived>
+            for $crate::ManifestDispatcher<Kit>
+        {
             #[inline]
-            fn emit<Kit, Emit>(
+            fn emit<Emit>(
                 &self,
-                instruments: &Kit,
                 _registered: &$crate::ManifestReader<$relation, $derived>,
                 emit: Emit,
-            ) where Kit: $crate::Instruments,
-                    Emit: FnOnce(&$crate::ManifestReader<$relation, $derived>),
+            ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived>),
             {
-                let start = instruments.enter($crate::PointName::from(concat!(
+                self.measure($crate::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
-                )));
-                emit(&<Self as $crate::ManifestItem>::READER);
-                instruments.leave(start, &[]);
+                )), || emit(&<$item as $crate::ManifestItem>::READER));
             }
         }
 

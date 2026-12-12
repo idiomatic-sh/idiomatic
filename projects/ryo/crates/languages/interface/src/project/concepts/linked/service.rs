@@ -1,7 +1,7 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
 
-use super::interface::ManifestRoute;
-use super::types::{LinkedProject, ManifestPlan, RegisteredManifest};
+use super::interface::{ManifestRoute, ManifestRoutes};
+use super::types::{LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest};
 use crate::author::concepts::project_context::interface::ProjectContext as _;
 use crate::author::concepts::project_context::service::ProjectContextService;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -39,11 +39,12 @@ macro_rules! manifest_readings {
             P: ProjectUseCase,
             I: Instruments,
             D: ManifestPlan<P>,
+            ManifestDispatcher<I>: ManifestRoutes<P, D>,
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
                     if let SupportAnswer::Reads(reader) = language.project.$module().as_answer() {
-                        D::$variant::default().emit(&language.instruments, reader, |item| {
+                        ManifestRoute::<D::$variant, _, _>::emit(&language.dispatcher, reader, |item| {
                             (item.read)(input, symbols, out);
                         });
                     }
@@ -122,15 +123,47 @@ where
     }
 }
 
-impl<R, D> ManifestRoute<R, D> for RegisteredManifest
+impl<I: Instruments> ManifestDispatcher<I> {
+    /// Bind one kit to all routes chosen for this project.
+    #[must_use = "a dispatcher must be linked before running readers"]
+    pub fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
+    /// Measure the complete item body, preserving the declaring item's source location.
+    #[doc(hidden)]
+    #[inline]
+    #[track_caller]
+    pub fn measure(&self, point: PointName, emit: impl FnOnce()) {
+        let start = self.instruments.enter(point);
+        emit();
+        self.instruments.leave(start, &[]);
+    }
+}
+
+/// Keep each relation's existing SDK reader when the caller has supplied no custom plan.
+macro_rules! registered_readers {
+    (
+        syntax { $( $syntax:tt )* }
+        manifest { $( $variant:ident $module:ident $row:ident $column:ident ; )* }
+        engine { $( $engine:tt )* }
+    ) => {
+        $(type $variant = RegisteredManifest;)*
+    }
+}
+
+impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
+    ryo_relations::each_relation!(registered_readers);
+}
+
+impl<R, D, I> ManifestRoute<RegisteredManifest, R, D> for ManifestDispatcher<I>
 where
     R: ryo_relations::RelationsItem,
     ryo_relations::CatalogMembership: From<[R; 0]>,
 {
     #[inline]
-    fn emit<I, F>(&self, _instruments: &I, registered: &ManifestReader<R, D>, emit: F)
+    fn emit<F>(&self, registered: &ManifestReader<R, D>, emit: F)
     where
-        I: Instruments,
         F: FnOnce(&ManifestReader<R, D>),
     {
         emit(registered);
@@ -142,14 +175,15 @@ where
     P: ProjectUseCase,
     I: Instruments,
     D: ManifestPlan<P>,
+    ManifestDispatcher<I>: ManifestRoutes<P, D>,
 {
     /// Bind the concrete project and its chosen manifest plan to the root kit.
     #[must_use = "discarding the linked project drops its manifest dispatch plan"]
     pub fn with_manifests(project: P, instruments: I) -> Self {
         Self {
             project,
-            instruments,
-            dispatch: core::marker::PhantomData,
+            dispatcher: ManifestDispatcher::new(instruments),
+            plan: core::marker::PhantomData,
         }
     }
 }
@@ -157,6 +191,7 @@ where
 impl<P, I, D> ProjectEngine for LinkedProject<P, I, D>
 where
     D: ManifestPlan<P>,
+    ManifestDispatcher<I>: ManifestRoutes<P, D>,
     P: ProjectUseCase,
     I: Instruments,
 {
@@ -185,7 +220,7 @@ where
         let PerFileHandle::Supported(per_file) = self.project.per_file() else {
             return;
         };
-        let instruments = &self.instruments;
+        let instruments = &self.dispatcher.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
         per_file.file_entries(request, file, bytes, entries);
@@ -208,7 +243,7 @@ where
         symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        let instruments = &self.instruments;
+        let instruments = &self.dispatcher.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
         let start = instruments.enter(point);
         let outcome = if P::PerFile::SUPPORT == PerFileSupport::Unsupported {
@@ -255,7 +290,7 @@ where
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
-        let instruments = &self.instruments;
+        let instruments = &self.dispatcher.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
         if wants_any_supported(&self.project, request.wanted) == WantedMatch::Unmatched {

@@ -103,7 +103,9 @@ pub use connection::types::{
 };
 
 pub use project::concepts::linked::interface::ManifestRoute;
-pub use project::concepts::linked::types::{LinkedProject, ManifestPlan, RegisteredManifest};
+pub use project::concepts::linked::types::{
+    LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest,
+};
 pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject};
 pub use project::service::{absent, reads_manifests};
 

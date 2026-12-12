@@ -7,9 +7,9 @@ use ryo_language::author::service::AuthorService;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Coverage, DependencyKind, DependencyOrigin, FileId, FilePath,
-    Flag, GivenProjectInventory, LinkedProject, ManifestFile, ManifestInput, ManifestItem as _,
-    ManifestName, ManifestReader, ManifestRoute as _, ManifestText, Missing, NO_FILE, NO_SYMBOL,
-    NameText, ObservedEntries, Optionality, PackageDependency, PackageDependencyRow,
+    Flag, GivenProjectInventory, LinkedProject, ManifestDispatcher, ManifestFile, ManifestInput,
+    ManifestItem as _, ManifestName, ManifestReader, ManifestRoute, ManifestText, Missing, NO_FILE,
+    NO_SYMBOL, NameText, ObservedEntries, Optionality, PackageDependency, PackageDependencyRow,
     PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows,
     ProjectRequest, ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved,
     RootPath, RowWriter, Rows, SourcePath, Support, SymbolTable as _, Symbols, ToolMessage,
@@ -451,9 +451,13 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
             derived: &resolved.derived,
         };
         let mut counter = ProjectRowCounter::default();
-        WorkspaceMembersReader.emit(&Off, &WorkspaceMembersReader::READER, |item| {
-            (item.read)(&input, &mut Symbols::default(), &mut counter);
-        });
+        ManifestRoute::<WorkspaceMembersReader, _, _>::emit(
+            &ManifestDispatcher::new(Off),
+            &WorkspaceMembersReader::READER,
+            |item| {
+                (item.read)(&input, &mut Symbols::default(), &mut counter);
+            },
+        );
         if counter.workspace_rows != workspace_rows {
             return Err(ReplayError::new(
                 "workspace reader disagrees with captured member count",

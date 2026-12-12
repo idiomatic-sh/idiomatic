@@ -1,5 +1,5 @@
 //! Reject a manifest item bound to a different relation or derived model.
-use ryo_language::{FileId, ManifestRoute, PackageDependency, WorkspaceMember};
+use ryo_language::{FileId, ManifestDispatcher, ManifestRoute, PackageDependency, WorkspaceMember};
 struct Entry;
 ryo_language::reads! {
  Entry => WorkspaceMember, manifests(Vec<FileId>) |input, _symbols|
@@ -10,10 +10,10 @@ ryo_language::reads! {
  }
 }
 
-fn relation<T: ManifestRoute<PackageDependency, Vec<FileId>>>() {}
-fn derived<T: ManifestRoute<WorkspaceMember, ()>>() {}
+fn relation<T: ManifestRoute<Entry, PackageDependency, Vec<FileId>>>() {}
+fn derived<T: ManifestRoute<Entry, WorkspaceMember, ()>>() {}
 
 fn main() {
-    relation::<Entry>();
-    derived::<Entry>();
+    relation::<ManifestDispatcher<instrumentation::Off>>();
+    derived::<ManifestDispatcher<instrumentation::Off>>();
 }
