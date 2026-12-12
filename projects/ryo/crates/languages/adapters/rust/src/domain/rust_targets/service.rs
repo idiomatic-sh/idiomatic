@@ -50,14 +50,16 @@ fn library_of(
     package: &PackageSection,
     entries: &mut Asked<RepoPath, Vec<Entry>>,
 ) -> Option<RepoPath> {
-    let source = PathsService
-        .join(directory, &Relative(SOURCE.into()))
-        .unwrap_or_default();
+    if let Section::Present(lib) = &manifest.lib
+        && let Section::Present(path) = &lib.path
+    {
+        return PathsService.join(directory, &Relative(path.0.clone()));
+    }
+    // SOURCE is a single relative segment. Joining also normalizes repeated
+    // directory separators before we consult the repository.
+    let source = PathsService.join(directory, &Relative(SOURCE.into()))?;
     match &manifest.lib {
-        Section::Present(lib) => match &lib.path {
-            Section::Present(path) => PathsService.join(directory, &Relative(path.0.clone())),
-            Section::Absent => Some(PathsService.written(&source, &Relative(LIBRARY.into()))),
-        },
+        Section::Present(_) => Some(PathsService.written(&source, &Relative(LIBRARY.into()))),
         Section::Absent => (package.autolib == Discovery::Automatic
             && in_source(entries, &source, &EntryName(LIBRARY.into())) == SourcePresence::Present)
             .then(|| PathsService.written(&source, &Relative(LIBRARY.into()))),
@@ -176,9 +178,6 @@ fn targets_of(
     package: &PackageSection,
     entries: &mut Asked<RepoPath, Vec<Entry>>,
 ) -> BTreeSet<RepoPath> {
-    let source = PathsService
-        .join(directory, &Relative(SOURCE.into()))
-        .unwrap_or_default();
     let mut targets = BTreeSet::new();
     // The library.
     targets.extend(library_of(directory, manifest, package, &mut *entries));
@@ -188,7 +187,9 @@ fn targets_of(
         &[Relative(SOURCE.into()), Relative(BIN.into())],
         &mut *entries,
     );
-    if in_source(entries, &source, &EntryName(MAIN.into())) == SourcePresence::Present {
+    if let Some(source) = PathsService.join(directory, &Relative(SOURCE.into()))
+        && in_source(entries, &source, &EntryName(MAIN.into())) == SourcePresence::Present
+    {
         bins.extend([(
             TargetName(package.name.0.clone()),
             PathsService.written(&source, &Relative(MAIN.into())),

@@ -21,6 +21,10 @@ use crate::domain::workspaces::fixtures::answering;
 enum Scenario {
     /// A library, a main file, a binary found, an example and a test, all by their place.
     Found,
+    /// A nested package with redundant separators and unrelated files in the repository root.
+    Nested,
+    /// An invalid explicit library path must not trigger implicit library discovery.
+    EscapingLibrary,
     /// A binary declared with a path, the tests left out and the build script named.
     Declared,
     /// A library declared where it is not found.
@@ -47,9 +51,17 @@ fn package(name: &str) -> PackageSection {
     }
 }
 
+fn library(path: &str) -> Section<LibrarySection> {
+    Section::Present(LibrarySection {
+        path: Section::Present(WrittenPath(path.into())),
+        name: Section::Absent,
+    })
+}
+
 fn subject(scenario: Input) -> Value {
-    let (files, manifest, package) = match scenario {
+    let (directory, files, manifest, package) = match scenario {
         Scenario::Found => (
+            "",
             vec![
                 "src/lib.rs",
                 "src/main.rs",
@@ -62,7 +74,23 @@ fn subject(scenario: Input) -> Value {
             Manifest::default(),
             package("p"),
         ),
+        Scenario::Nested => (
+            "nested//",
+            vec!["lib.rs", "main.rs", "src/main.rs", "nested/src/lib.rs"],
+            Manifest::default(),
+            package("nested"),
+        ),
+        Scenario::EscapingLibrary => (
+            "",
+            vec!["src/lib.rs", "src/main.rs"],
+            Manifest {
+                lib: library("../outside.rs"),
+                ..Manifest::default()
+            },
+            package("p"),
+        ),
         Scenario::Declared => (
+            "",
             vec![
                 "src/lib.rs",
                 "tests/it.rs",
@@ -84,23 +112,19 @@ fn subject(scenario: Input) -> Value {
             },
         ),
         Scenario::DeclaredLibrary => (
+            "",
             vec!["lib/mine.rs"],
             Manifest {
-                lib: Section::Present(LibrarySection {
-                    path: Section::Present(WrittenPath("./lib/mine.rs".into())),
-                    name: Section::Absent,
-                }),
+                lib: library("./lib/mine.rs"),
                 ..Manifest::default()
             },
             package("p"),
         ),
         Scenario::NormalizedLibraryPath => (
+            "",
             vec!["src/lib.rs"],
             Manifest {
-                lib: Section::Present(LibrarySection {
-                    path: Section::Present(WrittenPath("src/./nested/../lib.rs".into())),
-                    name: Section::Absent,
-                }),
+                lib: library("src/./nested/../lib.rs"),
                 bins: vec![TargetSection {
                     name: Section::Present(TargetName("escape".into())),
                     path: Section::Present(WrittenPath("../../outside.rs".into())),
@@ -119,7 +143,7 @@ fn subject(scenario: Input) -> Value {
     );
     let found = answering(held, |looking| {
         RustTargetsService.targets_of(
-            &RepoPath(Box::default()),
+            &RepoPath(directory.into()),
             &manifest,
             &package,
             &mut looking.directories,
@@ -137,6 +161,18 @@ fn subject(scenario: Input) -> Value {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("implicit_targets_use_the_normalized_package_source_directory"),
+        word: Word::Succeeds,
+        input: || Scenario::Nested,
+        expect: Expect::Value("nested/src/lib.rs"),
+    },
+    Case {
+        name: CaseName("an_escaping_library_path_does_not_fall_back_to_the_implicit_library"),
+        word: Word::Succeeds,
+        input: || Scenario::EscapingLibrary,
+        expect: Expect::Value("src/main.rs"),
+    },
     Case {
         name: CaseName("targets_are_found_by_their_place"),
         word: Word::Succeeds,
