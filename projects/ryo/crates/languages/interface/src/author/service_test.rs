@@ -89,10 +89,11 @@ fn author_service_composes_all_author_concepts() {
         "decoded formats binary64"
     );
     assert_eq!(
-        AuthorService::files().primary_role_from_manifests(
-            SourcePath::from("pkg/manifest.cfg"),
-            [ManifestName::from("manifest.cfg")].into_iter(),
-        ),
+        super::concepts::files::service::FilesService::new(&instrumentation::Off)
+            .primary_role_from_manifests(
+                SourcePath::from("pkg/manifest.cfg"),
+                [ManifestName::from("manifest.cfg")].into_iter(),
+            ),
         PrimaryFileRole::Configuration,
         "files classifies manifest"
     );

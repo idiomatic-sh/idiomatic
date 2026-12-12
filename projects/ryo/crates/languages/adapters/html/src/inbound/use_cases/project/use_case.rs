@@ -46,7 +46,10 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
                 stringify!(::),
                 stringify!(ProjectContract.primary_role)
             )),
-            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+            || {
+                FilesService::new(&self.instruments)
+                    .primary_role_from_manifests(path, self.manifests().iter().copied())
+            },
         )
     }
 

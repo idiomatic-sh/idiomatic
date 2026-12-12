@@ -63,7 +63,7 @@ impl<I: ryo_language::Instruments> Language for LanguageService<I> {
         manifests: &[ryo_language::ManifestName],
     ) -> ryo_language::PrimaryFileRole {
         ryo_language::Files::primary_role_from_manifests(
-            &ryo_language::FilesService,
+            &ryo_language::FilesService::new(&self.instruments),
             path,
             manifests.iter().copied(),
         )

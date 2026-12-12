@@ -146,7 +146,10 @@ where
                 stringify!(::),
                 stringify!(ProjectContract.primary_role)
             )),
-            || FilesService.primary_role_from_manifests(path, self.manifests().iter().copied()),
+            || {
+                FilesService::new(&self.instruments)
+                    .primary_role_from_manifests(path, self.manifests().iter().copied())
+            },
         )
     }
 

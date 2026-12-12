@@ -32,7 +32,10 @@ impl<I: Instruments> Manifests for ManifestsService<'_, I> {
                 stringify!(::),
                 stringify!(ManifestsService.primary_role)
             )),
-            || FilesService.primary_role_from_manifests(path, self.names().iter().copied()),
+            || {
+                FilesService::new(self.instruments)
+                    .primary_role_from_manifests(path, self.names().iter().copied())
+            },
         )
     }
 }

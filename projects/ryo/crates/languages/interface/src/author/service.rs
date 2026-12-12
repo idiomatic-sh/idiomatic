@@ -4,7 +4,6 @@ use super::concepts::builders::service::BuildersService;
 use super::concepts::decoded::service::DecodedService;
 use super::concepts::element_reads::service::ElementReadsService;
 use super::concepts::expansion_marks::service::ExpansionMarksService;
-use super::concepts::files::service::FilesService;
 use super::concepts::flow::service::FlowService;
 use super::concepts::keys::service::KeysService;
 use super::concepts::names::service::NamesService;
@@ -216,13 +215,6 @@ impl AuthorService {
     #[must_use = "discarding the service drops the ExpansionMarks handle"]
     pub const fn expansion_marks() -> ExpansionMarksService {
         ExpansionMarksService
-    }
-
-    /// Returns the stateless `FilesService`.
-    #[inline]
-    #[must_use = "discarding the service drops the Files handle"]
-    pub const fn files() -> FilesService {
-        FilesService
     }
 
     /// Returns the stateless `FlowService`.

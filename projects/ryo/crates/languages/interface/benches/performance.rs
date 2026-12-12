@@ -6,6 +6,9 @@ mod author_requests;
 /// Adapter for captured connection and language-port requests.
 #[path = "../tests/support/connection/fake.rs"]
 mod connection_fake;
+/// Captured paths for project file classification.
+#[path = "../tests/support/linked/builder.rs"]
+mod file_roles;
 /// Shared language fixture decoder.
 #[path = "../tests/support/language/builder.rs"]
 mod language_capture;
@@ -54,6 +57,9 @@ fn replay() -> Result<(), ReplayError> {
     let subject_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/language");
     let mut suite = Suite::from_env(io::stdout())?;
+    let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_roles");
+    suite.run::<file_roles::FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
+    suite.run::<file_roles::FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;

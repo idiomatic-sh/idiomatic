@@ -1,0 +1,62 @@
+//! Compare complete basenames with otherwise identical suffixes.
+
+use crate::language_capture::check_operation_count;
+use crate::linked_fake::MANIFEST_NAMES;
+use ryo_language::{Files as _, FilesService, PrimaryFileRole, SourcePath};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+
+/// Classify a single path under the same worker binding as a provider.
+pub(crate) struct FileRoleReplay<const MANIFEST: bool>;
+
+impl<const MANIFEST: bool> ReplayCase<RecordingKit> for FileRoleReplay<MANIFEST> {
+    const OPERATION: OperationId = OperationId::new(if MANIFEST {
+        "language.files.manifest"
+    } else {
+        "language.files.suffix"
+    });
+    type Prepared = (String, ComponentKit);
+    type Output<'a> = PrimaryFileRole;
+    type Expected = PrimaryFileRole;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let path = std::str::from_utf8(capture.file("path.txt")?)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let path = path
+            .strip_suffix('\n')
+            .filter(|line| !line.is_empty() && !line.contains('\n'))
+            .ok_or_else(|| ReplayError::new("expected one path"))?;
+        let expected = match capture.file("role.txt")? {
+            b"source\n" => PrimaryFileRole::Source,
+            b"configuration\n" => PrimaryFileRole::Configuration,
+            _ => return Err(ReplayError::new("invalid expected role")),
+        };
+        Ok(Preparation {
+            prepared: (path.to_owned(), kit.at_point("ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests")),
+            expected,
+        })
+    }
+    fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
+        FilesService::new(kit).primary_role_from_manifests(
+            SourcePath::from(path.as_str()),
+            MANIFEST_NAMES.iter().copied(),
+        )
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "primary-role",
+            (actual == *expected).then_some(()).ok_or_else(|| {
+                ReplayError::new(format!("expected {expected:?}, found {actual:?}"))
+            }),
+        );
+    }
+}

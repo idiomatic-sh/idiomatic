@@ -1,0 +1,34 @@
+format = 1
+corpus = "Primary file role, manifest"
+corpus_revision = "ad64317bf23d6873ecce69977abcd00993c97283"
+engine_revision = "ad64317bf23d6873ecce69977abcd00993c97283"
+workload = "Classify a nested repository path against three manifest names."
+producer = "Handwritten basename pair with the file roles specified independently."
+
+[components]
+"language.files.manifest" = "src/author/concepts/files/service.rs"
+
+[entry_clocks]
+"language.files.manifest" = "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
+
+[operations]
+"language.files.manifest" = 1
+
+[expected_outputs]
+"language.files.manifest" = ["primary-role"]
+
+[[points]]
+operation = "language.files.manifest"
+point = "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
+calls = 1
+counts = {}
+
+[[files]]
+path = "path.txt"
+roles = ["input"]
+sha256 = "612ce6be06a437c1807090f383c8f38475db52f2135141b600df1db5092b6ffd"
+
+[[files]]
+path = "role.txt"
+roles = ["expected"]
+sha256 = "97c92cd09223501dccb6832ba25b8f73ed643e218d10eceebaa756a2f661be44"
