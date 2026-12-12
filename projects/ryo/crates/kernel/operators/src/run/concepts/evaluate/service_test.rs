@@ -95,6 +95,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
 
     let mut context = Context {
+        rendered: std::collections::BTreeMap::new(),
         dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
@@ -208,6 +209,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let large_table = TestTable::from_rows(&shape, &large_refs);
 
     let mut context = Context {
+        rendered: std::collections::BTreeMap::new(),
         dictionary: ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };

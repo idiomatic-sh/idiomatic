@@ -162,6 +162,9 @@ pub(crate) trait WorkerCase {
 /// Inputs read from the pre-instrumentation worker.
 #[derive(serde::Deserialize)]
 struct WorkerInput {
+    /// Context-specific outcomes returned by the captured syntax renderer.
+    #[serde(default)]
+    rendered: std::collections::BTreeMap<String, Vec<Option<String>>>,
     /// Full debug representation written by the original typed call.
     call: String,
     /// Contents of the original open source file.
@@ -265,6 +268,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
         )
         .map_err(err)?;
         prepared.context.bytes = input.source.into_bytes();
+        prepared.context.rendered = input.rendered;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -320,10 +324,10 @@ pub(crate) fn historical_worker_replays(
     directory: &std::path::Path,
 ) -> Result<(), ReplayError> {
     macro_rules! worker_case {
-        ($case:ident, $kind:ident, $operation:literal, $capture:literal) => {
+        ($case:ident, $kind:ident, $capture:literal) => {
             struct $case;
             impl WorkerCase for $case {
-                const OPERATION: OperationId = OperationId::new($operation);
+                const OPERATION: OperationId = OperationId::new(concat!("item.", $capture));
                 const KIND: op::OperatorName = op::OperatorName::$kind;
             }
             suite.run::<HistoricalWorkerReplay<$case>>(&Capture::manifest(
@@ -331,92 +335,33 @@ pub(crate) fn historical_worker_replays(
             ))?;
         };
     }
-    worker_case!(ExtendReplay, Extend, "item.extend", "extend");
-    worker_case!(OrderReplay, Order, "item.order", "order");
-    worker_case!(
-        SpanBetweenReplay,
-        SpanBetween,
-        "item.span-between",
-        "span-between"
-    );
-    worker_case!(
-        SpanBoundsReplay,
-        SpanBounds,
-        "item.span-bounds",
-        "span-bounds"
-    );
-    worker_case!(ReplaceReplay, Replace, "item.replace", "replace");
-    worker_case!(
-        GroupCountReplay,
-        GroupCount,
-        "item.group-count",
-        "group-count"
-    );
-    worker_case!(
-        GroupOrdinalReplay,
-        GroupOrdinal,
-        "item.group-ordinal",
-        "group-ordinal"
-    );
-    worker_case!(
-        GroupDigestReplay,
-        GroupDigest,
-        "item.group-digest",
-        "group-digest"
-    );
-    worker_case!(PrefixesReplay, Prefixes, "item.prefixes", "prefixes");
-    worker_case!(WordsReplay, Words, "item.words", "words");
-    worker_case!(RankReplay, Rank, "item.rank", "rank");
-    worker_case!(
-        SourceMatchesReplay,
-        SourceMatches,
-        "item.source-matches",
-        "source-matches"
-    );
-    worker_case!(
-        FitsRenderedReplay,
-        FitsRendered,
-        "item.fits-rendered",
-        "fits-rendered"
-    );
-    worker_case!(GroupMinReplay, GroupMin, "item.group-min", "group-min");
-    worker_case!(GroupMaxReplay, GroupMax, "item.group-max", "group-max");
-    worker_case!(
-        DifferenceReplay,
-        Difference,
-        "item.difference",
-        "difference"
-    );
-    worker_case!(
-        IntersectionReplay,
-        Intersection,
-        "item.intersection",
-        "intersection"
-    );
-    worker_case!(AsOfReplay, AsOf, "item.as-of", "as-of");
-    worker_case!(
-        OrderedMatchReplay,
-        OrderedMatch,
-        "item.ordered-match",
-        "ordered-match"
-    );
-    worker_case!(RowsReplay, Rows, "item.rows", "rows");
-    worker_case!(ClosureReplay, Closure, "item.closure", "closure");
-    worker_case!(CyclesReplay, Cycles, "item.cycles", "cycles");
-    worker_case!(FollowReplay, Follow, "item.follow", "follow");
-    worker_case!(
-        OrderedDfsReplay,
-        OrderedDfs,
-        "item.ordered-dfs",
-        "ordered-dfs"
-    );
-    worker_case!(WorklistReplay, Worklist, "item.worklist", "worklist");
-    worker_case!(
-        SubtreeClassReplay,
-        SubtreeClass,
-        "item.subtree-class",
-        "subtree-class"
-    );
-    worker_case!(BaseReplay, Base, "item.base", "base");
+    worker_case!(ExtendReplay, Extend, "extend");
+    worker_case!(OrderReplay, Order, "order");
+    worker_case!(SpanBetweenReplay, SpanBetween, "span-between");
+    worker_case!(SpanBoundsReplay, SpanBounds, "span-bounds");
+    worker_case!(ReplaceReplay, Replace, "replace");
+    worker_case!(GroupCountReplay, GroupCount, "group-count");
+    worker_case!(GroupOrdinalReplay, GroupOrdinal, "group-ordinal");
+    worker_case!(GroupDigestReplay, GroupDigest, "group-digest");
+    worker_case!(PrefixesReplay, Prefixes, "prefixes");
+    worker_case!(WordsReplay, Words, "words");
+    worker_case!(RankReplay, Rank, "rank");
+    worker_case!(SourceMatchesReplay, SourceMatches, "source-matches");
+    worker_case!(FitsRenderedReplay, FitsRendered, "fits-rendered");
+    worker_case!(GroupMinReplay, GroupMin, "group-min");
+    worker_case!(GroupMaxReplay, GroupMax, "group-max");
+    worker_case!(DifferenceReplay, Difference, "difference");
+    worker_case!(IntersectionReplay, Intersection, "intersection");
+    worker_case!(AsOfReplay, AsOf, "as-of");
+    worker_case!(OrderedMatchReplay, OrderedMatch, "ordered-match");
+    worker_case!(RowsReplay, Rows, "rows");
+    worker_case!(ClosureReplay, Closure, "closure");
+    worker_case!(CyclesReplay, Cycles, "cycles");
+    worker_case!(FollowReplay, Follow, "follow");
+    worker_case!(OrderedDfsReplay, OrderedDfs, "ordered-dfs");
+    worker_case!(WorklistReplay, Worklist, "worklist");
+    worker_case!(SubtreeClassReplay, SubtreeClass, "subtree-class");
+    worker_case!(BaseReplay, Base, "base");
+    worker_case!(RenderSyntaxReplay, RenderSyntax, "render-syntax");
     Ok(())
 }

@@ -326,6 +326,7 @@ impl<I: Instruments> ReplayCase<I> for SelectReplay {
         );
         op::prepare::service::emit(&mut logical, 0_u32.into(), node2, 0_u32.into());
         let mut context = builder::Context {
+            rendered: std::collections::BTreeMap::new(),
             dictionary: ryo_symbols::intern::service::layer(
                 &ryo_symbols::FrozenDictionary::default(),
             ),

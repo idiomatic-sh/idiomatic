@@ -122,6 +122,7 @@ fn work_from_prepared(
             extent: crate::NativeExtent::Filled,
         },
         context: crate::test_worker::Context {
+            rendered: std::collections::BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),
         },

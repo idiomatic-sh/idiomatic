@@ -659,3 +659,18 @@ pub(crate) trait SelectKernel {
     where
         T: TableRead;
 }
+
+/// Execute a single batch against the worker's syntax renderer.
+pub(crate) trait RenderSyntaxKernel {
+    /// Authored node, context and output field.
+    type Arguments;
+    /// Request syntax renderings as a batch, keeping their input row order.
+    fn render_syntax(
+        &self,
+        arguments: &Self::Arguments,
+        input: &impl TableColumns,
+        shape: &Shape,
+        resources: &mut impl Resources,
+        writer: &mut impl ryo_table::TableWrite,
+    ) -> Result<(), OperatorFault>;
+}
