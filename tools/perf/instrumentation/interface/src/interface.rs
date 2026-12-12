@@ -16,6 +16,17 @@ pub trait Instruments: Clone + Send + Sync + 'static {
         self.measure_with_counts(point, &[], operation)
     }
 
+    /// Run a fine-grained operation that only an explicitly interested observer should time.
+    ///
+    /// A shared outer measurement can include millions of such calls. By default the
+    /// operation runs once without opening a span. An observer can override this method
+    /// to measure selected calls at the original caller's source location.
+    #[track_caller]
+    #[inline]
+    fn measure_leaf<T>(&self, _point: PointName, operation: impl FnOnce() -> T) -> T {
+        operation()
+    }
+
     /// Measure a fallible call and report one `Succeeded` or `Failed` outcome.
     ///
     /// # Errors

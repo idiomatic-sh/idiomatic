@@ -70,3 +70,16 @@ fn the_default_instrument_and_its_start_have_no_storage() {
 fn malformed_names_are_refused() {
     let _name = count_literal(&[0xff]);
 }
+
+#[test]
+fn ordinary_observers_run_a_leaf_once_without_opening_a_span() {
+    let observer = Witness::default();
+    let mut calls = 0;
+    let answer = observer.measure_leaf(PointName::from("lookup"), || {
+        calls += 1;
+        Err::<(), _>("missing")
+    });
+    assert_eq!(answer, Err("missing"));
+    assert_eq!(calls, 1);
+    assert!(observer.0.lock().unwrap().is_empty());
+}

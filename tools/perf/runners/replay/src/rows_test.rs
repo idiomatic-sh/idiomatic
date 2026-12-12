@@ -213,3 +213,59 @@ fn a_lent_component_must_enclose_every_recorded_point() {
     };
     assert!(error.to_string().contains("enclose"), "{error}");
 }
+
+#[test]
+fn only_the_selected_leaf_claims_a_clock_and_its_caller() {
+    use instrumentation::{Instruments as _, PointName};
+    let recorder = crate::RecordingKit::default();
+    let lookup = PointName::from("lookup");
+    let other = PointName::from("other");
+    let kit = recorder.at_point("lookup");
+    let mut calls = Vec::new();
+    let answer = kit.measure(other, || {
+        kit.measure_leaf(other, || calls.push("other"));
+        kit.measure_leaf(lookup, || {
+            calls.push("lookup");
+            Err::<(), _>("missing")
+        })
+    });
+    assert_eq!(calls, ["other", "lookup"]);
+    assert_eq!(answer, Err("missing"));
+    let snapshot = recorder.observations().expect("single leaf call");
+    assert_eq!(snapshot.first_entry, Some(file!()));
+    assert!(snapshot.component_elapsed.is_some());
+    assert_eq!(snapshot.points.len(), 1);
+    assert!(
+        snapshot
+            .points
+            .contains_key(&crate::artifacts::RecordedName("lookup".into()))
+    );
+
+    recorder.begin_sample();
+    kit.measure_leaf(other, || ());
+    assert!(recorder.observations().is_err(), "missing selected leaf");
+    recorder.begin_sample();
+    for _ in 0_u8..2 {
+        kit.measure_leaf(lookup, || ());
+    }
+    assert!(recorder.observations().is_err(), "duplicate selected leaf");
+}
+
+#[test]
+fn leaf_does_not_consume_the_enclosing_component_dispatch() {
+    use instrumentation::{Instruments as _, PointName};
+    let recorder = crate::RecordingKit::default();
+    let kit = recorder.component();
+    let answer = kit.measure(PointName::from("parent"), || {
+        kit.measure_leaf(PointName::from("lookup"), || 37_u32)
+    });
+    assert_eq!(answer, 37_u32);
+    let snapshot = recorder.observations().expect("single parent dispatch");
+    assert!(snapshot.component_elapsed.is_some());
+    assert_eq!(snapshot.points.len(), 1);
+    assert!(
+        snapshot
+            .points
+            .contains_key(&crate::artifacts::RecordedName("parent".into()))
+    );
+}

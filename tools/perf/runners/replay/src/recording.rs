@@ -109,6 +109,16 @@ impl Instruments for ComponentKit {
         Some(self.0.enter(point))
     }
 
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        // A row-level call cannot claim its parent's lending dispatch. Only the
+        // explicitly selected point uses the existing single-dispatch checks.
+        if self.1 == Some(point) {
+            self.measure(point, operation)
+        } else {
+            operation()
+        }
+    }
+
     fn measure_result<T, E>(
         &self,
         point: PointName,
