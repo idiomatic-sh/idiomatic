@@ -549,6 +549,22 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
     }
 }
 
+/// Expand a single control query with the chosen production clock.
+fn prepare_control(
+    capture: &Capture,
+    path: &str,
+    prefix: &str,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<PackInput<ryo_replay::ComponentKit>, Vec<String>>, ReplayError> {
+    Ok(Preparation {
+        prepared: PackInput {
+            inputs: crate::suites::kind_check::control_inputs(capture, path)?,
+            expander: ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), kit),
+        },
+        expected: expected_lines(capture, prefix)?,
+    })
+}
+
 /// Resolve an ordered projection with a source index other than zero.
 pub(crate) struct OperatorCallsReplay;
 
@@ -561,22 +577,12 @@ impl ReplayCase<RecordingKit> for OperatorCallsReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        Ok(Preparation {
-            prepared: PackInput {
-                inputs: crate::suites::kind_check::control_inputs(
-                    capture,
-                    "controls/project.ryoql",
-                )?,
-                expander: ExpansionService::new(
-                    CatalogService,
-                    OperatorCatalogService::new(Off),
-                    kit.at_point(
-                        "ryo_plan::expansion::concepts::operators::service::build_operator_call",
-                    ),
-                ),
-            },
-            expected: expected_lines(capture, "PROJECT\t")?,
-        })
+        prepare_control(
+            capture,
+            "controls/project.ryoql",
+            "PROJECT\t",
+            kit.at_point("ryo_plan::expansion::concepts::operators::service::build_operator_call"),
+        )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         expand_pack(state)
@@ -608,5 +614,35 @@ impl ReplayCase<RecordingKit> for OperatorCallsReplay {
             ));
         }
         matches_rows(checks, "ordered-projection", expected, &found);
+    }
+}
+
+/// The repeated columns must resolve to the same call as the single final value.
+pub(crate) struct CallArgumentsReplay;
+
+impl ReplayCase<RecordingKit> for CallArgumentsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.call-arguments");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_control(
+            capture,
+            "controls/repeated.ryoql",
+            "PROJECT\t",
+            kit.at_point("ryo_plan::expansion::concepts::arguments::service::deduplicate_args"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        OperatorCallsReplay::verify(expected, actual, checks);
     }
 }

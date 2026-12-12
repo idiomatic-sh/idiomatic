@@ -1,12 +1,16 @@
 //! Primitive call-argument consumers operating on [`GivenArgs`].
 
+use crate::expansion::concepts::state::service::arg_key_ref;
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, ColumnText, GivenArgPresence, GivenArgs, LoweredArgValue,
 };
 use crate::lower::types::{PlanLoweringError, WrittenText};
+use instrumentation::Instruments;
 use ryo_operators::{
     LiteralText, OptionalColumn, PlanConstant, PlanNumber, StepNumber, WholeNumber,
 };
+use ryo_ryoql::Argument;
+use ryo_ryoql::syntax::service::argument_name_text;
 use ryo_table::ColumnName;
 
 /// Build a [`PlanLoweringError::OperatorArgument`] for `given.operator` and `name`.
@@ -162,5 +166,37 @@ pub(crate) fn take_whole(
         | PlanConstant::List(_)
         | PlanConstant::Map(_)
         | PlanConstant::Absent => Err(arg_err(given, name)),
+    }
+}
+
+/// Resolve repeated names before lowering any call arguments.
+#[derive(Debug)]
+pub(crate) struct CallArguments<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+impl<I: Instruments> CallArguments<I> {
+    /// Bind argument resolution to the expansion service's instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Deduplicate call arguments keeping each name at its first position with its last value.
+    pub(crate) fn deduplicate_args<'a>(&self, arguments: &'a [Argument]) -> Vec<&'a Argument> {
+        let point = concat!(module_path!(), stringify!(::deduplicate_args)).into();
+        self.instruments.measure(point, || {
+            let mut kept: Vec<&Argument> = Vec::with_capacity(arguments.len());
+            for arg in arguments {
+                let arg_name = arg_key_ref(argument_name_text(&arg.name));
+                if let Some(existing) = kept
+                    .iter_mut()
+                    .find(|earlier| arg_key_ref(argument_name_text(&earlier.name)) == arg_name)
+                {
+                    *existing = arg;
+                } else {
+                    kept.push(arg);
+                }
+            }
+            kept
+        })
     }
 }

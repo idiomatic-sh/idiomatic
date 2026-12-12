@@ -14,6 +14,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.call-arguments" = "src/expansion/concepts/arguments/service.rs"
 "plan.expansion.operator-call" = "src/expansion/concepts/operators/service.rs"
 "plan.expansion.rule-scope" = "src/expansion/concepts/state/service.rs"
 "plan.expansion.outputs" = "src/expansion/concepts/pack/service.rs"
@@ -52,6 +53,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.call-arguments" = 1
 "plan.expansion.operator-call" = 1
 "plan.expansion.rule-scope" = 1
 "plan.expansion.outputs" = 1
@@ -141,6 +143,12 @@ sha256 = "01a781fe8d7b7593d92985854e7b96936e6ec53e279fdaf4f91076d2320e8016"
 path = "controls/widen.ryoql"
 roles = ["input"]
 sha256 = "bc71a4e8e66dfe75809af95e2c27e8f48c80edcf784740bbdae477ae246d443a"
+
+# The last columns argument replaces the first.
+[[files]]
+path = "controls/repeated.ryoql"
+roles = ["input"]
+sha256 = "acc2583acf9e4e03861322d9f0d7af2fd01696e3a989e7b2fd02c07c79dccd7e"
 
 # Preserve the requested column order, reversing the relative order in the input.
 [[files]]
@@ -1212,7 +1220,50 @@ point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
 calls = 102
 counts = {}
 
+[[points]]
+operation = "plan.expansion.call-arguments"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 204
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 102
+counts = {}
+
 [expected_outputs]
+"plan.expansion.call-arguments" = ["ordered-projection"]
 "plan.expansion.operator-call" = ["ordered-projection"]
 "plan.expansion.rule-scope" = ["bound-scan"]
 "plan.expansion.outputs" = ["resolved-output"]

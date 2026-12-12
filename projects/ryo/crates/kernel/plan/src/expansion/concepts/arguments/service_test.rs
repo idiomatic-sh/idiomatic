@@ -49,3 +49,31 @@ fn argument_consumers_extract_step_text_column_and_whole() {
     );
     let _missing = take_text(&mut args, ArgKeyRef("absent")).expect_err("absent arg");
 }
+
+#[test]
+fn last_value_replaces_the_first_argument_without_changing_its_position() {
+    use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
+    use crate::expansion::concepts::arguments::service::CallArguments;
+    use ryo_ryoql::parse::service::program;
+    use ryo_ryoql::{Expression, RuleProgram};
+    let pack = single_pack(
+        "r0",
+        "let result = project(columns=[\"id\"], from=source, columns=[\"file\", \"span\"]); emit result subject file key(span);",
+    );
+    let RuleProgram::Parsed(parsed) = &pack.rules[0].program else {
+        panic!("expected parsed root")
+    };
+    let Expression::Call(call) = &program(parsed).steps[0].expression else {
+        panic!("expected projection")
+    };
+    let log = TestEventLog::default();
+    let owner = CallArguments::new(log.clone());
+    let point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args";
+    assert_eq!(count_enters(&log.events(), point), 0);
+    assert_eq!(
+        owner.deduplicate_args(&call.arguments),
+        vec![&call.arguments[2], &call.arguments[1]]
+    );
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
+}

@@ -1,5 +1,6 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
 
+use crate::expansion::concepts::arguments::service::CallArguments;
 use crate::expansion::concepts::filters::service::{
     lower_constant, lower_select_condition, lower_selected_columns,
 };
@@ -21,8 +22,7 @@ use crate::expansion::concepts::state::types::{
     StepBinding, StepLen, UnboundStepKind,
 };
 use crate::expansion::concepts::statements::service::{
-    build_fragment_scope, deduplicate_args, lookup_fragment, lower_fragment_parameters,
-    require_named_arg,
+    build_fragment_scope, lookup_fragment, lower_fragment_parameters, require_named_arg,
 };
 use crate::expansion::constants::{ARG_FROM, ARG_LEFT, ARG_RIGHT, RELATION_ARGUMENTS};
 use crate::expansion::interface::{Expand, ExpandRequest};
@@ -160,6 +160,8 @@ pub struct ExpansionService<C, O, I> {
     scopes: RuleScopes<I>,
     /// Build typed invocations after resolving inputs.
     calls: OperatorCalls<I>,
+    /// Select the last value of each named argument.
+    arguments: CallArguments<I>,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
@@ -175,6 +177,7 @@ where
     pub fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,
+            arguments: CallArguments::new(instruments.clone()),
             calls: OperatorCalls::new(instruments.clone()),
             scopes: RuleScopes::new(instruments.clone()),
             outputs: PackOutputs::new(instruments.clone()),
@@ -648,7 +651,7 @@ where
             );
         }
         let is_rows = matches!(op_lookup, OperatorLookup::Named(OperatorName::Rows));
-        let deduped = deduplicate_args(&call.arguments);
+        let deduped = self.arguments.deduplicate_args(&call.arguments);
         let mut lowered_args = Vec::with_capacity(deduped.len());
         let mut written_inputs = Vec::new();
         for arg in deduped {

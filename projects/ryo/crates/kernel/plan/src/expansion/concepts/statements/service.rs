@@ -1,4 +1,4 @@
-//! Pure statement lowering helpers: argument deduplication, fragment lookup, and fragment scoping.
+//! Pure statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
 
 use crate::expansion::concepts::filters::service::lower_constant;
 use crate::expansion::concepts::state::service::{
@@ -56,23 +56,6 @@ pub(crate) fn lower_fragment_parameters(
         values.push(value);
     }
     Ok(values)
-}
-
-/// Deduplicate call arguments keeping each name at its first position with its last value.
-pub(crate) fn deduplicate_args(arguments: &[Argument]) -> Vec<&Argument> {
-    let mut kept: Vec<&Argument> = Vec::with_capacity(arguments.len());
-    for arg in arguments {
-        let arg_name = arg_key_ref(argument_name_text(&arg.name));
-        if let Some(existing) = kept
-            .iter_mut()
-            .find(|earlier| arg_key_ref(argument_name_text(&earlier.name)) == arg_name)
-        {
-            *existing = arg;
-        } else {
-            kept.push(arg);
-        }
-    }
-    kept
 }
 
 /// Resolve an imported fragment by exact module id or final path stem.

@@ -94,6 +94,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::expansion::PackOutputsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::RuleScopesReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::OperatorCallsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::expansion::CallArgumentsReplay>(&subject_dir)?;
     suite.finish()
 }
 
