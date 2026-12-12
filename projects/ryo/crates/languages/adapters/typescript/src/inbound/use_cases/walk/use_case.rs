@@ -62,9 +62,9 @@ pub(crate) fn blocks_to_stretches<'a>(
         .collect()
 }
 
-/// Helper converting borrowed source bytes to `Markup` for an embedded adapter.
-pub(crate) fn markup_of(source: ByteSlice<'_>) -> Markup<'_> {
-    Markup(std::str::from_utf8(<&[u8]>::from(source)).unwrap_or_default())
+/// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
+pub(crate) fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
+    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
 }
 
 /// Collaborators lent together when the visitor requests project notes.

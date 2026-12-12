@@ -75,10 +75,16 @@ impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
         source: ByteSlice<'a>,
     ) -> Option<Vec<Stretch<'a>>> {
         if self.vue.claims(path) == Recognition::Reads {
-            return Some(blocks_to_stretches(&self.vue.blocks(markup_of(source))));
+            return Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.vue.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            });
         }
         if self.svelte.claims(path) == Recognition::Reads {
-            return Some(blocks_to_stretches(&self.svelte.blocks(markup_of(source))));
+            return Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.svelte.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            });
         }
         None
     }
