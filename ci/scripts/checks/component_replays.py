@@ -144,17 +144,22 @@ def captures(directory, selected=None):
     return components
 
 
+def manifests(directory):
+    """Read each declared fixture once, preserving the runner's raw manifest identity."""
+    fixture_dir = directory / "tests/fixtures"
+    for manifest in sorted(fixture_dir.rglob("case.toml")):
+        raw = manifest.read_bytes()
+        yield manifest, sha256(raw).hexdigest(), tomllib.loads(raw.decode())
+
+
 def inventory(directory, selected=None):
     """Separate component captures from workflow answers in one pass over the manifests."""
     workflows = defaultdict(Counter)
     operations = defaultdict(dict)
     sources = {}
     fixture_dir = directory / "tests/fixtures"
-    for manifest in sorted(fixture_dir.rglob("case.toml")):
-        raw = manifest.read_bytes()
-        capture = tomllib.loads(raw.decode())
+    for manifest, digest, capture in manifests(directory):
         components = capture.get("components", {})
-        digest = sha256(raw).hexdigest()
         for operation in capture.get("operations", {}):
             if operation not in components and (not selected or operation == selected):
                 workflows[operation][digest] += 1

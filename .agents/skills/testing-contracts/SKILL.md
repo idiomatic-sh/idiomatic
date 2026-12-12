@@ -13,7 +13,7 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 | Integration | Exercise public workflows end to end. Use compile-fail cases for type restrictions and the pinned native tool for benchmark parity. |
 | Performance | Check allocation and operation counts, then compare CPU, wall time and peak memory on matched workloads. Confirm component gains end to end. |
 
-**Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Mutate a value while preserving counts and prove the verifier rejects it.
+**Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Implement `Counterexample` on the decoded reference. Run `python3 ci/scripts/checks/replay_audit.py` to verify every capture rejects a wrong answer. Preserve counts where possible.
 
 **Enforcement.** Tastemaker discovers production roles and checks each manifest. The runner rejects missing comparisons before reporting timings. CI compares output coverage to the PR base. A name alone cannot establish that a comparison is meaningful.
 

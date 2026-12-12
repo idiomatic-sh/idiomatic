@@ -21,6 +21,18 @@ the earlier reference image, identified in the manifest by `table_capture_sha256
 away, so its reported interval includes the sampler's own cost. Table's crate-local workload measures the index construction.
 A manifest's point may declare `outcomes = { name = count }`; an omitted outcome map expects none.
 
+## Challenge the verifier
+
+Run `python3 ci/scripts/checks/replay_audit.py` from the repository root. Use
+`--package idiomatic-sh-ryo-ryoql --case ryoql.check` for a focused run.
+
+Each operation and capture must first pass every declared comparison and point check.
+The runner then restores the inputs, runs production code again and changes one decoded
+reference value outside the timed path. The verifier must repeat the same checks and
+reject the change in at least one of them. Changing a row can leave its count intact.
+A passing audit demonstrates one rejected wrong answer per capture. It cannot establish
+the provenance of the reference or sensitivity to every wrong field.
+
 ## Read a result
 
 Each `CHECK` line contains five tab-separated fields. Read the status, operation, requirement and details after `CHECK`. A named oracle compares one property of the result with an independent expectation. The sample number identifies the replay to reproduce. For example, the symbols replay reports two distinct checks:
