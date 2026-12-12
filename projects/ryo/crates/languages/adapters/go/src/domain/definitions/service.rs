@@ -9,7 +9,7 @@ use super::interface::Definitions;
 use super::types::{
     Annotation, Assignment, Declaration, DeclarationShape, Defined, Meaning, NameSpelling,
 };
-use crate::domain::assignments::interface::Assignments as _;
+use crate::domain::assignments::interface::{Assignments as _, WriteStatements as _};
 use crate::domain::assignments::service::AssignmentsService;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames as _;
@@ -154,18 +154,22 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
                 stringify!(::),
                 stringify!(DefinitionsService.assigns_rows)
             )));
-        for wanted in [Kind::Node(Node::AssignStmt), Kind::Node(Node::ValueSpec)] {
-            for &at in tree.table.ids_of_kind(kind_bits(wanted)) {
-                for assigned in self.assignments(tree, at) {
-                    rows.write(ryo_language::AssignsRow {
-                        occurrence: node_cell(tree, at),
-                        binding: node_cell(tree, assigned.binding),
-                        value: node_cell(tree, assigned.value),
-                        owner: ScopesService.owner(tree, at),
-                        file: tree.file,
-                        span: span_of(tree, assigned.value),
-                    });
-                }
+        AssignmentsService
+            .writer(self.instruments)
+            .statement_rows(tree, rows);
+        for &at in tree
+            .table
+            .ids_of_kind(kind_bits(Kind::Node(Node::ValueSpec)))
+        {
+            for assigned in self.initializers(tree, at) {
+                rows.write(ryo_language::AssignsRow {
+                    occurrence: node_cell(tree, at),
+                    binding: node_cell(tree, assigned.binding),
+                    value: node_cell(tree, assigned.value),
+                    owner: ScopesService.owner(tree, at),
+                    file: tree.file,
+                    span: span_of(tree, assigned.value),
+                });
             }
         }
         self.instruments.leave(mark, &[]);
@@ -421,31 +425,17 @@ impl<I: ryo_language::Instruments> Definitions for DefinitionsService<'_, I> {
         fields.chain(specs)
     }
 
-    fn assignments<'a>(
+    fn initializers<'a>(
         &self,
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Assignment> + 'a {
-        let plain = AssignmentsService
-            .operator(tree, at)
-            .is_some_and(|each| matches!(each.token, Token::Assign | Token::Define));
-        let from_statement = (plain && kind(tree, at) == Kind::Node(Node::AssignStmt)).then(|| {
-            AssignmentsService
-                .left(tree, at)
-                .zip(AssignmentsService.right(tree, at))
-        });
         let assign = token(tree, at, Token::Assign);
-        let from_spec = (kind(tree, at) == Kind::Node(Node::ValueSpec)).then(|| {
-            SpecsService
-                .names(tree, at)
-                .zip(nodes(tree, at).skip_while(move |each| {
-                    assign.is_none_or(|assign| before(tree, *each, assign) == SiblingOrder::Before)
-                }))
-        });
-        from_statement
-            .into_iter()
-            .flatten()
-            .chain(from_spec.into_iter().flatten())
+        SpecsService
+            .names(tree, at)
+            .zip(nodes(tree, at).skip_while(move |each| {
+                assign.is_none_or(|assign| before(tree, *each, assign) == SiblingOrder::Before)
+            }))
             .filter(move |(binding, value)| {
                 kind(tree, *binding) == Kind::Node(Node::Ident)
                     && GoNamesService.string_token(tree, *value).is_some()

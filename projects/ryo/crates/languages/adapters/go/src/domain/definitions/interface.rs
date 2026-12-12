@@ -50,8 +50,8 @@ pub(crate) trait Definitions {
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Annotation> + 'a;
-    /// Iterates string-literal assignments at `at`.
-    fn assignments<'a>(
+    /// Iterates string-literal declaration initializers at `at`.
+    fn initializers<'a>(
         &self,
         tree: &'a WalkedTree<'_>,
         at: Position,

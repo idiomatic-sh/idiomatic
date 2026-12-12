@@ -190,6 +190,7 @@ fn check_file_demands() -> Result<(), String> {
     )?;
     check_batches(b"package p\n", go_names, [0; 4])?;
     check_directives()?;
+    check_statements()?;
     check_locations()?;
     let lookups = [
         (
@@ -215,6 +216,21 @@ fn check_file_demands() -> Result<(), String> {
     )?;
     check_batches(b"package p\n", lookups, [1, 0, 0])?;
     Ok(())
+}
+
+/// One statement batch nested inside each whole assignment stream, even with only initializers.
+fn check_statements() -> Result<(), String> {
+    let statements = [(
+        ryo_language::Relation::Assigns,
+        "ryo_go::domain::assignments::service::StatementWriter.statement_rows",
+        "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows",
+    )];
+    check_batches(
+        b"package p\nfunc f(){ a,b := 1, \"x\"; b = \"y\"; a += 3 }\n",
+        statements,
+        [2],
+    )?;
+    check_batches(b"package p\nvar a = \"x\"\n", statements, [1])
 }
 
 /// All 67 pinned syntax elements must be projected on full and keyed reads.

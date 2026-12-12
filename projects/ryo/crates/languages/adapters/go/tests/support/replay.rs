@@ -187,6 +187,7 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
 fn register_file_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         DefinesRows as Defines at "ryo_go::domain::definitions::service::DefinitionsService.defines_rows" => ("rows.defines", "defines", "input.go"),
+        AssignmentStatements as Assigns at "ryo_go::domain::assignments::service::StatementWriter.statement_rows" => ("assignments.statements", "assigns", "input.go"),
         AssignsRows as Assigns at "ryo_go::domain::definitions::service::DefinitionsService.assigns_rows" => ("rows.assigns", "assigns", "input.go"),
         AnnotatesRows as Annotates at "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows" => ("rows.annotates", "annotates", "input.go"),
         FunctionRows as Function at "ryo_go::domain::signatures::service::SignatureWriter.function_rows" => ("rows.function", "function", "input.go"),

@@ -35,6 +35,14 @@ fn assigns(token: Token) -> Option<Token> {
 }
 
 impl Assignments for AssignmentsService {
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::StatementWriter<'i, I>;
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::StatementWriter { instruments }
+    }
+
     fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator> {
         tokens(tree, at)
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
@@ -66,5 +74,59 @@ impl Assignments for AssignmentsService {
         nodes(tree, at).filter(move |each| {
             stop.is_some_and(|stop| before(tree, stop, *each) == SiblingOrder::Before)
         })
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::WriteStatements
+    for super::types::StatementWriter<'_, I>
+{
+    fn statement_rows(
+        &self,
+        tree: &WalkedTree<'_>,
+        rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
+    ) {
+        use crate::domain::go_names::interface::GoNames as _;
+        use crate::domain::go_names::service::GoNamesService;
+        use crate::domain::scopes::interface::Scopes as _;
+        use crate::domain::scopes::service::ScopesService;
+        use crate::domain::syntax::service::{kind_bits, node_cell, span_of};
+        use ryo_language::TreeRead as _;
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StatementWriter.statement_rows)
+            )));
+        for &at in tree
+            .table
+            .ids_of_kind(kind_bits(Kind::Node(Node::AssignStmt)))
+        {
+            if !AssignmentsService
+                .operator(tree, at)
+                .is_some_and(|each| matches!(each.token, Token::Assign | Token::Define))
+            {
+                continue;
+            }
+            for (binding, value) in AssignmentsService
+                .left(tree, at)
+                .zip(AssignmentsService.right(tree, at))
+            {
+                if kind(tree, binding) != Kind::Node(Node::Ident)
+                    || GoNamesService.string_token(tree, value).is_none()
+                {
+                    continue;
+                }
+                rows.write(ryo_language::AssignsRow {
+                    occurrence: node_cell(tree, at),
+                    binding: node_cell(tree, binding),
+                    value: node_cell(tree, value),
+                    owner: ScopesService.owner(tree, at),
+                    file: tree.file,
+                    span: span_of(tree, value),
+                });
+            }
+        }
+        self.instruments.leave(start, &[]);
     }
 }
