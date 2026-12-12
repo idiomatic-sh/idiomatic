@@ -102,7 +102,6 @@ fn subject(ask: Input) -> Value {
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::EmptyRoot => {
-            check(&adapter);
             let elements = elements_of(&adapter, "");
             let first = elements
                 .first()
@@ -281,5 +280,9 @@ fn check_piggybacked_semantics(
 
 #[test]
 fn succeeds() {
+    let adapter = SyntaxOxcParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    };
+    check(&adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

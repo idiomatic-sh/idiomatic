@@ -259,22 +259,17 @@ fn reports(text: &str, dialect: Dialect) -> String {
 /// Evaluates one `Given` scenario and returns the full owned string.
 fn evaluate(given: Input) -> Result<String, Failure> {
     match given {
-        Given::Tree(text) => {
-            check(&SyntaxJsoncParserAdapter {
+        Given::Tree(text) => Ok(elements_of(
+            &SyntaxJsoncParserAdapter {
                 instruments: crate::fixtures::contract::QuietKit,
-            });
-            Ok(elements_of(
-                &SyntaxJsoncParserAdapter {
-                    instruments: crate::fixtures::contract::QuietKit,
-                },
-                text,
-                Dialect::Jsonc,
-            )
-            .iter()
-            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-            .collect::<Vec<_>>()
-            .join(" "))
-        }
+            },
+            text,
+            Dialect::Jsonc,
+        )
+        .iter()
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+        .collect::<Vec<_>>()
+        .join(" ")),
         Given::Reports(text, dialect) => Ok(reports(text, dialect)),
         Given::Standard(text, dump) => {
             Ok(against(text.as_bytes(), Dialect::Strict, dump).unwrap_or_default())
@@ -327,5 +322,8 @@ fn subject(given: Input) -> Result<&'static str, Failure> {
 
 #[test]
 fn succeeds() {
+    check(&SyntaxJsoncParserAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+    });
     run(CASES, Word::Succeeds, subject);
 }
