@@ -109,6 +109,7 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     );
     suite.run::<suites::form::EncodeReplay>(&project)?;
     suite.run::<suites::form::ProjectReplay>(&project)?;
+    suite.run::<suites::form::PartialReplay>(&project)?;
     let schemas = ryo_replay::Capture::manifest(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schemas/bind"),
     );

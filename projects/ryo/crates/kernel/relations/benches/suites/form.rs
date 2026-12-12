@@ -311,31 +311,7 @@ impl ReplayCase<RecordingKit> for ProjectReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check_length(capture, Self::OPERATION, 1)?;
-        let (file, report) = lines(capture, "input.capture")?
-            .nth(1)
-            .and_then(|row| row.split_once(' '))
-            .ok_or_else(|| ReplayError::new("missing partial"))?;
-        let file = file
-            .parse::<u32>()
-            .map_err(|error| ReplayError::new(error.to_string()))?;
-        let batch = Batch {
-            row: Some(dependency(capture)?),
-            file: file.into(),
-            report: report.to_owned(),
-        };
-        let kit = kit.at_point("relations.form.project");
-        let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit);
-        let expected = lines(capture, "expected.capture")?
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        if expected.len() != 2 {
-            return Err(ReplayError::new("expected one row and one report"));
-        }
-        Ok(Preparation {
-            prepared: (projector, batch, Sink(Vec::with_capacity(2))),
-            expected,
-        })
+        project_input(capture, &kit, Self::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.0.project_rows(&mut state.1, &mut state.2);
@@ -359,4 +335,64 @@ impl ReplayCase<RecordingKit> for ProjectReplay {
         };
         verdict(checks, "ordered-row-and-partial", matched);
     }
+}
+
+/// Measure file-scoped delivery independently of encoding and batch preparation.
+pub(crate) struct PartialReplay;
+impl ReplayCase<RecordingKit> for PartialReplay {
+    const OPERATION: OperationId = OperationId::new("relations.row_writer.partial");
+    type Prepared = <ProjectReplay as ReplayCase<RecordingKit>>::Prepared;
+    type Expected = Vec<String>;
+    type Output<'a> = &'a [Event];
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        project_input(capture, &kit, Self::OPERATION)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        ProjectReplay::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        ProjectReplay::verify(expected, actual, checks);
+    }
+}
+
+/// The batch and partial selectors share an exact row, scope and diagnostic reference.
+fn project_input(
+    capture: &Capture,
+    kit: &RecordingKit,
+    operation: OperationId,
+) -> Result<
+    Preparation<<ProjectReplay as ReplayCase<RecordingKit>>::Prepared, Vec<String>>,
+    ReplayError,
+> {
+    check_length(capture, operation, 1)?;
+    let (file, report) = lines(capture, "input.capture")?
+        .nth(1)
+        .and_then(|row| row.split_once(' '))
+        .ok_or_else(|| ReplayError::new("missing partial"))?;
+    let file = file
+        .parse::<u32>()
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let batch = Batch {
+        row: Some(dependency(capture)?),
+        file: file.into(),
+        report: report.to_owned(),
+    };
+    let kit = kit.at_point(<&str>::from(operation));
+    let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit);
+    let expected = lines(capture, "expected.capture")?
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if expected.len() != 2 {
+        return Err(ReplayError::new("expected one row and one report"));
+    }
+    Ok(Preparation {
+        prepared: (projector, batch, Sink(Vec::with_capacity(2))),
+        expected,
+    })
 }

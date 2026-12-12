@@ -198,6 +198,7 @@ use crate::cells::interface::EncodeRow;
 use crate::cells::interface::{EncodedRows, ProjectRows, TypedBatch};
 use crate::cells::types::FileId;
 use crate::row_writer::interface::Rows;
+use crate::row_writer::service::ReportWriter;
 use crate::row_writer::types::ReportScope;
 use crate::row_writer::types::{Missing, ReportText};
 
@@ -231,7 +232,7 @@ impl<E: EncodeRow, I: instrumentation::Instruments> ProjectRows for TypedBatchPr
         self.instruments.measure(ProjectionPoint::Batch.into(), || {
             batch.drain(&mut Projection {
                 encoder: &self.encoder,
-                out,
+                out: &mut ReportWriter::new(out, &self.instruments),
             });
         });
     }

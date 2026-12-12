@@ -74,7 +74,11 @@ use crate::{CellsService, FileId, Missing, ReportText, RowWriter, Rows};
 struct Batch;
 impl TypedBatch for Batch {
     fn drain(&mut self, out: &mut impl RowWriter) {
-        Rows::<FilesystemLineCountRow>::partial(out, "missing".into(), Missing::Any);
+        Rows::<FilesystemLineCountRow>::partial(
+            out,
+            "missing".into(),
+            Missing::Kind("generated".into()),
+        );
         out.write(FilesystemLineCountRow {
             path: 4_u32.into(),
             lines: 19_i64.into(),
@@ -109,10 +113,15 @@ impl EncodedRows for Sink {
         missing: Missing,
     ) {
         assert_eq!(relation, Relation::FilesystemLineCount);
-        assert_eq!(missing, Missing::Any);
         let file = match scope {
-            ReportScope::Project => None,
-            ReportScope::File(id) => Some(u32::from(id)),
+            ReportScope::Project => {
+                assert_eq!(missing, Missing::Kind("generated".into()));
+                None
+            }
+            ReportScope::File(id) => {
+                assert_eq!(missing, Missing::Any);
+                Some(u32::from(id))
+            }
         };
         self.0.push(format!("{file:?} {}", <&str>::from(report)));
     }
@@ -133,7 +142,8 @@ fn typed_batches_preserve_partial_scope_and_row_order() {
     assert_eq!(direct.0, sink.0);
     let snapshot = kit.snapshot().expect("batch completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points.len(), 2);
+    assert_eq!(points["relations.row_writer.partial"].calls, 2);
+    assert_eq!(points.len(), 3);
     assert_eq!(points["relations.cells.encode-row"].calls, 2);
     assert_eq!(points["relations.form.project"].calls, 1);
 }
