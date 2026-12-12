@@ -15,6 +15,7 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
 [components]
+"ryoql.call-tokens" = "src/query_tokens/service.rs"
 "ryoql.expression" = "src/query_syntax/service.rs"
 "ryoql.emit-line" = "src/program_line/service.rs"
 "ryoql.identities" = "src/program/service.rs"
@@ -34,6 +35,7 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.call-tokens" = 1
 "ryoql.expression" = 1
 "ryoql.emit-line" = 1
 "ryoql.identities" = 1
@@ -2103,7 +2105,128 @@ point = "ryo_ryoql::query_syntax::service::expression"
 calls = 222
 counts = {}
 
+[[points]]
+operation = "ryoql.call-tokens"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.root"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 89
+counts = {}
+
+[[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 164
+counts = {}
+
+[[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 164
+counts = {}
+
+[[points]]
+operation = "ryoql.syntax.read"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 30
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.program_text"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 30
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
+[[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 97
+counts = {}
+
 [expected_outputs]
+"ryoql.call-tokens" = ["written-call-expression"]
 "ryoql.expression" = ["written-call-expression"]
 "ryoql.emit-line" = ["written-emit-subject-key-range"]
 "ryoql.identities" = ["step-identities"]

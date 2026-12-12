@@ -74,6 +74,12 @@ point = "ryo_ryoql::query_syntax::service::expression"
 calls = 15
 counts = {}
 
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryo_ryoql::query_tokens::service::call"
+calls = 5
+counts = {}
+
 [expected_outputs]
 "ryoql.syntax_path" = ["syntax-path-desugaring-equivalence", "syntax-path-fragment-parameter", "syntax-path-text-source-and-chaining"]
 

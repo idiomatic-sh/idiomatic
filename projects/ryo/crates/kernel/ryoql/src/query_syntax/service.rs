@@ -6,7 +6,7 @@ use crate::query_syntax::types::{
 };
 use crate::query_tokens::service::token_span;
 use crate::query_tokens::service::{
-    call, column_reference, function, keyword, mark, name_or_string, number, operand, quoted,
+    CallReader, column_reference, function, keyword, mark, name_or_string, number, operand, quoted,
     string, word,
 };
 use crate::query_tokens::types::{StepIdentified, StepName};
@@ -33,7 +33,12 @@ impl<'i, I: Instruments> ExpressionReader<'i, I> {
     pub(crate) fn expression(&self, input: &mut LocatingSlice<&'_ str>) -> ModalResult<Expression> {
         let point = concat!(module_path!(), stringify!(::expression)).into();
         self.instruments.measure(point, || {
-            alt((select.map(Expression::Select), call.map(Expression::Call))).parse_next(input)
+            alt((
+                select.map(Expression::Select),
+                (|cursor: &mut LocatingSlice<&str>| CallReader::new(self.instruments).call(cursor))
+                    .map(Expression::Call),
+            ))
+            .parse_next(input)
         })
     }
 }

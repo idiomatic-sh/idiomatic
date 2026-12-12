@@ -4,6 +4,7 @@ use crate::query_syntax::types::{
 };
 use crate::query_tokens::types::{QuerySpan, WrittenLiteral, WrittenParameter};
 use crate::syntax::constants::{Keyword, Mark, keyword_text, mark_text};
+use instrumentation::Instruments;
 
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_relations::Integer;
@@ -75,24 +76,38 @@ pub(crate) fn column_reference(input: &mut LocatingSlice<&'_ str>) -> ModalResul
     })
 }
 
-/// `name(argument=value, ...)`.
-pub(crate) fn call(input: &mut LocatingSlice<&'_ str>) -> ModalResult<Call> {
-    let ((name, arguments), span) = (
-        terminated(word, (multispace0, '(', multispace0)),
-        terminated(
-            separated(0.., argument, (multispace0, ',', multispace0)),
-            (multispace0, opt((',', multispace0)), ')'),
-        ),
-    )
-        .with_span()
-        .parse_next(input)?;
-    Ok(Call {
-        name: crate::program::service::owned::<crate::syntax::types::OperationName>(Box::from(
-            name.0,
-        )),
-        arguments,
-        span: token_span(span),
-    })
+/// Parse a named call and its ordered arguments.
+pub(crate) struct CallReader<'i, I> {
+    /// Instruments supplied by the syntax reader.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> CallReader<'i, I> {
+    /// Borrow the syntax reader's instruments for this document.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+    /// `name(argument=value, ...)`.
+    pub(crate) fn call(&self, input: &mut LocatingSlice<&'_ str>) -> ModalResult<Call> {
+        let point = concat!(module_path!(), stringify!(::call)).into();
+        self.instruments.measure(point, || {
+            let ((name, arguments), span) = (
+                terminated(word, (multispace0, '(', multispace0)),
+                terminated(
+                    separated(0.., argument, (multispace0, ',', multispace0)),
+                    (multispace0, opt((',', multispace0)), ')'),
+                ),
+            )
+                .with_span()
+                .parse_next(input)?;
+            Ok(Call {
+                name: crate::program::service::owned::<crate::syntax::types::OperationName>(
+                    Box::from(name.0),
+                ),
+                arguments,
+                span: token_span(span),
+            })
+        })
+    }
 }
 
 /// One named argument of a call, `name = value` or `name: value`.

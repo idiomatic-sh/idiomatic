@@ -136,7 +136,12 @@ fn misread(name: &str, text: &str) -> usize {
         "operand" => whole(crate::query_tokens::service::operand, text),
         "function" => whole(crate::query_tokens::service::function, text),
         "column_reference" => whole(crate::query_tokens::service::column_reference, text),
-        "call" => whole(crate::query_tokens::service::call, text),
+        "call" => whole(
+            |input: &mut LocatingSlice<&str>| {
+                crate::query_tokens::service::CallReader::new(&instrumentation::Off).call(input)
+            },
+            text,
+        ),
         "argument" => whole(crate::query_tokens::service::argument, text),
         "value" => whole(crate::query_tokens::service::value, text),
         "parameter" => whole(crate::query_tokens::service::parameter, text),
