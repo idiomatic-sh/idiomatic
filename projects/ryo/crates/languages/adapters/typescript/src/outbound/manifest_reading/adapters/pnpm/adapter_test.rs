@@ -2,6 +2,8 @@
 use super::adapter::ManifestReadingPnpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::fixtures::contract::check;
+use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use ryo_language::{FilePath, ManifestFile, ManifestText};
 type Input = ();
 type Value = ();
 type Failure = ();
@@ -14,10 +16,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&ManifestReadingPnpmAdapter::new(
-            crate::fixtures::contract::QuietKit,
-            Vec::new(),
-        ));
+        let adapter =
+            ManifestReadingPnpmAdapter::new(crate::fixtures::contract::QuietKit, Vec::new());
+        check(&adapter);
+        let read = |text: &str| {
+            adapter.declared(&ManifestFile {
+                path: FilePath::from("pnpm-workspace.yaml".to_owned()),
+                text: ManifestText::from(text.to_owned()),
+            })
+        };
+        for empty in ["", "null", "# a comment"] {
+            assert_eq!(
+                read(empty).expect("empty workspace"),
+                crate::domain::packages::types::Declared::default()
+            );
+        }
+        let _refusal = read("packages: [").expect_err("malformed YAML");
         Ok(())
     });
 }

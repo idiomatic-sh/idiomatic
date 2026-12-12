@@ -130,7 +130,7 @@ fn overrides_of(
             OverrideSchema::Nested { own } => own.map(|spec| (key, spec)),
         })
         .chain(resolutions)
-        .chain(pnpm.unwrap_or_default().overrides);
+        .chain(pnpm.into_iter().flat_map(|settings| settings.overrides));
     for (key, spec) in written {
         if let Some(name) = CatalogsService.overridden(Binding(&key.0)) {
             let _: &mut Version = found.entry(name).or_insert(Version(spec.0.into()));
