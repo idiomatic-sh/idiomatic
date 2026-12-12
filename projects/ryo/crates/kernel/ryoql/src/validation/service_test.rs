@@ -2,7 +2,7 @@
 
 use super::errors::ValidationError;
 use super::service::{
-    DeclaredRelationStatus, check_conditions, check_declared_relation, check_program_outputs,
+    DeclaredRelationStatus, OutputValidation, check_conditions, check_declared_relation,
     check_required_arguments, check_step,
 };
 use super::types::Known;
@@ -98,7 +98,14 @@ fn missing_emit_step_keeps_name_and_span() {
         span: fixture_span(),
         observations: &[],
     };
-    let error = check_program_outputs(&program, &known).expect_err("missing emit step is refused");
+    let kit = instrumentation::recording::Recorder::default();
+    let error = OutputValidation::new(&kit)
+        .check_program_outputs(&program, &known)
+        .expect_err("missing emit step is refused");
+    let snapshot = kit.snapshot().expect("balanced output validation");
+    let thread = &snapshot.threads[&std::thread::current().id()];
+    let point = &thread.points["ryo_ryoql::validation::service::check_program_outputs"];
+    assert_eq!(point.calls, 1);
     assert!(
         matches!(error, ValidationError::UnknownStep { name, span } if crate::program::service::spelling(&name) == "rows" && span == fixture_span())
     );
@@ -136,7 +143,9 @@ fn blank_observation_keeps_span() {
         span: fixture_span(),
         observations: &[],
     };
-    let error = check_program_outputs(&program, &known).expect_err("blank observation is refused");
+    let error = OutputValidation::new(&Off)
+        .check_program_outputs(&program, &known)
+        .expect_err("blank observation is refused");
     assert!(matches!(error, ValidationError::BlankObservation { span } if span == fixture_span()));
 }
 
@@ -156,8 +165,9 @@ fn duplicate_observation_keeps_name_and_span() {
         span: fixture_span(),
         observations: &[],
     };
-    let error =
-        check_program_outputs(&program, &known).expect_err("duplicate observation is refused");
+    let error = OutputValidation::new(&Off)
+        .check_program_outputs(&program, &known)
+        .expect_err("duplicate observation is refused");
     assert!(
         matches!(error, ValidationError::DuplicateObservation { name, span } if crate::program::service::spelling(&name) == "exported" && span == fixture_span())
     );

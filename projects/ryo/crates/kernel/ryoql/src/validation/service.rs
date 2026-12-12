@@ -8,6 +8,7 @@ use crate::program::service::{identity_of, spelling};
 use crate::program::types::{ParameterDeclaration, WrittenProgram};
 use crate::query_syntax::types::{ArgumentValue, Call, Condition, Filter, WrittenOperand};
 use crate::query_tokens::types::{Attribution, Linking, QuerySpan, QueryView, StepName};
+use instrumentation::Instruments;
 use std::collections::BTreeSet;
 
 /// Whether a relation name was already resolved by named, hosted, or observation declarations.
@@ -199,52 +200,68 @@ pub(crate) fn check_required_arguments(
     Ok(())
 }
 
-/// Checks exported observations and the emit step after all `let` steps have been validated.
-pub(crate) fn check_program_outputs(
-    program: &WrittenProgram,
-    known: &Known<'_>,
-) -> Result<(), ValidationError> {
-    let mut exports = BTreeSet::new();
-    for output in &program.observations {
-        let error = if spelling(&output.name).trim().is_empty() {
-            Some(ValidationError::BlankObservation { span: output.span })
-        } else if !exports.insert(&output.name) {
-            Some(ValidationError::DuplicateObservation {
-                name: output.name.clone(),
-                span: output.span,
-            })
-        } else if !known.steps.contains(&&output.step) {
-            Some(ValidationError::UnknownStep {
-                name: output.step.0.clone(),
-                span: output.span,
-            })
-        } else {
-            None
-        };
-        if let Some(error) = error {
-            return Err(attributed(
-                error,
-                match &output.origin {
-                    Attribution::Located(site) => Some(site),
-                    Attribution::Unlocated => None,
-                },
-            ));
-        }
+/// Check exported observations and the emitted step after validating the program.
+#[derive(Debug)]
+pub(crate) struct OutputValidation<'i, I> {
+    /// Instruments supplied by the checker.
+    instruments: &'i I,
+}
+impl<'i, I: Instruments> OutputValidation<'i, I> {
+    /// Bind the checker instrumentation before any query is admitted.
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
     }
-    if !known.steps.contains(&&program.emit.step) {
-        let error = ValidationError::UnknownStep {
-            name: program.emit.step.0.clone(),
-            span: program.emit.span,
-        };
-        return Err(attributed(
-            error,
-            match &program.emit_origin {
-                Attribution::Located(site) => Some(site),
-                Attribution::Unlocated => None,
-            },
-        ));
+    /// Checks exported observations and the emit step after all `let` steps have been validated.
+    pub(crate) fn check_program_outputs(
+        &self,
+        program: &WrittenProgram,
+        known: &Known<'_>,
+    ) -> Result<(), ValidationError> {
+        let point = concat!(module_path!(), stringify!(::check_program_outputs)).into();
+        self.instruments.measure(point, || {
+            let mut exports = BTreeSet::new();
+            for output in &program.observations {
+                let error = if spelling(&output.name).trim().is_empty() {
+                    Some(ValidationError::BlankObservation { span: output.span })
+                } else if !exports.insert(&output.name) {
+                    Some(ValidationError::DuplicateObservation {
+                        name: output.name.clone(),
+                        span: output.span,
+                    })
+                } else if !known.steps.contains(&&output.step) {
+                    Some(ValidationError::UnknownStep {
+                        name: output.step.0.clone(),
+                        span: output.span,
+                    })
+                } else {
+                    None
+                };
+                if let Some(error) = error {
+                    return Err(attributed(
+                        error,
+                        match &output.origin {
+                            Attribution::Located(site) => Some(site),
+                            Attribution::Unlocated => None,
+                        },
+                    ));
+                }
+            }
+            if !known.steps.contains(&&program.emit.step) {
+                let error = ValidationError::UnknownStep {
+                    name: program.emit.step.0.clone(),
+                    span: program.emit.span,
+                };
+                return Err(attributed(
+                    error,
+                    match &program.emit_origin {
+                        Attribution::Located(site) => Some(site),
+                        Attribution::Unlocated => None,
+                    },
+                ));
+            }
+            Ok(())
+        })
     }
-    Ok(())
 }
 
 /// That each parameter the tests of `conditions` read, however deep in an `or`, is declared.

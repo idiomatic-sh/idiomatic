@@ -60,3 +60,70 @@ impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
         super::check::matches_rows(checks, "reject-unregistered-source", expected_rows, &rows);
     }
 }
+
+/// Verify an unresolved emit using the independently recorded span of the original emit.
+pub(crate) struct EmitReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for EmitReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.missing-emit");
+    type Prepared = Input<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = Vec<Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use ryo_ryoql::syntax::service::{modules, root, root_id, with_modules};
+        let mut data = super::check::primary(
+            capture,
+            kit.at_point("ryo_ryoql::validation::service::check_program_outputs"),
+            "rooting",
+        )?;
+        let request = data
+            .prepared
+            .requests
+            .first_mut()
+            .ok_or_else(|| ReplayError::new("missing primary query"))?;
+        let id = root_id(&request.text).to_string();
+        let original = <&str>::from(root(&request.text));
+        // Both names occupy ten bytes, preserving the independently captured offsets.
+        let changed = original.replacen("emit violations subject", "emit unresolved subject", 1);
+        if changed == original {
+            return Err(ReplayError::new("expected the captured violations emit"));
+        }
+        request.text = with_modules(
+            id.as_str().into(),
+            changed.as_str().into(),
+            modules(&request.text),
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+        Ok(data)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        super::check::checked(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        use ryo_ryoql::CheckError;
+        let rows = actual
+            .into_iter()
+            .map(|result| match result {
+                Err(CheckError::Located { origin, error }) if matches!(
+                    &*error,
+                    CheckError::Invalid { span, message }
+                        if *span == origin.span
+                            && message.to_string() == "no step named `unresolved` above this line"
+                ) => format!(
+                    "rooting\t{0}\t{0}\t{1}\t{2}",
+                    origin.source_id,
+                    usize::from(origin.span.start),
+                    usize::from(origin.span.end)
+                ),
+                Err(error) => format!("unexpected refusal: {error}"),
+                Ok(_) => String::from("unexpected acceptance"),
+            })
+            .collect::<Vec<_>>();
+        super::check::matches_rows(checks, "missing-emit-location", expected, &rows);
+    }
+}

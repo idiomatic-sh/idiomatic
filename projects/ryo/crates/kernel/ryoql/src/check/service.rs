@@ -43,8 +43,8 @@ use crate::syntax::interface::Syntax;
 use crate::syntax::types::RyoQlQuery;
 use crate::validation::errors::{ValidationError, attributed};
 use crate::validation::service::{
-    DeclaredRelationStatus, check_call_step_argument, check_conditions, check_declared_relation,
-    check_program_outputs, check_required_arguments, check_step_reference, check_value,
+    DeclaredRelationStatus, OutputValidation, check_call_step_argument, check_conditions,
+    check_declared_relation, check_required_arguments, check_step_reference, check_value,
     resolve_parameters, validation_error,
 };
 use crate::validation::types::Known;
@@ -539,7 +539,7 @@ impl<E: CheckEnv> CheckService<E> {
             })?;
             known.steps.push(&step.name);
         }
-        check_program_outputs(program, &known)
+        OutputValidation::new(&self.instruments).check_program_outputs(program, &known)
     }
 
     /// Validate a `select` step's sources, join columns, and filter parameters.
