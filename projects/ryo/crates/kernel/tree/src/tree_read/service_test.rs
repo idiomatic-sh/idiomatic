@@ -406,3 +406,26 @@ fn has_embedded_segments_distinguishes_plain_and_embedded_trees() {
         Presence::Present
     );
 }
+
+#[test]
+fn missing_child_ranges_are_empty_even_when_other_nodes_have_children() {
+    let mut tree = FileTree::<instrumentation::Off>::default();
+    let mut sink = writer(&mut tree, 2.into());
+    sink.enter_node(1.into(), 0.into(), 0.into());
+    sink.token(0.into(), 0.into(), 0.into(), 1.into());
+    let read = finished(&mut sink);
+    assert_eq!(read.children_of(0.into()), &[1.into()]);
+    assert_eq!(read.children_of(u32::MAX.into()), &[]);
+}
+
+#[test]
+fn kind_iteration_keeps_the_highest_bit_and_never_wraps_an_out_of_range_word() {
+    use super::types::{KindsPresent, MaskWord};
+    let mut masks = vec![MaskWord::default(); 1023];
+    masks.extend([MaskWord::from(1_u64 << 63_u32), MaskWord::from(1_u64)]);
+    let set = KindsPresent(masks);
+    assert_eq!(
+        super::service::kinds(&set).collect::<Vec<_>>(),
+        [KindBits::from(u16::MAX)]
+    );
+}

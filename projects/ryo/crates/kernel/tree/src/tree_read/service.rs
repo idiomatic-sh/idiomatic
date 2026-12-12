@@ -105,7 +105,7 @@ pub(crate) fn children_of_columns(columns: &FileColumns, at: Position) -> &[Posi
                 .children
                 .get(slot(range.start)..slot(range.end))
         })
-        .unwrap_or_default()
+        .unwrap_or(&[])
 }
 
 /// Borrow the original source byte span of one element directly from tree columns.
@@ -381,7 +381,11 @@ pub fn kinds(set: &KindsPresent) -> impl Iterator<Item = KindBits> + '_ {
             }
             let bit = value.trailing_zeros();
             value &= value - 1;
-            match u16::try_from(word * 64 + usize::try_from(bit).unwrap_or_default()) {
+            let Ok(index) = usize::try_from(bit) else {
+                return None;
+            };
+            let raw = word.checked_mul(64)?.checked_add(index)?;
+            match u16::try_from(raw) {
                 Ok(code) => Some(KindBits::from(code)),
                 Err(_) => None,
             }
