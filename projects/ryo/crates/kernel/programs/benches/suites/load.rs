@@ -60,15 +60,7 @@ impl<I: Instruments> ReplayCase<I> for LoadReplay<I> {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let inputs = load_inputs(capture)?;
-        if capture.operation_count(Self::OPERATION)? != 1_u64 {
-            return Err(ReplayError::new("expected one programs.load operation"));
-        }
-        let expected = LoadExpected {
-            summary: expected_lines(capture, "LOAD_SUMMARY\t")?,
-            rules: expected_lines(capture, "LOAD_RULE\t")?,
-            rule_names: inputs.rule_names.clone(),
-        };
+        let (inputs, expected) = load_case(capture, Self::OPERATION)?;
         Ok(Preparation {
             prepared: LoadState {
                 loader: build_loader(kit),
@@ -167,5 +159,105 @@ impl<I: Instruments> ReplayCase<I> for LoadReplay<I> {
         }
         matches_rows(checks, "load-summary", &expected.summary, &summary_found);
         matches_rows(checks, "load-admitted-rules", &expected.rules, &rules_found);
+    }
+}
+
+/// Restore the captured inputs and independent expected rule rows.
+fn load_case(
+    capture: &Capture,
+    operation: OperationId,
+) -> Result<(CorpusInputs, LoadExpected), ReplayError> {
+    let inputs = load_inputs(capture)?;
+    if capture.operation_count(operation)? != 1_u64 {
+        return Err(ReplayError::new("expected one program operation"));
+    }
+    let expected = LoadExpected {
+        summary: expected_lines(capture, "LOAD_SUMMARY\t")?,
+        rules: expected_lines(capture, "LOAD_RULE\t")?,
+        rule_names: inputs.rule_names.clone(),
+    };
+    Ok((inputs, expected))
+}
+
+/// Extract the refusal-free program pool and verify the restored rule projections.
+pub(crate) struct SnapshotReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
+    const OPERATION: OperationId = OperationId::new("programs.snapshot");
+    type Prepared = (
+        ryo_programs::Programs,
+        ryo_programs::ProgramSnapshots<ryo_replay::ComponentKit>,
+    );
+    type Expected = LoadExpected;
+    type Output<'a> = Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (inputs, expected) = load_case(capture, Self::OPERATION)?;
+        let loaded = run_corpus_load(&build_loader(Off), &inputs);
+        if !loaded.refused.is_empty() {
+            return Err(ReplayError::new(
+                "captured rules must all load before snapshot",
+            ));
+        }
+        let service = ryo_programs::ProgramSnapshots::new(
+            kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs"),
+        );
+        Ok(Preparation {
+            prepared: (loaded.programs, service),
+            expected,
+        })
+    }
+
+    fn run((programs, encoder): &mut Self::Prepared) -> Self::Output<'_> {
+        encoder.snapshot_programs(programs)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let snapshot = match actual {
+            Ok(snapshot) => snapshot,
+            Err(fault) => {
+                return checks.check(
+                    "shared-plan-pool",
+                    Err(ReplayError::new(format!("{fault:?}"))),
+                );
+            }
+        };
+        let shared = matches!(&snapshot.shared_build,ryo_programs::OptionalSharedPlan::Shared(pool) if pool.shared_plan_id.0==0 && pool.loaded_bindings.len()==expected.rule_names.len());
+        if !shared
+            || snapshot.plans.len() != 1
+            || snapshot.admitted.len() != expected.rule_names.len()
+            || snapshot.admitted.iter().any(|entry| entry.plan_id.0 != 0)
+        {
+            return checks.check(
+                "shared-plan-pool",
+                Err(ReplayError::new(
+                    "expected one shared plan for all admitted rules",
+                )),
+            );
+        }
+        let programs = match ryo_programs::restore_programs(snapshot) {
+            Ok(programs) => programs,
+            Err(fault) => {
+                return checks.check(
+                    "shared-plan-pool",
+                    Err(ReplayError::new(format!("{fault:?}"))),
+                );
+            }
+        };
+        checks.check("shared-plan-pool", Ok(()));
+        LoadReplay::<Off>::verify(
+            expected,
+            LoadedRules {
+                programs,
+                refused: Vec::new(),
+            },
+            checks,
+        );
     }
 }

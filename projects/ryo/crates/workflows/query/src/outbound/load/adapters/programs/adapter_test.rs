@@ -402,6 +402,10 @@ fn assert_single_snapshot(recorder: &Recorder) {
         calls("ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"),
         1
     );
+    assert_eq!(
+        calls("ryo_programs::load::concepts::snapshot::service::snapshot_programs"),
+        1
+    );
 }
 
 #[test]
