@@ -4,9 +4,6 @@ use super::constants::{BLANK, DOT};
 use super::interface::GoNames;
 use super::types::NameWriter;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
-use crate::domain::constraints::interface::Constraints as _;
-use crate::domain::constraints::service::ConstraintsService;
-use crate::domain::constraints::types::ConstraintBytes;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DottedBuffer, WalkWords, WalkedTree};
 use crate::domain::nodes::types::Node;
@@ -341,31 +338,6 @@ impl GoNames for GoNamesService {
             }
         }
         Flag::Lowered
-    }
-
-    fn directive_kind(
-        &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
-        at: Position,
-    ) -> Symbol {
-        let line = ConstraintBytes(written(tree, at).0.as_bytes());
-        word(
-            symbols,
-            ConstraintsService.kind_of(ConstraintsService.written(line)),
-        )
-    }
-
-    fn directive_text(
-        &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
-        at: Position,
-    ) -> Symbol {
-        word(
-            symbols,
-            ConstraintsService.argument(NameText::from(written(tree, at).0)),
-        )
     }
 
     fn named(&self, symbols: &WalkWords<'_>, text: NameText<'_>) -> Symbol {

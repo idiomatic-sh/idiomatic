@@ -189,6 +189,7 @@ fn check_file_demands() -> Result<(), String> {
         [1, 1, 1, 2],
     )?;
     check_batches(b"package p\n", go_names, [0; 4])?;
+    check_directives()?;
     let lookups = [
         (
             Relation::Scope,
@@ -213,6 +214,22 @@ fn check_file_demands() -> Result<(), String> {
     )?;
     check_batches(b"package p\n", lookups, [1, 0, 0])?;
     Ok(())
+}
+
+/// Only directives in the header count, even for a full-key fallback.
+fn check_directives() -> Result<(), String> {
+    use ryo_language::Relation;
+    let directives = [(
+        Relation::Directive,
+        "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows",
+        "ryo_go::domain::relations::collections::relations::directive::item::DirectiveItem.fill",
+    )];
+    check_batches(
+        b"//go:build linux\n// +build linux\n\npackage p\n",
+        directives,
+        [2],
+    )?;
+    check_batches(b"package p\n//go:build linux\n", directives, [0])
 }
 
 /// Key requests fall back to the same complete streamed batches as ordinary fills.

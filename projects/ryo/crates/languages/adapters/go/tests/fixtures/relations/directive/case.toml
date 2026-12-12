@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "66a13d5585118f7abb8e0f5c8f8f42679ac706c6680fd637904fd50ac677e882"
 
 [components]
+"rows.directive" = "src/domain/constraints/service.rs"
 "fill.directive" = "src/domain/relations/collections/relations/directive/item.rs"
 
 [operations]
+"rows.directive" = 1
 "fill.directive" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.directive" = ["decoded-rows"]
 "fill.directive" = ["decoded-rows"]
+
+[entry_clocks]
+"rows.directive" = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
+
+[[points]]
+operation = "rows.directive"
+point = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
+calls = 1
+counts = {}

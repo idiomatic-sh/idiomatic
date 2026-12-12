@@ -45,3 +45,10 @@ pub(crate) enum Content {
     /// Comments and white space alone.
     Comments,
 }
+
+/// Directive writer bound to one worker request.
+#[derive(Debug)]
+pub(crate) struct DirectiveWriter<'i, I> {
+    /// Instruments selected when linking the provider.
+    pub(crate) instruments: &'i I,
+}

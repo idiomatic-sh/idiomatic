@@ -80,20 +80,6 @@ pub(crate) trait GoNames {
     fn comment_text(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, at: Position) -> Symbol;
     /// Returns `Flag::Raised` if the comment at `at` is a Go doc comment.
     fn documentation(&self, tree: &WalkedTree<'_>, at: Position) -> Flag;
-    /// Interns the directive kind (`go:build` or `+build`) for a constraint comment.
-    fn directive_kind(
-        &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
-        at: Position,
-    ) -> Symbol;
-    /// Interns the trimmed build constraint expression of a directive comment.
-    fn directive_text(
-        &self,
-        tree: &WalkedTree<'_>,
-        symbols: &WalkWords<'_>,
-        at: Position,
-    ) -> Symbol;
     /// Interns a derived name into a per-file `WalkWords`.
     fn named(&self, symbols: &WalkWords<'_>, text: NameText<'_>) -> Symbol;
     /// Iterates the argument expression positions of a call expression.
