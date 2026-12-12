@@ -7,11 +7,11 @@ use instrumentation::{Instruments, Off};
 use ryo_language::{
     Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Connection as _,
     ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote, FilePath, FileRows,
-    FileTree, FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber,
-    LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText,
-    NameText, NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope,
-    ProjectToRead, Relation, RenderContext, RenderOutcome, RenderRequest, Repository, RootPath,
-    Rows, Symbols, link,
+    FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _,
+    LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText, NameText,
+    NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead,
+    Relation, RenderContext, RenderOutcome, RenderRequest, Repository, RootPath, Rows, Symbols,
+    link,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, FrozenDictionary};
@@ -23,8 +23,8 @@ use crate::connection_fake::{ConnFileState, ConnProject, ConnWalk, MANIFEST_NAME
 
 use crate::connection_fake::{ConnTokenLinkFill, STATIC_FIXED_NAMES};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Coverage, FileCompleteness, Fill, FillCompleteness, Fillers,
-    SyntaxCompleteness, TextCarriage, TokenLinkRow, WalkVocabulary,
+    AbsenceCause, Coverage, FileCompleteness, Fill, FillCompleteness, Fillers, SyntaxCompleteness,
+    TextCarriage, TokenLinkRow, WalkVocabulary,
 };
 use ryo_symbols::{Intern as _, TextBytes};
 /// Generates absent filler bodies for every relation except `token_link`.
@@ -111,12 +111,8 @@ impl Fillers for ConnWalk {
         })
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _bytes: ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
     }
 
     fn spells(_kind: KindBits) -> TextCarriage {

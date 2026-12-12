@@ -15,7 +15,7 @@ use super::types::{
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{
-    ByteSlice, Bytes, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
+    ByteSlice, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
@@ -42,7 +42,7 @@ use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
 use ryo_table::{Count, NameText, Offset};
-use ryo_tree::{FileTree, FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
+use ryo_tree::{FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 
 /// Configurable stub walk for exercising every contract branch in `check_parse_memory_multiplier`.
 #[derive(Clone, Copy)]
@@ -92,7 +92,9 @@ impl Fillers for FakeWalk {
         crate::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> crate::FileNotes<Self> {
+        crate::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

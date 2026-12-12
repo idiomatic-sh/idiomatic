@@ -1,9 +1,9 @@
 //! filler_writes_another_relation: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, Coverage, FileCompleteness, FileId, FillCompleteness,
-    Fillers, Function, KindBits, NodeId, Offset, Relation, Rows, ScopeRow, SyntaxCompleteness,
-    TextCarriage, WalkVocabulary,
+    AbsenceCause, ByteSpan, Coverage, FileCompleteness, FileId, FillCompleteness, Fillers,
+    Function, KindBits, NodeId, Offset, Relation, Rows, ScopeRow, SyntaxCompleteness, TextCarriage,
+    WalkVocabulary,
 };
 
 fn write_row<R>(rows: &mut impl Rows<R>, row: R) {
@@ -40,7 +40,9 @@ impl Fillers for WrongWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

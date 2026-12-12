@@ -239,11 +239,13 @@ impl Fillers for FixtureWalk {
         fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.mark_partial { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes(file: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, out: &mut Bytes) {
+        fn notes() -> ryo_language::FileNotes<Self> {
+            ryo_language::FileNotes::FromFile(|file, out| {
             let mut buf = Vec::from(core::mem::take(out));
             buf.extend_from_slice(b"fixture:");
             buf.extend_from_slice(file.path.as_ref().as_bytes());
             *out = Bytes::from(buf);
+        })
         }
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_WORD) { TextCarriage::Carries } else { TextCarriage::Omitted }

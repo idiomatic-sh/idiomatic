@@ -36,11 +36,10 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, FillExtent,
-    Fillers, Flag, Instruments, Intern as _, KindBits, Relation, RelationsItem, RenderOutcome,
-    RenderReason, RenderRequest, Rows, SyntaxCompleteness, TextBytes, TextCarriage, WalkError,
-    WalkKinds, WalkVocabulary,
+    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
+    FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Flag, Instruments, Intern as _,
+    KindBits, Relation, RelationsItem, RenderOutcome, RenderReason, RenderRequest, Rows,
+    SyntaxCompleteness, TextBytes, TextCarriage, WalkError, WalkKinds, WalkVocabulary,
 };
 
 impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
@@ -558,12 +557,8 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
         })
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _bytes: ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -776,12 +771,14 @@ where
         })
     }
 
-    fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
-        let notes = file.notes;
-        with_python_file(file, |target| {
-            let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
-            notes.codec.write(&note, out);
-        });
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromSource(|file, tree, bytes, out| {
+            let notes = file.notes;
+            with_python_file(file, |target| {
+                let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
+                notes.codec.write(&note, out);
+            });
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

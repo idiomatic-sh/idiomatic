@@ -119,6 +119,24 @@ pub enum NamedFills<W: Fillers + ?Sized, Sink: TableFill + ?Sized> {
     Provider(NamedWriter<W, Sink>),
 }
 
+/// Project notes computed from the parsed file alone.
+pub type ParsedNoteWriter<W> = fn(&mut <W as Fillers>::File<'_>, &mut Bytes);
+
+/// Project notes computed from the file and the original source and tree.
+pub type SourceNoteWriter<W> =
+    fn(&mut <W as Fillers>::File<'_>, &FileTree, ByteSlice<'_>, &mut Bytes);
+
+/// A walk declares the inputs its project note writer consumes.
+#[derive(Debug)]
+pub enum FileNotes<W: Fillers + ?Sized> {
+    /// This walk contributes no notes. Preserve the caller's existing bytes.
+    Absent,
+    /// Append notes using the walk's parsed file.
+    FromFile(ParsedNoteWriter<W>),
+    /// Append notes using both the parsed file and the original tree and bytes.
+    FromSource(SourceNoteWriter<W>),
+}
+
 /// Per-relation fills and per-file metadata implemented by every language walk.
 pub trait Fillers: Send + Sync + 'static {
     /// Language's per-file state lent for the duration of a file visit.
@@ -149,8 +167,8 @@ pub trait Fillers: Send + Sync + 'static {
     where
         Sink: TableFill + ?Sized;
 
-    /// Appends per-file project notes into `out`.
-    fn notes(file: &mut Self::File<'_>, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
+    /// Declares which file inputs this walk uses to append project notes.
+    fn notes() -> FileNotes<Self>;
 
     /// Reports whether tokens of `kind` carry their source text.
     fn spells(kind: KindBits) -> TextCarriage;

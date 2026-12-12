@@ -1,11 +1,11 @@
 //! fills_by_key: the compiler accepts this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, CellWord, Cells as _, CellsService, Column,
-    ColumnNumber, Connection as _, ConnectionService, Coverage, Demand, FileCompleteness, FileId,
-    FileTree, Fill, FillCompleteness, FillExtent, Fillers, FrozenDictionary, KeyedFillItem,
-    KindBits, Missing, NodeId, Offset, Position, Relation, ReportText, Rows, Symbol,
-    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow, WalkVocabulary,
+    AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber,
+    Connection as _, ConnectionService, Coverage, Demand, FileCompleteness, FileId, Fill,
+    FillCompleteness, FillExtent, Fillers, FrozenDictionary, KeyedFillItem, KindBits, Missing,
+    NodeId, Offset, Position, Relation, ReportText, Rows, Symbol, SyntaxCompleteness, TextCarriage,
+    TokenLink, TokenLinkColumn, TokenLinkRow, WalkVocabulary,
 };
 
 struct KeyedWalk;
@@ -78,7 +78,9 @@ impl Fillers for KeyedWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

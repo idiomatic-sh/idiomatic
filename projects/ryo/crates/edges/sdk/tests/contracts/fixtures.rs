@@ -192,13 +192,10 @@ impl Fillers for DemoWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _source: ByteSlice<'_>,
-        out: &mut Bytes,
-    ) {
-        *out = Bytes::default();
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|_, out| {
+            *out = Bytes::default();
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -419,13 +416,10 @@ impl Fillers for BetaWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _source: ByteSlice<'_>,
-        out: &mut Bytes,
-    ) {
-        *out = Bytes::default();
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|_, out| {
+            *out = Bytes::default();
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

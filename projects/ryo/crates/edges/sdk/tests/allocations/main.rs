@@ -16,8 +16,8 @@ use ryo::query::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
+    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
     Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageRegistration as _,
     ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
@@ -132,13 +132,10 @@ impl Fillers for AllocDemoWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _source: ByteSlice<'_>,
-        out: &mut Bytes,
-    ) {
-        *out = Bytes::default();
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|_, out| {
+            *out = Bytes::default();
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

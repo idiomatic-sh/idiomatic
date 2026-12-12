@@ -5,9 +5,9 @@ mod private_language {
     use ryo_language::project::interface::ProjectUseCase;
     use ryo_language::walk::interface::WalkUseCase;
     use ryo_language::{
-        AbsenceCause, ByteSlice, Bytes, Count, Coverage, Expansions, FLOAT_TEXT_BYTES,
-        FileCompleteness, FileRelation, FileTree, FileTreeWriter, FileVisit, FillCompleteness,
-        Fillers, KindBits, LanguageConnection, ManifestName, ManifestReader, OptionalCapability,
+        AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
+        FileRelation, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits,
+        LanguageConnection, ManifestName, ManifestReader, OptionalCapability,
         ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest,
         ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
         Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
@@ -62,7 +62,9 @@ mod private_language {
             ryo_language::NamedFills::Unsupported
         }
 
-        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn notes() -> ryo_language::FileNotes<Self> {
+            ryo_language::FileNotes::Absent
+        }
 
         fn spells(_: KindBits) -> TextCarriage {
             TextCarriage::Omitted

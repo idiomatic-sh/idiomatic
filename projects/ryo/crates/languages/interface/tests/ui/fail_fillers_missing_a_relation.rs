@@ -1,8 +1,8 @@
 //! fillers_missing_a_relation: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, FileCompleteness, FillCompleteness, Fillers,
-    KindBits, SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits,
+    SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 
 macro_rules! all_but_function_entry {
@@ -48,7 +48,9 @@ impl Fillers for Missing {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

@@ -5,12 +5,11 @@ use instrumentation::Instruments;
 use ryo_language::connection::concepts::vocabulary::types::{FieldNames, WalkKinds};
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, ByteSpan, Bytes, Cells as _, CellsService, Connection as _,
-    ConnectionService, Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase,
-    FileCompleteness, FileId, FileTree, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers,
-    FixedNames, KindBits, NO_FIELD, NameText, Offset, Position, Relation, Rows, Symbol,
-    SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkRow, TreeImpact, TreeWrite as _,
-    WalkVocabulary,
+    AbsenceCause, ByteSpan, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
+    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FileCompleteness,
+    FileId, FileTreeWriter, Fill, FillCompleteness, FillItem, Fillers, FixedNames, KindBits,
+    NO_FIELD, NameText, Offset, Position, Relation, Rows, Symbol, SyntaxCompleteness, TextCarriage,
+    TokenLink, TokenLinkRow, TreeImpact, TreeWrite as _, WalkVocabulary,
 };
 use ryo_symbols::Dictionary;
 
@@ -122,12 +121,14 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
-        let mut owned = core::mem::take(out);
-        let mut vec = Vec::from(owned);
-        vec.extend_from_slice(file.note_bytes);
-        owned = Bytes::from(vec);
-        *out = owned;
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|file, out| {
+            let mut owned = core::mem::take(out);
+            let mut vec = Vec::from(owned);
+            vec.extend_from_slice(file.note_bytes);
+            owned = Bytes::from(vec);
+            *out = owned;
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

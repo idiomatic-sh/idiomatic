@@ -23,10 +23,10 @@ use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem, Rows,
-    SyntaxCompleteness, TextCarriage, TreeText as _, WalkKinds, WalkVocabulary,
+    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
+    FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
+    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    TreeText as _, WalkKinds, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
@@ -339,12 +339,8 @@ impl Fillers for GoWalk<()> {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _bytes: ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -414,11 +410,13 @@ where
     }
 
     /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
-    fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
-        if file.file.file_kind != GoFileKind::Module {
-            let note = file.notes.facts.noted(&file.file.tree);
-            file.notes.codec.write(&note, out);
-        }
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|file, out| {
+            if file.file.file_kind != GoFileKind::Module {
+                let note = file.notes.facts.noted(&file.file.tree);
+                file.notes.codec.write(&note, out);
+            }
+        })
     }
 
     /// Go renders no expression: it has none.

@@ -2,7 +2,7 @@
 
 use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::types::{ByteSlice, Bytes, SourcePath};
+use crate::author::types::SourcePath;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
@@ -21,7 +21,7 @@ use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
 use ryo_symbols::FrozenDictionary;
 use ryo_table::Count;
-use ryo_tree::{FileTree, FileTreeWriter, KindBits};
+use ryo_tree::{FileTreeWriter, KindBits};
 
 struct StubWalk;
 
@@ -47,7 +47,9 @@ impl Fillers for StubWalk {
     {
         crate::NamedFills::Unsupported
     }
-    fn notes(_file: &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> crate::FileNotes<Self> {
+        crate::FileNotes::Absent
+    }
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

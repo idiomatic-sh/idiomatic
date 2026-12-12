@@ -3,13 +3,13 @@
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage, Demand,
-    Dictionary, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTree,
-    FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, Function, FunctionRow, KindBits,
-    ManifestName, ManifestReader, OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,
-    ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage,
-    UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
+    AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
+    Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, FileVisit, Fill,
+    FillCompleteness, Fillers, Function, FunctionRow, KindBits, ManifestName, ManifestReader,
+    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
+    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
+    SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
+    WalkRequest, WalkVocabulary, absent,
 };
 
 macro_rules! all_but_function_entry {
@@ -89,7 +89,9 @@ impl Fillers for CompleteLanguage {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

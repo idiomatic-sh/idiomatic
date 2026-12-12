@@ -13,10 +13,10 @@ use crate::domain::relations::collections::relations::{
 use crate::domain::syntax::service::{field_name, fields, kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem, Rows,
-    SyntaxCompleteness, TextCarriage, TreeText as _, WalkKinds, WalkVocabulary,
+    AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary, FieldNames,
+    FileCompleteness, Fill, FillCompleteness, Fillers, FixedNames, KindBits, NameText,
+    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
+    TreeText as _, WalkKinds, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating through `ConnectionService.filled`.
@@ -271,12 +271,8 @@ where
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _bytes: ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

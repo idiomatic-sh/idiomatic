@@ -391,7 +391,16 @@ impl Fillers for MockWalk {
             if relation == Relation::TokenLink { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn notes() -> crate::FileNotes<Self> {
+            crate::FileNotes::FromSource(|file, tree, bytes, out| {
+                use ryo_tree::TreeRead as _;
+                assert_eq!(file.file, FileId::from(7_u32));
+                assert_eq!(tree.element_count(), Count::from(1_usize));
+                let mut buffer = Vec::from(core::mem::take(out));
+                buffer.extend_from_slice(<&[u8]>::from(bytes));
+                *out = Bytes::from(buffer);
+            })
+        }
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
     }
@@ -466,7 +475,9 @@ impl Fillers for UnrenderedWalk {
         }
         fn coverage(_: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         fn fills_are_complete((): &()) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn notes() -> crate::FileNotes<Self> {
+            crate::FileNotes::Absent
+        }
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }
     }
@@ -496,4 +507,27 @@ fn unsupported_renderer_returns_canonical_unrendered_outcome() {
 #[test]
 fn a_named_relation_writes_its_declared_columns_in_order() {
     verify_named_relations();
+}
+
+#[test]
+fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
+    let mut tree = FileTree::default();
+    let mut writer = tree_write::service::writer(&mut tree, Count::from(1_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        ryo_tree::NO_FIELD,
+        Offset::from(0_u32),
+    );
+    writer.leave_node(Offset::from(5_u32));
+    let finished = tree_write::service::finished(&mut writer);
+    let bytes = ByteSlice::from(&b"hello"[..]);
+    let mut output = Bytes::from(b"kept:".to_vec());
+    let mut empty = ();
+    let mut absent = ConnectionService.file_source::<UnrenderedWalk, Off>(&mut empty, &Off);
+    absent.notes(finished, bytes, &mut output);
+    assert_eq!(output, Bytes::from(b"kept:".to_vec()));
+    let mut state = MockState::new(7);
+    let mut source = ConnectionService.file_source::<MockWalk, Off>(&mut state, &Off);
+    source.notes(finished, bytes, &mut output);
+    assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }

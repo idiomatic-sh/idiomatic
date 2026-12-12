@@ -2,10 +2,10 @@
 
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Expansions, FileCompleteness, FileRelation,
-    FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity,
-    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
+    AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileRelation, FileTreeWriter,
+    FileVisit, FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity, ProjectUse,
+    Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness,
+    TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
 
 struct MissingCapabilities;
@@ -38,7 +38,9 @@ impl Fillers for MissingCapabilities {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

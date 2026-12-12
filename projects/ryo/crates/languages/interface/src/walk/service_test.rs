@@ -7,7 +7,7 @@ use super::interface::WalkUseCase;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
-    ByteSlice, Bytes, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
+    ByteSlice, FixedNames, ManifestName, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
@@ -108,8 +108,10 @@ impl Fillers for CountingWalk {
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, out: &mut Bytes) {
+        fn notes() -> crate::FileNotes<Self> {
+            crate::FileNotes::FromFile(|_, out| {
             out.as_mut_vec().extend_from_slice(b"note");
+        })
         }
         fn spells(kind: KindBits) -> TextCarriage {
             if u16::from(kind) == 2_u16 { TextCarriage::Carries } else { TextCarriage::Omitted }

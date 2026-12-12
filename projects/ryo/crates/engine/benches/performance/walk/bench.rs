@@ -310,7 +310,9 @@ impl Fillers for ScanWalk {
     {
         ryo_language::NamedFills::Unsupported
     }
-    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ryo_language::ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
     fn spells(kind: KindBits) -> TextCarriage {
         if u16::from(kind) == 0 {
             TextCarriage::Omitted

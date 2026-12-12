@@ -3,7 +3,7 @@
 use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
+    AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _,
     Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticCode,
     DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm, EmbeddedMapping, EmbeddedText,
     Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness, FileFacts,
@@ -115,7 +115,9 @@ impl Fillers for AllocatingLanguage {
             if relation == Relation::Function { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn notes() -> ryo_language::FileNotes<Self> {
+            ryo_language::FileNotes::Absent
+        }
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_TOKEN) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }

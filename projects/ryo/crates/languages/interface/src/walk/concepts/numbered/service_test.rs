@@ -5,7 +5,7 @@ use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
-use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, SourcePath};
+use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
@@ -58,7 +58,9 @@ macro_rules! stub_walk {
             {
                 crate::NamedFills::Unsupported
             }
-            fn notes(_: &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+            fn notes() -> crate::FileNotes<Self> {
+                crate::FileNotes::Absent
+            }
             fn spells(kind: KindBits) -> TextCarriage {
                 if u16::from(kind) == 2_u16 {
                     TextCarriage::Carries
@@ -322,7 +324,9 @@ impl Fillers for GatedWalk {
     {
         crate::NamedFills::Unsupported
     }
-    fn notes((): &mut (), _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> crate::FileNotes<Self> {
+        crate::FileNotes::Absent
+    }
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

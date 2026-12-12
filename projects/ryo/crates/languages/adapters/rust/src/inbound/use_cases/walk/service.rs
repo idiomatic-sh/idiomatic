@@ -28,10 +28,10 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, Demand, Dictionary, FieldNames, FileCompleteness,
-    FileTree, Fill, FillCompleteness, FillExtent, Fillers, FixedNames, KindBits, NameText,
-    NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage,
-    TreeText as _, WalkError, WalkKinds, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
+    FillCompleteness, FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer,
+    Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkError,
+    WalkKinds, WalkVocabulary,
 };
 
 /// Generates whole-relation `Fillers` methods delegating to `RustFillItem::fill`.
@@ -309,11 +309,13 @@ where
         })
     }
 
-    fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
-        ensure_elements(file);
-        let notes = file.notes;
-        let FileParts { tree, .. } = FileViewService.split(&mut file.view);
-        notes.codec.write(&notes.facts.note_of(&tree), out);
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|file, out| {
+            ensure_elements(file);
+            let notes = file.notes;
+            let FileParts { tree, .. } = FileViewService.split(&mut file.view);
+            notes.codec.write(&notes.facts.note_of(&tree), out);
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

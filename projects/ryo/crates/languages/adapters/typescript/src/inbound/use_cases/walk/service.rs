@@ -19,11 +19,11 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Coverage, Demand,
-    Dictionary, FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers,
-    FixedNames, Instruments, KindBits, NameText, NoSyntaxRenderer, Position, Relation,
-    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeRead as _, TreeText as _,
-    Trees as _, TreesService, WalkKinds, WalkVocabulary,
+    AbsenceCause, ByteSlice, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
+    FieldNames, FileCompleteness, FileTree, Fill, FillCompleteness, Fillers, FixedNames,
+    Instruments, KindBits, NameText, NoSyntaxRenderer, Position, Relation, RelationsItem, Rows,
+    SyntaxCompleteness, TextCarriage, TreeRead as _, TreeText as _, Trees as _, TreesService,
+    WalkKinds, WalkVocabulary,
 };
 
 /// Whether a file contains a regex carrier requiring lazy pattern parsing.
@@ -676,12 +676,8 @@ impl Fillers for TypeScriptWalk<()> {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _bytes: ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
     }
 
     fn spells(kind: KindBits) -> TextCarriage {
@@ -735,12 +731,14 @@ where
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(file: &mut Self::File<'_>, _tree: &FileTree, _bytes: ByteSlice<'_>, out: &mut Bytes) {
-        let notes = file.notes;
-        with_syntax_only(file, |view| {
-            let note = notes.facts.noted(view);
-            notes.codec.write(&note, out);
-        });
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|file, out| {
+            let notes = file.notes;
+            with_syntax_only(file, |view| {
+                let note = notes.facts.noted(view);
+                notes.codec.write(&note, out);
+            });
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

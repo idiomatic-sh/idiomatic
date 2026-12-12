@@ -4,17 +4,16 @@ use crate::screen_fixture::DEMO_IDENTIFIERS;
 use instrumentation::Off;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FilePath, FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill,
-    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
-    LanguageBuild, LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk,
-    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
-    Position, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
+    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
+    Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild,
+    LanguageConnection, ManifestName, Missing, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
+    ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectUse, Recognition, Relation, ReportText, Resolved, Rows,
+    SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage,
+    TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_relations::{
     Description as _, DescriptionService, FileId, LanguageName, Provenance, RowWriter,
@@ -166,13 +165,10 @@ impl Fillers for DemoWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _source: ByteSlice<'_>,
-        out: &mut Bytes,
-    ) {
-        *out = Bytes::from(b"demo-notes".to_vec());
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::FromFile(|_, out| {
+            *out = Bytes::from(b"demo-notes".to_vec());
+        })
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

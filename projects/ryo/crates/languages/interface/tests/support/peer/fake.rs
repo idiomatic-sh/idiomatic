@@ -2,12 +2,12 @@
 
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Count, Coverage,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileTree,
-    FileTreeWriter, FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD, NameText,
-    Offset, OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition,
-    Relation, SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TextCarriage,
-    TreeWrite as _, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    AbsenceCause, Connection as _, ConnectionService, Count, Coverage, Expansions,
+    FLOAT_TEXT_BYTES, FieldNames, FileCompleteness, FileFacts, FileRelation, FileTreeWriter,
+    FileVisit, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD, NameText, Offset,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, ReasonName, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TextCarriage, TreeWrite as _,
+    UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use instrumentation::Off;
@@ -59,7 +59,9 @@ impl Fillers for SecondWalk {
     {
         ryo_language::NamedFills::Unsupported
     }
-    fn notes(&mut (): &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }

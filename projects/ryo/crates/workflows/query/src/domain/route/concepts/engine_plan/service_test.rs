@@ -18,18 +18,18 @@ use ryo_engine::{
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Connection as _, ConnectionService,
-    Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
-    FilePath, FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill,
-    FillCompleteness, Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits,
-    LanguageBuild, LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName,
-    LinkedNames, ManifestName, ManifestReading, NO_FIELD, NameText, NumberedWalk, ObservedEntries,
-    Offset, OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole,
-    ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectToRead, ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath,
-    SourceWords, Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage,
-    ToolMessage, TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds,
-    WalkRequest, WalkVocabulary,
+    AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
+    Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
+    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
+    Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild,
+    LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName, LinkedNames,
+    ManifestName, ManifestReading, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer,
+    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
+    ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage,
+    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
+    WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -332,12 +332,8 @@ impl Fillers for ExtWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(
-        _file: &mut Self::File<'_>,
-        _tree: &FileTree,
-        _source: ByteSlice<'_>,
-        _out: &mut Bytes,
-    ) {
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

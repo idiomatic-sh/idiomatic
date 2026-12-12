@@ -4,7 +4,7 @@ use crate::catalog_shape;
 use crate::store_table::open_worker;
 use crate::subject::walk::interface::WalkUseCase;
 use crate::subject::{
-    AbsenceCause, ByteSlice, Bytes, CellWord, Cells as _, CellsService, Column, ColumnNumber,
+    AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
     ColumnRead as _, Connection as _, ConnectionService, Count, Coverage, Demand, Dictionary,
     ElementForm, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest, FileCompleteness,
     FileFacts, FileId, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
@@ -156,7 +156,9 @@ impl Fillers for PooledFillWalk {
         fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.extra_partials.is_some() { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+        fn notes() -> ryo_language::FileNotes<Self> {
+            ryo_language::FileNotes::Absent
+        }
         fn spells(kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_FUNC) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }

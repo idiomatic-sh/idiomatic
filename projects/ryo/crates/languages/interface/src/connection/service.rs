@@ -5,8 +5,8 @@ use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoi
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
-    Connection, FactSource, FillItem, Fillers, KeyedFillItem, NamedFills, NoSyntaxRenderer,
-    SyntaxRenderer,
+    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills,
+    NoSyntaxRenderer, SyntaxRenderer,
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -288,7 +288,11 @@ macro_rules! file_source_answers {
             }
 
             fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
-                W::notes(self.file, tree, bytes, out);
+                match W::notes() {
+                    FileNotes::Absent => {}
+                    FileNotes::FromFile(write) => write(self.file, out),
+                    FileNotes::FromSource(write) => write(self.file, tree, bytes, out),
+                }
             }
 
             fn render(

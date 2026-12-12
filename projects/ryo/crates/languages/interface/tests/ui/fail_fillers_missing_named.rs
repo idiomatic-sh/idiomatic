@@ -1,8 +1,8 @@
 //! missing_named: the compiler rejects this.
 
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, FileCompleteness, FillCompleteness, Fillers,
-    KindBits, Relation, SyntaxCompleteness, TextCarriage, WalkVocabulary,
+    AbsenceCause, Coverage, FileCompleteness, FillCompleteness, Fillers, KindBits, Relation,
+    SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 
 struct MissingNamed;
@@ -28,7 +28,9 @@ impl Fillers for MissingNamed {
         FillCompleteness::Complete
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &ryo_language::FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted

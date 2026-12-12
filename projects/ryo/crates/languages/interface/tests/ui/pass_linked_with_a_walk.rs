@@ -4,12 +4,12 @@ use instrumentation::Off;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Count, Coverage, Expansions, FLOAT_TEXT_BYTES,
-    FileCompleteness, FileRelation, FileTree, FileTreeWriter, FileVisit, FillCompleteness, Fillers,
-    KindBits, ManifestName, ManifestReader, OptionalCapability, ParseConfigurationIdentity,
-    PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, ProjectUse, Recognition,
-    Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness,
-    TextCarriage, UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
+    AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation,
+    FileTreeWriter, FileVisit, FillCompleteness, Fillers, KindBits, ManifestName, ManifestReader,
+    OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole, ProjectEntries, ProjectError,
+    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
+    SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
+    WalkVocabulary, absent,
 };
 
 macro_rules! no_manifests {
@@ -56,7 +56,9 @@ impl Fillers for WordsWalk {
         ryo_language::NamedFills::Unsupported
     }
 
-    fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn notes() -> ryo_language::FileNotes<Self> {
+        ryo_language::FileNotes::Absent
+    }
 
     fn spells(_: KindBits) -> TextCarriage {
         TextCarriage::Omitted
