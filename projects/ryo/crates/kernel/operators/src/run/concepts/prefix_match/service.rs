@@ -1,17 +1,19 @@
 //! Per-element byte-slice resolution and condition evaluation for syntax prefix matchers.
 
+use super::types::{AnchorChoice, AnchorSource, SeedStatus};
 use crate::compare::types::{Comparator, LiteralWord, PredicateOutcome};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::types::PrefixPatternBytes;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
-    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr,
+    PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixReg, TreePattern,
 };
 use crate::prepare::concepts::prefix_fields::service::field_is_always;
+use crate::run::concepts::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use ryo_symbols::TextBytes;
-use ryo_table::{CellWord, Position};
+use ryo_table::{CellWord, Count, Position};
 use ryo_tree::{FieldCode, Presence, TokenText, TreeRead};
 
 /// Outcome of evaluating a [`PrefixCondition`] against one tree element.
@@ -377,7 +379,7 @@ pub(crate) const fn eval_count_cmp(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChildCountOutcome {
     /// Counted every matching direct child cleanly.
-    Count(ryo_table::Count),
+    Count(Count),
     /// Invalid span encountered; delegate matcher to `RunService`.
     Fallback,
 }
@@ -548,5 +550,101 @@ fn in_byte_set(set: &[PrefixPatternBytes], text: TextBytes<'_>) -> Presence {
         Presence::Present
     } else {
         Presence::Absent
+    }
+}
+
+/// Read the per-file status of an optional `SingleNode` seed matcher for `is_own`.
+#[inline]
+pub(crate) fn inspect_seed(
+    seed: Option<PrefixMatcherId>,
+    states: &[MatcherFileState],
+    file_epoch: PrefixEpoch,
+    is_own: Presence,
+) -> SeedStatus {
+    let Some(seed_mid) = seed else {
+        return SeedStatus::Unavailable;
+    };
+    let Some(&st) = states.get(usize::try_from(seed_mid.0).unwrap_or(usize::MAX)) else {
+        return SeedStatus::Unavailable;
+    };
+    if st.epoch != file_epoch {
+        return SeedStatus::Unavailable;
+    }
+    match (st.status, is_own) {
+        (MatcherEvalStatus::EmptyOwn, Presence::Present)
+        | (MatcherEvalStatus::EmptyWhole, Presence::Absent) => SeedStatus::Empty,
+        (MatcherEvalStatus::HitsOwn, Presence::Present)
+        | (MatcherEvalStatus::HitsWhole, Presence::Absent) => {
+            SeedStatus::Hits(st.hit_start, st.hit_end)
+        }
+        _ => SeedStatus::Unavailable,
+    }
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::AnchorSelection for Owner
+{
+    fn select_rarest_anchor<'a>(
+        &self,
+        pattern: &'a TreePattern,
+        states: &[MatcherFileState],
+        file_epoch: PrefixEpoch,
+        is_own: Presence,
+        postings: impl Fn(PrefixReg) -> Count,
+    ) -> Option<AnchorChoice<'a>> {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure(
+            concat!(module_path!(), stringify!(::select_rarest_anchor)).into(),
+            || {
+                let mut best: Option<AnchorChoice<'a>> = None;
+                for plan in &pattern.anchors {
+                    let node = pattern.nodes.get(usize::from(plan.anchor.0))?;
+                    let (count, source) = match inspect_seed(node.seed, states, file_epoch, is_own)
+                    {
+                        SeedStatus::Empty => {
+                            return Some(AnchorChoice {
+                                plan,
+                                count: Count::from(0_usize),
+                                source: AnchorSource::Empty,
+                            });
+                        }
+                        SeedStatus::Hits(start, end) => {
+                            let len = usize::try_from(end.0.saturating_sub(start.0))
+                                .unwrap_or(usize::MAX);
+                            (Count::from(len), AnchorSource::SeedSlice(start, end))
+                        }
+                        SeedStatus::Unavailable => (postings(plan.anchor), AnchorSource::KindCodes),
+                    };
+                    if usize::from(count) == 0 {
+                        return Some(AnchorChoice {
+                            plan,
+                            count: Count::from(0_usize),
+                            source: AnchorSource::Empty,
+                        });
+                    }
+                    match &best {
+                        None => {
+                            best = Some(AnchorChoice {
+                                plan,
+                                count,
+                                source,
+                            });
+                        }
+                        Some(prev)
+                            if (usize::from(count), plan.branch_weight)
+                                < (usize::from(prev.count), prev.plan.branch_weight) =>
+                        {
+                            best = Some(AnchorChoice {
+                                plan,
+                                count,
+                                source,
+                            });
+                        }
+                        Some(_) => {}
+                    }
+                }
+                best
+            },
+        )
     }
 }

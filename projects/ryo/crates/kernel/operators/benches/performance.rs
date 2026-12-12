@@ -338,6 +338,13 @@ fn edge_replays(
     let edge = ryo_replay::Capture::manifest(&directory.join("prefix-edge"));
     syntax_case!(suite;
         HitReplay,
+        SelectAnchor,
+        edge,
+        "run.select-anchor",
+        "ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"
+    );
+    syntax_case!(suite;
+        HitReplay,
         PatternDispatch,
         edge,
         "run.pattern-dispatch",

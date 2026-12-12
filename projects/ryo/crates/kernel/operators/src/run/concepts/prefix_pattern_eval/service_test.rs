@@ -159,3 +159,29 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     assert_eq!(entry.calls, 3);
     assert_eq!(entry.counts["positions_out"], 2);
 }
+
+#[test]
+fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
+    use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::StopsService::new(kit.clone());
+    let mut pattern = build_parent_child_pattern();
+    let choose = |candidate: &TreePattern| {
+        owner
+            .select_rarest_anchor(candidate, &[], PrefixEpoch(1), Presence::Present, |_| {
+                2.into()
+            })
+            .map(|choice| choice.plan.anchor)
+    };
+    assert_eq!(choose(&pattern), Some(PrefixReg(1)));
+    pattern.anchors[0].anchor = PrefixReg(9);
+    assert_eq!(choose(&pattern), None);
+    pattern.anchors = Box::new([]);
+    assert_eq!(choose(&pattern), None);
+    let recording = kit.snapshot().unwrap();
+    let points = &recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"].calls,
+        3
+    );
+}
