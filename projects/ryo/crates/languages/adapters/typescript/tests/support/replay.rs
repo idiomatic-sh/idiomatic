@@ -16,7 +16,10 @@ impl RowProvider for Provider {
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         let mut rows = catalog_fixtures()
             .into_iter()
-            .find(|(relation, _, _)| *relation == selection)
+            .find(|(relation, folder, _)| {
+                *relation == selection
+                    && file.is_none_or(|path| Path::new(path).starts_with(folder))
+            })
             .map(|(_, _, expected)| expected.rows)
             .ok_or_else(|| ReplayError::new("missing relation oracle"))?;
         if let Some(file) = file {
@@ -82,6 +85,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_typescript::domain::fact_notes::service::NoteExtractor.noted"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        VueComment as Comment at "ryo_typescript::outbound::embedded::adapters::vue::adapter::EmbeddedVueAdapter.blocks" => ("embedded.vue", "embedded", "input.vue"),
+        SvelteComment as Comment at "ryo_typescript::outbound::embedded::adapters::svelte::adapter::EmbeddedSvelteAdapter.blocks" => ("embedded.svelte", "embedded", "input.svelte"),
         CommentTs as Comment at "ryo_typescript::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.ts"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

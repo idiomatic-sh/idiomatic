@@ -1,0 +1,46 @@
+corpus_revision = "9b9176d76a298ed8ef961d27f8b7f090627b1da9"
+engine_revision = "9b9176d76a298ed8ef961d27f8b7f090627b1da9"
+producer = "Two active scripts per component, checked against the linked walk before instrumenting the embedded readers."
+
+[[files]]
+path = "input.vue"
+roles = ["input"]
+sha256 = "d4fb1cd49c5c173814e96a1a0709d7b7fd4370ca626b3578497b3a6247b1773a"
+
+[[files]]
+path = "input.svelte"
+roles = ["input"]
+sha256 = "1ec0ec8eaf38d0fc3e298df9dd053c75743aabf34e89cc78e95b3d8624190a64"
+
+[[files]]
+path = "expected.rs"
+roles = ["expected"]
+sha256 = "28efa5630b836cbbb96fbfb8c427271c0c98057cf1fafa13e938259a1dee4f48"
+
+[components]
+"embedded.vue" = "src/outbound/embedded/adapters/vue/adapter.rs"
+"embedded.svelte" = "src/outbound/embedded/adapters/svelte/adapter.rs"
+
+[operations]
+"embedded.vue" = 1
+"embedded.svelte" = 1
+
+[entry_clocks]
+"embedded.vue" = "ryo_typescript::outbound::embedded::adapters::vue::adapter::EmbeddedVueAdapter.blocks"
+"embedded.svelte" = "ryo_typescript::outbound::embedded::adapters::svelte::adapter::EmbeddedSvelteAdapter.blocks"
+
+[expected_outputs]
+"embedded.vue" = ["decoded-rows"]
+"embedded.svelte" = ["decoded-rows"]
+
+[[points]]
+operation = "embedded.vue"
+point = "ryo_typescript::outbound::embedded::adapters::vue::adapter::EmbeddedVueAdapter.blocks"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "embedded.svelte"
+point = "ryo_typescript::outbound::embedded::adapters::svelte::adapter::EmbeddedSvelteAdapter.blocks"
+calls = 1
+counts = {}

@@ -109,6 +109,27 @@ where
     Ok(())
 }
 
+/// A host dispatches its own extractor once, and ordinary TypeScript dispatches neither.
+fn assert_embedded_blocks(events: &[Event]) {
+    let blocks = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Enter(point) if <&str>::from(*point).ends_with(".blocks") => {
+                Some(<&str>::from(*point))
+            }
+            Event::Enter(_) | Event::Leave(_) => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        blocks,
+        [
+            "ryo_typescript::outbound::embedded::adapters::vue::adapter::EmbeddedVueAdapter.blocks",
+            "ryo_typescript::outbound::embedded::adapters::svelte::adapter::EmbeddedSvelteAdapter.blocks",
+        ],
+        "each embedded host must dispatch exactly once on the linked kit"
+    );
+}
+
 /// Runs the `TypescriptPoint` instrumentation check across TypeScript, Vue, Svelte, project, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let log = PointLog::default();
@@ -118,10 +139,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut reader = linked.walk().open();
     let mut tree = FileTree::default();
     let mut symbols = Symbols::default();
-    let sources: [(&str, &[u8]); 3] = [
+    let sources: [(&str, &[u8]); 4] = [
         ("src/index.ts", b"import { helper } from './helper';\nexport function run(): number { return helper(); }\n"),
         ("src/helper.ts", b"export function helper(): number { return 1; }\n"),
         ("src/App.vue", b"<template><p>hi</p></template>\n<script lang=\"ts\">\nexport const x: number = 1;\n</script>\n"),
+        ("src/Card.svelte", include_bytes!("../fixtures/relations/embedded/input.svelte")),
     ];
     let mut notes = Vec::with_capacity(sources.len() + 1);
     notes.push(Bytes::default());
@@ -161,6 +183,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         FilePath::from("src/index.ts".to_owned()),
         FilePath::from("src/helper.ts".to_owned()),
         FilePath::from("src/App.vue".to_owned()),
+        FilePath::from("src/Card.svelte".to_owned()),
     ];
     let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
     let wanted = [
@@ -193,6 +216,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
+    assert_embedded_blocks(&events);
     for expected in [
         PointName::from(TypescriptPoint::WalkRecognize),
         PointName::from(TypescriptPoint::WalkSyntax),

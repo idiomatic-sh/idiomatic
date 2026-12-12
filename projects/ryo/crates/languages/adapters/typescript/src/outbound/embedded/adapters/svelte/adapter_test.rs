@@ -1,7 +1,8 @@
 //! The svelte adapter's cases, and the `embedded` port's contract it runs.
 
-use super::adapter::EmbeddedSvelteAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::embedded::factory::svelte;
 use crate::outbound::embedded::fixtures::contract::check;
 use crate::outbound::embedded::interface::EmbeddedPort as _;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
@@ -79,7 +80,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(ask: Input) -> Value {
     match ask {
         Ask::Found(text) => Box::leak(
-            EmbeddedSvelteAdapter
+            svelte(QuietKit)
                 .blocks(Markup(text))
                 .0
                 .iter()
@@ -100,15 +101,9 @@ fn subject(ask: Input) -> Value {
                 .into_boxed_str(),
         ),
         Ask::Aligned(text) => {
-            if EmbeddedSvelteAdapter
-                .blocks(Markup(text))
-                .0
-                .iter()
-                .all(|block| {
-                    text.get(block.start.0..block.start.0 + block.text.0.len())
-                        == Some(block.text.0)
-                })
-            {
+            if svelte(QuietKit).blocks(Markup(text)).0.iter().all(|block| {
+                text.get(block.start.0..block.start.0 + block.text.0.len()) == Some(block.text.0)
+            }) {
                 "aligned"
             } else {
                 "misaligned"
@@ -119,6 +114,6 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&EmbeddedSvelteAdapter, ".svelte");
+    check(&svelte(QuietKit), ".svelte");
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -9,7 +9,10 @@ use ryo_language::{Recognition, SourcePath};
 
 /// Finds the script blocks of a `.vue` file.
 #[derive(Debug)]
-pub(crate) struct EmbeddedVueAdapter;
+pub(crate) struct EmbeddedVueAdapter<I> {
+    /// The kit selected at provider construction.
+    pub(crate) instruments: I,
+}
 
 /// The value of the `lang` attribute, however it is written: `lang="ts"`, `lang='ts'`, `lang=ts`, white space around the `=` allowed.
 fn lang_of(attributes: Markup<'_>) -> Option<Markup<'_>> {
@@ -44,7 +47,7 @@ fn dialect(attributes: Markup<'_>) -> BlockLanguage {
     }
 }
 
-impl EmbeddedPort for EmbeddedVueAdapter {
+impl<I: ryo_language::Instruments> EmbeddedPort for EmbeddedVueAdapter<I> {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(EXTENSION) {
             Recognition::Reads
@@ -54,42 +57,53 @@ impl EmbeddedPort for EmbeddedVueAdapter {
     }
 
     fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
-        let source = text.0;
-        let mut found = Vec::new();
-        let mut at = 0;
-        while let Some(offset) = source.get(at..).and_then(|tail| tail.find(OPEN)) {
-            let tag = at + offset;
-            at = tag + OPEN.len();
-            let (Some(before), Some(rest)) = (source.get(..tag), source.get(at..)) else {
-                break;
-            };
-            let boundary = rest.starts_with(char::is_whitespace) || rest.starts_with(TAG_END);
-            let commented = before
-                .rfind(COMMENT_OPEN)
-                .and_then(|open| before.get(open..))
-                .is_some_and(|comment| !comment.contains(COMMENT_CLOSE));
-            if !boundary || commented {
-                continue;
-            }
-            let Some((attributes, _)) = rest.split_once(TAG_END) else {
-                break;
-            };
-            let start = at + attributes.len() + TAG_END.len();
-            at = start;
-            if attributes.ends_with(SELF_CLOSE) {
-                continue;
-            }
-            let Some((script, _)) = source.get(start..).and_then(|tail| tail.split_once(CLOSE))
-            else {
-                break;
-            };
-            found.push(Block {
-                text: Markup(script),
-                start: Start(start),
-                dialect: dialect(Markup(attributes)),
-            });
-            at = start + script.len() + CLOSE.len();
-        }
-        Blocks(found)
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(EmbeddedVueAdapter.blocks)
+            )),
+            || {
+                let source = text.0;
+                let mut found = Vec::new();
+                let mut at = 0;
+                while let Some(offset) = source.get(at..).and_then(|tail| tail.find(OPEN)) {
+                    let tag = at + offset;
+                    at = tag + OPEN.len();
+                    let (Some(before), Some(rest)) = (source.get(..tag), source.get(at..)) else {
+                        break;
+                    };
+                    let boundary =
+                        rest.starts_with(char::is_whitespace) || rest.starts_with(TAG_END);
+                    let commented = before
+                        .rfind(COMMENT_OPEN)
+                        .and_then(|open| before.get(open..))
+                        .is_some_and(|comment| !comment.contains(COMMENT_CLOSE));
+                    if !boundary || commented {
+                        continue;
+                    }
+                    let Some((attributes, _)) = rest.split_once(TAG_END) else {
+                        break;
+                    };
+                    let start = at + attributes.len() + TAG_END.len();
+                    at = start;
+                    if attributes.ends_with(SELF_CLOSE) {
+                        continue;
+                    }
+                    let Some((script, _)) =
+                        source.get(start..).and_then(|tail| tail.split_once(CLOSE))
+                    else {
+                        break;
+                    };
+                    found.push(Block {
+                        text: Markup(script),
+                        start: Start(start),
+                        dialect: dialect(Markup(attributes)),
+                    });
+                    at = start + script.len() + CLOSE.len();
+                }
+                Blocks(found)
+            },
+        )
     }
 }
