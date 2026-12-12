@@ -1,8 +1,11 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
+use crate::domain::fact_extraction::interface::FactExtraction as _;
+use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
@@ -60,7 +63,10 @@ where
     RustWalk {
         ports: WalkPorts {
             syntax: FailingSyntax,
-            notes: postcard(instruments.clone()),
+            notes: WalkNotes {
+                facts: FactExtractionService.extractor(instruments.clone()),
+                codec: postcard(instruments.clone()),
+            },
             instruments,
         },
     }
@@ -85,7 +91,10 @@ pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort
     RustWalk {
         ports: WalkPorts {
             syntax: FailingSyntax,
-            notes: postcard(QuietKit),
+            notes: WalkNotes {
+                facts: FactExtractionService.extractor(QuietKit),
+                codec: postcard(QuietKit),
+            },
             instruments: QuietKit,
         },
     }

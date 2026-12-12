@@ -3,9 +3,8 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{WalkFile, WalkPorts, ensure_elements};
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
+use super::use_case::{WalkFile, WalkNotes, WalkPorts, ensure_elements};
+use crate::domain::fact_extraction::interface::ExtractNote as _;
 use crate::domain::fields::interface::Fields as _;
 use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::interface::FileView as _;
@@ -84,10 +83,10 @@ impl<S, N, I> Fillers for RustWalk<WalkPorts<S, N, I>>
 where
     S: Send + Sync + 'static,
     N: NotesPort + 'static,
-    I: Send + Sync + 'static,
+    I: ryo_language::Instruments,
 {
     type File<'f>
-        = WalkFile<'f, N>
+        = WalkFile<'f, WalkNotes<N, I>>
     where
         Self: 'f;
 
@@ -315,7 +314,7 @@ where
         ensure_elements(file);
         let notes = file.notes;
         let FileParts { tree, .. } = FileViewService.split(&mut file.view);
-        notes.write(&FactExtractionService.note_of(&tree), out);
+        notes.codec.write(&notes.facts.note_of(&tree), out);
     }
 
     fn spells(kind: KindBits) -> TextCarriage {

@@ -2,6 +2,8 @@
 //! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
+use crate::domain::fact_notes::interface::FactNotes;
+use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::{FileView, OpenFile as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
@@ -65,6 +67,18 @@ pub(crate) fn markup_of(source: ByteSlice<'_>) -> Markup<'_> {
     Markup(std::str::from_utf8(<&[u8]>::from(source)).unwrap_or_default())
 }
 
+/// Collaborators lent together when the visitor requests project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, I>
+where
+    I: Instruments,
+{
+    /// Extract file facts using the linked provider's instruments.
+    pub(crate) facts: <FactNotesService as FactNotes>::Extractor<I>,
+    /// Encode the extracted facts.
+    pub(crate) codec: N,
+}
+
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
 pub(crate) struct WalkPorts<S, E, N, I>
@@ -77,8 +91,8 @@ where
     pub(crate) syntax: S,
     /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
     pub(crate) embedded: E,
-    /// The per-file notes codec, composed once at link time.
-    pub(crate) notes: N,
+    /// The per-file note collaborators, composed once at link time.
+    pub(crate) notes: WalkNotes<N, I>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }

@@ -36,11 +36,13 @@ roles = ["expected"]
 sha256 = "bfe0c5f505c34c3fc62a2bc6f0505338c937b9945f7133edad7825a3024f39fe"
 
 [components]
+"notes.extract" = "src/domain/fact_extraction/service.rs"
 "notes.read" = "src/outbound/notes/adapters/postcard/adapter.rs"
 "notes.write" = "src/outbound/notes/adapters/postcard/adapter.rs"
 "fill.static_import" = "src/domain/relations/collections/relations/static_import/item.rs"
 
 [operations]
+"notes.extract" = 1
 "notes.read" = 1
 "notes.write" = 1
 "fill.static_import" = 1
@@ -52,6 +54,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
+"notes.extract" = "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
 "notes.read" = "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
 "notes.write" = "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
 
@@ -64,5 +67,11 @@ counts = {}
 [[points]]
 operation = "notes.read"
 point = "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "notes.extract"
+point = "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
 calls = 1
 counts = {}

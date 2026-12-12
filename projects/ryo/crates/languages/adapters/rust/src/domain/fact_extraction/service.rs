@@ -2,7 +2,8 @@
 //! element table without reparsing.
 
 use super::constants::{EXPORTED_VISIBILITY, PATH_ATTRIBUTE, RAW_PREFIX, TEST_ATTRIBUTE};
-use super::interface::FactExtraction;
+use super::interface::{ExtractNote, FactExtraction};
+use super::types::NoteExtractor;
 use crate::domain::fact_notes::types::{
     DeclaredNote, Note, NoteFlag, NoteName, NoteOffset, NotePath, StepNote, WrittenNote,
 };
@@ -23,8 +24,15 @@ use std::borrow::Cow;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FactExtractionService;
 
-impl FactExtraction for FactExtractionService {
+impl<I: ryo_language::Instruments> ExtractNote for NoteExtractor<I> {
     fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NoteExtractor.note_of)
+            )));
         let mut note = Note {
             clean: NoteFlag(usize::from(ElementReadsService.diagnostic_count(tree.elements)) == 0),
             declared: Vec::new(),
@@ -43,7 +51,19 @@ impl FactExtraction for FactExtractionService {
             );
             written_paths(tree, &mut note.written);
         }
+        self.instruments.leave(start, &[]);
         note
+    }
+}
+
+impl FactExtraction for FactExtractionService {
+    type Extractor<I: ryo_language::Instruments> = NoteExtractor<I>;
+
+    fn extractor<I>(&self, instruments: I) -> Self::Extractor<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        NoteExtractor { instruments }
     }
 
     fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag {

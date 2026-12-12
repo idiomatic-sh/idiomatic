@@ -1,6 +1,7 @@
 //! Implementation of `FactNotes`: extracts per-file import notes and identifies specifier string literals.
 
-use super::interface::FactNotes;
+use super::interface::{ExtractNote, FactNotes};
+use super::types::NoteExtractor;
 use super::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::REQUIRE;
@@ -72,13 +73,33 @@ fn spelled(tree: &TypeScriptFile<'_>, start: Offset, end: Offset) -> ImportSpell
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl FactNotes for FactNotesService {
+impl<I: ryo_language::Instruments> ExtractNote for NoteExtractor<I> {
     fn noted(&self, tree: &TypeScriptFile<'_>) -> Note {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NoteExtractor.noted)
+            )));
         let imports = SyntaxReadingService
             .positions(tree)
             .filter_map(|at| import_of(tree, at))
             .collect();
-        Note { imports }
+        let note = Note { imports };
+        self.instruments.leave(start, &[]);
+        note
+    }
+}
+
+impl FactNotes for FactNotesService {
+    type Extractor<I: ryo_language::Instruments> = NoteExtractor<I>;
+
+    fn extractor<I>(&self, instruments: I) -> Self::Extractor<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        NoteExtractor { instruments }
     }
 
     fn specifier(&self, tree: &TypeScriptFile<'_>, at: Position) -> Flag {

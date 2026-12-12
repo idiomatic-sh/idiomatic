@@ -56,6 +56,14 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "input.rs",
         "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.write"
     );
+    ryo_replay::note_case!(
+        suite,
+        root,
+        Provider,
+        "input.rs",
+        "notes.extract",
+        "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
+    );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment at "ryo_rust::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.rs"),
     );

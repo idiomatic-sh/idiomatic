@@ -31,3 +31,10 @@ pub(crate) struct Note {
     /// The imports.
     pub imports: Vec<ImportNote>,
 }
+
+/// Extractor lent to walks that request per-file project notes.
+#[derive(Debug)]
+pub(crate) struct NoteExtractor<I> {
+    /// Instruments selected when linking this provider.
+    pub(crate) instruments: I,
+}
