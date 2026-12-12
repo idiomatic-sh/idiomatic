@@ -128,3 +128,10 @@ pub(crate) struct JsonScratch {
     /// The model's reusable ordinal and line-start tables.
     pub(crate) model: JsonModel,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

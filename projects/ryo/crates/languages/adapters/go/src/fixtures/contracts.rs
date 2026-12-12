@@ -1,5 +1,7 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -41,6 +43,7 @@ where
 pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
     GoWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(QuietKit),
             syntax: tree_sitter_go(QuietKit),
             notes: postcard(),
             instruments: QuietKit,

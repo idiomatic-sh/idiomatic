@@ -1,11 +1,19 @@
 //! Contract for reading a walked TOML file tree, decoding spans, and interning words.
 
-use super::types::{DecodedSlice, Decodings, TomlSyntax, WrittenSlice};
+use super::types::{DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice};
 use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Symbol};
 
 /// Operations over a walked TOML file view.
 pub(crate) trait FileView {
+    /// File completion bound to the provider's measuring kit.
+    type Opener<I: ryo_language::Instruments>: OpenFile;
+
+    /// Bind a handle for opening files throughout the linked provider's lifetime.
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The kind of the element `at`.
     fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind;
 
@@ -39,4 +47,15 @@ pub(crate) trait FileView {
 
     /// Keeps what the library decoded of the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: DecodedSlice<'_>);
+}
+
+/// Opens a borrowed file view once syntax writing is complete.
+pub(crate) trait OpenFile {
+    /// Commit the syntax tree and bind the file's reusable side tables.
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut TomlScratch,
+    ) -> TomlFile<'f>;
 }

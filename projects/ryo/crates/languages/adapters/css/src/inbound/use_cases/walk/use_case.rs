@@ -2,7 +2,9 @@
 //! are CSS, drives the syntax port into `FileTreeWriter`, and lends the walked file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{CssFile, CssScratch, CssWalk, Syntax};
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{CssScratch, CssWalk};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::service::reads;
 use crate::domain::nodes::types::Node;
@@ -16,13 +18,18 @@ use ryo_language::{
     Connection as _, ConnectionService, Count, Expansions, FileFacts, FileRelation, FileTreeWriter,
     FileVisit, Instruments, OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse,
     Recognition, Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError,
-    WalkRequest, count_from_le_bytes, finished,
+    WalkRequest, count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
 /// Collaborators injected into the CSS walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I> {
+pub(crate) struct WalkPorts<S, I>
+where
+    I: Instruments,
+{
+    /// Finishes the writer and borrows the file's view and scratch storage.
+    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -246,24 +253,8 @@ where
                 .read(SyntaxSource(bytes), request.path, scratch, tree);
             self.ports.instruments.leave(start, &[]);
         }
-        let finished_tree = {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(CssPoint::WalkFinished));
-            let built = finished(tree);
-            self.ports.instruments.leave(start, &[]);
-            built
-        };
-        let mut file = CssFile {
-            syntax: Syntax {
-                table: finished_tree,
-                text: request.source,
-                file: request.file,
-                decodings: &scratch.decodings,
-            },
-            line_starts: &mut scratch.line_starts,
-        };
+        let mut file = self.ports.views.open(tree, &request, scratch);
+        let finished_tree = file.syntax.table;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
         visit.visit(FileFacts {

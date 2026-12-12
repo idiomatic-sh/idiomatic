@@ -3,7 +3,9 @@
 //! file to the caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{JsonFile, JsonScratch, JsonSyntax, JsonWalk, Modelled};
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{JsonScratch, JsonWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::service::{dialect, reads};
 use crate::domain::model::interface::Model as _;
@@ -25,7 +27,12 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I> {
+pub(crate) struct WalkPorts<S, I>
+where
+    I: Instruments,
+{
+    /// Finishes the writer and borrows the file's view and scratch storage.
+    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -228,25 +235,8 @@ where
             );
             self.ports.instruments.leave(start, &[]);
         }
-        let finished_tree = {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(JsonPoint::WalkFinished));
-            let built = ryo_language::finished(tree);
-            self.ports.instruments.leave(start, &[]);
-            built
-        };
-        let mut file = JsonFile {
-            syntax: JsonSyntax {
-                table: finished_tree,
-                text: request.source,
-                file: request.file,
-                decodings: &scratch.decodings,
-            },
-            model: &mut scratch.model,
-            modelled: Modelled::Waiting,
-        };
+        let mut file = self.ports.views.open(tree, &request, scratch);
+        let finished_tree = file.syntax.table;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
         visit.visit(FileFacts {

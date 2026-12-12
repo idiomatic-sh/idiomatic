@@ -144,3 +144,10 @@ pub(crate) struct CssScratch {
     /// Parser traversal and declaration-buffering scratch reused across walks.
     pub(crate) buffers: ParseBuffers,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

@@ -3,7 +3,9 @@
 //! the language itself), classifies written field roles, and lends the file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{GoFile, GoFillScratch, GoWalk, GoWalkFile, WalkedTree};
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile, WalkedTree};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::service::{file_of, reads};
 use crate::domain::language::types::GoFileKind;
@@ -24,14 +26,19 @@ use ryo_language::{
     Connection as _, ConnectionService, Count, CountName, Expansions, FieldRequest, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
     ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
-    SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
-    classify_written_fields, count_from_le_bytes, finished,
+    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, classify_written_fields,
+    count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I> {
+pub(crate) struct WalkPorts<S, N, I>
+where
+    I: Instruments,
+{
+    /// Finish the tree and borrow the per-file buffers.
+    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Per-file project notes codec, composed once at link time.
@@ -181,26 +188,13 @@ where
                 }],
             );
         }
-        let built = {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(GoPoint::WalkFinished));
-            let finished_tree = finished(tree);
-            self.ports.instruments.leave(start, &[]);
-            finished_tree
-        };
-        let _elements = built.element_count();
+        let view = self
+            .ports
+            .views
+            .open(tree, &request, &mut scratch.fill, file_kind);
+        let built = view.tree.table;
         let mut file = GoWalkFile {
-            file: GoFile {
-                tree: WalkedTree {
-                    table: built,
-                    source: request.source,
-                    file: request.file,
-                },
-                file_kind,
-                scratch: &mut scratch.fill,
-            },
+            file: view,
             notes: &self.ports.notes,
         };
         let mut fact_source =

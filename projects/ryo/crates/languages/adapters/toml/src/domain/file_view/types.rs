@@ -136,3 +136,10 @@ pub(crate) struct Decodings {
     /// The decoded texts, one after another.
     pub(crate) text: DecodedArena,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

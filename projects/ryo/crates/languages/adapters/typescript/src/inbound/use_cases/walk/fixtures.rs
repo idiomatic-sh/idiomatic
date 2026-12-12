@@ -1,6 +1,8 @@
 //! Test fixtures for the `walk` use case: fake ports and silent instruments.
 
 use super::use_case::{EmbeddedReaders, WalkPorts};
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::syntax::types::Stretch;
 use crate::outbound::notes::fixtures::fake::NotesFake;
@@ -47,6 +49,7 @@ pub(crate) fn fake_walk()
 -> TypeScriptWalk<WalkPorts<SyntaxFake, EmptyEmbeddedReaders, NotesFake, WalkQuietInstruments>> {
     TypeScriptWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(WalkQuietInstruments),
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,
             notes: NotesFake,

@@ -1,7 +1,10 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
 
-use super::interface::FileView;
-use super::types::{DecodedSlice, Decodings, TextSlice, TomlSyntax, WrittenSlice};
+use super::interface::{FileView, OpenFile};
+use super::types::{
+    DecodedSlice, Decodings, FileViews, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax,
+    WrittenSlice,
+};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
@@ -14,6 +17,15 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
+    type Opener<I: ryo_language::Instruments> = FileViews<I>;
+
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViews { instruments }
+    }
+
     fn kind(&self, syntax: &TomlSyntax<'_>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -90,5 +102,32 @@ impl FileView for FileViewService {
                 end: to,
             },
         );
+    }
+}
+
+impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut TomlScratch,
+    ) -> TomlFile<'f> {
+        let start = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::TomlPoint::WalkFinished,
+        ));
+        let finished_tree = ryo_language::finished(writer);
+        let view = TomlFile {
+            syntax: TomlSyntax {
+                table: finished_tree,
+                text: request.source,
+                file: request.file,
+                decodings: &scratch.decodings,
+            },
+            model: &mut scratch.model,
+            line_starts: &mut scratch.line_starts,
+            modelled: Modelled::Waiting,
+        };
+        self.instruments.leave(start, &[]);
+        view
     }
 }

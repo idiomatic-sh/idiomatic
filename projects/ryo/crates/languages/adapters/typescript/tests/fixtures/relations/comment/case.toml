@@ -26,6 +26,7 @@ sha256 = "d56c8263295c3858225c80dc8a7fd302f0e214ecfd9b16cd3fdcff08afcd8341"
 "walk.comment" = "src/inbound/use_cases/walk/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/oxc_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
+"walk.finished" = "src/domain/file_view/service.rs"
 "fill.comment.js" = "src/domain/relations/collections/relations/comment/item.rs"
 "fill.comment.mts" = "src/domain/relations/collections/relations/comment/item.rs"
 "fill.comment.ts" = "src/domain/relations/collections/relations/comment/item.rs"
@@ -34,6 +35,7 @@ sha256 = "d56c8263295c3858225c80dc8a7fd302f0e214ecfd9b16cd3fdcff08afcd8341"
 "walk.comment" = 1
 "syntax.read" = 1
 "walk.syntax" = 1
+"walk.finished" = 1
 "fill.comment.js" = 1
 "fill.comment.mts" = 1
 "fill.comment.ts" = 1
@@ -60,6 +62,7 @@ counts = {}
 "walk.comment" = "ryo_typescript::inbound::use_cases::walk::service::comment"
 "syntax.read" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read"
 "walk.syntax" = "typescript.walk.syntax"
+"walk.finished" = "typescript.walk.finished"
 
 [[points]]
 operation = "walk.syntax"
@@ -76,5 +79,11 @@ counts = {}
 [[points]]
 operation = "walk.comment"
 point = "ryo_typescript::inbound::use_cases::walk::service::comment"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "walk.finished"
+point = "typescript.walk.finished"
 calls = 1
 counts = {}

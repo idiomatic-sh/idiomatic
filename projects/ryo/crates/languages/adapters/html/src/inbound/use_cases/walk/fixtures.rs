@@ -1,6 +1,8 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`,
 //! span-balance spy kit, and helper visitors for exercising `WalkUseCase::walk`.
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -19,6 +21,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CountingKit {
+    /// Restrict successful walks to the requested production point.
+    pub(crate) selected: Option<PointName>,
     /// Count of `enter` calls recorded.
     pub(crate) enters: Arc<AtomicUsize>,
     /// Count of `leave` calls recorded.
@@ -26,14 +30,19 @@ pub(crate) struct CountingKit {
 }
 
 impl Instruments for CountingKit {
-    type Start = ();
+    type Start = PointName;
 
-    fn enter(&self, _point: PointName) {
-        let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
+    fn enter(&self, point: PointName) -> PointName {
+        if self.selected.is_none_or(|selected| selected == point) {
+            let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
+        }
+        point
     }
 
-    fn leave(&self, (): Self::Start, _counts: &[MeasurementCount]) {
-        let _prev = self.leaves.fetch_add(1, Ordering::Relaxed);
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        if self.selected.is_none_or(|selected| selected == start) {
+            let _prev = self.leaves.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
@@ -61,6 +70,7 @@ where
 {
     HtmlWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(instruments.clone()),
             syntax: FailingSyntax,
             instruments,
         },

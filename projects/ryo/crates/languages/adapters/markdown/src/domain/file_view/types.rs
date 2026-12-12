@@ -189,3 +189,10 @@ pub(crate) struct SectionedFile<'a> {
     /// Reusable segment range buffer for relative target normalization.
     pub(crate) target_parts: &'a mut Vec<TextSlice>,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

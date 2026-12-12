@@ -48,6 +48,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "css.walk.syntax" => ("walk.syntax", "comment", "input.css"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "css.walk.finished" => ("walk.finished", "comment", "input.css"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Comment => ("fill.comment", "comment", "input.css"),
         Reference => ("fill.reference", "reference", "input.css"),
         SourceLocation => ("fill.source_location", "source_location", "input.css"),

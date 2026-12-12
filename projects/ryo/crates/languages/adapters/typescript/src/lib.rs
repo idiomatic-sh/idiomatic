@@ -18,6 +18,8 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 mod lib_test;
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
 use crate::domain::packages::constants::SEPARATOR;
@@ -161,6 +163,7 @@ where
 {
     TypeScriptWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(instruments.clone()),
             syntax: oxc_parser(instruments.clone()),
             embedded: TypeScriptEmbeddedReaders,
             notes: postcard(),

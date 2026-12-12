@@ -1,6 +1,7 @@
 //! The `file_view` service: stateless implementation of `FileView` over a finished HTML `FileTree`.
 
-use super::interface::FileView;
+use super::interface::{FileView, OpenFile};
+use super::types::{FileViews, HtmlFile, HtmlScratch};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::service::{kind_of, property_id};
 use crate::domain::syntax::types::{Kind, Property};
@@ -14,6 +15,15 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
+    type Opener<I: ryo_language::Instruments> = FileViews<I>;
+
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViews { instruments }
+    }
+
     fn kind(&self, tree: &FileTree, at: Position) -> Kind {
         kind_of(tree.kind_of(at))
     }
@@ -60,5 +70,28 @@ impl FileView for FileViewService {
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
+    }
+}
+
+impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut HtmlScratch,
+    ) -> HtmlFile<'f> {
+        let start = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::HtmlPoint::WalkFinished,
+        ));
+        let finished_tree = ryo_language::finished(writer);
+        let view = HtmlFile {
+            tree: finished_tree,
+            source: request.source,
+            file: request.file,
+            line_starts: &mut scratch.line_starts,
+            text_scratch: &mut scratch.text_scratch,
+        };
+        self.instruments.leave(start, &[]);
+        view
     }
 }

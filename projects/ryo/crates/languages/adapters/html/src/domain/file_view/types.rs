@@ -37,3 +37,10 @@ pub(crate) struct HtmlFile<'f> {
     /// Reusable text assembly buffer for `defines` and `prose`.
     pub text_scratch: &'f mut TextBuffer,
 }
+
+/// Bound file-opening handle, created once for a linked provider.
+#[derive(Debug)]
+pub(crate) struct FileViews<I> {
+    /// Instruments supplied by the composition root.
+    pub(crate) instruments: I,
+}

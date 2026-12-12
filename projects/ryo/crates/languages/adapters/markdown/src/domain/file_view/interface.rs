@@ -1,11 +1,21 @@
 //! Contract for inspecting a walked Markdown file view, resolving link targets, and interning cells.
 
-use super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText, TextSlice};
+use super::types::{
+    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
+};
 use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol};
 
 /// Operations over a walked Markdown file view and its decoded token store.
 pub(crate) trait FileView {
+    /// File completion bound to the provider's measuring kit.
+    type Opener<I: ryo_language::Instruments>: OpenFile;
+
+    /// Bind a handle for opening files throughout the linked provider's lifetime.
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The kind of the element at `at`.
     fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind;
 
@@ -55,4 +65,15 @@ pub(crate) trait FileView {
         joined: &mut JoinedTarget,
         parts: &mut Vec<TextSlice>,
     );
+}
+
+/// Opens a borrowed file view once syntax writing is complete.
+pub(crate) trait OpenFile {
+    /// Commit the syntax tree and bind the file's reusable side tables.
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut MarkdownScratch,
+    ) -> MarkdownFile<'f>;
 }

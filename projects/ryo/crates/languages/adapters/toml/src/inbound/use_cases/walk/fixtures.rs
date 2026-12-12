@@ -1,6 +1,8 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitors for exercising `WalkUseCase::walk`.
 
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{Decodings, ParserScratch, TomlWalk};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -62,6 +64,7 @@ where
 {
     TomlWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(instruments.clone()),
             syntax: FailingSyntax,
             instruments,
         },
@@ -73,6 +76,7 @@ where
 pub(crate) fn failing_walk() -> TomlWalk<WalkPorts<FailingSyntax, QuietKit>> {
     TomlWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(QuietKit),
             syntax: FailingSyntax,
             instruments: QuietKit,
         },

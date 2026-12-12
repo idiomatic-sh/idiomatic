@@ -1,7 +1,7 @@
 //! The `file_view` service: implements `FileView` over a walked file's `FileTree`.
 
-use super::interface::FileView;
-use super::types::TypeScriptFile;
+use super::interface::{FileView, OpenFile};
+use super::types::{FileViews, OpenedTree, TypeScriptFile};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
@@ -14,6 +14,15 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
+    type Opener<I: ryo_language::Instruments> = FileViews<I>;
+
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViews { instruments }
+    }
+
     fn of_kinds<'f>(
         &self,
         file: &'f TypeScriptFile<'_>,
@@ -45,5 +54,20 @@ impl FileView for FileViewService {
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
+    }
+}
+
+impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+    fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_>) -> OpenedTree<'f> {
+        let start = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::TypescriptPoint::WalkFinished,
+        ));
+        let table = ryo_language::finished(writer);
+        let view = OpenedTree {
+            table,
+            elements: table.element_count(),
+        };
+        self.instruments.leave(start, &[]);
+        view
     }
 }

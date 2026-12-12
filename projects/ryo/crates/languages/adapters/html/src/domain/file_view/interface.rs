@@ -1,10 +1,19 @@
 //! Contract for reading a walked HTML `FileTree`, properties, spans, and interned symbols.
 
+use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{ByteSpan, Dictionary, FileId, FileTree, NameText, NodeId, Position, Symbol};
 
 /// Operations reading a walked HTML `FileTree` and converting cells for relation fills.
 pub(crate) trait FileView {
+    /// File completion bound to the provider's measuring kit.
+    type Opener<I: ryo_language::Instruments>: OpenFile;
+
+    /// Bind a handle for opening files throughout the linked provider's lifetime.
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments;
+
     /// The kind of the element `at`.
     fn kind(&self, tree: &FileTree, at: Position) -> Kind;
 
@@ -35,4 +44,15 @@ pub(crate) trait FileView {
 
     /// A text as a row's text cell: a word interned in the file dictionary.
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
+}
+
+/// Opens a borrowed file view once syntax writing is complete.
+pub(crate) trait OpenFile {
+    /// Commit the syntax tree and bind the file's reusable side tables.
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut HtmlScratch,
+    ) -> HtmlFile<'f>;
 }

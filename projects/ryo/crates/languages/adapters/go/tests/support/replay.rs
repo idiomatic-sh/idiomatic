@@ -49,6 +49,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "go.walk.syntax" => ("walk.syntax", "comment", "input.go"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "go.walk.finished" => ("walk.finished", "comment", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         Annotates => ("fill.annotates", "annotates", "input.go"),
         Assigns => ("fill.assigns", "assigns", "input.go"),
         CallArgument => ("fill.call_argument", "call_argument", "input.go"),

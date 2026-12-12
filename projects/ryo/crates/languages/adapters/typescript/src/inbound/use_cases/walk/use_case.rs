@@ -2,6 +2,8 @@
 //! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::service::{reading_of, reads, recognized};
@@ -22,8 +24,7 @@ use ryo_language::{
     ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
     FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
     ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
-    SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
-    count_from_le_bytes, finished,
+    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
@@ -66,7 +67,12 @@ pub(crate) fn markup_of(source: ByteSlice<'_>) -> Markup<'_> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I> {
+pub(crate) struct WalkPorts<S, E, N, I>
+where
+    I: Instruments,
+{
+    /// Opens the shared tree for all lazy relation views.
+    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
     /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
@@ -340,13 +346,9 @@ where
             );
             return Err(err);
         }
-        let finish_mark = self
-            .ports
-            .instruments
-            .enter(PointName::from(TypescriptPoint::WalkFinished));
-        let table = finished(tree);
-        self.ports.instruments.leave(finish_mark, &[]);
-        let elements = u64::try_from(usize::from(table.element_count())).unwrap_or(u64::MAX);
+        let opened = self.ports.views.open(tree);
+        let table = opened.table;
+        let elements = u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX);
         self.ports.instruments.leave(
             syntax_mark,
             &[MeasurementCount {

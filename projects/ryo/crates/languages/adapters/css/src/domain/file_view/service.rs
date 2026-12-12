@@ -1,7 +1,7 @@
 //! Implementation of `FileView` over a walked CSS file's `FileTree` and `Decodings`.
 
-use super::interface::FileView;
-use super::types::{Decodings, Syntax, TextIndex, TextRange};
+use super::interface::{FileView, OpenFile};
+use super::types::{CssFile, CssScratch, Decodings, FileViews, Syntax, TextIndex, TextRange};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
@@ -14,6 +14,15 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
+    type Opener<I: ryo_language::Instruments> = FileViews<I>;
+
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViews { instruments }
+    }
+
     fn kind(&self, syntax: &Syntax<'_>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -81,5 +90,30 @@ impl FileView for FileViewService {
                 end: to,
             },
         );
+    }
+}
+
+impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut CssScratch,
+    ) -> CssFile<'f> {
+        let start = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::CssPoint::WalkFinished,
+        ));
+        let finished_tree = ryo_language::finished(writer);
+        let view = CssFile {
+            syntax: Syntax {
+                table: finished_tree,
+                text: request.source,
+                file: request.file,
+                decodings: &scratch.decodings,
+            },
+            line_starts: &mut scratch.line_starts,
+        };
+        self.instruments.leave(start, &[]);
+        view
     }
 }

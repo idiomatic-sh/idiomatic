@@ -3,7 +3,9 @@
 //! caller's `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{HtmlFile, HtmlScratch, HtmlWalk};
+use crate::domain::file_view::interface::{FileView, OpenFile as _};
+use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::{HtmlScratch, HtmlWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::service::reads;
 use crate::domain::nodes::types::Node;
@@ -23,7 +25,12 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the HTML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I> {
+pub(crate) struct WalkPorts<S, I>
+where
+    I: Instruments,
+{
+    /// Finishes the writer and borrows the file's view and scratch storage.
+    pub(crate) views: <FileViewService as FileView>::Opener<I>,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Measuring kit injected at link time.
@@ -203,22 +210,8 @@ where
             self.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let finished_tree = {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(HtmlPoint::WalkFinished));
-            let built = ryo_language::finished(tree);
-            self.ports.instruments.leave(start, &[]);
-            built
-        };
-        let mut file = HtmlFile {
-            tree: finished_tree,
-            source: request.source,
-            file: request.file,
-            line_starts: &mut scratch.line_starts,
-            text_scratch: &mut scratch.text_scratch,
-        };
+        let mut file = self.ports.views.open(tree, &request, scratch);
+        let finished_tree = file.tree;
         let mut source =
             ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
         visit.visit(FileFacts {

@@ -2,8 +2,11 @@
 //! store, link target resolution, and per-file dictionary interning.
 
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
-use super::interface::FileView;
-use super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText, TextSlice, TokenSpan};
+use super::interface::{FileView, OpenFile};
+use super::types::{
+    Decodings, FileViews, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled,
+    RowText, TextSlice, TokenSpan,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
@@ -19,6 +22,15 @@ use ryo_language::{
 pub(crate) struct FileViewService;
 
 impl FileView for FileViewService {
+    type Opener<I: ryo_language::Instruments> = FileViews<I>;
+
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViews { instruments }
+    }
+
     fn kind(&self, syntax: &MarkdownSyntax<'_>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -185,3 +197,34 @@ impl FileView for FileViewService {
 #[cfg(test)]
 #[path = "service_test.rs"]
 mod tests;
+
+impl<I: ryo_language::Instruments> OpenFile for FileViews<I> {
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut MarkdownScratch,
+    ) -> MarkdownFile<'f> {
+        let start = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::MarkdownPoint::WalkFinished,
+        ));
+        let table = ryo_language::finished(writer);
+        let view = MarkdownFile {
+            syntax: MarkdownSyntax {
+                table,
+                text: request.source,
+                file: request.file,
+                path: request.path,
+                decodings: &scratch.decodings,
+            },
+            sections: &mut scratch.sections,
+            text: &mut scratch.text,
+            target_joined: &mut scratch.target_joined,
+            target_parts: &mut scratch.target_parts,
+            line_starts: &mut scratch.line_starts,
+            modelled: Modelled::Waiting,
+        };
+        self.instruments.leave(start, &[]);
+        view
+    }
+}

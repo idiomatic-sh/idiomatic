@@ -1,6 +1,8 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 
 use super::contract::QuietKit;
+use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::links::types::Linked;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -18,6 +20,7 @@ pub(crate) fn walk() -> TypeScriptWalk<
 > {
     TypeScriptWalk {
         ports: WalkPorts {
+            views: FileViewService.opener(QuietKit),
             syntax: oxc_parser(QuietKit),
             embedded: crate::TypeScriptEmbeddedReaders,
             notes: postcard(),
