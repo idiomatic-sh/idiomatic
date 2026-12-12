@@ -6,8 +6,10 @@ use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
     RuleLoopContext, RuleMutable, RuleTarget,
 };
-use crate::scan::concepts::answers::service::{CertifiedLocationContext, publish_locations};
-use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
+use crate::scan::concepts::answers::service::publish_certified;
+use crate::scan::concepts::answers::types::{
+    AnswerPlace, CertifiedOutputContext, CertifiedPublish,
+};
 use crate::scan::concepts::crossing_origins::service::{
     FilteredCrossing, ancestors_of, descendants_of, extent_limit, extract_filtered_node_ids,
     filter_crossing_table, find_node_column,
@@ -33,7 +35,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, ScanOutcome, ScanPoint, SyntaxGate,
 };
-use crate::screen::types::{LocatedNodes, Verdict};
+use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use ryo_operators::{FileBuffers, OperatorCatalog, PreparedProgram, Run, StepCount};
 use ryo_plan::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
@@ -564,79 +566,82 @@ where
             && target.is_cut == Presence::Absent
             && target.layout == BindingLayout::NoneNeeded
             && partials.is_empty()
-            && let Some(located) = muts
-                .worker_group
-                .screen_scratch
-                .located(&target.group.screens, target.binding_num)
-                .next()
+            && let Some(answer) = self.evaluate_certified_candidate(target, muts)
         {
-            return Ok(self.evaluate_certified_candidate(
-                target,
-                located,
-                &muts.worker_group.answer_words,
-                &mut muts.worker_group.buffers,
-                muts.locate,
-                muts.counters,
-            ));
+            return Ok(answer);
         }
         Err(partials)
     }
 
-    /// Publishes one screen-certified `ExactCandidate` rule directly from proved tree locations.
+    /// Publishes one screen-certified `ExactCandidate` rule directly from proved tree positions,
+    /// returning `None` if no certificate is attached or span/UTF-8/kind validation requires fallback.
     fn evaluate_certified_candidate<S, P, O, Loc>(
         &self,
         target: &RuleTarget<'_, S, P, O>,
-        located: LocatedNodes<'_>,
-        answer_words: &AnswerWords,
-        buffers: &mut FileBuffers<S>,
-        locate: &mut Loc,
-        counters: &mut ScanCounters,
-    ) -> RuleAnswer<S>
+        muts: &mut RuleMutable<'_, S, Loc>,
+    ) -> Option<RuleAnswer<S>>
     where
         S: Tables,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
+        let certified = muts
+            .worker_group
+            .screen_scratch
+            .certified(&target.group.screens, target.binding_num)
+            .next()?;
         let pub_start = self.instruments.enter(ScanPoint::ScanPublish.into());
         let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
+        let plan = ryo_programs::bound_plan(&target.group.bound);
+        let shape = ryo_operators::prepare::service::shape(plan, emit_desc.node);
         let file_id: FileId = target.loop_ctx.file.file;
         let source_bytes: FileBytes<'_> = target.loop_ctx.source_bytes;
-        let ctx = CertifiedLocationContext {
-            located,
+        let ctx = CertifiedOutputContext {
+            certified,
+            shape,
             subject: emit_desc.subject,
             keys: &emit_desc.key,
             rows: target.enabled.rows,
             file: file_id,
             paths: target.paths,
             tree: target.tree_ref,
+            source_bytes: ryo_language::ByteSlice::from(<&[u8]>::from(source_bytes)),
+            kind_words: target.group.kind_words.as_slice(),
+            text_kinds: target.group.text_kinds.as_ref(),
+            absent: target.group.absent,
+            dictionary: &muts.worker_group.dictionary,
         };
-        let res = publish_locations(answer_words, buffers, &ctx, |span| {
-            locate(span, source_bytes)
-        });
+        let res = publish_certified(
+            &muts.worker_group.answer_words,
+            &mut muts.worker_group.buffers,
+            &ctx,
+            |span| (muts.locate)(span, source_bytes),
+        );
         self.instruments.leave(pub_start, &[]);
         match res {
-            Ok(rows) if usize::from(rows.rows()) > 0_usize => {
-                inc_rule(&mut counters.certified);
-                inc_rule(&mut counters.productive);
+            Ok(CertifiedPublish::Fallback) => None,
+            Ok(CertifiedPublish::Published(rows)) if usize::from(rows.rows()) > 0_usize => {
+                inc_rule(&mut muts.counters.certified);
+                inc_rule(&mut muts.counters.productive);
                 self.instruments
                     .outcome(ScanPoint::ScanPublish.into(), ScanOutcome::Certified.into());
-                RuleAnswer::Rows {
+                Some(RuleAnswer::Rows {
                     rows,
-                    words: answer_words.clone(),
+                    words: muts.worker_group.answer_words.clone(),
                     partial: Vec::new(),
-                }
+                })
             }
-            Ok(_) => {
-                inc_rule(&mut counters.certified);
-                inc_rule(&mut counters.empty);
+            Ok(CertifiedPublish::Published(_)) => {
+                inc_rule(&mut muts.counters.certified);
+                inc_rule(&mut muts.counters.empty);
                 self.instruments
                     .outcome(ScanPoint::ScanPublish.into(), ScanOutcome::Certified.into());
-                RuleAnswer::Empty {
+                Some(RuleAnswer::Empty {
                     partial: Vec::new(),
-                }
+                })
             }
             Err(refusal) => {
-                inc_rule(&mut counters.refused);
-                RuleAnswer::Refused(refusal)
+                inc_rule(&mut muts.counters.refused);
+                Some(RuleAnswer::Refused(refusal))
             }
         }
     }

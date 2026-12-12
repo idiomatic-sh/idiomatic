@@ -488,6 +488,7 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
             unsatisfiable: UnsatisfiableFlag::Unsatisfiable,
             shape_clauses: Box::new([]),
             word_clauses: Box::new([]),
+            crossings: Box::new([]),
             early_retire: EarlyRetireEligibility::Deferred,
             cut: CutStatus::FileLocal,
             filled_reads: Box::new([]),
@@ -1161,7 +1162,12 @@ fn eval_spans_screen_off(
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,
-        text_kinds: vec![TextCarriage::Carries; KINDS.len()],
+        text_kinds: vec![
+            TextCarriage::Omitted,
+            TextCarriage::Omitted,
+            TextCarriage::Carries,
+            TextCarriage::Carries,
+        ],
     };
     let mut resources = EvalResources {
         source: &file.source,
@@ -1203,8 +1209,8 @@ fn eval_spans_screen_on(
         Verdict::Skip | Verdict::DeferredEmpty => BTreeSet::new(),
         Verdict::ExactCandidate => {
             let mut set = BTreeSet::new();
-            for loc in scratch.located(screens, binding) {
-                for pos in loc.nodes.iter() {
+            for cert in scratch.certified(screens, binding) {
+                for pos in cert.nodes.iter() {
                     let span = file.tree.span_of(pos);
                     let _ins = set.insert((u32::from(span.start), u32::from(span.end)));
                 }
@@ -2336,6 +2342,7 @@ fn domain_contains_fact_scalar(
                 | ScreenDomain::Kind(_)
                 | ScreenDomain::Field(_)
                 | ScreenDomain::Text(_)
+                | ScreenDomain::NonEmptyText
                 | ScreenDomain::TextMatching { .. }
                 | ScreenDomain::Fact { .. }
                 | ScreenDomain::FactMatching { .. },
@@ -2558,5 +2565,173 @@ fn c3a_two_source_select_scalar_filter_after_join_narrows_certified_domain() {
         domain_contains_fact_scalar(&screens.program, cert.nodes),
         Presence::Present,
         "certified SameNode domain must include FactScalar filter appearing after join conjunct"
+    );
+}
+
+fn build_vocab_brace_select_step() -> OperatorCall {
+    use ryo_operators::SelectItem;
+
+    let col = |name: &str| {
+        PlanExpression::Column(ExpressionColumn {
+            alias: SourceAlias::Unwritten,
+            column: ColumnName::from(name.to_owned()),
+        })
+    };
+    let item = |name: &str| SelectItem {
+        value: col(name),
+        name: ColumnName::from(name.to_owned()),
+    };
+    let cond = PlanExpression::And(ExpressionPair {
+        left: Box::new(PlanExpression::Call(FunctionCall {
+            function: Function::Matches,
+            arguments: vec![
+                col("kind"),
+                PlanExpression::Literal(PlanConstant::Text("^(function|call)$".to_owned().into())),
+            ],
+        })),
+        right: Box::new(PlanExpression::And(ExpressionPair {
+            left: Box::new(PlanExpression::Call(FunctionCall {
+                function: Function::GlobAny,
+                arguments: vec![
+                    col("text"),
+                    PlanExpression::Literal(PlanConstant::Text("{alpha,beta}".to_owned().into())),
+                ],
+            })),
+            right: Box::new(PlanExpression::Compare(RowComparison {
+                comparator: Comparator::NotEqual,
+                left: Box::new(col("text")),
+                right: Box::new(PlanExpression::Literal(PlanConstant::Text(
+                    String::new().into(),
+                ))),
+            })),
+        })),
+    });
+    OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: StepNumber::from(0),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::Items(
+            vec![
+                item("file"),
+                item("span"),
+                item("kind"),
+                item("text"),
+                SelectItem {
+                    value: PlanExpression::Literal(PlanConstant::Text("W001".to_owned().into())),
+                    name: ColumnName::from("code".to_owned()),
+                },
+                SelectItem {
+                    value: PlanExpression::Number(ryo_operators::PlanNumber::Whole(
+                        ryo_operators::WholeNumber::from(7_i64),
+                    )),
+                    name: ColumnName::from("weight".to_owned()),
+                },
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(cond.into()),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    })
+}
+
+fn build_invalid_kind_regex_select_step() -> OperatorCall {
+    OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: StepNumber::from(0),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Call(FunctionCall {
+                function: Function::Matches,
+                arguments: vec![
+                    PlanExpression::Column(ExpressionColumn {
+                        alias: SourceAlias::Unwritten,
+                        column: ColumnName::from("kind".to_owned()),
+                    }),
+                    PlanExpression::Literal(PlanConstant::Text("[unclosed".to_owned().into())),
+                ],
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    })
+}
+
+#[test]
+fn generalized_exact_certificate_supports_constants_kind_text_brace_globs_and_vocab_patterns() {
+    use crate::screen::concepts::exact::types::{ExactConstant, ExactOutputColumn, LocationColumn};
+    use crate::screen::concepts::patterns::types::PatternText;
+    use ryo_operators::{ExtendArguments, ExtendedValue};
+
+    let select = build_vocab_brace_select_step();
+    let extend_absent = OperatorCall::Extend(ExtendArguments {
+        from: StepNumber::from(1),
+        values: vec![ExtendedValue {
+            name: ColumnName::from("bad".to_owned()),
+            value: PlanConstant::Absent,
+        }],
+    });
+    let select_invalid = build_invalid_kind_regex_select_step();
+    let rules = vec![
+        local_rule(
+            0,
+            vec![
+                OperatorCall::Base(RelationInput::from(0_u32)),
+                select.clone(),
+            ],
+            1,
+        ),
+        local_rule(
+            1,
+            vec![
+                OperatorCall::Base(RelationInput::from(0_u32)),
+                select,
+                extend_absent,
+            ],
+            2,
+        ),
+        local_rule(
+            2,
+            vec![
+                OperatorCall::Base(RelationInput::from(0_u32)),
+                select_invalid,
+            ],
+            1,
+        ),
+    ];
+    let (programs, bound, mut owner_dict, _) = build_and_bind_c3a(&[Relation::SyntaxTree], rules);
+    let service = new_screen_service();
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[
+            RuleOrdinal::from(0_u32),
+            RuleOrdinal::from(1_u32),
+            RuleOrdinal::from(2_u32),
+        ],
+        &mut owner_dict,
+    );
+    assert_eq!(screens.certified_roots(), Count::from(1_usize));
+    let cert = &screens.program.exact[0];
+    assert_eq!(cert.distinct, Presence::Absent);
+    assert_eq!(
+        cert.columns.as_ref(),
+        &[
+            ExactOutputColumn::Location(LocationColumn::File),
+            ExactOutputColumn::Location(LocationColumn::Span),
+            ExactOutputColumn::NodeKind,
+            ExactOutputColumn::NodeText,
+            ExactOutputColumn::Constant(ExactConstant::Symbol(PatternText(Box::from("W001")))),
+            ExactOutputColumn::Constant(ExactConstant::Number(7_i64.into())),
+        ]
+    );
+    assert_eq!(
+        screens.needs_word_interning(BindingNumber(Count::from(0_usize))),
+        Presence::Absent
     );
 }

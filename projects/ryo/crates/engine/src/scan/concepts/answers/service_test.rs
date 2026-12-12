@@ -1,19 +1,17 @@
 //! Unit tests for `AnswerTable::publish`, subject admission, deduplication, and certified location publication.
 
-use super::service::{
-    CertifiedLocationContext, publish_locations, retain_candidates, subject_admitted,
-};
+use super::service::{publish_certified, retain_candidates, subject_admitted};
 use super::types::{
     AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
-    AnswerWords, AnswerWordsStorage, NodeOrigin, PublishAnswers, RowAdmission, RowKeeping,
-    TypedCandidate, TypedWord,
+    AnswerWords, AnswerWordsStorage, CertifiedOutputContext, CertifiedPublish, NodeOrigin,
+    PublishAnswers, RowAdmission, RowKeeping, TypedCandidate, TypedWord,
 };
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::screen::concepts::evaluate::types::BitWord;
-use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::types::{LocatedNodes, NodeSet};
+use crate::screen::concepts::exact::types::{ExactOutputColumn, LocationColumn};
+use crate::screen::types::{CertifiedNodes, NodeSet};
 use instrumentation::Off;
 use ryo_language::SourcePath;
 use ryo_operators::{
@@ -344,7 +342,7 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
 }
 
 #[test]
-fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
+fn publish_certified_writes_certified_nodes_and_refuses_missing_path() {
     let factory = Store::default();
     let mut buffers =
         ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
@@ -360,32 +358,213 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let mut locator = LocateService::new(Off);
     let bit_words = [BitWord(0b10_u64)];
     let columns = [
-        LocationColumn::File,
-        LocationColumn::Node,
-        LocationColumn::Span,
+        ExactOutputColumn::Location(LocationColumn::File),
+        ExactOutputColumn::Location(LocationColumn::Node),
+        ExactOutputColumn::Location(LocationColumn::Span),
     ];
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("id".to_owned()),
+            kind: CellKind::Node,
+        },
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+    ]);
+    let dict = FrozenDictionary::default();
     let paths = [SourcePath::from("pkg/item.src")];
-    let ctx = CertifiedLocationContext {
-        located: LocatedNodes {
+    let ctx = CertifiedOutputContext {
+        certified: CertifiedNodes {
             columns: &columns,
+            distinct: ryo_tree::Presence::Absent,
             nodes: NodeSet::from_words(&bit_words),
         },
+        shape: &shape,
         subject: ColumnNumber::from(1_u32),
         keys: &[],
         rows: RowKeeping::OnePerKey,
         file: FileId::from(0_u32),
         paths: &paths,
         tree: &tree,
+        source_bytes: ryo_language::ByteSlice::from(b"abc".as_slice()),
+        kind_words: &[],
+        text_kinds: &[],
+        absent: AbsentWord::Missing,
+        dictionary: &dict,
     };
-    let answers = publish_locations(&words, &mut buffers, &ctx, |span| {
-        locate_test_span(&mut locator, b"abc", span)
-    })
-    .expect("certified");
+    let CertifiedPublish::Published(answers) =
+        publish_certified(&words, &mut buffers, &ctx, |span| {
+            locate_test_span(&mut locator, b"abc", span)
+        })
+        .expect("certified")
+    else {
+        panic!("expected Published");
+    };
     assert_eq!(answers.rows(), RowCount::from(1_usize));
 
-    let bad_ctx = CertifiedLocationContext { paths: &[], ..ctx };
-    let err = publish_locations(&words, &mut buffers, &bad_ctx, |span| {
+    let bad_ctx = CertifiedOutputContext { paths: &[], ..ctx };
+    let err = publish_certified(&words, &mut buffers, &bad_ctx, |span| {
         locate_test_span(&mut locator, b"abc", span)
     });
     assert!(matches!(err, Err(FileRefusal::Answer(_))));
+}
+
+fn certified_constant_shape() -> (Vec<ExactOutputColumn>, Shape) {
+    use crate::screen::concepts::exact::types::{ExactConstant, ExactFlag};
+    use crate::screen::concepts::patterns::types::PatternText;
+
+    let columns = vec![
+        ExactOutputColumn::Location(LocationColumn::File),
+        ExactOutputColumn::Location(LocationColumn::Span),
+        ExactOutputColumn::NodeKind,
+        ExactOutputColumn::NodeText,
+        ExactOutputColumn::Constant(ExactConstant::Symbol(PatternText(Box::from("msg")))),
+        ExactOutputColumn::Constant(ExactConstant::Number(42_i64.into())),
+        ExactOutputColumn::Constant(ExactConstant::Flag(ExactFlag::True)),
+    ];
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: ColumnName::from("span".to_owned()),
+            kind: CellKind::Span,
+        },
+        ShapeColumn {
+            name: ColumnName::from("kind".to_owned()),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from("text".to_owned()),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from("msg".to_owned()),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: ColumnName::from("score".to_owned()),
+            kind: CellKind::Number,
+        },
+        ShapeColumn {
+            name: ColumnName::from("flag".to_owned()),
+            kind: CellKind::Flag,
+        },
+    ]);
+    (columns, shape)
+}
+
+fn certified_test_tree_and_dict() -> (
+    FileTree,
+    FrozenDictionary,
+    ryo_symbols::TextId,
+    ryo_symbols::TextId,
+    ryo_symbols::TextId,
+) {
+    let mut tree = FileTree::default();
+    let mut sink = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    sink.enter_node(1_u16.into(), 0_u16.into(), 0_u32.into());
+    sink.token(2_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
+    sink.token(2_u16.into(), 0_u16.into(), 0_u32.into(), 3_u32.into());
+    sink.leave_node(3_u32.into());
+    let _finished = ryo_tree::tree_write::service::finished(&mut sink);
+    let mut dict_layer = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent_id = dict_layer.reserve(TextBytes::from(&b""[..]));
+    let kind_root = dict_layer.intern(TextBytes::from(&b"root"[..]));
+    let kind_tok = dict_layer.intern(TextBytes::from(&b"tok"[..]));
+    let dict = ryo_symbols::intern::service::freeze(dict_layer);
+    (tree, dict, absent_id, kind_root, kind_tok)
+}
+
+#[test]
+fn publish_certified_constants_kind_text_omitted_distinct_and_fault_fallbacks() {
+    use ryo_language::TextCarriage;
+
+    let factory = Store::default();
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let (tree, dict, absent_id, kind_root, kind_tok) = certified_test_tree_and_dict();
+    let kind_words = [
+        CellWord::from(u64::from(u32::from(absent_id))),
+        CellWord::from(u64::from(u32::from(kind_root))),
+        CellWord::from(u64::from(u32::from(kind_tok))),
+    ];
+    let text_kinds = [
+        TextCarriage::Omitted,
+        TextCarriage::Omitted,
+        TextCarriage::Carries,
+    ];
+    let (columns, shape) = certified_constant_shape();
+    let words = AnswerWords::new();
+    let mut locator = LocateService::new(Off);
+    let paths = [SourcePath::from("pkg/item.src")];
+    let bit_words = [BitWord(0b111_u64)];
+    let ctx = CertifiedOutputContext {
+        certified: CertifiedNodes {
+            columns: &columns,
+            distinct: ryo_tree::Presence::Present,
+            nodes: NodeSet::from_words(&bit_words),
+        },
+        shape: &shape,
+        subject: ColumnNumber::from(0_u32),
+        keys: &[],
+        rows: RowKeeping::EveryRow,
+        file: FileId::from(0_u32),
+        paths: &paths,
+        tree: &tree,
+        source_bytes: ryo_language::ByteSlice::from(b"abc".as_slice()),
+        kind_words: &kind_words,
+        text_kinds: &text_kinds,
+        absent: AbsentWord::Known(absent_id),
+        dictionary: &dict,
+    };
+    let CertifiedPublish::Published(answers) =
+        publish_certified(&words, &mut buffers, &ctx, |span| {
+            locate_test_span(&mut locator, b"abc", span)
+        })
+        .expect("certified with constants/kind/text")
+    else {
+        panic!("expected Published");
+    };
+    assert_eq!(answers.rows(), RowCount::from(2_usize));
+    assert_eq!(
+        u64::from(answers.cell(RowNumber::from(0_u32), ColumnNumber::from(3_u32))),
+        NULL_WORD
+    );
+    let guard = words.read();
+    for (col_idx, expected) in [(2_u32, "tok"), (3_u32, "abc"), (4_u32, "msg")] {
+        assert_eq!(
+            guard.text(answers.cell(RowNumber::from(1_u32), ColumnNumber::from(col_idx))),
+            AnswerWord::Known(AnswerText::from(expected.to_owned()))
+        );
+    }
+    assert_eq!(
+        u64::from(answers.cell(RowNumber::from(1_u32), ColumnNumber::from(5_u32))),
+        42_u64
+    );
+    assert_eq!(
+        u64::from(answers.cell(RowNumber::from(1_u32), ColumnNumber::from(6_u32))),
+        1_u64
+    );
+    drop(guard);
+
+    for bad_bytes in [b"\xff\xfe\xfd".as_slice(), b"a".as_slice()] {
+        let bad_ctx = CertifiedOutputContext {
+            source_bytes: ryo_language::ByteSlice::from(bad_bytes),
+            ..ctx
+        };
+        assert!(matches!(
+            publish_certified(&words, &mut buffers, &bad_ctx, |span| {
+                locate_test_span(&mut locator, b"abc", span)
+            })
+            .expect("fallback on invalid text/span"),
+            CertifiedPublish::Fallback
+        ));
+    }
 }

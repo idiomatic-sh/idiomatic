@@ -218,7 +218,7 @@ where
 }
 
 /// Packed 64-bit typed cell value staged prior to writing into `S::Answers`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TypedWord(u64);
 
 impl From<u64> for TypedWord {
@@ -241,6 +241,44 @@ pub(crate) struct TypedCandidate {
     pub row: RowNumber,
     /// Typed words in schema column order.
     pub words: Box<[TypedWord]>,
+}
+
+/// Context for direct publication of screen-certified [`crate::screen::types::CertifiedNodes`].
+pub(crate) struct CertifiedOutputContext<'a, L> {
+    /// Proved tree positions, generalized columns, and distinct flag.
+    pub certified: crate::screen::types::CertifiedNodes<'a>,
+    /// Actual emit table schema from the prepared plan.
+    pub shape: &'a ryo_table::Shape,
+    /// Subject column ordinal in `shape`.
+    pub subject: ryo_table::ColumnNumber,
+    /// Deduplication key column ordinals in `shape`.
+    pub keys: &'a [ryo_table::ColumnNumber],
+    /// Row retention policy.
+    pub rows: RowKeeping,
+    /// Visited file identifier.
+    pub file: FileId,
+    /// Run-wide repository paths.
+    pub paths: &'a [SourcePath<'a>],
+    /// Lent file syntax tree.
+    pub tree: &'a ryo_tree::FileTree,
+    /// Raw file source bytes for `NodeText` slices.
+    pub source_bytes: ryo_language::ByteSlice<'a>,
+    /// Per-kind `CellWord` table for `NodeKind`.
+    pub kind_words: &'a [ryo_table::CellWord],
+    /// Per-kind text carriage policy (`Carries` vs `Omitted`) for `NodeText`.
+    pub text_kinds: &'a [ryo_operators::TextCarriage],
+    /// Reserved absent symbol word for the active group.
+    pub absent: AbsentWord,
+    /// Worker dictionary resolving `kind_words` and `absent`.
+    pub dictionary: &'a L,
+}
+
+/// Outcome of publishing a generalized [`crate::screen::types::CertifiedNodes`] candidate.
+pub(crate) enum CertifiedPublish<A> {
+    /// Certified rows published cleanly.
+    Published(A),
+    /// A node span, UTF-8 text, or kind code could fault; caller must fall back to operator eval.
+    Fallback,
 }
 
 /// Whether one candidate row passes the admitted-file filter.

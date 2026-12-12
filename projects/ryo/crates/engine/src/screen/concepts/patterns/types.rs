@@ -6,7 +6,7 @@ use ryo_operators::{BoundComparison, Function, LiteralText};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Owned text of a regular expression pattern.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PatternText(pub Box<str>);
 
 /// Key identifying a distinct compiled regex, ordered glob disjunction, or bound text predicate.

@@ -422,7 +422,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
     let mut ver_a = [Verdict::Run];
     service.contents(&screens, &bindings, &file_a, &mut scratch, &mut ver_a);
     service.checks(&screens, &bindings, &file_a, &mut scratch, &mut ver_a);
-    assert_eq!(ver_a, [Verdict::Run]);
+    assert_eq!(ver_a, [Verdict::ExactCandidate]);
     assert!(file_a.text_probes.get() >= 1_usize);
 
     let file_b = mk("src/b.ext", b"miss_7", &miss_tokens, miss_words);
@@ -435,7 +435,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
     let mut ver_c = [Verdict::Run];
     service.contents(&screens, &bindings, &file_c, &mut scratch, &mut ver_c);
     service.checks(&screens, &bindings, &file_c, &mut scratch, &mut ver_c);
-    assert_eq!(ver_c, [Verdict::Run]);
+    assert_eq!(ver_c, [Verdict::ExactCandidate]);
     assert_eq!(file_c.text_probes.get(), 0_usize);
     log.assert_all_balanced();
 }

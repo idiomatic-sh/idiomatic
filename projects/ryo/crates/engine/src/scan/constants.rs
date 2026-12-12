@@ -131,15 +131,6 @@ pub(crate) const NO_NUMBERED_FILE_RENDER: &str = "no numbered file to render fro
 /// Column name checked for file-extent validation.
 pub(crate) const FILE_COLUMN_NAME: &str = "file";
 
-/// Column name emitted for certified location file column.
-pub(crate) const LOCATION_FILE_COLUMN: &str = "file";
-
-/// Column name emitted for certified location span column.
-pub(crate) const LOCATION_SPAN_COLUMN: &str = "span";
-
-/// Column name emitted for certified location node column.
-pub(crate) const LOCATION_NODE_COLUMN: &str = "id";
-
 /// Provider fault description for an unvisited file cell.
 pub(crate) const FAULT_FILE_NOT_VISITED: &str =
     "file column contains a file other than the visited file";

@@ -10,7 +10,7 @@ use crate::screen::concepts::compile::types::{
     ScreenNeed, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{ExactOutputColumn, LocationColumn};
 use crate::screen::concepts::patterns::types::PatternText;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -326,7 +326,13 @@ fn fixture_screens() -> Screens {
         nodes: kind_dom,
         guard: NEED_EMPTY,
         facts: Box::new([]),
-        columns: vec![LocationColumn::File, LocationColumn::Span].into_boxed_slice(),
+        columns: vec![
+            ExactOutputColumn::Location(LocationColumn::File),
+            ExactOutputColumn::Location(LocationColumn::Span),
+        ]
+        .into_boxed_slice(),
+        location_columns: Some(vec![LocationColumn::File, LocationColumn::Span].into_boxed_slice()),
+        distinct: Presence::Absent,
     });
     let _old1 = state.by_binding.insert(
         BindingNumber(Count::from(1_usize)),
@@ -877,5 +883,277 @@ fn literal_pos_index_skips_zero_sentinel_entries() {
     assert!(
         !eval.literal_positions.heads.contains_key(&zero),
         "TextId(0) internal AST nodes must never be inserted into LiteralPosIndex::heads"
+    );
+}
+
+#[test]
+fn two_phase_checks_resolves_syntax_empty_bindings_without_probing_facts() {
+    let mut program = WitnessProgram::empty();
+    let rel = *CatalogService
+        .all()
+        .first()
+        .expect("catalog has at least one relation");
+    program.facts.push(WitnessFact {
+        relation: rel,
+        family: WitnessFamily::Fact,
+        key_column: Some(ColumnNumber::from(0_u32)),
+        available: FactAvailability::Available,
+        absent: Presence::Present,
+        exact: ExactEligibility::Eligible,
+    });
+    let fact_dom = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Fact {
+        slot: FactSlot(0_usize),
+        filter: None,
+    });
+    let present_kind = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(1_u16)));
+    let absent_kind = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(99_u16)));
+    // Nested Both(Both(Kind(present), Fact), Both(Kind(absent), Fact)) — neither immediate child is
+    // syntax-only, so only the compile-time monotone syntax upper bound proves it empty without
+    // touching facts!
+    let left_mix = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Both {
+        left: present_kind,
+        right: fact_dom,
+    });
+    let right_mix = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Both {
+        left: absent_kind,
+        right: fact_dom,
+    });
+    let nested = DomainId(program.domains.len());
+    program.domains.push(ScreenDomain::Both {
+        left: left_mix,
+        right: right_mix,
+    });
+    let root_need = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(nested));
+    let root_idx = RootIndex(program.roots.len());
+    program.roots.push(root_need);
+
+    let binding = BindingNumber(Count::from(0_usize));
+    let _old = program.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: Box::new([root_idx]),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    let need_costs = vec![Count::from(1_usize); program.needs.len()];
+    crate::screen::concepts::compact::service::compact_and_optimize(&mut program, &need_costs);
+
+    let screens = Screens {
+        program,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let mut tree = FileTree::default();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(4_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    writer.leave_node(Offset::from(4_u32));
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+
+    let file = FactFile {
+        tree,
+        keys: vec![0_u64],
+        vals: vec![1_u64],
+        fact_calls: AtomicUsize::new(0_usize),
+        complete: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        words: Some(vec![TextId::from(1_u32)]),
+        unknown_facts: false,
+    };
+    let service = WitnessRunService::new(Off);
+    let mut scratch = ScreenScratch::default();
+    let mut verdicts = [Verdict::Run];
+    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    assert_eq!(verdicts, [Verdict::Skip]);
+    assert_eq!(
+        file.fact_calls.load(Ordering::Relaxed),
+        0_usize,
+        "syntax-only upper bound must reject nested mixed domain without probing facts"
+    );
+}
+
+#[test]
+fn deferred_excluded_split_binding_populates_absent_mask_and_runs_on_recovered() {
+    let mut program = WitnessProgram::empty();
+    let root_idx = RootIndex(program.roots.len());
+    program.roots.push(NeedId(0_usize));
+    let binding = BindingNumber(Count::from(5_usize));
+    let _old = program.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(5_u32),
+            roots: Box::new([root_idx, root_idx]),
+            crossing_count: Count::from(2_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    let screens = Screens {
+        program,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let service = WitnessRunService::new(Off);
+
+    // Whole parse: deferred-excluded split binding resolves to DeferredEmpty with full Absent mask.
+    let mut scratch = ScreenScratch::default();
+    let _inserted = scratch.clauses.deferred_excluded.insert(binding);
+    let whole_file = MockWitnessFile {
+        tree: FileTree::default(),
+        parse: ParseRecovery::Whole,
+        words: None,
+        partials: Vec::new(),
+        fact_rows_unknown: false,
+        domain_demand: DomainDemand::Unneeded,
+    };
+    let mut verdicts = [Verdict::Run];
+    service.checks(
+        &screens,
+        &[binding],
+        &whole_file,
+        &mut scratch,
+        &mut verdicts,
+    );
+    assert_eq!(verdicts, [Verdict::DeferredEmpty]);
+    assert_eq!(
+        scratch.absent(binding),
+        &[Presence::Absent, Presence::Absent],
+        "deferred-excluded split binding must populate absent mask for every crossing"
+    );
+
+    // Recovered parse: split binding must fall back to Run, never DeferredEmpty.
+    let mut rec_scratch = ScreenScratch::default();
+    let _inserted_rec = rec_scratch.clauses.deferred_excluded.insert(binding);
+    let rec_file = MockWitnessFile {
+        tree: FileTree::default(),
+        parse: ParseRecovery::Recovered,
+        words: None,
+        partials: Vec::new(),
+        fact_rows_unknown: false,
+        domain_demand: DomainDemand::Unneeded,
+    };
+    let mut rec_verdicts = [Verdict::Run];
+    service.checks(
+        &screens,
+        &[binding],
+        &rec_file,
+        &mut rec_scratch,
+        &mut rec_verdicts,
+    );
+    assert_eq!(rec_verdicts, [Verdict::Run]);
+}
+
+#[test]
+fn embedded_tree_declines_exact_certification() {
+    let mut program = WitnessProgram::empty();
+    let kind_dom = DomainId(program.domains.len());
+    program
+        .domains
+        .push(ScreenDomain::Kind(KindBits::from(1_u16)));
+    let root_need = NeedId(program.needs.len());
+    program.needs.push(ScreenNeed::Some(kind_dom));
+    let root_idx = RootIndex(program.roots.len());
+    program.roots.push(root_need);
+    program.exact.push(RootCertificate {
+        root: root_idx,
+        nodes: kind_dom,
+        guard: NEED_EMPTY,
+        facts: Box::new([]),
+        columns: Box::new([
+            ExactOutputColumn::Location(LocationColumn::File),
+            ExactOutputColumn::Location(LocationColumn::Span),
+        ]),
+        location_columns: Some(Box::new([LocationColumn::File, LocationColumn::Span])),
+        distinct: Presence::Absent,
+    });
+    let binding = BindingNumber(Count::from(0_usize));
+    let _old = program.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: Box::new([root_idx]),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    let need_costs = vec![Count::from(1_usize); program.needs.len()];
+    crate::screen::concepts::compact::service::compact_and_optimize(&mut program, &need_costs);
+
+    let screens = Screens {
+        program,
+        clauses: ClauseTable::default(),
+        asked_first: Box::new([]),
+        tree_needs: FxHashMap::default(),
+        word_intern_bindings: rustc_hash::FxHashSet::default(),
+        requirement_programs: Count::from(0_usize),
+    };
+    let mut tree = FileTree::default();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(8_usize));
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::from(0_u16),
+        Offset::from(0_u32),
+    );
+    writer.leave_node(Offset::from(4_u32));
+    let _root = writer.embed(
+        0_u32.into(),
+        ryo_tree::EmbeddedText {
+            text: "x".into(),
+            mapping: ryo_tree::EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(
+        KindBits::from(1_u16),
+        FieldCode::from(0_u16),
+        Offset::from(4_u32),
+    );
+    writer.leave_node(Offset::from(8_u32));
+    let _done = ryo_tree::tree_write::service::finished(&mut writer);
+
+    let file = MockWitnessFile {
+        tree,
+        parse: ParseRecovery::Whole,
+        words: Some(vec![TextId::from(1_u32), TextId::from(1_u32)]),
+        partials: Vec::new(),
+        fact_rows_unknown: false,
+        domain_demand: DomainDemand::Unneeded,
+    };
+    let service = WitnessRunService::new(Off);
+    let mut scratch = ScreenScratch::default();
+    let mut verdicts = [Verdict::Run];
+    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    assert_eq!(
+        verdicts,
+        [Verdict::Run],
+        "embedded tree (own_end < element_count) must decline ExactCandidate certification"
     );
 }
