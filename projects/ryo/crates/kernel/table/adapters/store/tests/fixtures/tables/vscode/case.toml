@@ -33,6 +33,8 @@ sha256 = "2f2a88d2df18d473b92ac3ad7ad8a410a41ad1c3b68db9b122255a2363a60cd6"
 "store.column_pool.retained" = "src/column_pool/service.rs"
 "store.tables.pack" = "src/tables/concepts/store/service.rs"
 "store.tables.pack_short" = "src/tables/concepts/store/service.rs"
+"store.factory.worker" = "src/tables/concepts/stores/service.rs"
+"store.writer.finish" = "src/tables/concepts/worker_writer/service.rs"
 
 [operations]
 "store.kept_indexes.build" = 2
@@ -41,6 +43,8 @@ sha256 = "2f2a88d2df18d473b92ac3ad7ad8a410a41ad1c3b68db9b122255a2363a60cd6"
 "store.tables.pack_and_probe" = 2
 "store.tables.pack" = 1
 "store.tables.pack_short" = 1
+"store.factory.worker" = 1
+"store.writer.finish" = 1
 
 [[points]]
 operation = "store.column_pool.round"
@@ -229,6 +233,19 @@ rows_in = 120
 rows_out = 0
 outcomes = { refused = 1 }
 
+[[points]]
+operation = "store.factory.worker"
+point = "store.factory.worker"
+calls = 1
+counts = {  }
+
+[[points]]
+operation = "store.writer.finish"
+point = "store.writer.finish"
+calls = 1
+rows_in = 120
+rows_out = 120
+
 [expected_outputs]
 "store.kept_indexes.build" = ["recorded-postings"]
 "store.column_pool.retained" = ["retained-cell-charges"]
@@ -236,3 +253,5 @@ outcomes = { refused = 1 }
 "store.tables.pack_and_probe" = ["row-count", "distinct-keys", "probe-postings"]
 "store.tables.pack" = ["file-key-shape", "ordered-file-keys"]
 "store.tables.pack_short" = ["descriptor-width-refusal"]
+"store.factory.worker" = ["file-key-shape", "ordered-file-keys"]
+"store.writer.finish" = ["file-key-shape", "ordered-file-keys"]
