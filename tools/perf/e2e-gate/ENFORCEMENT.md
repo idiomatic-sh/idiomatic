@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #536. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #560. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -17,7 +17,13 @@ This is the enforcement review for the open stack through #536. The [plan](PLAN.
 
 ## What the later replay checks proved
 
-The local scan of the published #536 revision found declarations for 555 of 770 executable placements, up from 402 at #373. One placement can own several operations. Count the source inventory separately from the runnable selectors. The local integration run verified 643 component selectors and 60 workflows. The planner reran after a shared test helper moved. See the plan for the two revisions.
+The local scan of #559 and an independent source inventory agreed on 588 of 770 executable placements with declarations, up from 402 at #373. One placement can own several operations. At `333e49706` the local replay runner verified 676 component selectors and 60 workflows.
+
+The planner now has coverage at all 47 discovered placements. The CLI checks four renderers and two commands through the caller’s instruments. Each incorrect expected answer failed after its digest was updated. The styled terminal regression checks both immediate and streamed output. Capturing a redirected answer exercises the pager decision. It does not launch an interactive pager.
+
+Python’s route inventory test compares the exact discovered input paths with the frozen completeness records before measuring route behavior. The full provider run caught a fixture collision missed by the earlier library and replay runs. TM separately checks input placement in catalog relation directories. Both checks matter when adding replay data.
+
+The timing gate repeats confirmed failures after subsequent build logs. A noisy simulated failure reached the Asymptote GitHub summary with both measurement rounds. Earlier remote exits still need diagnosis.
 
 The SDK checks report bytes across two rounds, validation steps and names, ordered cache replacement and the complete file query result. Each wrong answer failed after its digest was updated. The edge dependency scenarios also fail if an SDK or CLI production dependency imports the replay runner, including under another name. These are local checks. A matching fixture digest alone cannot establish that an answer is correct.
 
