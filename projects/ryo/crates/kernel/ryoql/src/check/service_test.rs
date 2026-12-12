@@ -51,6 +51,7 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
     ));
     let snapshot = kit.snapshot().expect("balanced nested spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["ryoql.check.summary"].calls, 1);
     for name in [
         "ryoql.parse.modules",
         "ryoql.parse.rules",

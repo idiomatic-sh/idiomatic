@@ -12,9 +12,11 @@ request_sha256 = "103d8040bf635bf065329124b15893c74473a0062762d6769eaff7f609e940
 findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
 
 [components]
+"ryoql.summary" = "src/check/service.rs"
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.summary" = 1
 "ryoql.locate" = 1
 "ryoql.query_tokens" = 2
 "ryoql.query_syntax" = 2
@@ -889,7 +891,14 @@ point = "ryoql.check.locate"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "ryoql.summary"
+point = "ryoql.check.summary"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"ryoql.summary" = ["relation-summary", "operator-summary"]
 "ryoql.locate" = ["comparison-location"]
 "ryoql.query_tokens" = ["written-call-argument-labels"]
 "ryoql.query_syntax" = ["root-select-and-call-expressions"]

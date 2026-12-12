@@ -36,6 +36,34 @@ where
         kit,
     )
 }
+/// Render first-use order with the same names used in the original observations.
+fn summary_rows(
+    id: &ryo_ryoql::QuerySourceId,
+    summary: &QuerySummary,
+    operators: &OperatorCatalogService<Off>,
+) -> [String; 2] {
+    [
+        format!(
+            "RELATIONS\t{id}\t{}",
+            summary
+                .relations
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        format!(
+            "OPERATORS\t{id}\t{}",
+            summary
+                .operators
+                .iter()
+                .map(|&name| <&str>::from(operators.word(name)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+    ]
+}
+
 /// Workload measuring complete front admission.
 pub(crate) struct CheckReplay<I>(PhantomData<I>);
 /// Bound checker and the original requests.
@@ -123,26 +151,7 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
                         ));
                     }
                     result.push(format!("FRONT\t{id}\taccepted"));
-                    result.push(format!(
-                        "RELATIONS\t{id}\t{}",
-                        answer
-                            .summary
-                            .relations
-                            .iter()
-                            .map(AsRef::as_ref)
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ));
-                    result.push(format!(
-                        "OPERATORS\t{id}\t{}",
-                        answer
-                            .summary
-                            .operators
-                            .iter()
-                            .map(|&name| <&str>::from(operators.word(name)))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ));
+                    result.extend(summary_rows(id, &answer.summary, &operators));
                 }
                 Err(error) => result.push(format!("FRONT\trefused\t{error}")),
             }
@@ -347,4 +356,67 @@ pub(crate) const BASE_INPUTS: u16 = 12;
 /// Compose the product parser with the zero-observation adapter.
 pub(crate) fn syntax() -> SyntaxService<Environment<Off>> {
     SyntaxService::new(Off)
+}
+
+/// Checked primary query and checker with an isolated summary clock.
+pub(crate) struct SummaryInput {
+    /// The checker selected at composition.
+    checker: CheckService<Environment<ryo_replay::ComponentKit>>,
+    /// Linked before measuring first-use collection.
+    query: CheckedQuery,
+}
+
+/// Price relation and operator first-use collection on an already linked document.
+pub(crate) struct SummaryReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for SummaryReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.summary");
+    type Prepared = SummaryInput;
+    type Output<'a> = (&'a ryo_ryoql::QuerySourceId, QuerySummary);
+    type Expected = [String; 2];
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let checker = checker(kit.at_point("ryoql.check.summary"));
+        let request = documents(capture)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing primary query"))?;
+        let query = checker
+            .check(request)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let original = text(capture, "expected.capture")?;
+        let first = |prefix: &str| {
+            original
+                .lines()
+                .find(|line| line.starts_with(prefix))
+                .map(str::to_owned)
+                .ok_or_else(|| ReplayError::new(format!("missing primary {prefix} row")))
+        };
+        Ok(Preparation {
+            prepared: SummaryInput { checker, query },
+            expected: [first("RELATIONS\t")?, first("OPERATORS\t")?],
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        (&state.query.source, state.checker.summary(&state.query))
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let rows = summary_rows(actual.0, &actual.1, &OperatorCatalogService::new(Off));
+        for ((label, wanted), found) in ["relation-summary", "operator-summary"]
+            .into_iter()
+            .zip(expected)
+            .zip(&rows)
+        {
+            matches_rows(
+                checks,
+                label,
+                std::slice::from_ref(wanted),
+                std::slice::from_ref(found),
+            );
+        }
+    }
 }
