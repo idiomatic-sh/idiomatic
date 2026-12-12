@@ -25,7 +25,7 @@ pub(crate) struct Input {
     /// Restored subject of the measured operation.
     words: Dictionary,
     /// The actual ordered probe sequence.
-    calls: Vec<Call>,
+    calls: Vec<Box<[u8]>>,
     /// Capacity reserved before the measured interval.
     ids: Vec<TextId>,
 }
@@ -33,49 +33,61 @@ pub(crate) struct Input {
 impl<I: Instruments> ReplayCase<I> for InternReplay {
     const OPERATION: OperationId = OperationId::new("symbols.intern");
     type Prepared = Input;
-    type Expected = Vec<TextId>;
+    type Expected = Vec<Call>;
     type Output<'a> = &'a Input;
 
-    fn prepare(capture: &Capture, _kit: I) -> Result<Preparation<Input, Vec<TextId>>, ReplayError> {
+    fn prepare(
+        capture: &Capture,
+        _kit: I,
+    ) -> Result<Preparation<Input, Self::Expected>, ReplayError> {
         let captured = restore(capture)?;
         let ids = Vec::with_capacity(captured.calls.len());
-        let expected = captured.calls.iter().map(|call| call.expected).collect();
+        let calls = captured
+            .calls
+            .iter()
+            .map(|call| call.spelling.clone())
+            .collect();
         Ok(Preparation {
             prepared: Input {
                 words: captured.words,
-                calls: captured.calls,
+                calls,
                 ids,
             },
-            expected,
+            expected: captured.calls,
         })
     }
 
     fn run(state: &mut Input) -> &Input {
         for call in &state.calls {
-            state
-                .ids
-                .push(state.words.intern(call.spelling.as_ref().into()));
+            state.ids.push(state.words.intern(call.as_ref().into()));
         }
         state
     }
 
-    fn verify<'a>(expected: &Vec<TextId>, actual: &'a Input, checks: &mut ryo_replay::OracleChecks)
-    where
+    fn verify<'a>(
+        expected: &Self::Expected,
+        actual: &'a Input,
+        checks: &mut ryo_replay::OracleChecks,
+    ) where
         Self::Prepared: 'a,
     {
         checks.check(
             "assigned-ids",
-            (actual.ids == *expected)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("interned IDs differ from the reference capture")),
+            (actual
+                .ids
+                .iter()
+                .copied()
+                .eq(expected.iter().map(|call| call.expected)))
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("interned IDs differ from the reference capture")),
         );
         checks.check(
             "spelling-roundtrip",
-            (actual.ids.len() == actual.calls.len()
+            (actual.ids.len() == expected.len()
                 && actual
                     .ids
                     .iter()
-                    .zip(&actual.calls)
+                    .zip(expected)
                     .all(|(&id, call)| actual.words.text(id) == call.spelling.as_ref().into()))
             .then_some(())
             .ok_or_else(|| {

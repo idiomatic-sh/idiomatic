@@ -18,8 +18,8 @@ pub(crate) struct HistoryReplay;
 pub(crate) struct Input {
     /// Two independent writes for each original intern call.
     workers: [Dictionary; 2],
-    /// Original ordered byte inputs and numeric results.
-    calls: Vec<Call>,
+    /// Original ordered byte inputs.
+    calls: Vec<Box<[u8]>>,
     /// Read-before-write and assigned ID for each sibling.
     answers: Vec<[(TextLookup, TextId); 2]>,
     /// Immutable states retained at every 512-call boundary.
@@ -28,6 +28,8 @@ pub(crate) struct Input {
 
 /// Expected starting vocabulary size, per-call results, and first-insert count.
 pub(crate) struct ExpectedHistory {
+    /// Original byte spellings and observed numeric results, kept out of the measured state.
+    calls: Vec<Call>,
     /// Vocabulary count before the captured calls begin.
     initial: u64,
     /// Expected membership before interning and assigned ID for each call.
@@ -48,7 +50,7 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
     ) -> Result<Preparation<Input, Self::Expected>, ReplayError> {
         let captured = restore(capture)?;
         let source = service::freeze(captured.words);
-        let initial = u64::from(source.count());
+        let initial = captured.initial;
         let mut next = initial;
         if captured.calls.is_empty() {
             return Err(ReplayError::new(
@@ -78,9 +80,14 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
                 workers: [service::layer(&source), service::seeded(&source)],
                 answers: Vec::with_capacity(captured.calls.len()),
                 views: Vec::with_capacity(captured.calls.len().div_ceil(512)),
-                calls: captured.calls,
+                calls: captured
+                    .calls
+                    .iter()
+                    .map(|call| call.spelling.clone())
+                    .collect(),
             },
             expected: ExpectedHistory {
+                calls: captured.calls,
                 initial,
                 answers,
                 misses,
@@ -100,7 +107,7 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
                 (right, left)
             };
             for call in batch {
-                let spelling = call.spelling.as_ref().into();
+                let spelling = call.as_ref().into();
                 let earlier = (first.find(spelling), first.intern(spelling));
                 let later = (second.find(spelling), second.intern(spelling));
                 state.answers.push([earlier, later]);
@@ -128,7 +135,7 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
             .iter()
             .zip(&expected.answers)
             .all(|(both, (_, id))| both.iter().all(|(_, observed)| observed == id));
-        let spellings = actual.calls.iter().all(|call| {
+        let spellings = expected.calls.iter().all(|call| {
             actual
                 .workers
                 .iter()
@@ -166,7 +173,7 @@ impl<I: Instruments> ReplayCase<I> for HistoryReplay {
         for (views, batch) in actual.views.iter().zip(expected.answers.chunks(512)) {
             for snapshot in views {
                 limits_match &= u64::from(snapshot.count()) == limit;
-                for call in &actual.calls {
+                for call in &expected.calls {
                     let spelling = call.spelling.as_ref().into();
                     let visible = u64::from(u32::from(call.expected)) < limit;
                     let answer = if visible {
