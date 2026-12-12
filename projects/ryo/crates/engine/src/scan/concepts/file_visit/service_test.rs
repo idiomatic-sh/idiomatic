@@ -22,9 +22,13 @@ use ryo_plan::{BindingNumber, BindingSlice};
 use ryo_programs::{Bind, BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
 use ryo_relations::{CatalogService, TermsService};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern, Lookup as _, TextBytes};
-use ryo_table::{CellWord, Count, Shape, TableFill, WorkerShare};
+use ryo_table::{
+    CellKind, CellWord, ColumnName, ColumnNumber, Count, RowNumber, Shape, ShapeColumn,
+    StoredRead as _, TableFill, Tables as _, WorkerShare,
+};
 use ryo_tree::{LocateService, Presence};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct NoopHost;
@@ -427,6 +431,257 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         AnswerWord::Known(AnswerText::from("beta".to_owned()))
     );
 
+    let counters = core.open_counters;
+    let scratch: ScanScratch<'_, _, _, _, (), Off> =
+        ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
+    scratch.close();
+}
+
+struct CountingHost {
+    shapes: Vec<Shape>,
+    fills: AtomicUsize,
+}
+
+impl HostTables for CountingHost {
+    fn shapes(&self) -> &[Shape] {
+        &self.shapes
+    }
+
+    fn fill<W>(
+        &self,
+        _relation: HostedNumber,
+        words: &mut Dictionary,
+        fill: &mut W,
+    ) -> Result<(), FileRefusal>
+    where
+        W: TableFill,
+    {
+        let _prev = self.fills.fetch_add(1_usize, Ordering::SeqCst);
+        let word = words.intern(TextBytes::from(&b"shared_host_token"[..]));
+        let mut col = fill.take();
+        col.push(CellWord::from(u64::from(u32::from(word))));
+        fill.column(col);
+        Ok(())
+    }
+}
+
+fn empty_test_programs() -> Programs {
+    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let absent = dict.reserve(TextBytes::from(&b""[..]));
+    ryo_programs::programs(
+        ryo_symbols::intern::service::freeze(dict),
+        absent,
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
+fn hosted_test_binding(load: usize, host_src: crate::scan::types::HostSource) -> ScanBinding {
+    ScanBinding {
+        load: Count::from(load),
+        rule: RuleOrdinal::from(0_u32),
+        slice: BindingSlice::Ordinary,
+        hosted: Box::new([host_src]),
+        layout: BindingLayout::NoneNeeded,
+        given: Box::new([]),
+    }
+}
+
+#[test]
+fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
+    let (prog_a, prog_b) = (empty_test_programs(), empty_test_programs());
+    let (req_a, req_b) = (
+        ScreenRequirements::for_programs(&prog_a),
+        ScreenRequirements::for_programs(&prog_b),
+    );
+    let loads = [
+        ScanLoad {
+            programs: &prog_a,
+            requirements: &req_a,
+        },
+        ScanLoad {
+            programs: &prog_b,
+            requirements: &req_b,
+        },
+    ];
+    let host_src = crate::scan::types::HostSource {
+        supplier: Count::from(0_usize),
+        table: HostedNumber::from(0_u32),
+    };
+    let bindings = [
+        hosted_test_binding(0_usize, host_src),
+        hosted_test_binding(1_usize, host_src),
+    ];
+    let places = [
+        BindingPlace(Count::from(0_usize)),
+        BindingPlace(Count::from(1_usize)),
+    ];
+    let targets = [ScanTarget {
+        language: FileLanguage::Unclaimed,
+        bindings: &places,
+    }];
+    let hosts = [CountingHost {
+        shapes: vec![Shape::from(vec![ShapeColumn {
+            name: ColumnName::from("sym".to_owned()),
+            kind: CellKind::Symbol,
+        }])],
+        fills: AtomicUsize::new(0_usize),
+    }];
+    let visit = FileVisitService::new(
+        Store::default(),
+        RefusingBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
+    );
+    let shared = visit.share_with_hosts(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: &targets,
+        paths: &[],
+        hosted: &hosts,
+    });
+    assert_eq!(
+        hosts[0].fills.load(Ordering::SeqCst),
+        2_usize,
+        "share_with_hosts must materialize host tables exactly once per prepared group"
+    );
+
+    for _worker in 0_usize..4_usize {
+        let core = visit.open_core_with_hosts(
+            &shared,
+            WorkerShare(Count::from(4_usize)),
+            JobRules(&places),
+        );
+        for load_idx in 0_usize..2_usize {
+            let key = GroupKey {
+                load: Count::from(load_idx),
+                language: FileLanguage::Unclaimed,
+            };
+            let table = core
+                .group_host_tables
+                .get(&key)
+                .and_then(|map| map.get(&host_src))
+                .expect("attached host table entry")
+                .as_ref()
+                .expect("host table ok");
+            let reader = core.reader_store.read(table);
+            assert_eq!(usize::from(reader.rows()), 1_usize);
+            let cell = reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32));
+            let text_id =
+                ryo_symbols::TextId::from(u32::try_from(u64::from(cell)).expect("u32 text id"));
+            let wg = core.groups.get(&key).expect("worker group");
+            assert_eq!(
+                wg.dictionary.text(text_id),
+                TextBytes::from(&b"shared_host_token"[..]),
+                "worker dictionary must resolve shared host TextId without re-interning"
+            );
+        }
+        let counters = core.open_counters;
+        let scratch: ScanScratch<'_, _, _, _, (), Off> =
+            ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
+        scratch.close();
+    }
+    assert_eq!(
+        hosts[0].fills.load(Ordering::SeqCst),
+        2_usize,
+        "opening 4 workers must perform zero additional HostTables::fill calls"
+    );
+}
+
+#[test]
+fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
+    let prog = empty_test_programs();
+    let req = ScreenRequirements::for_programs(&prog);
+    let loads = [ScanLoad {
+        programs: &prog,
+        requirements: &req,
+    }];
+    let host_src = crate::scan::types::HostSource {
+        supplier: Count::from(0_usize),
+        table: HostedNumber::from(0_u32),
+    };
+    let mut unhosted = hosted_test_binding(0_usize, host_src);
+    unhosted.hosted = Box::new([]);
+    let bindings = [hosted_test_binding(0_usize, host_src), unhosted];
+    let claimed_places = [BindingPlace(Count::from(0_usize))];
+    let unclaimed_places = [BindingPlace(Count::from(1_usize))];
+    let all_places = [
+        BindingPlace(Count::from(0_usize)),
+        BindingPlace(Count::from(1_usize)),
+    ];
+    let targets = [
+        ScanTarget {
+            language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+            bindings: &claimed_places,
+        },
+        ScanTarget {
+            language: FileLanguage::Unclaimed,
+            bindings: &unclaimed_places,
+        },
+    ];
+    let hosts = [CountingHost {
+        shapes: vec![Shape::from(vec![ShapeColumn {
+            name: ColumnName::from("sym".to_owned()),
+            kind: CellKind::Symbol,
+        }])],
+        fills: AtomicUsize::new(0_usize),
+    }];
+    let visit = FileVisitService::new(
+        Store::default(),
+        RefusingBind,
+        EmptyScreen,
+        LocateService::new(Off),
+        CatalogService,
+        TermsService,
+        Off,
+    );
+    let shared = visit.share_with_hosts(ScanInputs {
+        loads: &loads,
+        bindings: &bindings,
+        languages: &[],
+        targets: &targets,
+        paths: &[],
+        hosted: &hosts,
+    });
+    assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 1_usize);
+
+    let core = visit.open_core_with_hosts(
+        &shared,
+        WorkerShare(Count::from(2_usize)),
+        JobRules(&all_places),
+    );
+    assert!(
+        core.host_refusals.is_empty(),
+        "group without host references must never poison host_refusals for sibling language groups"
+    );
+    let claimed_key = GroupKey {
+        load: Count::from(0_usize),
+        language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
+    };
+    let claimed_table = core
+        .group_host_tables
+        .get(&claimed_key)
+        .and_then(|map| map.get(&host_src))
+        .expect("claimed group must have shared host entry")
+        .as_ref()
+        .expect("claimed group shared host entry must succeed");
+    assert_eq!(
+        usize::from(core.reader_store.read(claimed_table).rows()),
+        1_usize,
+        "claimed group must still receive its shared host table rows cleanly"
+    );
+    let unclaimed_key = GroupKey {
+        load: Count::from(0_usize),
+        language: FileLanguage::Unclaimed,
+    };
+    assert!(
+        !core.group_host_tables.contains_key(&unclaimed_key),
+        "unclaimed group with no hosted bindings must not attach empty or refused host tables"
+    );
     let counters = core.open_counters;
     let scratch: ScanScratch<'_, _, _, _, (), Off> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);

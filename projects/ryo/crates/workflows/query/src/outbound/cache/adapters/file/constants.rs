@@ -12,6 +12,9 @@ pub(super) const TEMP_FILE_PREFIX: &str = ".findings.";
 /// Temporary file suffix used when atomically replacing `findings.bin`.
 pub(super) const TEMP_FILE_SUFFIX: &str = ".tmp";
 
+/// Four-byte magic prefix identifying Ryo cache files across header revisions.
+pub(super) const CACHE_FILE_MAGIC: [u8; 4] = *b"RYCF";
+
 /// Five-byte header identifying the current `findings.bin` framing layout.
 pub(super) const CACHE_FILE_HEADER: [u8; 5] = *b"RYCF\x01";
 
@@ -27,3 +30,18 @@ pub(super) const SHARED_CACHE_FILE_MODE: u32 = 0o644;
 
 /// Diagnostic message when the configured cache directory is not a directory.
 pub(super) const NOT_A_DIRECTORY_MESSAGE: &str = "cache location is not a directory";
+
+/// Diagnostic message when an existing findings file is shorter than its header.
+pub(super) const CORRUPT_TOO_SHORT_MESSAGE: &str = "corrupt cache store: file shorter than header";
+
+/// Diagnostic message when an existing findings file fails checksum verification.
+pub(super) const CORRUPT_CHECKSUM_MESSAGE: &str = "corrupt cache store: checksum mismatch";
+
+/// Diagnostic message when an existing findings file has an invalid header.
+pub(super) const CORRUPT_HEADER_MESSAGE: &str = "corrupt cache store: invalid header";
+
+/// Diagnostic message when an existing findings file has a truncated or trailing payload.
+pub(super) const CORRUPT_TRUNCATED_MESSAGE: &str = "corrupt cache store: truncated payload";
+
+/// Diagnostic message when an existing findings file has a non-UTF-8 build identity.
+pub(super) const CORRUPT_UTF8_MESSAGE: &str = "corrupt cache store: invalid UTF-8 build identity";

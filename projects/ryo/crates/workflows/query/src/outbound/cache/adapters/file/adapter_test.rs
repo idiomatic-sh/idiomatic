@@ -185,6 +185,92 @@ fn corrupt_and_other_build_files_read_empty_with_corrupt_outcome_and_unchanged_i
     );
 }
 
+#[test]
+fn keep_refuses_corrupt_store_and_replaces_other_build() {
+    let dir = tempdir().expect("tempdir created");
+    let findings_path = dir.path().join(FINDINGS_FILE);
+    write(&findings_path, b"corrupt-bytes").expect("corrupt bytes written");
+    let kept = Kept {
+        scopes: vec![entry(3_u8)],
+    };
+    let adapter = CacheFileAdapter::new(
+        CacheLocation {
+            directory: CacheDirectory(dir.path().to_path_buf()),
+            build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
+        },
+        NoopInstruments,
+    );
+
+    // keep() must surface corruption explicitly as CacheError::Unwritable without clobbering bytes.
+    let keep_err = adapter
+        .keep(&kept)
+        .expect_err("keep() must not swallow corrupt findings.bin");
+    assert!(
+        matches!(
+            &keep_err,
+            CacheError::Unwritable { reason, .. } if reason.as_ref().contains("corrupt")
+        ),
+        "expected corrupt CacheError::Unwritable on keep(), got {keep_err:?}"
+    );
+    assert_eq!(
+        std::fs::read(&findings_path).expect("corrupt findings.bin still readable"),
+        b"corrupt-bytes",
+        "keep() must leave corrupt findings.bin untouched when refusing to overwrite"
+    );
+
+    // Valid cache belonging to a different build is still cleanly replaced on keep().
+    let other_build_dir = tempdir().expect("other build tempdir");
+    let writer_a = CacheFileAdapter::new(
+        CacheLocation {
+            directory: CacheDirectory(other_build_dir.path().to_path_buf()),
+            build: CacheBuild::Explicit(BuildIdentity::from("build-a")),
+        },
+        NoopInstruments,
+    );
+    let writer_b = CacheFileAdapter::new(
+        CacheLocation {
+            directory: CacheDirectory(other_build_dir.path().to_path_buf()),
+            build: CacheBuild::Explicit(BuildIdentity::from("build-b")),
+        },
+        NoopInstruments,
+    );
+    writer_a.keep(&kept).expect("build-a write succeeds");
+    let kept_b = Kept {
+        scopes: vec![entry(9_u8)],
+    };
+    writer_b
+        .keep(&kept_b)
+        .expect("build-b keep cleanly replaces another valid build's cache");
+    assert_eq!(writer_b.read().expect("build-b reads back"), kept_b);
+
+    // An intact checksummed Ryo cache file with a different framing revision (`RYCF\x02`) is
+    // replaced as OtherBuild, whereas unknown magic (`NOPE\x01`) is refused as Corrupt.
+    let mut future_rev = blake3::hash(b"RYCF\x02payload").as_bytes().to_vec();
+    future_rev.extend_from_slice(b"RYCF\x02payload");
+    write(other_build_dir.path().join(FINDINGS_FILE), &future_rev)
+        .expect("write future revision cache");
+    writer_b
+        .keep(&kept_b)
+        .expect("intact different-revision RYCF store must be replaced cleanly on keep()");
+    assert_eq!(
+        writer_b.read().expect("read after revision replace"),
+        kept_b
+    );
+
+    let mut unknown_magic = blake3::hash(b"NOPE\x01payload").as_bytes().to_vec();
+    unknown_magic.extend_from_slice(b"NOPE\x01payload");
+    write(other_build_dir.path().join(FINDINGS_FILE), &unknown_magic)
+        .expect("write unknown magic cache");
+    let magic_err = writer_b
+        .keep(&kept_b)
+        .expect_err("unknown magic must be refused as Corrupt without clobbering");
+    assert!(matches!(magic_err, CacheError::Unwritable { .. }));
+    assert_eq!(
+        std::fs::read(other_build_dir.path().join(FINDINGS_FILE)).expect("read untouched"),
+        unknown_magic
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn unreadable_findings_file_degrades_to_empty_with_unreadable_outcome() {
@@ -219,6 +305,16 @@ fn unreadable_findings_file_degrades_to_empty_with_unreadable_outcome() {
     assert!(
         has_unreadable_outcome,
         "unreadable findings.bin must record distinct `unreadable` outcome on cache.read"
+    );
+
+    let keep_err = adapter
+        .keep(&Kept {
+            scopes: vec![entry(5_u8)],
+        })
+        .expect_err("keep() must surface unreadable findings.bin as CacheError::Unwritable");
+    assert!(
+        matches!(&keep_err, CacheError::Unwritable { .. }),
+        "expected CacheError::Unwritable on unreadable findings.bin, got {keep_err:?}"
     );
 }
 

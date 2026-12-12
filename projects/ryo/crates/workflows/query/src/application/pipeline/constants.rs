@@ -32,6 +32,12 @@ pub(super) const PORT_STORE: &str = "store";
 pub(super) const MISSING_SOURCE_MESSAGE: &str = "missing source";
 /// Diagnostic message when a disk entry is not a regular file.
 pub(super) const NOT_A_FILE_MESSAGE: &str = "not a regular file";
+/// Domain separation prefix hashed before file-stamp fields during stat-based admission.
+pub(super) const STAMP_DIGEST_DOMAIN: &[u8] = b"ryo-stamp-v1\0";
+/// Exact maximum byte length of the serialized [`Stamp`] preimage
+/// (`STAMP_DIGEST_DOMAIN` + origin tag + dev/ino/mtime/ctime + mode + size + exec).
+pub(super) const STAMP_DIGEST_BUFFER_BYTES: usize = STAMP_DIGEST_DOMAIN.len() + 47_usize;
+
 /// Diagnostic message when a deferred on-disk read does not match its admission-time content digest.
 pub(super) const CHANGED_WHILE_READING_MESSAGE: &str = "file changed while reading";
 /// Diagnostic message when a disk root is not a directory.

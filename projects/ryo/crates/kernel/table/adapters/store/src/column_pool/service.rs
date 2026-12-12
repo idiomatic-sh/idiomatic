@@ -96,6 +96,13 @@ impl<I: Instruments> ColumnPoolService<I> {
             .map_or(CellBudget(0), |slot| lock_slot(&slot).pool.cells)
     }
 
+    /// Returns the current thread's accounted live retained-table cell count (for crate-internal tests).
+    #[cfg(test)]
+    pub(crate) fn current_retained_cells(&self) -> CellBudget {
+        get_slot(&self.registry, std::thread::current().id())
+            .map_or(CellBudget(0), |slot| lock_slot(&slot).pool.retained_cells)
+    }
+
     /// Clears this thread's column pool and list cache (for isolated crate-internal tests).
     #[cfg(test)]
     pub(crate) fn clear_thread_pool(&self) {
@@ -109,6 +116,7 @@ impl<I: Instruments> ColumnPoolService<I> {
             ));
             drained_lists = core::mem::take(&mut guard.pool.lists);
             guard.pool.cells = CellBudget(0);
+            guard.pool.retained_cells = CellBudget(0);
         }
         drop(drained_buckets);
         drop(drained_lists);
@@ -118,6 +126,53 @@ impl<I: Instruments> ColumnPoolService<I> {
     #[cfg(test)]
     pub(crate) fn tracked_threads(&self) -> Count {
         Count::from(read_registry(&self.registry).len())
+    }
+
+    /// Credits `released_retained` cells back to this thread's pool budget and returns `columns`.
+    fn give_inner(&self, released_retained: Count, columns: PoolColumns) {
+        let released = usize::from(released_retained);
+        let list = columns.into_vec();
+        if list.is_empty() && released == 0 {
+            return;
+        }
+        let count = list.len();
+        let start = self.kit.enter(StorePoint::PoolGive.into());
+        let mut retained_cells = CellBudget(0_usize);
+        let dropped_list = if let Some(slot) = &self.bound_slot {
+            let mut guard = lock_slot(slot);
+            guard.pool.retained_cells =
+                CellBudget(guard.pool.retained_cells.0.saturating_sub(released));
+            if guard.active_shares.0 == 0 || list.is_empty() {
+                Some(list)
+            } else {
+                give_into_pool(&mut guard.pool, list, &mut retained_cells)
+            }
+        } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
+            let mut guard = lock_slot(&slot);
+            guard.pool.retained_cells =
+                CellBudget(guard.pool.retained_cells.0.saturating_sub(released));
+            if guard.active_shares.0 == 0 || list.is_empty() {
+                Some(list)
+            } else {
+                give_into_pool(&mut guard.pool, list, &mut retained_cells)
+            }
+        } else {
+            Some(list)
+        };
+        drop(dropped_list);
+        self.kit.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: StoreCount::RowsIn.into(),
+                    value: u64::try_from(count).unwrap_or(u64::MAX).into(),
+                },
+                MeasurementCount {
+                    name: StoreCount::RowsOut.into(),
+                    value: u64::try_from(retained_cells.0).unwrap_or(u64::MAX).into(),
+                },
+            ],
+        );
     }
 }
 
@@ -157,6 +212,7 @@ impl Drop for PoolShare {
     fn drop(&mut self) {
         let mut drained_buckets: Option<[Vec<Vec<CellWord>>; CLASSES]> = None;
         let mut drained_lists: Vec<Vec<Vec<CellWord>>> = Vec::new();
+        let mut evicted: Vec<Vec<CellWord>> = Vec::new();
         let should_remove = {
             let mut guard = lock_slot(&self.slot);
             if let Some(pos) = guard
@@ -180,13 +236,16 @@ impl Drop for PoolShare {
                 ));
                 drained_lists = core::mem::take(&mut guard.pool.lists);
                 guard.pool.cells = CellBudget(0);
+                guard.pool.retained_cells = CellBudget(0);
                 true
             } else {
+                evict_excess_pooled(&mut guard.pool, &mut evicted);
                 false
             }
         };
         drop(drained_buckets);
         drop(drained_lists);
+        drop(evicted);
         if should_remove {
             let mut map = write_registry(&self.registry);
             let still_empty = map
@@ -343,45 +402,80 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         );
     }
 
-    fn give(&self, columns: PoolColumns) {
-        let list = columns.into_vec();
-        if list.is_empty() {
-            return;
+    fn take_retained(&self, room: RowCount, columns: Count, into: &mut PoolColumns) -> Count {
+        let requested_rows = usize::from(room);
+        let count = usize::from(columns);
+        let start = self.kit.enter(StorePoint::PoolTake.into());
+        let target = into.as_mut_vec();
+        target.reserve(count);
+        let mut capacity_sum = 0_usize;
+        for _ in 0..count {
+            let column = if requested_rows == 0 {
+                Vec::new()
+            } else {
+                Vec::with_capacity(requested_rows)
+            };
+            capacity_sum = capacity_sum.saturating_add(column.capacity());
+            target.push(column);
         }
-        let count = list.len();
-        let start = self.kit.enter(StorePoint::PoolGive.into());
-        let mut retained_cells = CellBudget(0_usize);
-        let dropped_list = if let Some(slot) = &self.bound_slot {
-            let mut guard = lock_slot(slot);
-            if guard.active_shares.0 == 0 {
-                Some(list)
-            } else {
-                give_into_pool(&mut guard.pool, list, &mut retained_cells)
-            }
-        } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
-            let mut guard = lock_slot(&slot);
-            if guard.active_shares.0 == 0 {
-                Some(list)
-            } else {
-                give_into_pool(&mut guard.pool, list, &mut retained_cells)
-            }
-        } else {
-            Some(list)
-        };
-        drop(dropped_list);
+        let charged = self.recharge_retained(Count::from(0), Count::from(capacity_sum));
         self.kit.leave(
             start,
             &[
                 MeasurementCount {
                     name: StoreCount::RowsIn.into(),
-                    value: u64::try_from(count).unwrap_or(u64::MAX).into(),
+                    value: u64::try_from(requested_rows).unwrap_or(u64::MAX).into(),
                 },
                 MeasurementCount {
                     name: StoreCount::RowsOut.into(),
-                    value: u64::try_from(retained_cells.0).unwrap_or(u64::MAX).into(),
+                    value: u64::try_from(count).unwrap_or(u64::MAX).into(),
                 },
             ],
         );
+        charged
+    }
+
+    fn recharge_retained(&self, previous: Count, next: Count) -> Count {
+        let prev = usize::from(previous);
+        let target = usize::from(next);
+        let mut evicted: Vec<Vec<CellWord>> = Vec::new();
+        let charged = if let Some(slot) = &self.bound_slot {
+            let mut guard = lock_slot(slot);
+            guard.pool.retained_cells = CellBudget(
+                guard
+                    .pool
+                    .retained_cells
+                    .0
+                    .saturating_sub(prev)
+                    .saturating_add(target),
+            );
+            evict_excess_pooled(&mut guard.pool, &mut evicted);
+            next
+        } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
+            let mut guard = lock_slot(&slot);
+            guard.pool.retained_cells = CellBudget(
+                guard
+                    .pool
+                    .retained_cells
+                    .0
+                    .saturating_sub(prev)
+                    .saturating_add(target),
+            );
+            evict_excess_pooled(&mut guard.pool, &mut evicted);
+            next
+        } else {
+            Count::from(0)
+        };
+        drop(evicted);
+        charged
+    }
+
+    fn give(&self, columns: PoolColumns) {
+        self.give_inner(Count::from(0), columns);
+    }
+
+    fn give_retained(&self, retained_cells: Count, columns: PoolColumns) {
+        self.give_inner(retained_cells, columns);
     }
 }
 
@@ -480,20 +574,42 @@ fn give_list(pool: &mut ThreadPool, list: Vec<Vec<CellWord>>) -> Option<Vec<Vec<
     None
 }
 
-/// Returns a column batch into `pool` up to its active cell limit, returning any rejected buffers to drop outside the lock.
+/// Evicts idle pooled columns (largest classes first) into `evicted` so
+/// `pool.cells + pool.retained_cells <= pool.limit`. Callers drop `evicted` outside the lock.
+fn evict_excess_pooled(pool: &mut ThreadPool, evicted: &mut Vec<Vec<CellWord>>) {
+    let max_idle = pool.limit.0.saturating_sub(pool.retained_cells.0);
+    if pool.cells.0 <= max_idle {
+        return;
+    }
+    for bucket in pool.buckets.iter_mut().rev() {
+        while pool.cells.0 > max_idle {
+            let Some(column) = bucket.pop() else {
+                break;
+            };
+            pool.cells = CellBudget(pool.cells.0.saturating_sub(column.capacity()));
+            evicted.push(column);
+        }
+        if pool.cells.0 <= max_idle {
+            break;
+        }
+    }
+}
+
+/// Returns a column batch into `pool` up to its active cell limit minus live retained cells,
+/// returning any rejected buffers to drop outside the lock.
 fn give_into_pool(
     pool: &mut ThreadPool,
     mut list: Vec<Vec<CellWord>>,
     retained_cells: &mut CellBudget,
 ) -> Option<Vec<Vec<CellWord>>> {
-    let limit = pool.limit.0;
+    let max_idle = pool.limit.0.saturating_sub(pool.retained_cells.0);
     let mut any_rejected = false;
     for entry in &mut list {
         let capacity = entry.capacity();
         if capacity == 0 {
             continue;
         }
-        if capacity > POOL_COLUMN_CAP || pool.cells.0.saturating_add(capacity) > limit {
+        if capacity > POOL_COLUMN_CAP || pool.cells.0.saturating_add(capacity) > max_idle {
             any_rejected = true;
             continue;
         }

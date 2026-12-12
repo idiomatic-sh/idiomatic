@@ -1,9 +1,9 @@
 //! Contract, gitignore, skipped-directory, stability, and cache-bound tests for [`CorpusIgnoreAdapter`].
 
-use super::adapter::{CorpusIgnoreAdapter, read_is_stable};
+use super::adapter::{CorpusIgnoreAdapter, check_read_size_ceiling, read_is_stable};
 use super::constants::OBSERVED_ENTRIES_CACHE;
-use super::types::ObservedEntriesCache;
-use super::types::ReadStability;
+use super::types::{ObservedEntriesCache, ReadStability};
+use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory::ignore as ignore_factory;
 use crate::outbound::corpus::fixtures::contract::check;
@@ -11,8 +11,8 @@ use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, PathList,
-    RootState, SkippedDirectories, Stamp, StampedEntry,
+    FileOrigin, FileSize, FileStat, ObservationLimit, ObservationStatus, OriginatingRoot,
+    OwnedCorpusEntry, OwnedFileBytes, PathList, RootState, SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
 use ryo_language::{FilePath, ObservedEntryState, RootPath};
@@ -211,15 +211,114 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
 #[test]
 fn observed_entries_cache_respects_bound_constant() {
     const {
-        assert!(OBSERVED_ENTRIES_CACHE > 0_usize);
+        assert!(OBSERVED_ENTRIES_CACHE > 65_536_usize);
     }
     let cache = ObservedEntriesCache::default();
     assert!(
         cache
-            .entries
+            .state
             .lock()
             .expect("lock observed cache")
+            .entries
             .is_empty()
+    );
+}
+
+#[test]
+fn ignore_tracks_observation_cap_and_beside_stamp_stability_without_65k_truncation() {
+    let dir = contract_dir();
+    let root = RootPath::from(dir.path().to_string_lossy().into_owned());
+    let overlay_path = FilePath::from(String::from("overlay/file.rs"));
+    let beside = vec![CorpusFile {
+        executable: FileExecutable::PosixNotExecutable,
+        path: overlay_path.clone(),
+        bytes: OwnedFileBytes::from(b"fn overlay() {}\n".as_slice()),
+    }];
+    let capped = CorpusIgnoreAdapter::with_observation_limit(
+        root.clone(),
+        beside,
+        SkippedDirectories::default(),
+        NoopInstruments,
+        ObservationLimit(2_usize),
+    );
+    let stale_overlay = StampedEntry {
+        path: overlay_path.clone(),
+        stamp: Stamp {
+            origin: FileOrigin::Given,
+            size: FileSize::from(999_u64),
+            executable: FileExecutable::PosixNotExecutable,
+        },
+    };
+    assert_eq!(
+        capped.read(CorpusEntry::Stamped(&stale_overlay)),
+        Err(CorpusError::Unstable { path: overlay_path }),
+        "beside overlay read must enforce expected_stamp identically to disk and memory"
+    );
+
+    assert_eq!(capped.observation_status(), ObservationStatus::Complete);
+    assert_eq!(
+        capped.observe_entry(Path::new("a/one.rs")),
+        ObservedEntryState::File
+    );
+    assert_eq!(
+        capped.observe_entry(Path::new("b/two.rs")),
+        ObservedEntryState::File
+    );
+    assert_eq!(capped.observation_status(), ObservationStatus::Complete);
+    assert_eq!(
+        capped.observe_entry(Path::new("missing/three.rs")),
+        ObservedEntryState::Missing
+    );
+    assert_eq!(
+        capped.observation_status(),
+        ObservationStatus::Capped,
+        "exceeding observation cap must mark status Capped rather than truncating silently"
+    );
+    let mut visited = Vec::new();
+    capped.observed(|entry_path, state| visited.push((entry_path.to_path_buf(), state)));
+    assert_eq!(visited.len(), 2_usize);
+
+    // Default cap retains > 65,536 observations cleanly without silent truncation.
+    let large = CorpusIgnoreAdapter::new(
+        root,
+        Vec::new(),
+        SkippedDirectories::default(),
+        NoopInstruments,
+    );
+    let count = 66_000_usize;
+    for idx in 0_usize..count {
+        let candidate = format!("nonexistent/p{idx}.rs");
+        assert_eq!(
+            large.observe_entry(Path::new(&candidate)),
+            ObservedEntryState::Missing
+        );
+    }
+    assert_eq!(large.observation_status(), ObservationStatus::Complete);
+    let mut observed_count = 0_usize;
+    large.observed(|_entry_path, _state| observed_count += 1_usize);
+    assert_eq!(
+        observed_count, count,
+        "large disk corpus must not silently truncate at 65,536 observations"
+    );
+
+    // MAX_READ_FILE_BYTES refusal ceiling fails closed without panic or allocation.
+    let huge_path = FilePath::from(String::from("huge.bin"));
+    check_read_size_ceiling(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
+        .expect("exact MAX_READ_FILE_BYTES boundary must pass");
+    let oversized = FileSize::from(MAX_READ_FILE_BYTES.saturating_add(1_u64));
+    assert_eq!(
+        check_read_size_ceiling(&huge_path, oversized),
+        Err(CorpusError::TooLarge {
+            path: huge_path.clone(),
+            size: oversized,
+        })
+    );
+    assert_eq!(
+        check_read_size_ceiling(&huge_path, FileSize::from(u64::MAX)),
+        Err(CorpusError::TooLarge {
+            path: huge_path,
+            size: FileSize::from(u64::MAX),
+        })
     );
 }
 

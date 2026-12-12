@@ -98,11 +98,22 @@ pub(super) fn read_raw_file(directory: &CacheDirectory) -> RawReadOutcome {
     }
 }
 
-/// Reads existing raw bytes if readable and present; missing or unreadable returns `None` so writes rebuild.
-pub(super) fn read_existing_bytes(directory: &CacheDirectory) -> Option<KeptRecord> {
+/// Reads existing raw bytes if present, returning `Ok(None)` only when absent and propagating
+/// filesystem read errors as [`CacheError::Unwritable`].
+///
+/// # Errors
+///
+/// Returns [`CacheError::Unwritable`] when an existing `findings.bin` cannot be read.
+pub(super) fn read_existing_bytes(
+    directory: &CacheDirectory,
+) -> Result<Option<KeptRecord>, CacheError> {
     match read(findings_file_path(directory)) {
-        Ok(bytes) => Some(KeptRecord::from(bytes)),
-        Err(_) => None,
+        Ok(bytes) => Ok(Some(KeptRecord::from(bytes))),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(CacheError::Unwritable {
+            directory: directory.clone(),
+            reason: CacheFailure::from(err.to_string()),
+        }),
     }
 }
 

@@ -1,9 +1,15 @@
 //! Wire schema and checked conversions for on-disk `findings.bin`.
 
-use super::constants::{CACHE_FILE_HEADER, CHECKSUM_BYTES, U64_BYTES};
+use super::constants::{
+    CACHE_FILE_HEADER, CACHE_FILE_MAGIC, CHECKSUM_BYTES, CORRUPT_CHECKSUM_MESSAGE,
+    CORRUPT_HEADER_MESSAGE, CORRUPT_TOO_SHORT_MESSAGE, CORRUPT_TRUNCATED_MESSAGE,
+    CORRUPT_UTF8_MESSAGE, U64_BYTES,
+};
+use super::types::ExistingStoreDecode;
 use crate::outbound::cache::constants::{KEPT_KEY_BYTES, MAX_KEPT_SCOPES};
 use crate::outbound::cache::types::{
-    BuildIdentity, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, RecordBytes, RecordWriter,
+    BuildIdentity, CacheFailure, Kept, KeptEntry, KeptKey, KeptRecord, KeptScope, RecordBytes,
+    RecordWriter,
 };
 
 /// Non-bare byte length wrapper for schema framing helpers.
@@ -78,6 +84,44 @@ pub(super) fn decode_file_bytes(
         expected_build,
     )?;
     Kept::try_from(schema)
+}
+
+/// Decodes an existing on-disk `findings.bin` into a domain [`ExistingStoreDecode`], confining
+/// wire schema error variants inside `schemas.rs`.
+#[must_use = "handle corrupt vs build-mismatch store outcomes explicitly"]
+pub(super) fn decode_existing_store(
+    raw: RecordBytes<'_>,
+    expected_build: &BuildIdentity,
+) -> ExistingStoreDecode {
+    match decode_file_bytes(raw, expected_build) {
+        Ok(kept) => ExistingStoreDecode::Valid(kept),
+        Err(KeptFileSchemaError::BuildMismatch) => ExistingStoreDecode::OtherBuild,
+        Err(KeptFileSchemaError::TooShort) => {
+            ExistingStoreDecode::Corrupt(CacheFailure::from(CORRUPT_TOO_SHORT_MESSAGE))
+        }
+        Err(KeptFileSchemaError::ChecksumMismatch) => {
+            ExistingStoreDecode::Corrupt(CacheFailure::from(CORRUPT_CHECKSUM_MESSAGE))
+        }
+        Err(KeptFileSchemaError::InvalidHeader) => {
+            if raw
+                .0
+                .split_at_checked(CHECKSUM_BYTES)
+                .is_some_and(|(_checksum, tail)| {
+                    tail.len() >= CACHE_FILE_HEADER.len() && tail.starts_with(&CACHE_FILE_MAGIC)
+                })
+            {
+                ExistingStoreDecode::OtherBuild
+            } else {
+                ExistingStoreDecode::Corrupt(CacheFailure::from(CORRUPT_HEADER_MESSAGE))
+            }
+        }
+        Err(KeptFileSchemaError::Truncated) => {
+            ExistingStoreDecode::Corrupt(CacheFailure::from(CORRUPT_TRUNCATED_MESSAGE))
+        }
+        Err(KeptFileSchemaError::InvalidUtf8) => {
+            ExistingStoreDecode::Corrupt(CacheFailure::from(CORRUPT_UTF8_MESSAGE))
+        }
+    }
 }
 
 /// Encodes `kept` under `build` into [`CacheFileBytesSchema`].

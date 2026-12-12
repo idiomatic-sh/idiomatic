@@ -118,6 +118,14 @@ impl<I: Instruments> ReplayCase<I> for ColumnPoolReplay {
                             bound.take(rows, width, &mut batch);
                         }
                         bound.give(batch);
+                        let mut retained = bound.list(width);
+                        let initial = if usize::from(width) > 0 {
+                            bound.take_retained(rows, width, &mut retained)
+                        } else {
+                            Count::from(0)
+                        };
+                        let charged = bound.recharge_retained(initial, initial);
+                        bound.give_retained(charged, retained);
                         completed += 1;
                     }
                     completed

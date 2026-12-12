@@ -10,12 +10,63 @@ use crate::outbound::scheduler::factory::{
 use crate::outbound::scheduler::fixtures::contract::check;
 use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
 use crate::outbound::scheduler::interface::SchedulerPort as _;
-use crate::outbound::scheduler::types::{SchedulerFailure, WorkersAsked};
+use crate::outbound::scheduler::types::{SchedulerFailure, SchedulerPoint, WorkersAsked};
 use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
+
+/// Test [`Instruments`] wrapper that forwards to [`Recorder`] and notifies a condvar whenever
+/// `scheduler.job` leaves (after `AbortOnUnwind` has already set the abort flag on panic).
+#[derive(Clone)]
+struct JobLeaveNotifier {
+    recorder: Recorder,
+    state: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl JobLeaveNotifier {
+    fn new(recorder: Recorder) -> Self {
+        Self {
+            recorder,
+            state: Arc::new((Mutex::new(0_usize), Condvar::new())),
+        }
+    }
+
+    fn wait_for_leave(&self, expected: usize) {
+        let (lock, ready) = &*self.state;
+        let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let _res = ready
+            .wait_timeout_while(guard, Duration::from_secs(5_u64), |count| *count < expected)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+}
+
+impl Instruments for JobLeaveNotifier {
+    type Start = (PointName, <Recorder as Instruments>::Start);
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        (point, self.recorder.enter(point))
+    }
+
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        let (point, inner) = start;
+        self.recorder.leave(inner, counts);
+        if point == PointName::from(SchedulerPoint::Job) {
+            let (lock, ready) = &*self.state;
+            let mut count = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            *count = count.saturating_add(1_usize);
+            ready.notify_all();
+        }
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.recorder.outcome(point, outcome);
+    }
+}
 
 /// Caller-owned wrapper implementing `AsRef<rayon::ThreadPool>` without `Arc` in public API.
 struct OwnedPool(ThreadPool);
@@ -122,17 +173,27 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
     ));
 
     let recorder = Recorder::default();
+    let notifier = JobLeaveNotifier::new(recorder.clone());
     let adapter = SchedulerRayonOverAdapter::new(
         OwnedPoolConnection::new(WorkersAsked::from(2_u32)),
-        recorder.clone(),
+        notifier.clone(),
     );
     let executed = AtomicUsize::new(0_usize);
+    let start_barrier = Barrier::new(2_usize);
     let jobs: Vec<u32> = (0_u32..200_u32).collect();
     let panicked = catch_unwind(AssertUnwindSafe(|| {
         drop(adapter.spread(jobs, |idx, _val| {
-            let _prev = executed.fetch_add(1_usize, Ordering::Relaxed);
-            assert_ne!(u32::from(idx), 0_u32, "intentional job panic");
-            thread::yield_now();
+            let _prev = executed.fetch_add(1_usize, Ordering::AcqRel);
+            let job_id = u32::from(idx);
+            if job_id == 0_u32 {
+                let _wait = start_barrier.wait();
+                panic!("intentional job panic");
+            }
+            if job_id == 1_u32 {
+                let _wait = start_barrier.wait();
+                // Wait until job 0 has unwound past AbortOnUnwind and left scheduler.job.
+                notifier.wait_for_leave(1_usize);
+            }
         }));
     }));
     let panic_payload = panicked.expect_err("job panic must reach caller");
@@ -141,9 +202,10 @@ fn refused_pool_and_panicking_job_abort_remaining_work_and_keep_spans_balanced()
             || panic_payload.downcast_ref::<String>().is_some(),
         "propagated job panic must carry a message"
     );
-    assert!(
-        executed.load(Ordering::Relaxed) < 200_usize,
-        "abort flag should stop sibling workers from draining all 200 queued jobs after panic"
+    assert_eq!(
+        executed.load(Ordering::Acquire),
+        2_usize,
+        "abort flag must deterministically stop sibling worker from pulling job 2..200 after job 0 panics"
     );
     let snapshot = recorder
         .snapshot()

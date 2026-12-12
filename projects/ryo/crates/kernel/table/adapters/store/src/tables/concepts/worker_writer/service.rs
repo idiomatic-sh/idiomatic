@@ -1,6 +1,8 @@
 //! `WriterService`, `TableWrite`, `TableFill`, and validated-fill construction for `WorkerWriter` and `WorkerFiller`.
 
-use super::types::{FillerParts, ValidatedFill, WorkerFiller, WorkerWriter, WriteState};
+use super::types::{
+    FillerParts, RetentionMode, ValidatedFill, WorkerFiller, WorkerWriter, WriteState,
+};
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
@@ -26,6 +28,26 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
         room_hint: RowCount,
         context: Rc<WorkerContext<P, I>>,
     ) -> Self {
+        Self::from_parts_with_retained(
+            shape,
+            columns,
+            room_hint,
+            context,
+            RetentionMode::Pooled,
+            Count::from(0),
+        )
+    }
+
+    /// Constructs an open `WorkerWriter` carrying `retained_cells` accounted against `ColumnPool`.
+    #[must_use = "discarding the writer drops its acquired columns"]
+    pub(crate) fn from_parts_with_retained(
+        shape: Shape,
+        columns: Vec<Vec<CellWord>>,
+        room_hint: RowCount,
+        context: Rc<WorkerContext<P, I>>,
+        retention: RetentionMode,
+        retained_cells: Count,
+    ) -> Self {
         let pre_acquired = Count::from(columns.len());
         Self {
             shape,
@@ -37,6 +59,8 @@ impl<P: ColumnPool, I> WorkerWriter<P, I> {
             rows: RowCount::from(0),
             context,
             state: WriteState::Open,
+            retention,
+            retained_cells,
         }
     }
 
@@ -224,23 +248,28 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
         )
     }
 
-    /// Opens a retained `WorkerWriter` allocating exact `room` capacity without touching the column pool.
+    /// Opens a retained `WorkerWriter` allocating exact `room` capacity through `ColumnPool`
+    /// accounting so retained tables cannot bypass the thread's pool budget.
     #[must_use = "discarding the writer drops its retained buffers"]
     pub(crate) fn open_retained(
         &self,
         prepared: &PreparedShape,
         room: RowCount,
     ) -> WorkerWriter<P, I> {
-        let width = columns(prepared.shape()).len();
-        let rows = usize::from(room);
-        let cols = core::iter::repeat_with(|| Vec::with_capacity(rows))
-            .take(width)
-            .collect();
-        WorkerWriter::from_parts(
+        let width = Count::from(columns(prepared.shape()).len());
+        let mut cols = self.context.pool.list(width);
+        let charged = if usize::from(width) > 0 {
+            self.context.pool.take_retained(room, width, &mut cols)
+        } else {
+            Count::from(0)
+        };
+        WorkerWriter::from_parts_with_retained(
             prepared.shape().clone(),
-            cols,
+            cols.into_vec(),
             room,
             Rc::clone(&self.context),
+            RetentionMode::Retained,
+            charged,
         )
     }
 
@@ -331,7 +360,8 @@ impl<P: ColumnPool, I: Instruments> WriterService<P, I> {
 }
 
 impl<P: ColumnPool, I: Instruments> WorkerWriter<P, I> {
-    /// Installs `cells` into the next writer slot, returning any displaced pre-acquired buffer to the pool.
+    /// Installs `cells` into the next writer slot, returning any displaced pre-acquired buffer to
+    /// the pool (or reconciling retained capacity when this writer is retained).
     fn install_column(&mut self, cells: Vec<CellWord>) {
         let len = RowCount::from(cells.len());
         let filled = usize::from(self.filled_columns());
@@ -344,10 +374,26 @@ impl<P: ColumnPool, I: Instruments> WorkerWriter<P, I> {
             self.columns_mut().push(cells);
             Vec::new()
         };
-        if displaced.capacity() > 0 {
-            let mut returned = self.context().pool.list(Count::from(1));
-            returned.as_mut_vec().push(displaced);
-            self.context().pool.give(returned);
+        match self.retention {
+            RetentionMode::Retained => {
+                drop(displaced);
+                let total_cap: usize = self
+                    .columns
+                    .iter()
+                    .map(Vec::capacity)
+                    .fold(0_usize, usize::saturating_add);
+                self.retained_cells = self
+                    .context
+                    .pool
+                    .recharge_retained(self.retained_cells, Count::from(total_cap));
+            }
+            RetentionMode::Pooled => {
+                if displaced.capacity() > 0 {
+                    let mut returned = self.context().pool.list(Count::from(1));
+                    returned.as_mut_vec().push(displaced);
+                    self.context().pool.give(returned);
+                }
+            }
         }
         self.set_filled_columns(Count::from(filled.saturating_add(1)));
     }
@@ -461,10 +507,26 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
                 }
             }
             if !oversized.is_empty() {
-                self.context().return_fill_columns(oversized);
+                match self.retention {
+                    RetentionMode::Retained => drop(oversized),
+                    RetentionMode::Pooled => self.context().return_fill_columns(oversized),
+                }
             }
         }
-        let table = TableService::new(Rc::clone(self.context())).wrap_owned(shape, rows, cols);
+        let retained = match self.retention {
+            RetentionMode::Retained => {
+                let actual_cap: usize = cols
+                    .iter()
+                    .map(Vec::capacity)
+                    .fold(0_usize, usize::saturating_add);
+                self.context()
+                    .pool
+                    .recharge_retained(self.retained_cells, Count::from(actual_cap))
+            }
+            RetentionMode::Pooled => Count::from(0),
+        };
+        let table = TableService::new(Rc::clone(self.context()))
+            .wrap_owned_with_retained(shape, rows, cols, retained);
         self.context().rooms.leave_rows(start, rows, rows);
         table
     }

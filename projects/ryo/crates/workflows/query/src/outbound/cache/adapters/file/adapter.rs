@@ -1,7 +1,7 @@
 //! On-disk `cache` port adapter persisting findings atomically in `findings.bin`.
 
-use super::schemas::{decode_file_bytes, encode_file_bytes};
-use super::types::{RawReadOutcome, ReadStoreResult, WriteOutcome};
+use super::schemas::{decode_existing_store, decode_file_bytes, encode_file_bytes};
+use super::types::{ExistingStoreDecode, RawReadOutcome, ReadStoreResult, WriteOutcome};
 use super::writer::{
     acquire_write_lock, ensure_cache_dir, merge_kept, persist_atomic, read_existing_bytes,
     read_raw_file, resolve_build, validate_directory_readable,
@@ -92,11 +92,18 @@ impl<I: Instruments> CacheFileAdapter<I> {
     ) -> Result<WriteOutcome, CacheError> {
         ensure_cache_dir(&self.directory)?;
         let _lock = acquire_write_lock(&self.directory)?;
-        let existing_raw = read_existing_bytes(&self.directory);
+        let existing_raw = read_existing_bytes(&self.directory)?;
         let mut merged = match existing_raw.as_ref() {
-            Some(bytes) => {
-                decode_file_bytes(RecordBytes(bytes.as_ref()), build).unwrap_or_default()
-            }
+            Some(bytes) => match decode_existing_store(RecordBytes(bytes.as_ref()), build) {
+                ExistingStoreDecode::Valid(kept) => kept,
+                ExistingStoreDecode::OtherBuild => Kept::default(),
+                ExistingStoreDecode::Corrupt(reason) => {
+                    return Err(CacheError::Unwritable {
+                        directory: self.directory.clone(),
+                        reason,
+                    });
+                }
+            },
             None => Kept::default(),
         };
         merge_kept(&mut merged, updates);

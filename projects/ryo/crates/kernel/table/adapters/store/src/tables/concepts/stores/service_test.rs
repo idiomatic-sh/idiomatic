@@ -53,8 +53,29 @@ impl ColumnPool for ShareRecordingPool {
             .take(room, columns, into);
     }
 
+    fn take_retained(&self, room: RowCount, columns: Count, into: &mut PoolColumns) -> Count {
+        self.inner
+            .as_ref()
+            .expect("inner pool")
+            .take_retained(room, columns, into)
+    }
+
+    fn recharge_retained(&self, previous: Count, next: Count) -> Count {
+        self.inner
+            .as_ref()
+            .expect("inner pool")
+            .recharge_retained(previous, next)
+    }
+
     fn give(&self, columns: PoolColumns) {
         self.inner.as_ref().expect("inner pool").give(columns);
+    }
+
+    fn give_retained(&self, retained_cells: Count, columns: PoolColumns) {
+        self.inner
+            .as_ref()
+            .expect("inner pool")
+            .give_retained(retained_cells, columns);
     }
 }
 

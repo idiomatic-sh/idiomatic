@@ -90,10 +90,28 @@ impl ColumnPool for CountingPool {
         }
     }
 
+    fn take_retained(&self, room: RowCount, columns: Count, into: &mut PoolColumns) -> Count {
+        if let Ok(mut book) = self.book.lock() {
+            book.calls.takes += 1;
+            book.calls.taken_columns += usize::from(columns);
+        }
+        let mut empty = PoolColumns::with_capacity(Count::from(0));
+        into.take_from(&mut empty, room, columns);
+        Count::from(usize::from(room).saturating_mul(usize::from(columns)))
+    }
+
+    fn recharge_retained(&self, _previous: Count, next: Count) -> Count {
+        next
+    }
+
     fn give(&self, columns: PoolColumns) {
         if let Ok(mut book) = self.book.lock() {
             book.calls.gives += 1;
             book.columns = columns;
         }
+    }
+
+    fn give_retained(&self, _retained_cells: Count, columns: PoolColumns) {
+        self.give(columns);
     }
 }

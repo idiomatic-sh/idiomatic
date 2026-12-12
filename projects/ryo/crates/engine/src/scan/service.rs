@@ -7,7 +7,7 @@ use super::concepts::file_lend::service::{FileLendService, forward_sink};
 use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::{FileVisitService, resolve_file_demand};
-use super::concepts::file_visit::types::{FrozenScan, ScanScratch};
+use super::concepts::file_visit::types::{ScanScratch, SharedScan};
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
 };
@@ -23,7 +23,7 @@ use ryo_language::{FileProject, LanguageNumber, SymbolTable, TypedReader};
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::Bind;
 use ryo_relations::{Catalog, Terms};
-use ryo_table::{Count, StoreFactory, Tables, WorkerShare};
+use ryo_table::{Count, PackTables, StoreFactory, Tables, WorkerShare};
 use ryo_tree::{Locate, Presence};
 
 /// Collaborator environment injected into [`ScanService`].
@@ -221,7 +221,7 @@ where
     type Host = E::Host;
     type Project = E::Project;
     type Shared<'p>
-        = FrozenScan<'p, E::Host>
+        = SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>
     where
         Self::Host: 'p;
     type Scratch<'s>
@@ -246,7 +246,7 @@ where
     where
         Self::Host: 'p,
     {
-        self.visit.share(inputs)
+        self.visit.share_with_hosts(inputs)
     }
 
     fn open<'s, 'p>(
@@ -259,13 +259,14 @@ where
         Self::Host: 'p,
     {
         let open_start = self.instruments.enter(ScanPoint::Open.into());
-        let core = self.visit.open_core(shared, share, rules);
+        let core = self.visit.open_core_with_hosts(shared, share, rules);
         let open_counters = core.open_counters;
-        let lang_count = shared.state().languages.len();
+        let lang_count = shared.frozen.state().languages.len();
         let mut workers = Vec::with_capacity(lang_count);
         for lang_idx in 0_usize..lang_count {
             let lang_num = LanguageNumber::from(u32::try_from(lang_idx).unwrap_or(u32::MAX));
             let active = shared
+                .frozen
                 .state()
                 .target_languages
                 .contains(&FileLanguage::Claimed(lang_num));

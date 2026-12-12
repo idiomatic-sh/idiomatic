@@ -34,6 +34,8 @@ pub(crate) struct ThreadPool {
     pub buckets: [Vec<Vec<CellWord>>; CLASSES],
     /// Total pooled cell capacity retained across `buckets`.
     pub cells: CellBudget,
+    /// Total cell capacity currently checked out by live retained writers and tables.
+    pub retained_cells: CellBudget,
     /// Active pooled cell capacity limit for this thread.
     pub limit: CellBudget,
     /// Stack of active `PoolShare` guards for this thread.
@@ -49,6 +51,7 @@ impl Default for ThreadPool {
         Self {
             buckets: [const { Vec::new() }; CLASSES],
             cells: CellBudget(0),
+            retained_cells: CellBudget(0),
             limit: CellBudget(POOL_CELLS),
             shares: Vec::new(),
             next_share_id: ShareId(1),

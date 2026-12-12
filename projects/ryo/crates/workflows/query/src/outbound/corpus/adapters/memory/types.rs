@@ -1,21 +1,34 @@
 //! Adapter-local types for the in-memory corpus adapter.
 
+use super::constants::UNKNOWN_OBSERVATIONS;
+use crate::outbound::corpus::types::{ObservationLimit, ObservationStatus};
 use rustc_hash::FxHashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Bounded per-corpus memo of native paths answered as `ObservedEntryState::Unknown`.
+/// Synchronized state inside [`UnknownObservations`].
 #[derive(Debug, Default)]
-pub(super) struct UnknownObservations {
-    /// Recorded unknown native paths, bounded by [`super::constants::UNKNOWN_OBSERVATIONS`].
-    pub(super) paths: Mutex<FxHashSet<PathBuf>>,
+pub(super) struct UnknownObservationsState {
+    /// Recorded unknown native paths, bounded by `UnknownObservations::limit`.
+    pub(super) paths: FxHashSet<PathBuf>,
+    /// Explicit completeness marker so hitting the bound is never silent.
+    pub(super) status: ObservationStatus,
 }
 
-/// Whether a candidate path lies strictly beneath a directory prefix.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PrefixRelation {
-    /// The candidate is inside the directory prefix.
-    Inside,
-    /// The candidate is outside the directory prefix.
-    Outside,
+/// Bounded per-corpus memo of native paths answered as `ObservedEntryState::Unknown`.
+#[derive(Debug)]
+pub(super) struct UnknownObservations {
+    /// Synchronized unknown-path set and overflow marker.
+    pub(super) state: Mutex<UnknownObservationsState>,
+    /// Maximum number of distinct unknown paths retained.
+    pub(super) limit: ObservationLimit,
+}
+
+impl Default for UnknownObservations {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(UnknownObservationsState::default()),
+            limit: ObservationLimit(UNKNOWN_OBSERVATIONS),
+        }
+    }
 }

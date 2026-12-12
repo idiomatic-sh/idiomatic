@@ -18,9 +18,10 @@ use ryo_plan::BindingNumber;
 use ryo_programs::BoundPrograms;
 use ryo_relations::Relation;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
-use ryo_table::{Count, ReservedWords, Tables};
+use ryo_table::{Count, ReservedWords, Shape, Tables};
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// One 64-bit word inside an [`UpfrontRelationIndex`] bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,6 +136,59 @@ pub(crate) struct PreparedGroup {
     pub requirement_programs: Count,
 }
 
+/// One immutable host table materialized once during `ScanWorkers::share` and shared across
+/// every worker without re-filling or copying cells.
+#[derive(Debug)]
+pub(crate) struct SharedHostTable<P> {
+    /// Declared host relation schema.
+    pub shape: Shape,
+    /// Sendable packed table read in place by every worker via `Tables::population`.
+    pub packed: P,
+}
+
+/// Shared host table map materialized once for one prepared `(load, language)` group.
+#[derive(Debug)]
+pub(crate) struct GroupSharedHosts<P>(
+    /// Per-source shared host tables or cached refusals for this group.
+    pub BTreeMap<HostSource, Result<SharedHostTable<P>, FileRefusal>>,
+);
+
+/// Per-group shared host tables and ungrouped host refusals materialized once during `share`.
+#[derive(Debug)]
+pub(crate) struct SharedHostTables<P> {
+    /// Immutable packed host tables per prepared `(load, language)` group.
+    pub groups: BTreeMap<GroupKey, Arc<GroupSharedHosts<P>>>,
+    /// Refusals for host sources referenced only by ungrouped bindings.
+    pub ungrouped_refusals: BTreeMap<HostSource, FileRefusal>,
+}
+
+impl<P> Default for SharedHostTables<P> {
+    fn default() -> Self {
+        Self {
+            groups: BTreeMap::new(),
+            ungrouped_refusals: BTreeMap::new(),
+        }
+    }
+}
+
+/// Shared immutable call preparation produced by `ScanWorkers::share`, pairing [`FrozenScan`] with
+/// once-materialized [`SharedHostTables`] lent across every worker.
+pub struct SharedScan<'p, H, P> {
+    /// Core frozen scan preparation borrowed by worker passes.
+    pub(crate) frozen: FrozenScan<'p, H>,
+    /// Host tables materialized once per group during `share`.
+    pub(crate) host_tables: SharedHostTables<P>,
+}
+
+impl<H, P> fmt::Debug for SharedScan<'_, H, P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(SharedScan))
+            .field(stringify!(frozen), &self.frozen)
+            .field(stringify!(host_tables), &self.host_tables.groups.len())
+            .finish()
+    }
+}
+
 /// Shared immutable call preparation produced by `ScanWorkers::share` and borrowed by every worker.
 pub struct FrozenScan<'p, H> {
     /// Canonical call bindings indexed by [`BindingPlace`].
@@ -160,6 +214,7 @@ pub struct FrozenScan<'p, H> {
 impl<H> fmt::Debug for FrozenScan<'_, H> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FrozenScan))
+            .field(stringify!(hosted), &self.hosted.len())
             .field(stringify!(groups), &self.groups.len())
             .field(stringify!(open_counters), &self.open_counters)
             .finish()

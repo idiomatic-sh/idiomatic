@@ -7,7 +7,7 @@ use super::interface::HostTables;
 use super::types::{
     CatalogFillMeta, CatalogRelationInfo, CatalogSnapshot, EngineFillRequest, EngineFillResult,
     EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers,
-    NamedReadContext, NamedReadResult, WordTranslationCache,
+    NamedReadContext, NamedReadResult, PackedHostTable, WordTranslationCache,
 };
 use crate::scan::concepts::answers::types::AbsentWord;
 use crate::scan::concepts::fact_access::interface::FactAccess;
@@ -27,9 +27,9 @@ use ryo_relations::{
 };
 use ryo_symbols::{BodyMatch, Dictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
-    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Half, ReservedWords,
-    RowCount, RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns, TableWrite as _,
-    Tables, WordMap, WordRenumbering,
+    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Half, PackedColumn,
+    ReservedWords, RowCount, RowNumber, Shape, ShapeColumn, StoredRead as _, TableColumns,
+    TableWrite as _, Tables, WordMap, WordRenumbering,
 };
 use std::collections::BTreeMap;
 
@@ -660,8 +660,69 @@ where
     }
 }
 
+/// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
+/// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
+/// cell buffers without repeating `HostTables::fill`.
+pub(crate) fn fill_shared_host_tables<S, H>(
+    referenced: &[HostSource],
+    suppliers: &[H],
+    store: &mut S,
+    words: &mut Dictionary,
+) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
+where
+    S: Tables,
+    H: HostTables,
+{
+    let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
+        BTreeMap::new();
+    for &source in referenced {
+        if results.contains_key(&source) {
+            continue;
+        }
+        let supplier_idx = usize::from(source.supplier);
+        let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
+        let result = match suppliers.get(supplier_idx) {
+            Some(host) => match host.shapes().get(table_idx) {
+                Some(shape) => {
+                    let prepared = store.prepare(shape);
+                    let mut filler = store.write_filled(&prepared);
+                    match host.fill(source.table, words, &mut filler) {
+                        Ok(()) => match store.filled(filler) {
+                            Ok(validated) => {
+                                let table = store.bound(&validated);
+                                let width = ryo_table::table::service::columns(shape).len();
+                                let mut cols = Vec::with_capacity(width);
+                                cols.resize_with(width, || PackedColumn::Original);
+                                let packed = store
+                                    .pack(&table, CellWord::from(0_u64), cols)
+                                    .map_err(FileRefusal::Table);
+                                store.release(table);
+                                packed.map(|block| PackedHostTable {
+                                    shape: shape.clone(),
+                                    packed: block,
+                                })
+                            }
+                            Err(table_err) => Err(FileRefusal::Table(table_err)),
+                        },
+                        Err(refusal) => Err(refusal),
+                    }
+                }
+                None => Err(FileRefusal::Operator(
+                    ryo_operators::OperatorFault::MissingInput,
+                )),
+            },
+            None => Err(FileRefusal::Operator(
+                ryo_operators::OperatorFault::MissingInput,
+            )),
+        };
+        let _old = results.insert(source, result);
+    }
+    results
+}
+
 /// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
 /// refusals for dependent bindings without aborting unrelated bindings.
+#[cfg(test)]
 pub(crate) fn fill_job_host_tables<S, H>(
     referenced: &[HostSource],
     suppliers: &[H],

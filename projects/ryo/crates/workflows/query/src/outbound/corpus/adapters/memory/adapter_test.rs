@@ -1,15 +1,17 @@
 //! Contract, shared-buffer, inventory completeness, and cache-bound tests for [`CorpusMemoryAdapter`].
 
-use super::adapter::CorpusMemoryAdapter;
+use super::adapter::{CorpusMemoryAdapter, validate_memory_read};
 use super::constants::UNKNOWN_OBSERVATIONS;
 use super::types::UnknownObservations;
+use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
+use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::factory::memory as memory_factory;
 use crate::outbound::corpus::fixtures::contract::check;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusPort as _;
 use crate::outbound::corpus::types::{
-    CorpusEntry, CorpusFile, CorpusInventory, CorpusListing, FileExecutable, FileOrigin,
-    OwnedFileBytes,
+    CorpusEntry, CorpusFile, CorpusInventory, CorpusListing, FileExecutable, FileOrigin, FileSize,
+    ObservationLimit, ObservationStatus, OwnedFileBytes, Stamp, StampedEntry,
 };
 use ryo_language::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState,
@@ -150,10 +152,157 @@ fn completeness_and_unknown_observations_tracking() {
 }
 
 #[test]
+fn duplicate_paths_resolve_consistently_last_wins() {
+    // Duplicate paths resolve consistently (last-wins) between inventory, stat, and stamped read.
+    let dup_pair = CorpusMemoryAdapter::new(
+        vec![
+            CorpusFile {
+                executable: FileExecutable::PosixNotExecutable,
+                path: FilePath::from(String::from("dup.rs")),
+                bytes: OwnedFileBytes::from(b"x".as_slice()),
+            },
+            CorpusFile {
+                executable: FileExecutable::PosixNotExecutable,
+                path: FilePath::from(String::from("dup.rs")),
+                bytes: OwnedFileBytes::from(b"yy".as_slice()),
+            },
+        ],
+        GivenProjectInventory::default(),
+        NoopInstruments,
+    );
+    let CorpusInventory::Walked(dup_entries) = dup_pair
+        .inventory(CorpusListing::Walked)
+        .expect("walked dup succeeds")
+    else {
+        panic!("expected Walked");
+    };
+    let last_entry = dup_entries.last().expect("last duplicate entry");
+    let crate::outbound::corpus::types::CorpusInput::Available(
+        crate::outbound::corpus::types::OwnedCorpusEntry::Stamped(last_stamped),
+    ) = last_entry
+    else {
+        panic!("expected Available Stamped");
+    };
+    let read_dup = dup_pair
+        .read(CorpusEntry::Stamped(last_stamped))
+        .expect("last-wins duplicate stamp must read cleanly without spurious Unstable");
+    assert_eq!(read_dup.bytes.as_ref(), b"yy");
+}
+
+#[test]
 fn unknown_observations_cache_respects_bound_constant() {
     const {
-        assert!(UNKNOWN_OBSERVATIONS > 0_usize);
+        assert!(UNKNOWN_OBSERVATIONS > 65_536_usize);
     }
     let cache = UnknownObservations::default();
-    assert!(cache.paths.lock().expect("lock unknown cache").is_empty());
+    assert!(
+        cache
+            .state
+            .lock()
+            .expect("lock unknown cache")
+            .paths
+            .is_empty()
+    );
+}
+
+#[test]
+fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() {
+    let path = FilePath::from(String::from("big.rs"));
+    let stamp = Stamp {
+        origin: FileOrigin::Given,
+        size: FileSize::from(MAX_READ_FILE_BYTES),
+        executable: FileExecutable::PosixNotExecutable,
+    };
+    let max_size = FileSize::from(MAX_READ_FILE_BYTES);
+    validate_memory_read(&path, max_size, &stamp, Some(&stamp), max_size)
+        .expect("exact MAX_READ_FILE_BYTES boundary must succeed");
+
+    let oversized = FileSize::from(MAX_READ_FILE_BYTES.saturating_add(1_u64));
+    assert_eq!(
+        validate_memory_read(&path, oversized, &stamp, None, max_size),
+        Err(CorpusError::TooLarge {
+            path: path.clone(),
+            size: oversized,
+        }),
+        "length exceeding MAX_READ_FILE_BYTES must fail closed with TooLarge"
+    );
+    assert_eq!(
+        validate_memory_read(&path, FileSize::from(u64::MAX), &stamp, None, max_size),
+        Err(CorpusError::TooLarge {
+            path: path.clone(),
+            size: FileSize::from(u64::MAX),
+        })
+    );
+
+    let adapter = CorpusMemoryAdapter::with_observation_limit(
+        contract_files(),
+        GivenProjectInventory {
+            entries: Vec::new(),
+            completeness: ProjectInventoryCompleteness::Partial,
+        },
+        NoopInstruments,
+        ObservationLimit(2_usize),
+    );
+    let stale = StampedEntry {
+        path: FilePath::from(String::from("a/one.rs")),
+        stamp: Stamp {
+            origin: FileOrigin::Given,
+            size: FileSize::from(999_u64),
+            executable: FileExecutable::PosixNotExecutable,
+        },
+    };
+    assert_eq!(
+        adapter.read(CorpusEntry::Stamped(&stale)),
+        Err(CorpusError::Unstable {
+            path: stale.path.clone(),
+        })
+    );
+
+    assert_eq!(adapter.observation_status(), ObservationStatus::Complete);
+    assert_eq!(
+        adapter.observe_entry(Path::new("u1.rs")),
+        ObservedEntryState::Unknown
+    );
+    assert_eq!(
+        adapter.observe_entry(Path::new("u2.rs")),
+        ObservedEntryState::Unknown
+    );
+    assert_eq!(adapter.observation_status(), ObservationStatus::Complete);
+    assert_eq!(
+        adapter.observe_entry(Path::new("u3.rs")),
+        ObservedEntryState::Unknown
+    );
+    assert_eq!(
+        adapter.observation_status(),
+        ObservationStatus::Capped,
+        "exceeding observation cap must mark status Capped rather than truncating silently"
+    );
+    let mut seen = Vec::new();
+    adapter.observed(|entry_path, state| seen.push((entry_path.to_path_buf(), state)));
+    assert_eq!(seen.len(), 2_usize);
+
+    // Large corpus (> 65,536 unknown observations) is retained without truncation under default cap.
+    let large = CorpusMemoryAdapter::new(
+        contract_files(),
+        GivenProjectInventory {
+            entries: Vec::new(),
+            completeness: ProjectInventoryCompleteness::Partial,
+        },
+        NoopInstruments,
+    );
+    let count = 66_000_usize;
+    for idx in 0_usize..count {
+        let candidate = format!("dir/f{idx}.rs");
+        assert_eq!(
+            large.observe_entry(Path::new(&candidate)),
+            ObservedEntryState::Unknown
+        );
+    }
+    assert_eq!(large.observation_status(), ObservationStatus::Complete);
+    let mut observed_count = 0_usize;
+    large.observed(|_entry_path, _state| observed_count += 1_usize);
+    assert_eq!(
+        observed_count, count,
+        "large corpus must not silently truncate at 65,536 observations"
+    );
 }
