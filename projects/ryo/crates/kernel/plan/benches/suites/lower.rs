@@ -414,43 +414,6 @@ pub(crate) fn judge(
     Ok(())
 }
 
-/// Price one stage from the main query, with no control query in the timed call.
-pub(crate) trait RuleTarget {
-    /// Name registered in the corpus manifest.
-    const OPERATION: OperationId;
-    /// Stage entered once when lowering the primary query.
-    const POINT: &'static str;
-}
-
-/// Check every syntax kind in the primary rule against its linked vocabulary.
-pub(crate) struct CheckKinds;
-impl RuleTarget for CheckKinds {
-    const OPERATION: OperationId = OperationId::new("plan.check-kinds");
-    const POINT: &'static str = "plan.kind_check";
-}
-
-/// Classify ordinary step locality and convert it to worker scopes.
-pub(crate) struct ClassifyScopes;
-impl RuleTarget for ClassifyScopes {
-    const OPERATION: OperationId = OperationId::new("plan.classify-scopes");
-    const POINT: &'static str = "ryo_plan::partition::concepts::locality::service::classify_scopes";
-}
-
-/// Determine the cut and the dependencies that cross the file boundary.
-pub(crate) struct RuleCut;
-impl RuleTarget for RuleCut {
-    const OPERATION: OperationId = OperationId::new("plan.rule-cut");
-    const POINT: &'static str =
-        "ryo_plan::partition::concepts::crossings::service::compute_rule_cut";
-}
-
-/// Cut the primary rule into per-file and cross-file work.
-pub(crate) struct PartitionRule;
-impl RuleTarget for PartitionRule {
-    const OPERATION: OperationId = OperationId::new("plan.partition-rule");
-    const POINT: &'static str = "plan.partition";
-}
-
 /// The archive contains both the emitted rule and its partition decision.
 pub(crate) struct PrimaryExpected {
     /// Root identities in pack order.
@@ -461,11 +424,43 @@ pub(crate) struct PrimaryExpected {
     partition: Vec<String>,
 }
 
-/// Verify the primary rule's logical shape and physical partition independently.
-pub(crate) struct PrimaryRuleReplay<T>(PhantomData<T>);
+/// Restore inputs and independent archive rows for the primary workload.
+fn prepare_primary(
+    capture: &Capture,
+    kit: ryo_replay::ComponentKit,
+) -> Result<Preparation<LowerInput<ryo_replay::ComponentKit>, PrimaryExpected>, ReplayError> {
+    let mut inputs = load_inputs(capture)?;
+    inputs.pack.rules.truncate(1);
+    inputs.rule_ids.truncate(1);
+    Ok(Preparation {
+        expected: PrimaryExpected {
+            rule: expected_lines(capture, "RULE\t0\t")?,
+            partition: expected_lines(capture, "PARTITION\t0\t")?,
+            rule_ids: inputs.rule_ids.clone(),
+        },
+        prepared: LowerInput {
+            service: service(kit),
+            inputs,
+        },
+    })
+}
 
-impl<T: RuleTarget> ReplayCase<ryo_replay::RecordingKit> for PrimaryRuleReplay<T> {
-    const OPERATION: OperationId = T::OPERATION;
+/// Check the primary workload outside the measured call.
+fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: &mut OracleChecks) {
+    let partition = crate::suites::partition::partition_rows(actual, &expected.rule_ids);
+    let rules: Vec<_> = lower_rows(actual, &expected.rule_ids)
+        .into_iter()
+        .filter(|row| row.starts_with("RULE\t"))
+        .collect();
+    matches_rows(checks, "primary-rule", &expected.rule, &rules);
+    matches_rows(checks, "primary-partition", &expected.partition, &partition);
+}
+
+/// Cut the primary rule into per-file and cross-file work.
+pub(crate) struct PartitionRuleReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for PartitionRuleReplay {
+    const OPERATION: OperationId = OperationId::new("plan.partition-rule");
     type Prepared = LowerInput<ryo_replay::ComponentKit>;
     type Expected = PrimaryExpected;
     type Output<'a> = Plan;
@@ -474,37 +469,100 @@ impl<T: RuleTarget> ReplayCase<ryo_replay::RecordingKit> for PrimaryRuleReplay<T
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut inputs = load_inputs(capture)?;
-        inputs.pack.rules.truncate(1);
-        inputs.rule_ids.truncate(1);
-        Ok(Preparation {
-            expected: PrimaryExpected {
-                rule: expected_lines(capture, "RULE\t0\t")?,
-                partition: expected_lines(capture, "PARTITION\t0\t")?,
-                rule_ids: inputs.rule_ids.clone(),
-            },
-            prepared: LowerInput {
-                service: service(kit.at_point(T::POINT)),
-                inputs,
-            },
-        })
+        prepare_primary(capture, kit.at_point("plan.partition"))
     }
-
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         LowerReplay::<ryo_replay::ComponentKit>::run(state)
     }
-
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let partition = crate::suites::partition::partition_rows(&actual, &expected.rule_ids);
-        let rules: Vec<_> = lower_rows(&actual, &expected.rule_ids)
-            .into_iter()
-            .filter(|row| row.starts_with("RULE\t"))
-            .collect();
-        matches_rows(checks, "primary-rule", &expected.rule, &rules);
-        matches_rows(checks, "primary-partition", &expected.partition, &partition);
+        verify_primary(expected, &actual, checks);
+    }
+}
+
+/// Check every syntax kind in the primary rule against its linked vocabulary.
+pub(crate) struct CheckKindsReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for CheckKindsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.check-kinds");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_primary(capture, kit.at_point("plan.kind_check"))
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_primary(expected, &actual, checks);
+    }
+}
+
+/// Classify ordinary step locality and convert it to worker scopes.
+pub(crate) struct ClassifyScopesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for ClassifyScopesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.classify-scopes");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_primary(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::locality::service::classify_scopes"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_primary(expected, &actual, checks);
+    }
+}
+
+/// Determine the cut and the dependencies that cross the file boundary.
+pub(crate) struct RuleCutReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for RuleCutReplay {
+    const OPERATION: OperationId = OperationId::new("plan.rule-cut");
+    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Expected = PrimaryExpected;
+    type Output<'a> = Plan;
+
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_primary(
+            capture,
+            kit.at_point("ryo_plan::partition::concepts::crossings::service::compute_rule_cut"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_primary(expected, &actual, checks);
     }
 }
 
@@ -534,7 +592,9 @@ impl ReplayCase<ryo_replay::RecordingKit> for CrossingReplay {
         }
         Ok(Preparation {
             prepared: LowerInput {
-                service: service(kit.at_point(RuleCut::POINT)),
+                service: service(kit.at_point(
+                    "ryo_plan::partition::concepts::crossings::service::compute_rule_cut",
+                )),
                 inputs,
             },
             expected: expected_lines(capture, "CROSSING\t")?,
