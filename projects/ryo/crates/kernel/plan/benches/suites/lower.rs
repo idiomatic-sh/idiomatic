@@ -639,30 +639,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for StepInternerReplay {
     where
         Self::Prepared: 'a,
     {
-        use ryo_operators::compare::service::expression;
-        use ryo_operators::operator_catalog::service::items;
-        use ryo_operators::{OperatorCall, RowCondition, SelectedColumns};
-        let mut found = Vec::new();
-        if let [left, right] = actual.rules.as_slice()
-            && let [OperatorCall::Base(_), OperatorCall::Select(unfolded)] = left.steps.as_slice()
-            && let [OperatorCall::Base(_), OperatorCall::Select(direct)] = right.steps.as_slice()
-            && let (RowCondition::Tested(unfolded_test), RowCondition::Tested(direct_test)) =
-                (&unfolded.condition, &direct.condition)
-            && let (
-                SelectedColumns::Items(unfolded_columns),
-                SelectedColumns::Items(direct_columns),
-            ) = (&unfolded.columns, &direct.columns)
-            && std::ptr::eq(expression(unfolded_test), expression(direct_test))
-            && std::ptr::eq(items(unfolded_columns), items(direct_columns))
-        {
-            let names = items(unfolded_columns)
-                .iter()
-                .map(|item| item.name.as_ref())
-                .collect::<Vec<_>>()
-                .join(",");
-            found.push(format!("SHARED\tcolumns={names}\tpredicate=shared"));
-        }
-        matches_rows(checks, "shared-payloads", expected, &found);
+        crate::suites::expansion::verify_shared(expected, &actual, checks);
     }
 }
 
@@ -764,5 +741,57 @@ impl ReplayCase<ryo_replay::RecordingKit> for WorkerMergeReplay {
         Self::Prepared: 'a,
     {
         LogicalReplay::<ryo_replay::ComponentKit>::verify(expected, actual, checks);
+    }
+}
+
+/// Merge a direct scan with a pair of narrower and aliased scans.
+pub(crate) struct WidenReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for WidenReplay {
+    const OPERATION: OperationId = OperationId::new("plan.widen");
+    type Prepared = LogicalInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_operators::prepare::types::OwnedLogicalProgram;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let inputs = crate::suites::kind_check::control_pack(
+            capture,
+            &["controls/direct.ryoql", "controls/widen.ryoql"],
+        )?;
+        let plan = service(Off).lower(LowerRequest {
+            packs: std::slice::from_ref(&inputs.pack),
+            hosted: &[],
+            declared: &inputs.declared,
+            kinds: &inputs.kinds,
+        });
+        let (worker_rules, _counts) = build_worker_rules(&plan);
+        if worker_rules.len() != 2 {
+            return Err(ReplayError::new("widening requires both captured scans"));
+        }
+        Ok(Preparation {
+            prepared: LogicalInput {
+                service: service(
+                    kit.at_point("ryo_plan::lower::concepts::cse::service::build_widen_plan"),
+                ),
+                plan,
+                worker_rules,
+            },
+            expected: expected_lines(capture, "WIDENED\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        state
+            .service
+            .logical(&state.plan, &state.worker_rules, |program, _nodes| {
+                ryo_operators::prepare::service::capture_logical(program)
+            })
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        crate::suites::expansion::verify_widening(expected, &actual, checks);
     }
 }

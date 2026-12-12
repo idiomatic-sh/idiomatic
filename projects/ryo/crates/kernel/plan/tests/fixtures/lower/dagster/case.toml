@@ -13,6 +13,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.widen" = "src/lower/concepts/cse/service.rs"
 "plan.logical" = "src/lower/service.rs"
 "plan.worker-merge" = "src/lower/concepts/merge/service.rs"
 "plan.base-keys" = "src/lower/concepts/bases/service.rs"
@@ -43,6 +44,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.widen" = 1
 "plan.worker-merge" = 1
 "plan.base-keys" = 1
 "plan.intern" = 1
@@ -119,6 +121,12 @@ path = "controls/native-key.ryoql"
 roles = ["input"]
 sha256 = "2d9aa86c0803a06602a94a9a5991a439027d4cd9d03816416b577703b5ccda77"
 
+# All three scans use the same kind. The union of requested base columns is id, file, span.
+[[files]]
+path = "controls/widen.ryoql"
+roles = ["input"]
+sha256 = "511ec0cc71a0397d1d8aafa467a70d4ad384336270af3c11b129d2685139bb9d"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -138,7 +146,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "5536302829f933ef8f16089df0a029a6043fc6666f6587385154e995cfd775b8"
+sha256 = "db1333d5cbd96b208d0290324ad59e55382787820ab24f5135eb993e5ab60f4d"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -878,7 +886,20 @@ point = "ryo_plan::lower::concepts::merge::service::build_logical_plan"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.widen"
+point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.logical"
+point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.widen" = ["widened-scans"]
 # The measured worker graph uses each captured binding once.
 "plan.worker-merge" = ["logical-merged-nodes"]
 "plan.base-keys" = ["normalized-scan"]

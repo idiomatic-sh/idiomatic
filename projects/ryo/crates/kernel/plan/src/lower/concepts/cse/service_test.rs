@@ -1,7 +1,8 @@
 //! Unit tests for cross-rule multi-query CSE: base-projection unfolding and projection-widening.
 
 use crate::cases::{
-    ALPHA_ROOT_QUERY, lower_service, pack_rule, parse_modules, sample_kinds, worker_rule,
+    ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, pack_rule,
+    parse_modules, recording_lower_service, sample_kinds, worker_rule,
 };
 use crate::lower::concepts::cse::service::build_wrapper_projection;
 use crate::lower::interface::Lower as _;
@@ -23,7 +24,10 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
     let r2 = "let t = select id, file, span, text from \"syntax-tree\" where kind = \"alpha-root\";\n\
               emit t subject \"file\" key(\"span\");";
 
-    let service = lower_service();
+    let log = TestEventLog::default();
+    let service = recording_lower_service(log.clone());
+    let point = "ryo_plan::lower::concepts::cse::service::build_widen_plan";
+    assert_eq!(count_enters(&log.events(), point), 0);
     let pack = PackPrograms {
         rules: vec![
             pack_rule(0, "r0", r0),
@@ -96,6 +100,8 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
         );
         assert!(usize::try_from(u32::from(r0_emit_node)).unwrap_or(usize::MAX) < total_nodes);
     });
+    assert_eq!(count_enters(&log.events(), point), 1);
+    assert_eq!(count_leaves(&log.events(), point), 1);
 }
 
 #[test]

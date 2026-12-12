@@ -16,6 +16,7 @@ use crate::lower::constants::{
 };
 use crate::lower::types::{Plan, PlannedRule, RuleEmit, WorkerRule};
 use crate::partition::types::RuleCut;
+use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
@@ -542,37 +543,55 @@ fn extract_projection_columns(
     })
 }
 
-/// Precompute cross-rule projection-widening groups across all `rules` in `build_logical_plan`.
-pub(crate) fn build_widen_plan(
-    plan: &Plan,
-    rules: &[WorkerRule],
-    rule_metas: &[WidenedRuleMeta],
-) -> WidenPlan {
-    let mut buckets: Vec<GroupBucket> = Vec::new();
-    let mut group_index: FxHashMap<WidenGroupKey, WidenGroupIndex> = FxHashMap::default();
-    let canon_zero = canonical_alias(Count::from(0_usize));
+/// Identify scans that can share a wider projection across worker rules.
+#[derive(Debug)]
+pub(crate) struct ScanWidening<I> {
+    /// Shared with the worker graph merger.
+    instruments: I,
+}
 
-    for (rule_pos, worker_rule) in rules.iter().enumerate() {
-        let Some(meta) = rule_metas.get(rule_pos) else {
-            continue;
-        };
-        let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
-            continue;
-        };
-        let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
-            continue;
-        };
-        collect_rule_widen_candidates(
-            RuleIndex(rule_pos),
-            planned,
-            meta,
-            &canon_zero,
-            &mut buckets,
-            &mut group_index,
-        );
+impl<I: Instruments> ScanWidening<I> {
+    /// Bind the measuring adapter once per planner.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 
-    finalize_widen_groups(buckets, &canon_zero)
+    /// Precompute cross-rule projection-widening groups across all `rules` in `build_logical_plan`.
+    pub(crate) fn build_widen_plan(
+        &self,
+        plan: &Plan,
+        rules: &[WorkerRule],
+        rule_metas: &[WidenedRuleMeta],
+    ) -> WidenPlan {
+        let point = concat!(module_path!(), stringify!(::build_widen_plan)).into();
+        self.instruments.measure(point, || {
+            let mut buckets: Vec<GroupBucket> = Vec::new();
+            let mut group_index: FxHashMap<WidenGroupKey, WidenGroupIndex> = FxHashMap::default();
+            let canon_zero = canonical_alias(Count::from(0_usize));
+
+            for (rule_pos, worker_rule) in rules.iter().enumerate() {
+                let Some(meta) = rule_metas.get(rule_pos) else {
+                    continue;
+                };
+                let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
+                    continue;
+                };
+                let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
+                    continue;
+                };
+                collect_rule_widen_candidates(
+                    RuleIndex(rule_pos),
+                    planned,
+                    meta,
+                    &canon_zero,
+                    &mut buckets,
+                    &mut group_index,
+                );
+            }
+
+            finalize_widen_groups(buckets, &canon_zero)
+        })
+    }
 }
 
 /// Decide per-signature reuse modes and build the final [`WidenPlan`] from collected buckets.

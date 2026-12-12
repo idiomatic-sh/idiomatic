@@ -9,7 +9,7 @@ use crate::lower::concepts::bases::types::{
 use crate::lower::concepts::canonical::service::{
     canonicalize_call_for_key, canonicalize_stored_call,
 };
-use crate::lower::concepts::cse::service::{build_widen_plan, build_wrapper_projection};
+use crate::lower::concepts::cse::service::{ScanWidening, build_wrapper_projection};
 use crate::lower::concepts::cse::types::{
     RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
 };
@@ -185,6 +185,8 @@ pub(crate) struct LogicalMerge<C, O, I> {
     bases: BaseInputs<C, I>,
     /// Determine the inputs of each operator call.
     operators: O,
+    /// Find compatible scans before assigning node ids.
+    widening: ScanWidening<I>,
     /// Shared with the lowering service.
     instruments: I,
 }
@@ -193,6 +195,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> LogicalMerge<C, O, I> {
     /// Use the same catalog for key discovery and the resolved worker inputs.
     pub(crate) fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
+            widening: ScanWidening::new(instruments.clone()),
             projections: BaseProjections::new(instruments.clone()),
             interner: StepInterner::new(instruments.clone()),
             bases: BaseInputs::new(catalog, instruments.clone()),
@@ -299,7 +302,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> LogicalMerge<C, O, I> {
             let (mut rule_metas, widen_plan) =
                 if Self::has_multiple_selects(plan, rules) == ryo_tree::Presence::Present {
                     let metas = self.collect_widened_rule_metas(plan, rules);
-                    let widen = build_widen_plan(plan, rules, &metas);
+                    let widen = self.widening.build_widen_plan(plan, rules, &metas);
                     (metas, widen)
                 } else {
                     (Vec::new(), WidenPlan::default())

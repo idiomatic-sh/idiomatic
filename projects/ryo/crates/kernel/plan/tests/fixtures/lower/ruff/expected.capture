@@ -27,3 +27,4 @@ CLASS-ESCAPED	scope=CrossFile	cut=split:3
 SCAN	source=0	alias=$0	columns=id,file,span	kind=bin-expr
 SHARED	columns=id,file,span	predicate=shared
 KEY-SCAN	source=0	alias=$0	columns=id	kind=bin-expr
+WIDENED	columns=id,file,span

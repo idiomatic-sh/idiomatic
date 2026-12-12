@@ -13,6 +13,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.widen" = "src/lower/concepts/cse/service.rs"
 "plan.logical" = "src/lower/service.rs"
 "plan.worker-merge" = "src/lower/concepts/merge/service.rs"
 "plan.base-keys" = "src/lower/concepts/bases/service.rs"
@@ -43,6 +44,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.widen" = 1
 "plan.worker-merge" = 1
 "plan.base-keys" = 1
 "plan.intern" = 1
@@ -118,6 +120,12 @@ path = "controls/native-key.ryoql"
 roles = ["input"]
 sha256 = "e5bc0653363b9bbcbb4a30c6cedeadcc44245fdad05deed2944d1dec66736198"
 
+# All three scans use the same kind. The union of requested base columns is id, file, span.
+[[files]]
+path = "controls/widen.ryoql"
+roles = ["input"]
+sha256 = "424a33eafaf92bdf789849392487364cdd60d2799ae90976051e5c6fd7a1325a"
+
 # The child edge uses parent (0), joined to the primary emit's id (0) via the dependency projection.
 [[files]]
 path = "controls/children.ryoql"
@@ -142,7 +150,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "cc58ed313dcfca25faf1c38b526cf3ba3b64f2ae286ba632de938940d4f9ca05"
+sha256 = "d0f17171f1b393b6014b0d02201871caeb63d0f4f6c4af82a779c09f61685500"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -832,7 +840,20 @@ point = "ryo_plan::lower::concepts::merge::service::build_logical_plan"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "plan.widen"
+point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.logical"
+point = "ryo_plan::lower::concepts::cse::service::build_widen_plan"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.widen" = ["widened-scans"]
 # The measured worker graph uses each captured binding once.
 "plan.worker-merge" = ["logical-merged-nodes"]
 "plan.base-keys" = ["normalized-scan"]

@@ -361,3 +361,66 @@ pub(crate) fn verify_scan(
     }
     matches_rows(checks, "normalized-scan", expected, &found);
 }
+
+/// Equal select payloads must share the same interned storage.
+pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut OracleChecks) {
+    use ryo_operators::compare::service::expression;
+    use ryo_operators::operator_catalog::service::items;
+    use ryo_operators::{OperatorCall, RowCondition, SelectedColumns};
+    let mut found = Vec::new();
+    if let [left, right] = actual.rules.as_slice()
+        && let [OperatorCall::Base(_), OperatorCall::Select(unfolded)] = left.steps.as_slice()
+        && let [OperatorCall::Base(_), OperatorCall::Select(direct)] = right.steps.as_slice()
+        && let (RowCondition::Tested(unfolded_test), RowCondition::Tested(direct_test)) =
+            (&unfolded.condition, &direct.condition)
+        && let (SelectedColumns::Items(unfolded_columns), SelectedColumns::Items(direct_columns)) =
+            (&unfolded.columns, &direct.columns)
+        && std::ptr::eq(expression(unfolded_test), expression(direct_test))
+        && std::ptr::eq(items(unfolded_columns), items(direct_columns))
+    {
+        let names = items(unfolded_columns)
+            .iter()
+            .map(|item| item.name.as_ref())
+            .collect::<Vec<_>>()
+            .join(",");
+        found.push(format!("SHARED\tcolumns={names}\tpredicate=shared"));
+    }
+    matches_rows(checks, "shared-payloads", expected, &found);
+}
+
+/// Find filtered scans in the prepared graph after the worker merge.
+pub(crate) fn verify_widening(
+    expected: &[String],
+    graph: &ryo_operators::prepare::types::OwnedLogicalProgram,
+    checks: &mut OracleChecks,
+) {
+    use ryo_operators::prepare::service::{
+        borrow_owned_lists, build_borrowed_logical, call, node_count, shape,
+    };
+    use ryo_operators::{OperatorCall, PlanNodeId, Prepare as _, RowCondition};
+    let lists = borrow_owned_lists(graph);
+    let program = build_borrowed_logical(graph, &lists);
+    let prepare = ryo_operators::PrepareService::new(
+        ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),
+        Off,
+    );
+    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut found = Vec::new();
+    if let Ok(prepared) = prepare.prepare(&program, &[], &mut dict) {
+        for index in 0..usize::from(node_count(&prepared)) {
+            let id = PlanNodeId::from(u32::try_from(index).unwrap_or(u32::MAX));
+            if let OperatorCall::Select(scan) = call(&prepared, id)
+                && scan.sources.len() == 1
+                && matches!(scan.condition, RowCondition::Tested(_))
+            {
+                let names = ryo_table::table::service::columns(shape(&prepared, id))
+                    .iter()
+                    .map(|column| column.name.as_ref())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                found.push(format!("WIDENED\tcolumns={names}"));
+            }
+        }
+    }
+    matches_rows(checks, "widened-scans", expected, &found);
+}
