@@ -187,38 +187,7 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let real_loader = LoadService::<ReplayLoadEnv>::new(
-            ParseService::new(SyntaxService::<ReplaySyntaxEnv>::new(InnerOff), InnerOff),
-            LowerService::<ReplayLoadLowerEnv>::new(LowerParts {
-                catalog: CatalogService,
-                operators: OperatorCatalogService::new(InnerOff),
-                expand: ryo_plan::ExpansionService::new(
-                    CatalogService,
-                    OperatorCatalogService::new(InnerOff),
-                    InnerOff,
-                ),
-                kind_check: ryo_plan::KindCheckService::new(
-                    CatalogService,
-                    CompareService::new(InnerOff),
-                    InnerOff,
-                ),
-                typing: ryo_plan::TypingService::new(
-                    CatalogService,
-                    DescriptionService,
-                    TermsService,
-                    InnerOff,
-                ),
-                passes: PassesService::new(InnerOff),
-                partition: PartitionService::new(InnerOff),
-                instruments: InnerOff,
-            }),
-            PrepareService::new(
-                KernelsService::new(CompareService::new(InnerOff), InnerOff),
-                InnerOff,
-            ),
-            TermsService,
-            InnerOff,
-        );
+        let real_loader = real_loader();
         let adapter = programs_load(real_loader, state.kit.clone());
         let catalog = query_module_catalog_try_new(Vec::new())
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
@@ -267,4 +236,40 @@ where
             Err(err) => checks.check("query.load summary", Err(err)),
         }
     }
+}
+
+/// Real loader shared by cache misses and the uncached corpus matrix.
+pub(crate) fn real_loader() -> impl ryo_programs::Load {
+    LoadService::<ReplayLoadEnv>::new(
+        ParseService::new(SyntaxService::<ReplaySyntaxEnv>::new(InnerOff), InnerOff),
+        LowerService::<ReplayLoadLowerEnv>::new(LowerParts {
+            catalog: CatalogService,
+            operators: OperatorCatalogService::new(InnerOff),
+            expand: ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(InnerOff),
+                InnerOff,
+            ),
+            kind_check: ryo_plan::KindCheckService::new(
+                CatalogService,
+                CompareService::new(InnerOff),
+                InnerOff,
+            ),
+            typing: ryo_plan::TypingService::new(
+                CatalogService,
+                DescriptionService,
+                TermsService,
+                InnerOff,
+            ),
+            passes: PassesService::new(InnerOff),
+            partition: PartitionService::new(InnerOff),
+            instruments: InnerOff,
+        }),
+        PrepareService::new(
+            KernelsService::new(CompareService::new(InnerOff), InnerOff),
+            InnerOff,
+        ),
+        TermsService,
+        InnerOff,
+    )
 }

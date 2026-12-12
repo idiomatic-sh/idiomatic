@@ -20,8 +20,10 @@ pub(crate) struct PackFrameBytes<'a>(pub &'a [u8]);
 pub(crate) struct EncodedPack(pub Vec<u8>);
 
 /// Active on-disk pack cache state resolved once at adapter construction.
-#[derive(Clone, Debug)]
-pub(crate) struct PackCacheState {
+#[derive(Debug)]
+pub(crate) struct PackCacheState<K> {
+    /// Computes addresses for this cache.
+    pub keys: K,
     /// Root cache directory whose `packs/` subdirectory stores `.ryopack` files.
     pub directory: PackCacheDirectory,
     /// Resolved binary build identity scoping cached packs.

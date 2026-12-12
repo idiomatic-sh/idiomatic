@@ -2,7 +2,7 @@
 //! [`LoadProgramsAdapter`].
 
 use super::adapter::LoadProgramsAdapter;
-use super::concepts::pack_key::service::compute_group_key;
+use super::concepts::pack_key::service::PackKeyService;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
 use super::writer::{pack_file_path, packs_dir};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
@@ -417,9 +417,17 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 0_u64);
 
-    let key = compute_group_key(&build, &group);
+    let key = PackKeyService::new(Off).compute_group_key(&build, &group);
     let pack_path = pack_file_path(&cache_dir, key);
-    assert!(pack_path.exists(), "miss must persist .ryopack file");
+    let expected =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted");
+    let address = std::fs::read_to_string(expected.join("key.txt")).expect("reference address");
+    assert_eq!(
+        pack_path,
+        packs_dir(&cache_dir).join(format!("{}.ryopack", address.trim_end()))
+    );
+    let frame = read(expected.join("frame.capture")).expect("reference frame");
+    assert_eq!(read(&pack_path).expect("persisted pack"), frame);
 
     let second = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
@@ -445,6 +453,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
     assert!(third[0].refused.is_empty());
 
+    assert_eq!(read(&pack_path).expect("repaired pack"), frame);
     // Subsequent load hits the freshly overwritten pack.
     let _fourth = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
@@ -528,7 +537,11 @@ fn refused_rules_are_never_cached() {
         "missing rule text must be refused"
     );
     assert!(
-        !pack_file_path(&cache_dir, compute_group_key(&build, &bad_group)).exists(),
+        !pack_file_path(
+            &cache_dir,
+            PackKeyService::new(Off).compute_group_key(&build, &bad_group)
+        )
+        .exists(),
         "refused group must never be written to disk"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
@@ -578,7 +591,7 @@ fn eviction_caps_packs_dir() {
             hosted: &[],
             languages: &languages,
         };
-        let key = compute_group_key(&build, &group);
+        let key = PackKeyService::new(Off).compute_group_key(&build, &group);
         let _loaded = adapter.load(LoadGroups { groups: &[group] });
         let path = pack_file_path(&cache_dir, key);
         let anchor = *base_time.get_or_insert_with(|| {
@@ -645,7 +658,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         hosted: &[],
         languages: &languages,
     };
-    let key = compute_group_key(&build, &group);
+    let key = PackKeyService::new(Off).compute_group_key(&build, &group);
     let path = pack_file_path(&cache_dir, key);
 
     let initial = adapter.load(LoadGroups { groups: &[group] });

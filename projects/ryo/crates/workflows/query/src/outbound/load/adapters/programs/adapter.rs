@@ -1,7 +1,7 @@
 //! [`LoadPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
 //! fail-closed on-disk `.ryopack` caching.
 
-use super::concepts::pack_key::service::compute_group_key;
+use super::concepts::pack_key::service::PackKeyService;
 use super::schemas::{decode_pack, encode_pack};
 use super::types::{PackCacheState, PackFrameBytes};
 use super::writer::{read_pack_bytes, remove_pack_file, resolve_pack_build, write_pack_atomic};
@@ -21,12 +21,12 @@ pub(crate) struct LoadProgramsAdapter<L, I> {
     /// Underlying `ryo_programs::Load` collaborator.
     loader: L,
     /// Optional resolved on-disk pack cache state.
-    cache: Option<PackCacheState>,
+    cache: Option<PackCacheState<PackKeyService<I>>>,
     /// Injected measurement kit.
     instruments: I,
 }
 
-impl<L, I> LoadProgramsAdapter<L, I> {
+impl<L, I: Instruments> LoadProgramsAdapter<L, I> {
     /// Builds a `programs` load adapter over `loader` and `instruments` with on-disk caching disabled.
     #[must_use = "use the constructed programs load adapter as a LoadPort"]
     pub(crate) const fn new(loader: L, instruments: I) -> Self {
@@ -47,6 +47,7 @@ impl<L, I> LoadProgramsAdapter<L, I> {
             PackCachePolicy::Disabled => None,
             PackCachePolicy::Enabled(loc) => {
                 resolve_pack_build(&loc.build).map(|build| PackCacheState {
+                    keys: PackKeyService::new(instruments.clone()),
                     directory: loc.directory,
                     build,
                 })
@@ -111,7 +112,7 @@ impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I> {
         for group in groups.groups {
             let group_start = self.instruments.enter(group_point);
             let loaded = if let Some(cache) = &self.cache {
-                let key = compute_group_key(&cache.build, group);
+                let key = cache.keys.compute_group_key(&cache.build, group);
                 let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
                     Ok(raw) => match decode_pack(raw, &cache.build, key) {
                         Ok(programs) => (Some(programs), false),
