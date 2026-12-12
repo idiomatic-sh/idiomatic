@@ -711,6 +711,13 @@ pub(crate) fn syntax_replays(
     );
     register!(
         PrefixReplay,
+        ResolvePattern,
+        edge,
+        "prepare.resolve-pattern",
+        "ryo_operators::prepare::concepts::prefix_patterns::service::resolve_pair_inputs"
+    );
+    register!(
+        PrefixReplay,
         JoinPrefix,
         edge,
         "prepare.join-prefix",

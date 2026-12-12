@@ -5,7 +5,7 @@ use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, RegState,
 };
 use crate::prepare::concepts::prefix::types::{
-    FieldCondition, NodeCheck, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    FieldCondition, NodeCheck, PrefixCondition, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::prepare::concepts::prefix_predicates::service::{
     condition_needs, extract_kinds, resolve_col_map, simplify_for_kinds,
@@ -343,6 +343,20 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         kit.outcome(point, outcome.into());
         kit.leave(start, &[]);
         result
+    }
+}
+
+/// Unconstrained [`NodeCheck`] accepting any position.
+pub(crate) fn always_node_check() -> NodeCheck {
+    NodeCheck {
+        required_kinds: Box::new([]),
+        condition: PrefixCondition::Always,
+        field: field_always(),
+        must_have_parent: Presence::Absent,
+        reads_base_text: Presence::Absent,
+        needs_text: Presence::Absent,
+        needs_span: Presence::Absent,
+        seed: None,
     }
 }
 

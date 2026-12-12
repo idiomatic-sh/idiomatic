@@ -56,3 +56,54 @@ fn edges_chain_maps_physical_columns_and_child_determines_parent() {
     chain.output_cols = Box::new([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]);
     assert_eq!(output_determines_all_regs(&chain), Presence::Absent);
 }
+
+#[test]
+fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
+    use super::interface::PatternSources as _;
+    use crate::prepare::concepts::prefix::service::tree_source_chain;
+    use crate::{OperatorCall, PlanInput, TreeForm, TreeInput, UnionArguments};
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let tree = |slot: u32| {
+        PlanInput::Tree(TreeInput {
+            relation: slot.into(),
+            catalog: ryo_relations::Relation::SyntaxChild,
+            slot: usize::try_from(slot).unwrap().into(),
+            form: TreeForm::Edges,
+            columns: &[],
+        })
+    };
+    let union = OperatorCall::Union(UnionArguments {
+        left: 0.into(),
+        right: 1.into(),
+        extra: Vec::new(),
+    });
+    let attempt = |inputs| {
+        let work = crate::test_worker::restore(
+            &union,
+            inputs,
+            &[edges_shape(), edges_shape()],
+            Vec::new(),
+            instrumentation::Off,
+        )
+        .unwrap();
+        owner.resolve_pair_inputs(
+            work.plan.as_ref(),
+            crate::prepare::service::bound_node(&work.plan, work.node),
+            &[],
+            tree_source_chain,
+        )
+    };
+    assert!(attempt([tree(0), PlanInput::Relation(1.into())]).is_none());
+    assert!(attempt([PlanInput::Relation(0.into()), tree(1)]).is_none());
+    let [left, right] = attempt([tree(0), tree(1)]).unwrap();
+    assert_eq!(left.chain.edges_rel, Some(0.into()));
+    assert_eq!(right.chain.edges_rel, Some(1.into()));
+    assert_eq!(left.is_direct, Presence::Present);
+    assert_eq!(right.is_direct, Presence::Present);
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::prepare::concepts::prefix_patterns::service::resolve_pair_inputs"];
+    assert_eq!(point.calls, 3);
+    assert_eq!(point.outcomes["Declined"], 2);
+    assert_eq!(point.outcomes["Resolved"], 1);
+}

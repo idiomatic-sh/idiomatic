@@ -19,11 +19,11 @@ use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
 use crate::prepare::concepts::prefix_fields::service::{
-    TextBucketSink, build_node_check, collect_chain_text_buckets, field_always, field_is_always,
+    TextBucketSink, always_node_check, build_node_check, collect_chain_text_buckets, field_always,
+    field_is_always,
 };
 use crate::prepare::concepts::prefix_patterns::service::{
-    always_node_check, flip_cmp, merge_opt_rel, merged_rel_option, resolve_input_chain,
-    resolve_out_col,
+    flip_cmp, merge_opt_rel, merged_rel_option, resolve_input_chain, resolve_out_col,
 };
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, RelationInput, StepScope, TreeForm,

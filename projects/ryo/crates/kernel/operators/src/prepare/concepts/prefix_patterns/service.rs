@@ -1,5 +1,6 @@
 //! Core multi-hop tree-pattern state construction, conjunct lowering, and connectivity helpers.
 
+use super::schema::{MergedRel, ResolvedInputChain};
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
@@ -11,13 +12,13 @@ use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal,
-    PatternCountLit, PatternGuard, PrefixCondition, PrefixDedup, PrefixMaterializeMode,
-    PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
+    AxisPatternDir, CheckPolarity, ExistentialCheck, PatternChildOrdinal, PatternCountLit,
+    PatternGuard, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
+    ProbeStep,
 };
 use crate::prepare::concepts::prefix_fields::service::{
-    and_field, build_node_check, compile_field_scalar, field_always, field_is_false,
-    promote_rhs_to_upstream,
+    always_node_check, and_field, build_node_check, compile_field_scalar, field_always,
+    field_is_false, promote_rhs_to_upstream,
 };
 use crate::prepare::concepts::prefix_predicates::service::{
     and_expr, compile_reg_scalar, extract_kinds, resolve_col_map,
@@ -28,14 +29,6 @@ use crate::prepare::types::{
 use ryo_symbols::Lookup;
 use ryo_table::{CellKind, ColumnNumber, Shape};
 use ryo_tree::Presence;
-
-/// Resolved input [`ChainState`] paired with whether it comes directly from a base tree relation.
-pub(crate) struct ResolvedInputChain {
-    /// Compiled provenance chain for this input side.
-    pub chain: ChainState,
-    /// `Present` when the input is a direct `BoundSource::Tree` or single-hop `Base(Tree)`.
-    pub is_direct: Presence,
-}
 
 /// Resolve a `TreeForm::Edges` physical column ordinal (`0..=4`) to `(reg, col)`.
 fn edges_physical_col(ordinal: ColumnNumber) -> Option<PrefixOutCol> {
@@ -108,15 +101,6 @@ pub(crate) fn edges_source_chain(
         dedup: PrefixDedup::None,
         mode: PrefixMaterializeMode::Direct,
     })
-}
-
-/// Result of merging two optional native [`RelationInput`]s.
-#[derive(Clone, Copy)]
-pub(crate) enum MergedRel {
-    /// Neither side carried this relation.
-    Absent,
-    /// Both sides agreed on this single relation (or only one side carried it).
-    Same(RelationInput),
 }
 
 /// Convert [`MergedRel`] into an `Option<RelationInput>`.
@@ -679,20 +663,6 @@ fn fold_unprojected_leaves_to_exists(chain: &mut ChainState) {
     }
 }
 
-/// Unconstrained [`NodeCheck`] accepting any position.
-pub(crate) fn always_node_check() -> NodeCheck {
-    NodeCheck {
-        required_kinds: Box::new([]),
-        condition: PrefixCondition::Always,
-        field: field_always(),
-        must_have_parent: Presence::Absent,
-        reads_base_text: Presence::Absent,
-        needs_text: Presence::Absent,
-        needs_span: Presence::Absent,
-        seed: None,
-    }
-}
-
 /// Whether `src_id` is a clean per-file `OperatorCall::Base` wrapping `TreeForm::Elements | Edges`.
 fn is_base_tree_node(graph: &BoundGraph, src_id: crate::prepare::types::PlanNodeId) -> Presence {
     let Some(up) = graph.nodes.get(plan_index(src_id).0) else {
@@ -789,5 +759,34 @@ pub(crate) fn is_connected(chain: &ChainState) -> Presence {
         Presence::Present
     } else {
         Presence::Absent
+    }
+}
+
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::PatternSources for Owner
+{
+    fn resolve_pair_inputs(
+        &self,
+        graph: &BoundGraph,
+        bound: &BoundNode,
+        chains: &[Option<ChainState>],
+        tree_source_fn: fn(RelationInput, &[ColumnNumber], &Shape) -> Option<ChainState>,
+    ) -> Option<[ResolvedInputChain; 2]> {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::resolve_pair_inputs)).into();
+        let start = kit.enter(point);
+        let resolve =
+            |index: SourceOrdinal| resolve_input_chain(graph, bound, index, chains, tree_source_fn);
+        let result =
+            resolve(0.into()).and_then(|left| resolve(1.into()).map(|right| [left, right]));
+        let outcome = if result.is_some() {
+            stringify!(Resolved)
+        } else {
+            stringify!(Declined)
+        };
+        kit.outcome(point, outcome.into());
+        kit.leave(start, &[]);
+        result
     }
 }
