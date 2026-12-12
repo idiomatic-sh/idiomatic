@@ -281,6 +281,35 @@ fn replay_request_files(paths: &[FilePath]) -> Vec<RequestFile<'_>> {
         .collect()
 }
 
+/// Verify evidence and the answer of every scheduled shard, including empty results.
+fn verify_spread(answers: &ryo_engine::CrossFileAnswers<ReplayStore>) -> Result<(), ReplayError> {
+    if !answers.unread.is_empty()
+        || answers.dependencies.len() != answers.rules.len()
+        || answers
+            .dependencies
+            .iter()
+            .zip(&answers.rules)
+            .any(|(dep, rule)| {
+                dep.request != rule.request || !dep.observed.is_empty() || !dep.consulted.is_empty()
+            })
+    {
+        return Err(ReplayError::new(format!(
+            "unexpected spread evidence: {answers:?}"
+        )));
+    }
+    for entry in &answers.rules {
+        if !matches!(&entry.answer, ryo_engine::RuleAnswer::Empty { partial } if partial.is_empty())
+            || !entry.skipped.is_empty()
+            || !entry.partial.is_empty()
+        {
+            return Err(ReplayError::new(format!(
+                "expected complete empty spread answer, observed {entry:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl<I> ReplayCase<I> for SpreadReplay<I>
 where
     I: Instruments + 'static,
@@ -391,32 +420,7 @@ where
                 &mut retained,
             )
             .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        if !answers.unread.is_empty()
-            || answers.dependencies.len() != answers.rules.len()
-            || answers
-                .dependencies
-                .iter()
-                .zip(&answers.rules)
-                .any(|(dep, rule)| {
-                    dep.request != rule.request
-                        || !dep.observed.is_empty()
-                        || !dep.consulted.is_empty()
-                })
-        {
-            return Err(ReplayError::new(format!(
-                "unexpected spread evidence: {answers:?}"
-            )));
-        }
-        for entry in &answers.rules {
-            if !matches!(&entry.answer, ryo_engine::RuleAnswer::Empty { partial } if partial.is_empty())
-                || !entry.skipped.is_empty()
-                || !entry.partial.is_empty()
-            {
-                return Err(ReplayError::new(format!(
-                    "expected complete empty spread answer, observed {entry:?}"
-                )));
-            }
-        }
+        verify_spread(&answers)?;
         let order: Vec<String> = answers
             .rules
             .iter()
