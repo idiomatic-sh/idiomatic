@@ -297,8 +297,20 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
         ExpandedFailure::Lowering(PlanLoweringError::Unread(_))
     ));
     assert_eq!(calls(&expanded.steps).len(), 2);
-    assert!(
-        matches!(log.events().as_slice(), [LogEvent::Enter(name), LogEvent::Leave {point, counts}]
-        if name == "plan.expansion" && point == name && counts == &[("rows_in".to_owned(),2),("rows_out".to_owned(),2)])
+    let outputs = "ryo_plan::expansion::concepts::pack::service::finish_written_program";
+    assert_eq!(
+        log.events(),
+        vec![
+            LogEvent::Enter("plan.expansion".to_owned()),
+            LogEvent::Enter(outputs.to_owned()),
+            LogEvent::Leave {
+                point: outputs.to_owned(),
+                counts: Vec::new()
+            },
+            LogEvent::Leave {
+                point: "plan.expansion".to_owned(),
+                counts: vec![("rows_in".to_owned(), 2), ("rows_out".to_owned(), 2)]
+            },
+        ]
     );
 }

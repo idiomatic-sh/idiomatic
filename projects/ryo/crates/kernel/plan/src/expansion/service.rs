@@ -6,7 +6,7 @@ use crate::expansion::concepts::filters::service::{
 use crate::expansion::concepts::join::service::lower_join_select;
 use crate::expansion::concepts::operators::service::build_operator_call;
 use crate::expansion::concepts::pack::service::{
-    finish_written_program, new_expander, prepare_rule_scope, record_rule, rollback,
+    PackOutputs, new_expander, prepare_rule_scope, record_rule, rollback,
 };
 use crate::expansion::concepts::relations::service::{
     classify_unbound_step, context_table_call, describe_declared_or_bound, intern_relation,
@@ -156,6 +156,8 @@ pub struct ExpansionService<C, O, I> {
     catalog: C,
     /// Operator catalog.
     operators: O,
+    /// Resolve observations and written output columns.
+    outputs: PackOutputs<I>,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
@@ -164,12 +166,14 @@ impl<C, O, I> ExpansionService<C, O, I>
 where
     C: Catalog,
     O: OperatorCatalog,
+    I: Instruments,
 {
     /// Construct the expansion service with its collaborators and measuring adapter.
     #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
-    pub const fn new(catalog: C, operators: O, instruments: I) -> Self {
+    pub fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,
+            outputs: PackOutputs::new(instruments.clone()),
             operators,
             instruments,
         }
@@ -256,7 +260,8 @@ where
             &program.steps,
             &program.emit_origin,
         )?;
-        finish_written_program(expander, &scope, rule, program)
+        self.outputs
+            .finish_written_program(expander, &scope, rule, program)
     }
 
     /// Append (or hash-cons) a step, admitting its output shape via `self.operators.shape`.

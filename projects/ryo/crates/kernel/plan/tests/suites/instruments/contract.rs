@@ -64,6 +64,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "plan.lower",
         "plan.lower.pack",
         "plan.expansion",
+        "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
         "plan.passes.uses",
         "plan.passes.semijoins",

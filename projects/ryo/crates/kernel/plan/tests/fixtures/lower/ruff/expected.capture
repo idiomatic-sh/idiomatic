@@ -33,3 +33,4 @@ DIRECT-OUTPUT	source=0	alias=$0	columns=id,file,span	kind=bin-expr
 AXIS	direction=Ancestor	exists=Marked
 AXIS	direction=Descendant	exists=Unmarked
 JOIN-FILTER	key=a.id=b.id	test=b.kind=bin-expr
+EMIT	step=1	subject=file	column=1	keys=span

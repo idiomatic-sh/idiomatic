@@ -174,9 +174,9 @@ where
 pub(crate) struct ExpandPackReplay;
 
 /// The pack, both roots, and their linked modules are prepared before timing.
-pub(crate) struct PackInput {
+pub(crate) struct PackInput<I> {
     /// Public expansion service with the selected recorder.
-    expander: ExpansionService<CatalogService, OperatorCatalogService<Off>, RecordingKit>,
+    expander: ExpansionService<CatalogService, OperatorCatalogService<Off>, I>,
     /// Corpus declarations and compiled modules.
     inputs: CorpusInputs,
 }
@@ -195,7 +195,7 @@ pub(crate) struct PackExpected {
 
 impl ReplayCase<RecordingKit> for ExpandPackReplay {
     const OPERATION: OperationId = OperationId::new("plan.expand-pack");
-    type Prepared = PackInput;
+    type Prepared = PackInput<RecordingKit>;
     type Expected = PackExpected;
     type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
 
@@ -232,13 +232,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
-        state.expander.expand(ExpandRequest {
-            pack: &state.inputs.pack,
-            hosted: &[],
-            declared: &state.inputs.declared,
-            bound_observations: &[],
-        })
+        expand_pack(state)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -424,4 +418,76 @@ pub(crate) fn verify_widening(
         }
     }
     matches_rows(checks, "widened-scans", expected, &found);
+}
+
+/// Run the real expansion service with the instruments selected in preparation.
+fn expand_pack<I>(state: &PackInput<I>) -> ryo_plan::expansion::types::ExpandedPack
+where
+    I: Instruments,
+{
+    use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+    state.expander.expand(ExpandRequest {
+        pack: &state.inputs.pack,
+        hosted: &[],
+        declared: &state.inputs.declared,
+        bound_observations: &[],
+    })
+}
+
+/// Resolve a non-leading subject and key for the direct syntax scan.
+pub(crate) struct PackOutputsReplay;
+
+impl ReplayCase<RecordingKit> for PackOutputsReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.outputs");
+    type Prepared = PackInput<ryo_replay::ComponentKit>;
+    type Expected = Vec<String>;
+    type Output<'a> = ryo_plan::expansion::types::ExpandedPack;
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        Ok(Preparation {
+            prepared: PackInput {
+                inputs: crate::suites::kind_check::control_inputs(
+                    capture,
+                    "controls/direct.ryoql",
+                )?,
+                expander: ExpansionService::new(
+                    CatalogService,
+                    OperatorCatalogService::new(Off),
+                    kit.at_point(
+                        "ryo_plan::expansion::concepts::pack::service::finish_written_program",
+                    ),
+                ),
+            },
+            expected: expected_lines(capture, "EMIT\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        expand_pack(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        let mut found = Vec::new();
+        if let ([rule], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
+            && let RuleEmit::Written(emit) = &rule.emit
+            && ryo_plan::expansion::service::emit(&actual.steps, rule.ordinal) == &rule.emit
+        {
+            let keys = emit
+                .key
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .join(",");
+            found.push(format!(
+                "EMIT\tstep={}\tsubject={}\tcolumn={}\tkeys={keys}",
+                usize::from(emit.step),
+                emit.subject.as_ref(),
+                u32::from(emit.subject_column)
+            ));
+        }
+        matches_rows(checks, "resolved-output", expected, &found);
+    }
 }

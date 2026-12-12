@@ -9,10 +9,12 @@ source = "django/db/models/query.py"
 workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments plus E902 lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
 [entry_clocks]
+"plan.expand-pack" = "plan.expansion"
 "plan.logical" = "plan.logical"
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.expansion.outputs" = "src/expansion/concepts/pack/service.rs"
 "plan.passes.filter-expressions" = "src/passes/concepts/expressions/service.rs"
 "plan.passes.axis-exists" = "src/passes/concepts/axis_marks/service.rs"
 "plan.passes.probe-analysis" = "src/passes/concepts/reachability/service.rs"
@@ -48,6 +50,7 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.outputs" = 1
 "plan.passes.filter-expressions" = 1
 "plan.passes.axis-exists" = 1
 "plan.passes.probe-analysis" = 1
@@ -166,7 +169,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "0885454bdaa053de3e79f33edaa1c063edc41419ca30f35f91b6010e7017b587"
+sha256 = "647cb2fd3c3289ba542f8dda946de29c5a63f2e4f5c61056087faf0beb508ad1"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1061,7 +1064,50 @@ point = "ryo_plan::passes::concepts::expressions::service::mark_pushdowns"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.expansion.outputs"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.lower"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "plan.expand-pack"
+point = "ryo_plan::expansion::concepts::pack::service::finish_written_program"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"plan.expansion.outputs" = ["resolved-output"]
 "plan.passes.filter-expressions" = ["translated-filter"]
 "plan.normalize-select" = ["written-scan", "normalized-scan"]
 "plan.passes.axis-exists" = ["related-column-use"]

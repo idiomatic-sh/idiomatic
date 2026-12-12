@@ -1,4 +1,4 @@
-//! Pure pack-expansion state helpers: initialization, rollback, rule recording, and emit building.
+//! Pack expansion: initialization, rollback, rule recording, and emit building.
 
 use crate::expansion::concepts::state::service::{
     col_num, collect_imports, lookup_step, parameter_name, step_binding,
@@ -13,6 +13,7 @@ use crate::expansion::types::{
 use crate::lower::types::{
     EmitSubject, PackRule, PlanEmit, PlanLoweringError, RuleEmit, RuleRole, WrittenText,
 };
+use instrumentation::Instruments;
 use ryo_relations::Relation;
 use ryo_ryoql::WrittenProgram;
 use ryo_ryoql::parse::service::fragments as parsed_fragments;
@@ -140,43 +141,61 @@ pub(crate) fn prepare_rule_scope<'p>(
     Ok(scope)
 }
 
-/// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
-pub(crate) fn finish_written_program(
-    expander: &mut PackExpander<'_>,
-    scope: &ProgramScope<'_>,
-    rule: &PackRule,
-    program: &WrittenProgram,
-) -> Result<RuleEmit, ExpandedFailure> {
-    for obs in &program.observations {
-        let step_name = step_binding(step_spelling_text(&obs.step.0));
-        let step = lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
-        let _prev = expander.observed.insert(
-            ObservedOutputKey {
-                rule: rule.ordinal,
-                output: obs.name.clone(),
-            },
-            step,
-        );
+/// Resolve written observations and the rule's emit after expanding its statements.
+#[derive(Debug)]
+pub(crate) struct PackOutputs<I> {
+    /// Shared with the expansion service.
+    instruments: I,
+}
+
+impl<I: Instruments> PackOutputs<I> {
+    /// Bind output resolution to the expansion service's instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    let emit_name = step_binding(step_spelling_text(&program.emit.step.0));
-    let emit_step = lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
-    let inner = expander.steps.as_ref();
-    let emit_shape = inner
-        .shapes
-        .get(usize::from(emit_step))
-        .unwrap_or(&inner.empty_shape);
-    let subject_str = program.emit.subject.as_ref();
-    let subject_column = ryo_table::table::service::columns(emit_shape)
-        .iter()
-        .position(|col| col.name.as_ref() == subject_str)
-        .map_or_else(
-            || col_num(ShapeSlot(usize::default())),
-            |index| col_num(ShapeSlot(index)),
-        );
-    Ok(RuleEmit::Written(PlanEmit {
-        step: emit_step,
-        subject: EmitSubject::from(subject_str.to_owned()),
-        key: program.emit.key.clone(),
-        subject_column,
-    }))
+
+    /// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
+    pub(crate) fn finish_written_program(
+        &self,
+        expander: &mut PackExpander<'_>,
+        scope: &ProgramScope<'_>,
+        rule: &PackRule,
+        program: &WrittenProgram,
+    ) -> Result<RuleEmit, ExpandedFailure> {
+        let point = concat!(module_path!(), stringify!(::finish_written_program)).into();
+        self.instruments.measure(point, || {
+            for obs in &program.observations {
+                let step_name = step_binding(step_spelling_text(&obs.step.0));
+                let step = lookup_step(scope, step_name).map_err(ExpandedFailure::Lowering)?;
+                let _prev = expander.observed.insert(
+                    ObservedOutputKey {
+                        rule: rule.ordinal,
+                        output: obs.name.clone(),
+                    },
+                    step,
+                );
+            }
+            let emit_name = step_binding(step_spelling_text(&program.emit.step.0));
+            let emit_step = lookup_step(scope, emit_name).map_err(ExpandedFailure::Lowering)?;
+            let inner = expander.steps.as_ref();
+            let emit_shape = inner
+                .shapes
+                .get(usize::from(emit_step))
+                .unwrap_or(&inner.empty_shape);
+            let subject_str = program.emit.subject.as_ref();
+            let subject_column = ryo_table::table::service::columns(emit_shape)
+                .iter()
+                .position(|col| col.name.as_ref() == subject_str)
+                .map_or_else(
+                    || col_num(ShapeSlot(usize::default())),
+                    |index| col_num(ShapeSlot(index)),
+                );
+            Ok(RuleEmit::Written(PlanEmit {
+                step: emit_step,
+                subject: EmitSubject::from(subject_str.to_owned()),
+                key: program.emit.key.clone(),
+                subject_column,
+            }))
+        })
+    }
 }
