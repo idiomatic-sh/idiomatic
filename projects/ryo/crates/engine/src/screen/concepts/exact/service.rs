@@ -17,8 +17,10 @@ use crate::screen::concepts::compile::types::{
     RootCertificate, RootIndex, TargetOffer, WitnessProgram,
 };
 use crate::screen::types::{
-    ProgramRequirementSlot, ScreenRequirements, ScreenTarget, TargetCacheKey,
+    ProgramRequirementSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
+    TargetCacheKey,
 };
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{SourceWords, Spelling, WordForm};
 use ryo_operators::{
@@ -218,22 +220,29 @@ pub(crate) struct ExactProjectionSpec<'a> {
 
 /// Sub-service owning the injected `Catalog` and `OperatorCatalog` collaborators for provenance and relation queries.
 #[derive(Debug)]
-pub(crate) struct ExactAnalyzer<Cat, Op> {
+pub(crate) struct ExactAnalyzer<Cat, Op, I> {
+    /// Recorder for clause binding.
+    instruments: I,
     /// Injected catalog lookup collaborator.
     catalog: Cat,
     /// Injected operator catalog resolving operator names.
     operators: Op,
 }
 
-impl<Cat, Op> ExactAnalyzer<Cat, Op>
+impl<Cat, Op, I> ExactAnalyzer<Cat, Op, I>
 where
+    I: Instruments,
     Cat: Catalog,
     Op: OperatorCatalog,
 {
     /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
     #[must_use = "Store ExactAnalyzer inside WitnessCompiler to query catalog provenance."]
-    pub(crate) const fn new(catalog: Cat, operators: Op) -> Self {
-        Self { catalog, operators }
+    pub(crate) const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
+        Self {
+            instruments,
+            catalog,
+            operators,
+        }
     }
 
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
@@ -1034,6 +1043,9 @@ where
         admitted: &[ClauseBinding],
         target: ScreenTarget<'_>,
     ) -> DerivedRequirements {
+        let start = self
+            .instruments
+            .enter(ScreenPoint::PrepareBindClauses.into());
         let mut entries = Vec::with_capacity(admitted.len());
         let mut insertions = 0_usize;
         for entry in admitted {
@@ -1049,6 +1061,13 @@ where
                 requirements: lookup.requirements,
             });
         }
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: ScreenCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(entries.len()).unwrap_or(u64::MAX)),
+            }],
+        );
         DerivedRequirements {
             entries,
             insertions: Count::from(insertions),

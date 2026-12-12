@@ -2,6 +2,7 @@
 
 use super::interface::Price;
 use super::types::{FamilyMask, TestPrice, WitnessFamily};
+use crate::screen::concepts::compact::service::WitnessCompactor;
 use crate::screen::concepts::compile::types::{
     DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram,
 };
@@ -297,6 +298,8 @@ pub(crate) fn schedule_program(
 /// Default [`Price`] service applying build 139's fixed cost per witness family.
 #[derive(Clone, Debug)]
 pub struct PriceService<I> {
+    /// Reachability pass applied after scheduling.
+    compactor: WitnessCompactor<I>,
     /// Measuring adapter injected at composition time.
     instruments: I,
 }
@@ -308,7 +311,10 @@ where
     /// Builds the fixed-price cost-ordering service with its measuring kit.
     #[must_use = "Constructing PriceService has no effect unless handed to ScreenService or Price::arrange is called."]
     pub fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            compactor: WitnessCompactor::new(instruments.clone()),
+            instruments,
+        }
     }
 }
 
@@ -318,7 +324,8 @@ where
 {
     fn arrange(&self, program: &mut WitnessProgram) {
         let start = self.instruments.enter(ScreenPoint::PrepareArrange.into());
-        program.arrange_by(default_family_cost);
+        let costs = schedule_program(program, default_family_cost);
+        self.compactor.compact(program, &costs);
         self.instruments.leave(start, &[]);
     }
 }

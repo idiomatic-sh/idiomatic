@@ -68,3 +68,8 @@ pub(crate) const FLAG_TRUE_BYTES: &[u8] = b"true";
 
 /// Canonical UTF-8 bytes spelling a false `CellKind::Flag` literal.
 pub(crate) const FLAG_FALSE_BYTES: &[u8] = b"false";
+
+/// Reachability compaction after scheduling.
+pub(crate) const POINT_PREPARE_COMPACT: &[u8] = b"screen.prepare.compact";
+/// Compile or retrieve a compiled pattern.
+pub(crate) const POINT_PREPARE_PATTERN: &[u8] = b"screen.prepare.pattern";

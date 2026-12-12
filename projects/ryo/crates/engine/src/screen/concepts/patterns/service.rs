@@ -16,21 +16,25 @@ use std::sync::{Arc, OnceLock};
 
 /// Sub-service owning the injected `Compare` collaborator and thread-safe pattern memo.
 #[derive(Debug)]
-pub(crate) struct PatternCompiler<C> {
+pub(crate) struct PatternCompiler<C, I> {
+    /// Recorder for compilation and memo retrieval.
+    instruments: I,
     /// Injected pattern comparison compiler.
     compare: C,
     /// Per-key lock-free initialization memo of compiled matchers.
     memo: PatternMemo,
 }
 
-impl<C> PatternCompiler<C>
+impl<C, I> PatternCompiler<C, I>
 where
+    I: instrumentation::Instruments,
     C: Compare,
 {
     /// Constructs a pattern compiler owning its `Compare` collaborator and empty memo.
     #[must_use = "Store PatternCompiler inside WitnessCompiler to compile regex and glob patterns."]
-    pub(crate) fn new(compare: C) -> Self {
+    pub(crate) fn new(compare: C, instruments: I) -> Self {
         Self {
+            instruments,
             compare,
             memo: PatternMemo::default(),
         }
@@ -66,6 +70,9 @@ where
     /// Looks up or initializes the compiled matcher for `key`, releasing the memo lock before compiling.
     #[must_use = "Use the compiled pattern to evaluate witnesses or invalidate certificates."]
     pub(crate) fn compile(&self, key: &PatternKey) -> CompiledPattern {
+        let start = self
+            .instruments
+            .enter(crate::screen::types::ScreenPoint::PreparePattern.into());
         let slot = match self.memo.entries.lock() {
             Ok(mut guard) => {
                 let entry = guard
@@ -82,6 +89,7 @@ where
             }
         };
         let outcome = slot.get_or_init(|| self.compile_key(key)).clone();
+        self.instruments.leave(start, &[]);
         CompiledPattern { outcome }
     }
 }

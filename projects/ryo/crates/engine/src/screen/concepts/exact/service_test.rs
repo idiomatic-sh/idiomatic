@@ -278,7 +278,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         derivation: RowDerivation::HasDerived,
     };
 
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off), Off);
     let propagated =
         analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
     assert!(
@@ -466,7 +466,7 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     use ryo_language::SourceWords;
 
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off));
+    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off), Off);
     let offers = FxHashMap::default();
     let ctx = super::service::ClauseCollectionInput {
         plan: &plan,

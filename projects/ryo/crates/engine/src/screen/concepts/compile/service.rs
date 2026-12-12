@@ -666,9 +666,9 @@ struct SplitBindingInput<'a> {
 #[derive(Debug)]
 pub(crate) struct WitnessCompiler<C, Cat, Desc, Op, I> {
     /// Owned pattern compiler and shared pattern memo.
-    patterns: PatternCompiler<C>,
+    patterns: PatternCompiler<C, I>,
     /// Owned catalog-backed provenance analyzer.
-    exact: ExactAnalyzer<Cat, Op>,
+    exact: ExactAnalyzer<Cat, Op, I>,
     /// Owned relation description lookup.
     description: Desc,
     /// Records only the actual compilation pass.
@@ -692,8 +692,8 @@ where
         instruments: I,
     ) -> Self {
         Self {
-            patterns: PatternCompiler::new(compare),
-            exact: ExactAnalyzer::new(catalog, operators),
+            patterns: PatternCompiler::new(compare, instruments.clone()),
+            exact: ExactAnalyzer::new(catalog, operators, instruments.clone()),
             description,
             instruments,
         }
@@ -1641,7 +1641,7 @@ where
             let out_domain = *input_domains.get(idx)?;
             (out_domain != DOMAIN_ANY)
                 .then(|| {
-                    ExactAnalyzer::<Cat, Op>::project_exact_from_input(
+                    ExactAnalyzer::<Cat, Op, I>::project_exact_from_input(
                         input.plan,
                         ExactProjectionSpec {
                             node: cx.node,
@@ -1674,7 +1674,7 @@ where
                 {
                     return None;
                 }
-                ExactAnalyzer::<Cat, Op>::project_exact_same_node(
+                ExactAnalyzer::<Cat, Op, I>::project_exact_same_node(
                     input.plan,
                     cx.node,
                     [e0, e1],
@@ -1722,7 +1722,7 @@ where
             if dom_state.domain == DOMAIN_ANY {
                 return None;
             }
-            return ExactAnalyzer::<Cat, Op>::project_exact_from_input(
+            return ExactAnalyzer::<Cat, Op, I>::project_exact_from_input(
                 input.plan,
                 ExactProjectionSpec {
                     node: cx.node,
@@ -2274,7 +2274,7 @@ where
                 },
             );
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
-            ExactAnalyzer::<Cat, Op>::project_exact_from_input(
+            ExactAnalyzer::<Cat, Op, I>::project_exact_from_input(
                 input.plan,
                 ExactProjectionSpec {
                     node,

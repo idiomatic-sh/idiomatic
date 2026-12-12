@@ -196,3 +196,18 @@ single_dispatch!(
     "ryo_engine::cross_file::concepts::joined::service::materialize_project_table",
     <cross_file::CrossFileReplay<2> as ReplayCase<ComponentKit>>::prepare
 );
+single_dispatch!(
+    BindClauses,
+    screen::ScreenReplay,
+    "screen.prepare.bind_clauses"
+);
+single_dispatch!(
+    CompactWitness,
+    screen::ScreenReplay,
+    "screen.prepare.compact"
+);
+single_dispatch!(
+    CompilePattern,
+    screen::ScreenReplay,
+    "screen.prepare.pattern"
+);

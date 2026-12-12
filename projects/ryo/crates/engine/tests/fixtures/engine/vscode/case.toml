@@ -46,6 +46,9 @@ sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 "engine.cross_file.locate" = "src/cross_file/concepts/readiness/service.rs"
 "engine.cross_file.admit_evaluation" = "src/cross_file/concepts/repeats/service.rs"
 "engine.cross_file.materialize" = "src/cross_file/concepts/joined/service.rs"
+"engine.screen.prepare.bind_clauses" = "src/screen/concepts/exact/service.rs"
+"engine.screen.prepare.compact" = "src/screen/concepts/compact/service.rs"
+"engine.screen.prepare.pattern" = "src/screen/concepts/patterns/service.rs"
 
 [operations]
 "engine.screen.contents_and_checks" = 12
@@ -79,6 +82,9 @@ sha256 = "754a5d5be333885f8e33d228e563fd3d38be2b517cb3a4c684585fd8cd83f046"
 "engine.cross_file.locate" = 1
 "engine.cross_file.admit_evaluation" = 1
 "engine.cross_file.materialize" = 1
+"engine.screen.prepare.bind_clauses" = 1
+"engine.screen.prepare.compact" = 1
+"engine.screen.prepare.pattern" = 1
 
 [[points]]
 operation = "engine.screen.contents_and_checks"
@@ -639,6 +645,36 @@ point = "ryo_engine::cross_file::concepts::joined::service::materialize_project_
 calls = 1
 counts = {}
 
+[[points]]
+operation = "engine.screen.prepare.bind_clauses"
+point = "screen.prepare.bind_clauses"
+calls = 1
+counts = { rows_in = 2 }
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.prepare.compact"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.compact"
+point = "screen.prepare.compact"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.contents_and_checks"
+point = "screen.prepare.pattern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.screen.prepare.pattern"
+point = "screen.prepare.pattern"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "engine.screen.contents_and_checks" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
 "engine.scan.visit_and_publish" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
@@ -671,3 +707,6 @@ counts = {}
 "engine.cross_file.locate" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.admit_evaluation" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.materialize" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.screen.prepare.bind_clauses" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.compact" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+"engine.screen.prepare.pattern" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
