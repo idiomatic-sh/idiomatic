@@ -148,6 +148,8 @@ pub(crate) enum TargetRole {
 pub(crate) struct LinkMerger<I> {
     /// Crate tree builder shared across packages.
     pub(crate) trees: crate::domain::module_tree::types::TreeBuilder<I>,
+    /// Converts each parsed note into linkable facts.
+    pub(crate) notes: crate::domain::fact_notes::service::FactNotesService<I>,
     /// Measuring kit selected by the provider root.
     pub(crate) instruments: I,
 }

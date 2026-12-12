@@ -152,7 +152,7 @@ pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
 /// The notes of `facts`, written as the parse writes them.
 pub(crate) fn encode(facts: &ModuleFacts) -> ryo_language::Bytes {
     let mut out = ryo_language::Bytes::default();
-    postcard(QuietKit).write(&FactNotesService.note_of(facts), &mut out);
+    postcard(QuietKit).write(&FactNotesService::new(QuietKit).note_of(facts), &mut out);
     out
 }
 
@@ -379,6 +379,7 @@ pub(crate) fn use_case(
         merger: LinksService.merger(
             QuietKit,
             crate::domain::module_tree::service::ModuleTreeService.builder(QuietKit),
+            FactNotesService::new(QuietKit),
         ),
         manifest: toml(QuietKit),
         files,

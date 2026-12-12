@@ -156,6 +156,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts> {
         merger: LinksService.merger(
             QuietKit,
             crate::domain::module_tree::service::ModuleTreeService.builder(QuietKit),
+            crate::domain::fact_notes::service::FactNotesService::new(QuietKit),
         ),
         manifest: toml(QuietKit),
         matching: globset(QuietKit),

@@ -1,0 +1,2 @@
+[[File("src/lib.rs")]]
+partials Some(["src/lib.rs declares module `absent` with no source files"])

@@ -328,6 +328,9 @@ fn link(
         crate::fixtures::contract::QuietKit,
         crate::domain::module_tree::service::ModuleTreeService
             .builder(crate::fixtures::contract::QuietKit),
+        crate::domain::fact_notes::service::FactNotesService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
     );
     let trees: BTreeMap<_, _> = packages
         .directories

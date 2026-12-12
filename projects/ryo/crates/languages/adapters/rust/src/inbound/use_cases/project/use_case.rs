@@ -202,13 +202,14 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     .flat_map(|each| each.keys().cloned()),
             )
             .collect();
+        let merger = self.env.merger();
         let facts = self
             .spread(request.notes, &|_, raw| {
                 if <&[u8]>::from(*raw).is_empty() {
                     return Ok(None);
                 }
                 let note = self.env.notes().note_in(*raw)?;
-                Ok(Some(LinksService.facts_in(&note, &names)))
+                Ok(Some(merger.facts_in(&note, &names)))
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
@@ -218,7 +219,6 @@ impl<E: ProjectPorts> ProjectContract<E> {
             files: request.files,
             facts: &facts,
         };
-        let merger = self.env.merger();
         let drawn = self.spread(&owners.directories, &|_, package| merger.draw(run, package));
         let trees: BTreeMap<_, _> = drawn
             .into_iter()

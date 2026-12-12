@@ -159,6 +159,7 @@ where
         merger: LinksService.merger(
             instruments.clone(),
             domain::module_tree::service::ModuleTreeService.builder(instruments.clone()),
+            domain::fact_notes::service::FactNotesService::new(instruments.clone()),
         ),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),

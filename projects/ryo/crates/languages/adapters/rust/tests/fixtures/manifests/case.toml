@@ -1,6 +1,6 @@
 corpus_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
 engine_revision = "4931382fb639f0988d44e4ce1dbfb3cbb6a8c277"
-producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented. Glob membership hand-checked against the workspace pattern. Missing member diagnostic recorded from the native repository replay. The single-crate dependency was hand-checked against the child call."
+producer = "Linked project conformance at 4931382fb and parser answers at ad635e6a3, each recorded before its reader was instrumented. Glob membership hand-checked against the workspace pattern. Missing member diagnostic recorded from the native repository replay. The single-crate dependency was hand-checked against the child call. The missing module has no source and the declaring library remains analyzed."
 
 [[files]]
 path = "analyzed_source.txt"
@@ -153,8 +153,24 @@ path = "single-crate-tree.txt"
 roles = ["expected"]
 sha256 = "d597d276e6121972c7d2f12a32839b16b75fa84f217436d533ffb5ad784f7a9c"
 
+[[files]]
+path = "missing-module/Cargo.toml.fixture"
+roles = ["input"]
+sha256 = "76cc4e0a1ad7275e1c37bdfd8163bc61d96daa2025a0392d5861a83a57e9a9dd"
+
+[[files]]
+path = "missing-module/src/lib.rs.fixture"
+roles = ["input"]
+sha256 = "859eaf6769d67272c55e0c45c47c441c13a1f0b6cce440ecaec084800a287455"
+
+[[files]]
+path = "missing-module-facts.txt"
+roles = ["expected"]
+sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
+
 [components]
 "module_tree.draw" = "src/domain/module_tree/service.rs"
+"fact_notes.restore" = "src/domain/fact_notes/service.rs"
 "package_index.build" = "src/domain/package_index/service.rs"
 "packages.read" = "src/domain/packages/service.rs"
 "links.merge" = "src/domain/links/service.rs"
@@ -172,6 +188,7 @@ sha256 = "d597d276e6121972c7d2f12a32839b16b75fa84f217436d533ffb5ad784f7a9c"
 
 [operations]
 "module_tree.draw" = 1
+"fact_notes.restore" = 1
 "package_index.build" = 1
 "packages.read" = 1
 "links.merge" = 1
@@ -189,6 +206,7 @@ sha256 = "d597d276e6121972c7d2f12a32839b16b75fa84f217436d533ffb5ad784f7a9c"
 
 [entry_clocks]
 "module_tree.draw" = "ryo_rust::domain::module_tree::service::TreeBuilder.tree"
+"fact_notes.restore" = "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of"
 "package_index.build" = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build"
 "packages.read" = "ryo_rust::domain::packages::service::PackageReader.read"
 "links.merge" = "ryo_rust::domain::links::service::LinkMerger.merged"
@@ -272,6 +290,7 @@ counts = {}
 
 [expected_outputs]
 "module_tree.draw" = ["project-answer"]
+"fact_notes.restore" = ["project-answer"]
 "package_index.build" = ["project-answer"]
 "packages.read" = ["project-answer"]
 "links.merge" = ["project-answer"]
@@ -308,5 +327,11 @@ counts = {}
 [[points]]
 operation = "module_tree.draw"
 point = "ryo_rust::domain::module_tree::service::TreeBuilder.tree"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fact_notes.restore"
+point = "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of"
 calls = 1
 counts = {}

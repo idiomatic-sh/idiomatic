@@ -69,12 +69,13 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 }
 
 fn read_back() -> String {
-    (FactNotesService.facts_of(&FactNotesService.note_of(&facts()), &|_| Naming::Known) == facts())
-        .to_string()
+    let notes = FactNotesService::new(crate::fixtures::contract::QuietKit);
+    (notes.facts_of(&notes.note_of(&facts()), &|_| Naming::Known) == facts()).to_string()
 }
 
 fn unnamed_paths() -> String {
-    let kept = FactNotesService.facts_of(&FactNotesService.note_of(&facts()), &|first| {
+    let notes = FactNotesService::new(crate::fixtures::contract::QuietKit);
+    let kept = notes.facts_of(&notes.note_of(&facts()), &|first| {
         if &**first == "leaf" {
             Naming::Known
         } else {

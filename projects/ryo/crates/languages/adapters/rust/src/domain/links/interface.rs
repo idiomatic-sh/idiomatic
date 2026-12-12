@@ -20,6 +20,7 @@ pub(crate) trait Links {
         &self,
         instruments: I,
         trees: crate::domain::module_tree::types::TreeBuilder<I>,
+        notes: crate::domain::fact_notes::service::FactNotesService<I>,
     ) -> Self::Merger<I>
     where
         I: ryo_language::Instruments;
@@ -43,9 +44,6 @@ pub(crate) trait Links {
     /// The names the modules declared in one file bear, from the notes the parse left of it.
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment>;
 
-    /// The facts of one file, from the notes the parse left of it: a path that starts with a name in `names` names a module.
-    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts;
-
     /// The dependencies of one file and whether it was analyzed.
     fn examine(
         &self,
@@ -63,6 +61,9 @@ pub(crate) trait Links {
 
 /// Combines completed per-file work into one project result.
 pub(crate) trait MergeLinks {
+    /// The facts of one file, from the notes the parse left of it: a path that starts with a name in `names` names a module.
+    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts;
+
     /// The module trees of the crate roots of one package, drawn from the facts of its files: the package's directory and its trees.
     fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn;
 

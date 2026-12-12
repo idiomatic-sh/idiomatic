@@ -3,7 +3,6 @@
 //! case's: each function here works on one package, one file or one note.
 
 use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::module_tree::interface::{BuildTree as _, ModuleTree as _};
 use crate::domain::module_tree::service::ModuleTreeService;
 use crate::domain::package_index::interface::PackageIndex as _;
@@ -291,18 +290,6 @@ fn declared_in(note: &Note<'_>) -> Vec<ModuleSegment> {
         .collect()
 }
 
-/// The facts of one file, from the notes the parse left of it: a path that starts with a name in `names` names a module.
-#[must_use = "discarding the returned value drops computed data"]
-fn facts_in(note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
-    FactNotesService.facts_of(note, &|first| {
-        if names.contains(first) {
-            Naming::Known
-        } else {
-            Naming::Unknown
-        }
-    })
-}
-
 /// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of
 /// each source file, by its place. A path resolves in the file's own crate first, then in the library of a package of the repository
 /// its package depends on (`externs`).
@@ -432,11 +419,16 @@ impl super::interface::Links for LinksService {
         &self,
         instruments: I,
         trees: crate::domain::module_tree::types::TreeBuilder<I>,
+        notes: crate::domain::fact_notes::service::FactNotesService<I>,
     ) -> Self::Merger<I>
     where
         I: ryo_language::Instruments,
     {
-        LinkMerger { trees, instruments }
+        LinkMerger {
+            trees,
+            notes,
+            instruments,
+        }
     }
 
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
@@ -463,10 +455,6 @@ impl super::interface::Links for LinksService {
         declared_in(note)
     }
 
-    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
-        facts_in(note, names)
-    }
-
     fn examine(
         &self,
         run: LinkRun<'_>,
@@ -485,6 +473,16 @@ impl super::interface::Links for LinksService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::MergeLinks for LinkMerger<I> {
+    fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
+        self.notes.facts_of(note, &|first| {
+            if names.contains(first) {
+                Naming::Known
+            } else {
+                Naming::Unknown
+            }
+        })
+    }
+
     fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn {
         let facts_of = |path: &RepoPath| {
             place_of(run.files, path)

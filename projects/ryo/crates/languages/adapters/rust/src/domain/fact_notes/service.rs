@@ -151,17 +151,37 @@ fn facts_of(note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> Modul
     }
 }
 
-/// Stateless service implementing `FactNotes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FactNotesService;
+/// Reconstructs one file's module facts from its retained note.
+#[derive(Debug)]
+pub(crate) struct FactNotesService<I> {
+    /// Provider kit shared across files.
+    instruments: I,
+}
 
-impl super::interface::FactNotes for FactNotesService {
+impl<I> FactNotesService<I> {
+    /// Bind the provider kit before project resolution.
+    #[must_use = "returns the fact reader"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::FactNotes for FactNotesService<I> {
     #[cfg(test)]
     fn note_of<'a>(&self, facts: &'a ModuleFacts) -> Note<'a> {
         note_of(facts)
     }
 
     fn facts_of(&self, note: &Note<'_>, names: &impl Fn(&ModuleSegment) -> Naming) -> ModuleFacts {
-        facts_of(note, names)
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FactNotesService.facts_of)
+            )));
+        let facts = facts_of(note, names);
+        self.instruments.leave(mark, &[]);
+        facts
     }
 }

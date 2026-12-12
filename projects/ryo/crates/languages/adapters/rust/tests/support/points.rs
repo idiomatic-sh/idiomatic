@@ -85,24 +85,31 @@ fn assert_all_points_paired(events: &[Event]) {
             "point {name} had {enters} enters vs {leaves} leaves"
         );
     }
-    // One tree per crate root (lib and binary), regardless of the child module count.
-    let tree_point = "ryo_rust::domain::module_tree::service::TreeBuilder.tree";
-    assert_eq!(
-        events
+    // Four source notes feed two trees, one each for the library and binary roots.
+    for (point, expected) in [
+        (
+            "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of",
+            4,
+        ),
+        (
+            "ryo_rust::domain::module_tree::service::TreeBuilder.tree",
+            2,
+        ),
+    ] {
+        let starts = events
             .iter()
-            .filter(|event| matches!(event, Event::Enter(name) if *name == tree_point))
-            .count(),
-        2,
-        "expected both library and binary tree builds to start"
-    );
-    assert_eq!(
-        events
+            .filter(|event| matches!(event, Event::Enter(name) if *name == point))
+            .count();
+        let finishes = events
             .iter()
-            .filter(|event| matches!(event, Event::Leave(name, 0) if *name == tree_point))
-            .count(),
-        2,
-        "expected both library and binary tree builds to finish"
-    );
+            .filter(|event| matches!(event, Event::Leave(name, 0) if *name == point))
+            .count();
+        assert_eq!(starts, expected, "incorrect number of starts for {point}");
+        assert_eq!(
+            finishes, expected,
+            "incorrect number of completions for {point}"
+        );
+    }
 }
 
 /// Verifies that a declined/error walk path leaves zero unbalanced instrument spans.

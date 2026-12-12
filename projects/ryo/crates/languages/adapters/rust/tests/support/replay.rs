@@ -194,6 +194,8 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
             "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read";
         SourceDependency, "single-crate-tree", "single-crate",
             "ryo_rust::domain::module_tree::service::TreeBuilder.tree" as "module_tree.draw";
+        AnalyzedSource, "missing-module-facts", "missing-module",
+            "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of" as "fact_notes.restore";
         SourceDependency, "source_dependency", "packages",
             "ryo_rust::domain::package_index::service::PackageIndexBuilder.build" as "package_index.build";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",

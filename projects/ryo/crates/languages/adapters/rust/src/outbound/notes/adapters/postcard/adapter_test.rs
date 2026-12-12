@@ -76,14 +76,22 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 
 fn written_bytes(facts: &ModuleFacts) -> Bytes {
     let mut out = Bytes::default();
-    postcard(crate::fixtures::contract::QuietKit).write(&FactNotesService.note_of(facts), &mut out);
+    postcard(crate::fixtures::contract::QuietKit).write(
+        &FactNotesService::new(crate::fixtures::contract::QuietKit).note_of(facts),
+        &mut out,
+    );
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&facts());
     let note = postcard(crate::fixtures::contract::QuietKit).note_in(bytes.as_slice());
-    note.map(|each| (FactNotesService.facts_of(&each, &|_| Naming::Known) == facts()).to_string())
+    note.map(|each| {
+        (FactNotesService::new(crate::fixtures::contract::QuietKit)
+            .facts_of(&each, &|_| Naming::Known)
+            == facts())
+        .to_string()
+    })
 }
 
 fn cut_short() -> Result<String, NotesError> {
