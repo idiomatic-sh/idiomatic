@@ -441,6 +441,7 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
     where
         Sym: Intern,
     {
+        use crate::prepare::concepts::stop_meta::interface::StopMetadata as _;
         graph.as_mut().compile_cache = Some(std::sync::Mutex::default());
         let mut faults = rustc_hash::FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
@@ -495,7 +496,7 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
                 node.profile.subgraph_may_fault = crate::prepare::types::FaultRisk::MayFault;
             }
         }
-        crate::prepare::concepts::stop_meta::service::populate_stop_metadata(graph);
+        self.populate_stop_metadata(graph);
         Ok(faults)
     }
 }

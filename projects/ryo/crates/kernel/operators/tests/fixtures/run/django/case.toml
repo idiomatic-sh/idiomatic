@@ -250,3 +250,9 @@ point = "ryo_operators::prepare::concepts::demands::service::collect_demands"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "prepare-union"
+point = "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata"
+calls = 1
+counts = { rows_in = 1 }

@@ -70,22 +70,37 @@ pub(crate) fn frame_gate_producer<'a>(
     bound.producers.first()
 }
 
-/// Precompute static `StopFlags` and `StopDeps` for every bound node once at `prepare` time.
-pub(crate) fn populate_stop_metadata(graph: &mut PreparedProgram) {
-    let count = graph.as_ref().nodes.len();
-    let mut meta = Vec::with_capacity(count);
-    {
-        let nodes = &graph.as_ref().nodes;
-        for bound in nodes {
-            meta.push((
-                compute_stop_flags(nodes, bound),
-                compute_stop_deps(graph, bound),
-            ));
+impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
+    super::interface::StopMetadata for Owner
+{
+    fn populate_stop_metadata(&self, graph: &mut PreparedProgram) {
+        use instrumentation::Instruments as _;
+        let kit = self.operation_observer();
+        let point = concat!(module_path!(), stringify!(::populate_stop_metadata)).into();
+        let start = kit.enter(point);
+
+        let count = graph.as_ref().nodes.len();
+        let mut meta = Vec::with_capacity(count);
+        {
+            let nodes = &graph.as_ref().nodes;
+            for bound in nodes {
+                meta.push((
+                    compute_stop_flags(nodes, bound),
+                    compute_stop_deps(graph, bound),
+                ));
+            }
         }
-    }
-    for (bound, (stop_flags, stop_deps)) in graph.as_mut().nodes.iter_mut().zip(meta) {
-        bound.stop_flags = stop_flags;
-        bound.stop_deps = stop_deps;
+        for (bound, (stop_flags, stop_deps)) in graph.as_mut().nodes.iter_mut().zip(meta) {
+            bound.stop_flags = stop_flags;
+            bound.stop_deps = stop_deps;
+        }
+        kit.leave(
+            start,
+            &[instrumentation::MeasurementCount {
+                name: crate::prepare::constants::ROWS_IN.into(),
+                value: u64::try_from(count).unwrap_or(u64::MAX).into(),
+            }],
+        );
     }
 }
 
