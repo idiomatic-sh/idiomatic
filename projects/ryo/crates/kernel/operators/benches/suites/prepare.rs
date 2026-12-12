@@ -454,7 +454,7 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
     }
     fn run((graph, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let mut work = graph.bind(kit.clone(), T::nodes())?;
-        let snapshot = ops::snapshot_prepared(&work.plan);
+        let snapshot = ops::PreparedSnapshots::new(kit.clone()).snapshot_prepared(&work.plan);
         crate::builder::execute(&mut work).map(|table| (snapshot, table))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

@@ -269,6 +269,8 @@ fn dec_plan_emit(reader: &mut WireReader<'_>) -> Result<PlanEmit, PackDecodeFaul
 pub(crate) struct ProgramEncoder<I> {
     /// Root load recorder.
     instruments: I,
+    /// Extracts the catalog and plan pool before framing.
+    snapshots: ryo_programs::ProgramSnapshots<I>,
     /// Encoder for plans.
     plans: PreparedEncoder<I>,
     /// Encoder for payload.
@@ -281,6 +283,7 @@ impl<I: instrumentation::Instruments> ProgramEncoder<I> {
     /// Bind the load recorder once at cache construction.
     pub(crate) fn new(instruments: I) -> Self {
         Self {
+            snapshots: ryo_programs::ProgramSnapshots::new(instruments.clone()),
             plans: PreparedEncoder::new(instruments.clone()),
             payload: PayloadWriter::new(instruments.clone()),
             calls: CallEncoder::new(instruments.clone()),
@@ -336,7 +339,7 @@ impl<I: instrumentation::Instruments> ProgramEncoder<I> {
         &self,
         programs: &ryo_programs::Programs,
     ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault> {
-        let snap = ryo_programs::snapshot_programs(programs)?;
+        let snap = self.snapshots.snapshot_programs(programs)?;
         Ok(self.instruments.measure(
             concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
             || {

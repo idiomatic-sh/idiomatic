@@ -725,21 +725,6 @@ pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut {
     &planned.cut
 }
 
-/// Extract a plain-data [`crate::ProgramsSnapshot`] from a refusal-free [`Programs`].
-///
-/// # Errors
-///
-/// Returns [`crate::ProgramsSnapshotFault::HasRefusals`] when `programs` contains
-/// refused or unplanned rules.
-pub fn snapshot_programs(
-    programs: &Programs,
-) -> Result<
-    crate::load::concepts::snapshot::types::ProgramsSnapshot,
-    crate::load::concepts::snapshot::types::ProgramsSnapshotFault,
-> {
-    crate::load::concepts::snapshot::service::snapshot_programs(programs)
-}
-
 /// Restore a validated [`Programs`] from a [`crate::ProgramsSnapshot`].
 ///
 /// # Errors

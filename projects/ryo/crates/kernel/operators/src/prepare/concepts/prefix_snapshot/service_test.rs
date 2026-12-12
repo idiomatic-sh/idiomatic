@@ -1,6 +1,7 @@
 //! Unit tests for [`SyntaxPrefixProgram`] snapshot and validated restore.
 
-use super::service::{restore_prefix, snapshot_prefix};
+use super::interface::PrefixSnapshots as _;
+use super::service::restore_prefix;
 use super::types::{
     BytePredicateSnapshot, MatcherIndex, MatcherPlanSnapshot, OptionalEdges, OptionalMatcherIndex,
     OptionalNodeBinding, PatternRegIndex, PrefixConditionSnapshot, PrefixDedupSnapshot,
@@ -83,7 +84,8 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
     assert_ne!(restored.fingerprint.0, 42_u64);
 
     let mut pools = PoolEncoder::default();
-    let round_tripped = snapshot_prefix(&restored, &mut pools);
+    let round_tripped =
+        crate::PreparedSnapshots::new(instrumentation::Off).snapshot_prefix(&restored, &mut pools);
     snap.prefix_fingerprint = PrefixFingerprintValue(restored.fingerprint.0);
     assert_eq!(round_tripped, snap);
 

@@ -352,14 +352,6 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
     bound_node(program, node).scope
 }
 
-/// Extract a plain-data [`crate::PreparedSnapshot`] from `program`.
-#[must_use = "use the returned snapshot to persist or restore the prepared program"]
-pub fn snapshot_prepared(
-    program: &PreparedProgram,
-) -> crate::prepare::concepts::snapshot::types::PreparedSnapshot {
-    crate::prepare::concepts::snapshot::service::snapshot_prepared(program)
-}
-
 /// Restore a validated [`PreparedProgram`] from a [`crate::PreparedSnapshot`].
 ///
 /// # Errors

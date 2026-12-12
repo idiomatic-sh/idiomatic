@@ -11,7 +11,8 @@ use super::types::{
 use crate::compare::service::build_symbol_set_literals;
 use crate::compare::types::LiteralWord;
 use crate::operator_catalog::concepts::arguments::types::FileDomain;
-use crate::prepare::concepts::prefix_snapshot::service::{restore_prefix, snapshot_prefix};
+use crate::prepare::concepts::prefix_snapshot::interface::PrefixSnapshots as _;
+use crate::prepare::concepts::prefix_snapshot::service::restore_prefix;
 use crate::prepare::concepts::step_snapshot::service::{
     PoolEncoder, RestoredPools, check_pool_node, check_prior_node, compile_glob_entry, intern_call,
     intern_shape, lookup_call, lookup_shape, restore_step, snap_step,
@@ -274,59 +275,84 @@ fn restore_node(
     })
 }
 
-/// Extract a plain-data [`PreparedSnapshot`] from an immutable [`PreparedProgram`].
-#[must_use = "use the returned snapshot to persist or restore the prepared program"]
-pub(crate) fn snapshot_prepared(program: &PreparedProgram) -> PreparedSnapshot {
-    let graph = program.as_ref();
-    let mut pools = PoolEncoder::default();
-    let nodes = graph
-        .nodes
-        .iter()
-        .map(|node| snap_node(node, &mut pools))
-        .collect();
-    let mut rule_demands: Vec<_> = graph
-        .rule_demands
-        .iter()
-        .map(|(&rule, list)| RuleDemandSnapshot {
-            rule,
-            demands: list.clone(),
-        })
-        .collect();
-    rule_demands.sort_unstable_by_key(|entry| entry.rule);
+/// Extracts prepared graphs and their pooled values for persistence.
+#[derive(Debug)]
+pub struct PreparedSnapshots<I> {
+    /// Recorder installed by the application.
+    instruments: I,
+}
 
-    let mut partition_subgraphs: Vec<_> = graph
-        .partition_subgraphs
-        .iter()
-        .map(|(target, entry)| PartitionSubgraphSnapshot {
-            target_node: target.node,
-            target_column: target.column,
-            entry_id: entry.entry_id,
-            keyed_source: entry.keyed_source,
-            keyed_col: entry.keyed_col,
-            external_nodes: entry.external_nodes.to_vec(),
-            subgraph_nodes: entry.subgraph_nodes.to_vec(),
-        })
-        .collect();
-    partition_subgraphs.sort_unstable_by_key(|entry| (entry.target_node, entry.target_column));
+impl<I: instrumentation::Instruments>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for PreparedSnapshots<I>
+{
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
 
-    let prefix = snapshot_prefix(&graph.prefix, &mut pools);
+impl<I: instrumentation::Instruments> PreparedSnapshots<I> {
+    /// Install the recorder shared by snapshot operations.
+    #[must_use = "Keep the service for plan snapshots."]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
 
-    PreparedSnapshot {
-        shapes: pools.shapes,
-        regexes: pools.regexes,
-        globs: pools.globs,
-        calls: pools.calls,
-        symbol_sets: pools.symbol_sets,
-        nodes,
-        demands: graph.demands.clone(),
-        rule_demands,
-        refused: graph.refused.clone(),
-        emission: match graph.emission {
-            EmissionMode::AdHoc => EmissionModeSnapshot::AdHoc,
-            EmissionMode::Declared => EmissionModeSnapshot::Declared,
-        },
-        partition_subgraphs,
-        prefix,
+    /// Extract a plain-data [`PreparedSnapshot`] from an immutable [`PreparedProgram`].
+    #[must_use = "use the returned snapshot to persist or restore the prepared program"]
+    pub fn snapshot_prepared(&self, program: &PreparedProgram) -> PreparedSnapshot {
+        let graph = program.as_ref();
+        let mut pools = PoolEncoder::default();
+        let nodes = graph
+            .nodes
+            .iter()
+            .map(|node| snap_node(node, &mut pools))
+            .collect();
+        let mut rule_demands: Vec<_> = graph
+            .rule_demands
+            .iter()
+            .map(|(&rule, list)| RuleDemandSnapshot {
+                rule,
+                demands: list.clone(),
+            })
+            .collect();
+        rule_demands.sort_unstable_by_key(|entry| entry.rule);
+
+        let mut partition_subgraphs: Vec<_> = graph
+            .partition_subgraphs
+            .iter()
+            .map(|(target, entry)| PartitionSubgraphSnapshot {
+                target_node: target.node,
+                target_column: target.column,
+                entry_id: entry.entry_id,
+                keyed_source: entry.keyed_source,
+                keyed_col: entry.keyed_col,
+                external_nodes: entry.external_nodes.to_vec(),
+                subgraph_nodes: entry.subgraph_nodes.to_vec(),
+            })
+            .collect();
+        partition_subgraphs.sort_unstable_by_key(|entry| (entry.target_node, entry.target_column));
+
+        let prefix = self.snapshot_prefix(&graph.prefix, &mut pools);
+
+        PreparedSnapshot {
+            shapes: pools.shapes,
+            regexes: pools.regexes,
+            globs: pools.globs,
+            calls: pools.calls,
+            symbol_sets: pools.symbol_sets,
+            nodes,
+            demands: graph.demands.clone(),
+            rule_demands,
+            refused: graph.refused.clone(),
+            emission: match graph.emission {
+                EmissionMode::AdHoc => EmissionModeSnapshot::AdHoc,
+                EmissionMode::Declared => EmissionModeSnapshot::Declared,
+            },
+            partition_subgraphs,
+            prefix,
+        }
     }
 }
 
