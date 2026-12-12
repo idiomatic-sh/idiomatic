@@ -3,6 +3,7 @@
 use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::answer_rows::service::AnswerService;
 use crate::tables::concepts::distinct::service::DistinctService;
+use crate::tables::concepts::packed_table::service::ReceiveService;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::prepared_shape::service::ShapeService;
 use crate::tables::concepts::worker_room::service::RoomService;
@@ -41,6 +42,8 @@ pub struct Store<P: ColumnPool, I> {
     pub(super) shapes: ShapeService<I>,
     /// Open the worker’s answer writer with space for located rows.
     pub(super) answers: AnswerService<I>,
+    /// Apply file and word maps while receiving a packed block.
+    pub(super) receiver: ReceiveService<I>,
     /// Active pool share guard restored when this store drops.
     pub(super) _share: P::Share,
     /// Marker preventing `Store` from crossing threads.

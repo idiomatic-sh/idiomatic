@@ -3,7 +3,9 @@
 use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
+use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::{NODE_FILE_SHIFT, NODE_LOW_MASK, NULL, NULL_WORD};
+use crate::tables::types::{StoreCount, StorePoint};
 use core::hash::{Hash as _, Hasher as _};
 use rustc_hash::FxHasher;
 use ryo_table::table::service::columns;
@@ -11,6 +13,7 @@ use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, FileRenumbering, RowCount, RowNumber, Shape,
     StoredRead, WordRenumbering,
 };
+use std::rc::Rc;
 use std::sync::Arc;
 
 impl PackedId {
@@ -263,5 +266,47 @@ impl StoredRead for PackedTable {
         self.columns()
             .get(col_index)
             .map_or(NULL_WORD, |stored| words_service::at(&stored.words, row))
+    }
+}
+
+/// Apply file and word maps while receiving a packed block.
+#[derive(Debug)]
+pub(crate) struct ReceiveService<I> {
+    /// Worker-local resources and measurements.
+    room: Rc<WorkerRoom>,
+    /// Worker measurements.
+    instruments: I,
+}
+
+impl<I> ReceiveService<I>
+where
+    I: instrumentation::Instruments,
+{
+    /// Bind the worker's shared room once when the store opens.
+    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
+        Self { room, instruments }
+    }
+
+    /// Apply file and word maps while receiving a packed block.
+    pub(crate) fn receive(
+        &self,
+        packed: &PackedTable,
+        files: FileRenumbering<'_>,
+        words: WordRenumbering<'_>,
+    ) -> PackedTable {
+        let start = self.instruments.enter(StorePoint::TablesRenumber.into());
+        let remapped = renumber(packed, files, words, &mut self.room.schemas.borrow_mut());
+        let count = |name: StoreCount, rows: RowCount| instrumentation::MeasurementCount {
+            name: name.into(),
+            value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
+        };
+        self.instruments.leave(
+            start,
+            &[
+                count(StoreCount::RowsIn, packed.row_count()),
+                count(StoreCount::RowsOut, remapped.row_count()),
+            ],
+        );
+        remapped
     }
 }
