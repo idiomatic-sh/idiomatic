@@ -189,7 +189,7 @@ fn original_function_file_points() {
             .collect::<Vec<_>>()
     );
     let stops: std::collections::BTreeMap<String, u64> = serde_json::from_str(include_str!(
-        "../../fixtures/profile/function-file/stops.json"
+        "../../fixtures/profile/function-file/stops.capture"
     ))
     .unwrap();
     for (outcome, count) in stops {

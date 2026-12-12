@@ -35,8 +35,8 @@ impl<I: Instruments> ReplayCase<I> for FunctionFile {
                 != include_bytes!("../../fixtures/profile/function-file/query.ryoql")
             || capture.file("points")?
                 != include_bytes!("../../fixtures/profile/function-file/points")
-            || capture.file("stops.json")?
-                != include_bytes!("../../fixtures/profile/function-file/stops.json")
+            || capture.file("stops.capture")?
+                != include_bytes!("../../fixtures/profile/function-file/stops.capture")
         {
             return Err(ReplayError::new(
                 "original profile query or expectations differ",

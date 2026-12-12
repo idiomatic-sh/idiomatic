@@ -26,7 +26,7 @@ roles = ["expected"]
 sha256 = "d3becf824572121fbaa9119d635dcdbf137417bbab25ee104602ffaaf9162af5"
 
 [[files]]
-path = "stops.json"
+path = "stops.capture"
 roles = ["expected"]
 sha256 = "83937ac5902b76e78ecb0cda61d7011d2e597a1fef1bab29ccadd964a10d5a59"
 
