@@ -20,10 +20,11 @@ pub(crate) struct ResolvesItem;
 
 // The engine fills `resolves` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ResolvesItem => ryo_language::Resolves, walk(TypeScriptWalk) |file, words, rows| {
+    ResolvesItem => ryo_language::Resolves, walk(TypeScriptWalk) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::Resolves as ryo_language::RelationsItem>::Row;
         let file = &*file;
+        let bindings = BindingsService::new(kit);
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         for at in FileViewService.of_kinds(file, &[Kind::Node(Node::TSTypeReference)]) {
@@ -31,8 +32,8 @@ ryo_language::fills! {
                 continue;
             };
             let name = NameFactsService.identifier(file, &mut words, written);
-            let index = BindingsService.indexed(file, &file.model.bindings);
-            let Some(definition) = BindingsService.declaration(file, &index, written) else {
+            let index = bindings.indexed(file, &file.model.bindings);
+            let Some(definition) = bindings.declaration(file, &index, written) else {
                 continue;
             };
             rows.write(Row {

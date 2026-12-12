@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.resolves" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
+calls = 1
+counts = {}

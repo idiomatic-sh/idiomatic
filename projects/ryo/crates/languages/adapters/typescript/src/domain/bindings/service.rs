@@ -38,11 +38,22 @@ fn redeclaration_of(tree: &TypeScriptFile<'_>, at: Position) -> Option<Offset> {
     }
 }
 
-/// Stateless service implementing `Bindings`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BindingsService;
+/// Binding operations for one request on a linked worker.
+#[derive(Debug)]
+pub(crate) struct BindingsService<'i, I> {
+    /// Kit borrowed from the current worker.
+    instruments: &'i I,
+}
 
-impl Bindings for BindingsService {
+impl<'i, I> BindingsService<'i, I> {
+    /// Bind the worker kit without building the file index.
+    #[must_use = "returns the binding reader"]
+    pub(crate) const fn new(instruments: &'i I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
     fn definitions<'a>(
         &self,
         tree: &'a TypeScriptFile<'_>,
@@ -111,6 +122,13 @@ impl Bindings for BindingsService {
         cell: &'m RefCell<BindingIndex>,
     ) -> Ref<'m, BindingIndex> {
         if cell.borrow().state == IndexState::Pending {
+            let mark = self
+                .instruments
+                .enter(ryo_language::PointName::from(concat!(
+                    module_path!(),
+                    stringify!(::),
+                    stringify!(BindingsService.indexed)
+                )));
             let mut index = cell.borrow_mut();
             for at in SyntaxReadingService.positions(tree) {
                 for definition in self.definitions(tree, at) {
@@ -125,6 +143,8 @@ impl Bindings for BindingsService {
                 (name.redeclares.unwrap_or(name.start), name.start, name.at)
             });
             index.state = IndexState::Indexed;
+            drop(index);
+            self.instruments.leave(mark, &[]);
         }
         cell.borrow()
     }

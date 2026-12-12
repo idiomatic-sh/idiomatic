@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "00397861c209e020d0762f58454b344911e575c574a426cbf0240ab5ff716934"
 
 [components]
+"bindings.indexed" = "src/domain/bindings/service.rs"
 "fill.binding_use" = "src/domain/relations/collections/relations/binding_use/item.rs"
 
 [operations]
+"bindings.indexed" = 1
 "fill.binding_use" = 1
 
 [[points]]
@@ -25,4 +27,20 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"bindings.indexed" = ["decoded-rows"]
 "fill.binding_use" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.binding_use"
+point = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"bindings.indexed" = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
+
+[[points]]
+operation = "bindings.indexed"
+point = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
+calls = 1
+counts = {}

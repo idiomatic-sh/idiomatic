@@ -38,3 +38,9 @@ operation = "oxc.semantic_facts"
 point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_read"
+point = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
+calls = 1
+counts = {}

@@ -1,12 +1,14 @@
 //! Instrumentation points integration checks: verifies every `TypescriptPoint` is entered and left
 //! in LIFO pairs across TypeScript, embedded Vue/Svelte, project resolution, and declined walks.
 
-use super::tables_fake::Collect;
+use super::contract::all_columns;
+use super::tables_fake::{Collect, ColumnSink};
 use ryo_language::{
-    ByteSlice, Bytes, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory, Instruments,
-    LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest, ObservedEntries,
-    OutcomeName, PointName, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
-    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
+    ByteSlice, Bytes, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FilePath,
+    FileTree, FillExtent, GivenProjectInventory, Instruments, LanguageNaming, ManifestFile,
+    ManifestText, MeasurementCount, NoteRequest, ObservedEntries, OutcomeName, PointName,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath, Symbols,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use ryo_typescript::TypescriptPoint;
 use std::sync::{Arc, Mutex};
@@ -130,8 +132,77 @@ fn assert_embedded_blocks(events: &[Event]) {
     );
 }
 
+/// Each file starts cold. The first consumer builds the shared index and later reads reuse it.
+fn check_binding_index_lifetime() -> Result<(), String> {
+    use ryo_language::Relation::{BindingRead, BindingUse, Defines, Resolves};
+    let log = PointLog::default();
+    let linked = ryo_typescript::linked(log.clone()).map_err(|err| err.to_string())?;
+    let mut reader = linked.walk().open();
+    let mut tree = FileTree::default();
+    let mut symbols = Symbols::default();
+    let point =
+        PointName::from("ryo_typescript::domain::bindings::service::BindingsService.indexed");
+    let source = include_bytes!("../fixtures/relations/binding_use/input.ts");
+    for (file_id, order, counts) in [
+        (0_u32, [Defines, Defines, Defines], [0, 0, 0]),
+        (1, [BindingUse, Resolves, BindingRead], [1, 1, 1]),
+        (2, [Resolves, BindingRead, BindingUse], [2, 2, 2]),
+        (3, [BindingRead, BindingUse, Resolves], [3, 3, 3]),
+    ] {
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("bindings.ts"),
+                file: FileId::from(file_id),
+                source: ByteSlice::from(source.as_slice()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        let mut observed = Vec::new();
+        reader
+            .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
+                for (relation, expected) in order.into_iter().zip(counts) {
+                    let demand = all_columns(CatalogService.kinds(relation).len());
+                    let mut first = ColumnSink::default();
+                    let mut repeated = ColumnSink::default();
+                    for sink in [&mut first, &mut repeated] {
+                        let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
+                        assert_eq!(
+                            answer,
+                            FactAnswer::Answered(FillExtent::Asked),
+                            "{relation:?}"
+                        );
+                        observed.push((relation, expected, log.snapshot()));
+                    }
+                    assert!(
+                        first.columns.first().is_some_and(|rows| !rows.is_empty()),
+                        "empty {relation:?}"
+                    );
+                    assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
+                }
+            })
+            .map_err(|err| format!("binding walk failed: {err:?}"))?;
+        assert_eq!(observed.len(), 6, "one complete walk for file {file_id}");
+        for (relation, expected, snapshot) in observed {
+            let events = snapshot?;
+            for event in [Event::Enter(point), Event::Leave(point)] {
+                assert_eq!(
+                    events.iter().filter(|item| **item == event).count(),
+                    expected,
+                    "file {file_id}, {relation:?}, {event:?}"
+                );
+            }
+        }
+    }
+    assert_all_points_paired(&log.snapshot()?);
+    Ok(())
+}
+
 /// Runs the `TypescriptPoint` instrumentation check across TypeScript, Vue, Svelte, project, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_binding_index_lifetime()?;
     let log = PointLog::default();
     let linked = ryo_typescript::linked(log.clone())
         .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;

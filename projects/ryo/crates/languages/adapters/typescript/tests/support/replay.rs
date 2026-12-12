@@ -59,6 +59,7 @@ fn register_oxc(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
     ryo_replay::row_cases!(suite, root, Provider, Relation;
         FlowEdge at "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph" => ("oxc.project_graph", "flow_edge", "input.ts"),
         PatternParse at "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts" => ("oxc.pattern_facts", "pattern_parse", "input.ts"),
+        BindingIndex as BindingUse at "ryo_typescript::domain::bindings::service::BindingsService.indexed" => ("bindings.indexed", "binding_use", "input.ts"),
         BindingRead at "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts" => ("oxc.semantic_facts", "binding_read", "input.ts"),
         SyntaxChild at "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree" => ("oxc.write_tree", "syntax_child", "input.ts"),
     );

@@ -17,10 +17,11 @@ pub(crate) struct DefinesItem;
 
 // The engine fills `defines` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    DefinesItem => ryo_language::Defines, walk(TypeScriptWalk) |file, words, rows| {
+    DefinesItem => ryo_language::Defines, walk(TypeScriptWalk) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::Defines as ryo_language::RelationsItem>::Row;
         let file = &*file;
+        let bindings = BindingsService::new(kit);
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         for at in FileViewService.of_kinds(
@@ -52,7 +53,7 @@ ryo_language::fills! {
                 Kind::Node(Node::CatchClause),
             ],
         ) {
-            for definition in BindingsService.definitions(file, at) {
+            for definition in bindings.definitions(file, at) {
                 rows.write(Row {
                     id: FileViewService.node_cell(file, definition.id),
                     kind: definition.kind,

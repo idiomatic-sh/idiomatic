@@ -21,26 +21,27 @@ pub(crate) struct BindingReadItem;
 
 // The engine fills `binding-read` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BindingReadItem => ryo_language::BindingRead, walk(TypeScriptWalk) |file, words, rows| {
+    BindingReadItem => ryo_language::BindingRead, walk(TypeScriptWalk) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::BindingRead as ryo_language::RelationsItem>::Row;
         let file = &*file;
+        let bindings = BindingsService::new(kit);
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         for at in FileViewService.of_kinds(
             file,
             &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
         ) {
-            let Some(context) = BindingsService.context(file, &mut words, at) else {
+            let Some(context) = bindings.context(file, &mut words, at) else {
                 continue;
             };
-            let index = BindingsService.indexed(file, &file.model.bindings);
-            let state = BindingsService.state(file, &mut words, &index, at);
+            let index = bindings.indexed(file, &file.model.bindings);
+            let state = bindings.state(file, &mut words, &index, at);
             rows.write(Row {
                 reference: FileViewService.node_cell(file, at),
                 name: NameFactsService.identifier(file, &mut words, at),
                 scope: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
-                phase: FileViewService.node_cell(file, BindingsService.phase(file, at)),
+                phase: FileViewService.node_cell(file, bindings.phase(file, at)),
                 context,
                 state,
                 since_major: Integer::from(0),
