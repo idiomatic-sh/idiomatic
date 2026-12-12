@@ -24,6 +24,7 @@ fn replay() -> Result<(), Box<dyn std::error::Error>> {
     let run_dir = manifest_dir.join("tests/fixtures/run");
     let kernels_dir = manifest_dir.join("tests/fixtures/kernels");
     let mut suite = ryo_replay::Suite::from_env(std::io::stdout())?;
+    projection::function_file::register(&mut suite)?;
     let scalar_manifest =
         ryo_replay::Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
