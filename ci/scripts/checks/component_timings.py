@@ -76,26 +76,46 @@ def read_clocks(operation, fixtures, output):
 
 
 def common_captures(before, after):
-    """Return matching named workloads; account explicitly for every incomparable fixture."""
-    for name in sorted(before.keys() - after.keys()):
-        print(f"RETIRED {name}")
-    for name in sorted(after.keys() - before.keys()):
-        print(f"NEW {name}")
-    matched = set()
-    for name in sorted(before.keys() & after.keys()):
-        if before[name].workload == after[name].workload:
-            matched.add(name)
-        else:
-            print(
-                f"CHANGED {name}: {before[name].workload} -> {after[name].workload}; unpriced"
+    """Map baseline paths to candidate paths, preserving distinct workloads on moves."""
+    matched = {
+        name: name
+        for name in before.keys() & after.keys()
+        if before[name].workload == after[name].workload
+    }
+
+    def remaining(fixtures, used):
+        groups = defaultdict(list)
+        for name in sorted(fixtures.keys() - set(used)):
+            groups[fixtures[name].workload].append(name)
+        return groups
+
+    old = remaining(before, matched)
+    new = remaining(after, matched.values())
+    for workload in sorted(old.keys() & new.keys()):
+        if len(old[workload]) != 1 or len(new[workload]) != 1:
+            raise ValueError(
+                f"ambiguous moved workload: {old[workload]} -> {new[workload]}"
             )
+        source, target = old[workload][0], new[workload][0]
+        print(f"MOVED {source} -> {target}")
+        matched[source] = target
+    retired = before.keys() - matched.keys()
+    added = after.keys() - set(matched.values())
+    for name in sorted(retired - added):
+        print(f"RETIRED {name}")
+    for name in sorted(added - retired):
+        print(f"NEW {name}")
+    for name in sorted(retired & added):
+        print(
+            f"CHANGED {name}: {before[name].workload} -> {after[name].workload}; unpriced"
+        )
     return matched
 
 
-def matched_scopes(fixtures, names):
+def matched_scopes(fixtures, pairs):
     scopes = set()
-    for name in sorted(names):
-        before, after = (arm[name] for arm in fixtures)
+    for source, name in sorted(pairs.items()):
+        before, after = fixtures[0][source], fixtures[1][name]
         if before.single_point == after.single_point:
             scopes.add((name, "operation"))
         for point, _ in set(before.point_calls) & set(after.point_calls):
@@ -196,13 +216,26 @@ def reference_verifier(reference):
 
 
 def collect(
-    binaries, directories, operation, fixtures, arm, reference_checks=None, scopes=None
+    binaries,
+    directories,
+    operation,
+    fixtures,
+    arm,
+    reference_checks=None,
+    scopes=None,
+    pairs=None,
 ):
     options = {"checks": reference_checks} if arm == 0 and reference_checks else {}
     stdout, _ = checked_output(
         binaries[arm], directories[arm], operation, fixtures[arm], **options
     )
     clocks = read_clocks(operation, fixtures[arm], stdout)
+    if arm == 0 and pairs is not None:
+        clocks = {
+            (pairs[path], scope, clock): value
+            for (path, scope, clock), value in clocks.items()
+            if path in pairs
+        }
     return (
         clocks
         if scopes is None
@@ -251,8 +284,8 @@ def run(reference, candidate, target, package_name, selected):
             label = f"{pkg}/{operation}"
             fixtures = (old_fixtures, new_cases[operation])
             print(label, flush=True)
-            names = common_captures(*fixtures)
-            scopes = matched_scopes(fixtures, names)
+            pairs = common_captures(*fixtures)
+            scopes = matched_scopes(fixtures, pairs)
             names = {name for name, _ in scopes}
             if not names:
                 continue
@@ -264,6 +297,7 @@ def run(reference, candidate, target, package_name, selected):
                 fixtures,
                 reference_checks=checks,
                 scopes=scopes,
+                pairs=pairs,
             )
             regressed |= compare(label, sample, names)
             compared += len(names)

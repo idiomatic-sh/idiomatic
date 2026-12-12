@@ -64,11 +64,24 @@ def test_submicrosecond_clock_jitter():
 
 def test_workload_identity_separates_new_changed_and_removed_captures():
     original = {FIXTURE: CAPTURE}
-    assert timings.common_captures(original, original | {"new": CAPTURE}) == {FIXTURE}
+    assert timings.common_captures(original, original | {"new": CAPTURE}) == {
+        FIXTURE: FIXTURE
+    }
     assert not timings.common_captures(
         original, {FIXTURE: replace(CAPTURE, workload="other")}
     )
-    assert not timings.common_captures(original, {"renamed": CAPTURE})
+    assert timings.common_captures(original, {"renamed": CAPTURE}) == {
+        FIXTURE: "renamed"
+    }
+
+
+def test_swapped_workloads_follow_their_inputs_and_ambiguous_moves_fail():
+    other = replace(CAPTURE, workload="other")
+    assert timings.common_captures(
+        {"a": CAPTURE, "b": other}, {"a": other, "b": CAPTURE}
+    ) == {"a": "b", "b": "a"}
+    with pytest.raises(ValueError, match="ambiguous moved workload"):
+        timings.common_captures({"a": CAPTURE}, {"b": CAPTURE, "c": CAPTURE})
 
 
 def test_sibling_selector_edit_preserves_scope_and_artifact_edit_changes_it(tmp_path):
@@ -165,17 +178,23 @@ def test_pr_base_and_push_before_are_taken_from_ci_event(tmp_path, monkeypatch):
 def test_new_instrumentation_preserves_common_timed_work():
     before = replace(CAPTURE, single_point="outer", point_calls=(("outer", 1),))
     after = replace(before, single_point=None, point_calls=(("outer", 1), ("inner", 5)))
-    assert timings.matched_scopes(({FIXTURE: before}, {FIXTURE: after}), {FIXTURE}) == {
-        (FIXTURE, "point.outer")
-    }
+    assert timings.matched_scopes(
+        ({FIXTURE: before}, {FIXTURE: after}), {FIXTURE: FIXTURE}
+    ) == {(FIXTURE, "point.outer")}
 
 
 @pytest.mark.parametrize(("ns", "result"), [(10_000, 0), (17_000, 1)])
+@pytest.mark.parametrize("moved", [False, True])
 def test_gate_exit_for_stable_and_slower_verified_processes(
-    tmp_path, monkeypatch, ns, result
+    tmp_path, monkeypatch, ns, result, moved
 ):
-    cases = {"probe": {FIXTURE: CAPTURE}}
-    monkeypatch.setattr(timings, "inventory", lambda *_: {"pkg": ({}, tmp_path, cases)})
+    def inventory(root, *_):
+        path = (
+            "moved/case.toml" if moved and root.parents[1].name == "head" else FIXTURE
+        )
+        return {"pkg": ({}, tmp_path, {"probe": {path: CAPTURE}})}
+
+    monkeypatch.setattr(timings, "inventory", inventory)
     monkeypatch.setattr(
         timings,
         "reference_verifier",
