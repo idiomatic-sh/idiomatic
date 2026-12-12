@@ -19,9 +19,8 @@ use crate::domain::manifests::interface::Manifests as _;
 use crate::domain::manifests::service::ManifestsService;
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::constants::MANIFEST;
-use crate::domain::package_index::interface::PackageIndex as _;
-use crate::domain::package_index::service::PackageIndexService;
-use crate::domain::package_index::types::ListIndex;
+use crate::domain::package_index::interface::BuildIndex;
+use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
@@ -91,6 +90,8 @@ pub(crate) trait ProjectPorts: Send + Sync {
     type Conditions: ConditionsPort;
     /// Per-file note codec adapter.
     type Notes: NotesPort;
+    /// Builds the file and package ownership index before linking.
+    type Indexer: BuildIndex;
     /// Merges per-file examination results into project links.
     type Merger: MergeLinks;
     /// Measuring kit injected at link time.
@@ -113,6 +114,9 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
     /// Borrows the per-file notes codec adapter.
     fn notes(&self) -> &Self::Notes;
+
+    /// Borrows the package index builder.
+    fn indexer(&self) -> &Self::Indexer;
 
     /// Borrows the merger for the serial end of the project run.
     fn merger(&self) -> &Self::Merger;
@@ -168,8 +172,10 @@ impl<E: ProjectPorts> ProjectContract<E> {
         request: &ProjectRequest<'_>,
         packages: &Packages,
     ) -> Result<Linked, NotesError> {
-        let kept = PackageIndexService.kept_files(request.files, &packages.outputs);
-        let owners = PackageIndexService.index(&kept, &packages.roots);
+        let IndexedProject { kept, owners } =
+            self.env
+                .indexer()
+                .build(request.files, &packages.outputs, &packages.roots);
         let declared = self
             .spread(request.notes, &|_, raw| {
                 if <&[u8]>::from(*raw).is_empty() {

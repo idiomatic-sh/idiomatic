@@ -6,6 +6,9 @@ use crate::domain::links::{interface::Links as _, service::LinksService, types::
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
+use crate::domain::package_index::{
+    interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
+};
 use crate::domain::paths::types::Section;
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -33,6 +36,8 @@ pub(crate) struct Wrote {
 
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
 pub(crate) struct FakeProjectPorts<M, P, C, N> {
+    /// Indexes retained repository files before linking.
+    indexer: PackageIndexBuilder<QuietKit>,
     /// Serial project link merger.
     merger: LinkMerger<QuietKit>,
     /// Manifest parser adapter.
@@ -63,6 +68,7 @@ where
     type Scheduler = JobSchedulingFake;
     type Conditions = C;
     type Notes = N;
+    type Indexer = PackageIndexBuilder<QuietKit>;
     type Merger = LinkMerger<QuietKit>;
     type Kit = QuietKit;
 
@@ -90,6 +96,10 @@ where
 
     fn notes(&self) -> &Self::Notes {
         &self.notes
+    }
+
+    fn indexer(&self) -> &Self::Indexer {
+        &self.indexer
     }
 
     fn merger(&self) -> &Self::Merger {
@@ -353,6 +363,7 @@ pub(crate) fn use_case(
         files.push((source.to_owned(), String::new()));
     }
     ProjectContract::new(FakeProjectPorts {
+        indexer: PackageIndexService.builder(QuietKit),
         merger: LinksService.merger(QuietKit),
         manifest: toml(QuietKit),
         files,

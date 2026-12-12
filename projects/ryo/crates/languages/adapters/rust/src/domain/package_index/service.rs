@@ -5,7 +5,9 @@ use crate::domain::paths::service::PathsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::constants::MANIFEST;
-use super::types::{ExtentReach, Index, ListIndex, Package, PackageDirectory};
+use super::types::{
+    ExtentReach, Index, IndexedProject, ListIndex, Package, PackageDirectory, PackageIndexBuilder,
+};
 
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::{Lying, Relative};
@@ -91,6 +93,15 @@ fn kept_files(files: &[FilePath], outputs: &[RepoPath]) -> BTreeSet<RepoPath> {
 pub(crate) struct PackageIndexService;
 
 impl super::interface::PackageIndex for PackageIndexService {
+    type Builder<I: ryo_language::Instruments> = PackageIndexBuilder<I>;
+
+    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        PackageIndexBuilder { instruments }
+    }
+
     fn index(
         &self,
         files: &BTreeSet<RepoPath>,
@@ -105,5 +116,27 @@ impl super::interface::PackageIndex for PackageIndexService {
 
     fn kept_files(&self, files: &[FilePath], outputs: &[RepoPath]) -> BTreeSet<RepoPath> {
         kept_files(files, outputs)
+    }
+}
+
+impl<I: ryo_language::Instruments> super::interface::BuildIndex for PackageIndexBuilder<I> {
+    fn build(
+        &self,
+        files: &[FilePath],
+        outputs: &[RepoPath],
+        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+    ) -> IndexedProject {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackageIndexBuilder.build)
+            )));
+        let kept = kept_files(files, outputs);
+        let owners = index(&kept, roots);
+        let project = IndexedProject { kept, owners };
+        self.instruments.leave(start, &[]);
+        project
     }
 }
