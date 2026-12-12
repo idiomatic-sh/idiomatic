@@ -14,6 +14,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.axis" = "src/typing/concepts/graph/service.rs"
 "plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
@@ -66,6 +67,7 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.axis" = 1
 "plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
 "plan.typing.headings" = 1
@@ -185,6 +187,11 @@ path = "controls/extend.ryoql"
 roles = ["input"]
 sha256 = "c884095ba54b0633381a0837d1e5d78fac551b8f584e2b5a2ce3523454d5b5f8"
 
+[[files]]
+path = "controls/axis.ryoql"
+roles = ["input"]
+sha256 = "44cf028137deea85408fc476ee71d5dc897b8fe8077e180132c04d79e297c208"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -273,7 +280,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "992405fdf4ddb09b5a91a861dd17543d3b98fd05c7e4887450f485e37fc57615"
+sha256 = "f9f0126a343c5787e55a1cf1ca7b628c975ce672574276b68ee990d16c86f2aa"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -1732,7 +1739,14 @@ point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
 calls = 3
 counts = {}
 
+[[points]]
+operation = "plan.typing.axis"
+point = "ryo_plan::typing::concepts::graph::service::type_axis"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]

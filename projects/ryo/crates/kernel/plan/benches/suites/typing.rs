@@ -515,3 +515,34 @@ impl ReplayCase<ryo_replay::RecordingKit> for BoundsTypesReplay {
         verify_typed("bounds-headings", "TYPED-BOUNDS", expected, &actual, checks);
     }
 }
+
+/// Check the related node heading added by an ancestor axis.
+pub(crate) struct AxisTypesReplay;
+
+impl ReplayCase<ryo_replay::RecordingKit> for AxisTypesReplay {
+    const OPERATION: OperationId = OperationId::new("plan.typing.axis");
+    type Prepared = TypedControl;
+    type Output<'a> = Result<ryo_plan::TypedQuery, Box<ryo_plan::LocatedFault>>;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        prepare_typed(
+            capture,
+            "controls/axis.ryoql",
+            "TYPED-AXIS\t",
+            kit.at_point("ryo_plan::typing::concepts::graph::service::type_axis"),
+        )
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_plan::Typing as _;
+        state.service.check(&state.query)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_typed("axis-headings", "TYPED-AXIS", expected, &actual, checks);
+    }
+}

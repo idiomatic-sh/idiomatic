@@ -1,12 +1,15 @@
 //! Unit tests for graph and tree axis operator typing.
 
 use crate::cases::{check_query, typing_state};
-use crate::typing::concepts::graph::service::type_axis;
+use crate::typing::concepts::graph::service::AxisTypes;
 use crate::typing::concepts::select::service::SelectTypes;
 use ryo_ryoql::Expression;
 
 #[test]
 fn type_axis_produces_related_column_for_ancestor_axis() {
+    let log = crate::cases::TestEventLog::default();
+    let owner = AxisTypes::new(log.clone());
+    let point = "ryo_plan::typing::concepts::graph::service::type_axis";
     let checked = check_query(
         "let nodes = select id, file, span from \"syntax-tree\";\n\
          let dom = select id from \"syntax-tree\";\n\
@@ -27,11 +30,15 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
     let Expression::Call(call) = &axis_step.expression else {
         panic!("expected axis call");
     };
-    let typed = type_axis(&state, &axis_step.name, call).expect("typed axis");
+    let typed = owner
+        .type_axis(&state, &axis_step.name, call)
+        .expect("typed axis");
     assert!(
         typed
             .fields
             .iter()
             .any(|col| col.name.as_ref() == "related")
     );
+    assert_eq!(crate::cases::count_enters(&log.events(), point), 1);
+    assert_eq!(crate::cases::count_leaves(&log.events(), point), 1);
 }

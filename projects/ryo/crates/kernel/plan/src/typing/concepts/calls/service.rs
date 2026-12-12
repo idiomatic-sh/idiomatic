@@ -15,7 +15,7 @@ use crate::typing::concepts::checks::service::{
     join_scopes, kinds_equal_compatible, scope_from_keys, value_word,
 };
 use crate::typing::concepts::graph::service::{
-    type_axis, type_edge_walk, type_ordered_dfs, type_worklist,
+    AxisTypes, type_edge_walk, type_ordered_dfs, type_worklist,
 };
 use crate::typing::concepts::grouping::service::type_group_or_order;
 use crate::typing::concepts::grouping::service::{
@@ -41,6 +41,8 @@ use ryo_table::{CellKind, ColumnName};
 pub(crate) struct CallTypes<I> {
     /// Shared with the typing service.
     instruments: I,
+    /// Validate tree axis arguments and derive the related node heading.
+    axis: AxisTypes<I>,
     /// Check both numeric columns produced by a span projection.
     bounds: BoundsTypes<I>,
     /// Derive column types and order for table reshaping operators.
@@ -53,6 +55,7 @@ impl<I: Instruments> CallTypes<I> {
         Self {
             reshape: ReshapeTypes::new(instruments.clone()),
             bounds: BoundsTypes::new(instruments.clone()),
+            axis: AxisTypes::new(instruments.clone()),
             instruments,
         }
     }
@@ -79,7 +82,7 @@ impl<I: Instruments> CallTypes<I> {
                 OP_AS_OF | OP_ORDERED_MATCH | OP_JOIN => {
                     type_ordered_or_join(state, name, OpName(op), call)
                 }
-                OP_AXIS => type_axis(state, name, call),
+                OP_AXIS => self.axis.type_axis(state, name, call),
                 OP_CLOSURE | OP_FOLLOW | OP_CYCLES => type_edge_walk(state, name, OpName(op), call),
                 OP_ORDERED_DFS => type_ordered_dfs(state, name, call),
                 OP_WORKLIST => type_worklist(state, name, call),

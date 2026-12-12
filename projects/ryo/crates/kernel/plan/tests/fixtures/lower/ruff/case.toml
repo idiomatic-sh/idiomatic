@@ -14,6 +14,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.lower" = "plan.lower"
 
 [components]
+"plan.typing.axis" = "src/typing/concepts/graph/service.rs"
 "plan.typing.bounds" = "src/typing/concepts/grouping/service.rs"
 "plan.typing.reshape" = "src/typing/concepts/reshape/service.rs"
 "plan.typing.headings" = "src/typing/concepts/checks/service.rs"
@@ -66,6 +67,7 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.typing.axis" = 1
 "plan.typing.bounds" = 1
 "plan.typing.reshape" = 1
 "plan.typing.headings" = 1
@@ -184,6 +186,11 @@ path = "controls/extend.ryoql"
 roles = ["input"]
 sha256 = "1d9c373c5b2b75fe41188219317fde50b1535fefc71a470cc7ddf89922eb937e"
 
+[[files]]
+path = "controls/axis.ryoql"
+roles = ["input"]
+sha256 = "7ffb54382cedd2f4e467b3fa490558b121c6eb049d3d8b85cbe266919db6145d"
+
 # The module receives the same source and literal as the direct control.
 [[files]]
 path = "controls/invoke.ryoql"
@@ -277,7 +284,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "5eec99a8ea5bb532b79727939a0604d60de4a80cec99f288af3fe70c99ed90f1"
+sha256 = "e35772c9e4a8140baf70ffc87829aff47f05269f141d50491e6f95e530a76187"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1665,7 +1672,32 @@ point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "plan.typing.axis"
+point = "ryo_plan::typing::concepts::graph::service::type_axis"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "ryo_plan::typing::concepts::graph::service::type_axis"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "ryo_plan::typing::concepts::graph::service::type_axis"
+calls = 7
+counts = {}
+
+[[points]]
+operation = "plan.typing.check"
+point = "ryo_plan::typing::concepts::graph::service::type_axis"
+calls = 7
+counts = {}
+
 [expected_outputs]
+"plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]
 "plan.typing.reshape" = ["extended-headings"]
 "plan.typing.headings" = ["output-headings"]

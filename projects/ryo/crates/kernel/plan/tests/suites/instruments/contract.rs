@@ -38,7 +38,9 @@ fn plan_enters_every_point() {
         r#"let pair = join(left="syntax-tree", right="comment", left-on=["file"], right-on=["file"], output={id:["left", "id"], file:["left", "file"], span:["right", "span"]});
 let tagged = extend(from=pair, values={"tag": "ok"});
 let bounded = span-bounds(from=tagged, span="span", start-output="lo", end-output="hi");
-emit bounded subject file key(span);
+let domain_nodes = select id from "syntax-tree";
+let ancestors = axis(from=bounded, relation="syntax-child", direction=ancestor, domain=domain_nodes);
+emit ancestors subject file key(span);
 "#,
     );
     let judged = service
@@ -81,6 +83,7 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
         "plan.typing",
+        "ryo_plan::typing::concepts::graph::service::type_axis",
         "ryo_plan::typing::concepts::grouping::service::type_span_bounds",
         "ryo_plan::typing::concepts::reshape::service::type_reshape",
         "ryo_plan::typing::concepts::checks::service::output_headings",

@@ -17,67 +17,86 @@ use crate::typing::types::ArgumentFault;
 use crate::typing::types::{
     ArgPresence, ArgWord, ColumnKey, NativeEdges, OpName, SlotName, TypedStep, TypingState,
 };
+use instrumentation::Instruments;
 use ryo_operators::StepScope;
 use ryo_ryoql::{Call, StepName};
 use ryo_table::CellKind;
 
-/// Type `axis`.
-pub(crate) fn type_axis(
-    state: &TypingState<'_>,
-    name: &StepName,
-    call: &Call,
-) -> Result<TypedStep, TypingError> {
-    let mut from = call_input(state, call, SlotName(ARG_FROM))?;
-    let relation = call_input(state, call, SlotName(ARG_RELATION))?;
-    let domain = call_input(state, call, SlotName(ARG_DOMAIN))?;
-    let dir = arg_word(call, SlotName(ARG_DIRECTION))?;
-    if !matches!(
-        dir.0.as_str(),
-        DIR_PARENT
-            | DIR_CHILD
-            | DIR_ANCESTOR
-            | DIR_DESCENDANT
-            | DIR_NEAREST_ANCESTOR
-            | DIR_DEEP
-            | DIR_PREVIOUS_SIBLING
-            | DIR_NEXT_SIBLING
-    ) {
-        return Err(bad_arg(
-            call,
-            SlotName(ARG_DIRECTION),
-            ArgumentFault::ExpectedDirection,
-        ));
+/// Validate tree axis arguments and derive the related node heading.
+#[derive(Debug)]
+pub(crate) struct AxisTypes<I> {
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<I: Instruments> AxisTypes<I> {
+    /// Bind type checking to the selected instruments.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-    if matches!(dir.0.as_str(), DIR_PREVIOUS_SIBLING | DIR_NEXT_SIBLING)
-        && relation.native_edges != NativeEdges::Native
-    {
-        return Err(bad_arg(
-            call,
-            SlotName(ARG_RELATION),
-            ArgumentFault::SiblingOverTree,
-        ));
+
+    /// Type `axis`.
+    pub(crate) fn type_axis(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        call: &Call,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::type_axis)).into();
+        self.instruments.measure(point, || {
+            let mut from = call_input(state, call, SlotName(ARG_FROM))?;
+            let relation = call_input(state, call, SlotName(ARG_RELATION))?;
+            let domain = call_input(state, call, SlotName(ARG_DOMAIN))?;
+            let dir = arg_word(call, SlotName(ARG_DIRECTION))?;
+            if !matches!(
+                dir.0.as_str(),
+                DIR_PARENT
+                    | DIR_CHILD
+                    | DIR_ANCESTOR
+                    | DIR_DESCENDANT
+                    | DIR_NEAREST_ANCESTOR
+                    | DIR_DEEP
+                    | DIR_PREVIOUS_SIBLING
+                    | DIR_NEXT_SIBLING
+            ) {
+                return Err(bad_arg(
+                    call,
+                    SlotName(ARG_DIRECTION),
+                    ArgumentFault::ExpectedDirection,
+                ));
+            }
+            if matches!(dir.0.as_str(), DIR_PREVIOUS_SIBLING | DIR_NEXT_SIBLING)
+                && relation.native_edges != NativeEdges::Native
+            {
+                return Err(bad_arg(
+                    call,
+                    SlotName(ARG_RELATION),
+                    ArgumentFault::SiblingOverTree,
+                ));
+            }
+            let _from_id = find_column(&from.fields, ColumnKey(COL_ID), call.span)?;
+            let _domain_id = find_column(&domain.fields, ColumnKey(COL_ID), call.span)?;
+            let _rel_parent = find_column(&relation.fields, ColumnKey(COL_PARENT), call.span)?;
+            let _rel_child = find_column(&relation.fields, ColumnKey(COL_CHILD), call.span)?;
+            ensure_new_column(&from.fields, ColumnKey(COL_RELATED), call.span)?;
+            from.fields
+                .push(open_col(ArgWord(COL_RELATED.to_owned()), CellKind::Node));
+            let scope = if from.scope == StepScope::PerFile
+                && relation.scope == StepScope::PerFile
+                && domain.scope == StepScope::PerFile
+            {
+                StepScope::PerFile
+            } else {
+                StepScope::CrossFile
+            };
+            Ok(TypedStep {
+                name: Some(name.clone()),
+                fields: from.fields,
+                scope,
+                native_edges: NativeEdges::Other,
+            })
+        })
     }
-    let _from_id = find_column(&from.fields, ColumnKey(COL_ID), call.span)?;
-    let _domain_id = find_column(&domain.fields, ColumnKey(COL_ID), call.span)?;
-    let _rel_parent = find_column(&relation.fields, ColumnKey(COL_PARENT), call.span)?;
-    let _rel_child = find_column(&relation.fields, ColumnKey(COL_CHILD), call.span)?;
-    ensure_new_column(&from.fields, ColumnKey(COL_RELATED), call.span)?;
-    from.fields
-        .push(open_col(ArgWord(COL_RELATED.to_owned()), CellKind::Node));
-    let scope = if from.scope == StepScope::PerFile
-        && relation.scope == StepScope::PerFile
-        && domain.scope == StepScope::PerFile
-    {
-        StepScope::PerFile
-    } else {
-        StepScope::CrossFile
-    };
-    Ok(TypedStep {
-        name: Some(name.clone()),
-        fields: from.fields,
-        scope,
-        native_edges: NativeEdges::Other,
-    })
 }
 
 /// Type `closure`, `follow`, and `cycles`.
