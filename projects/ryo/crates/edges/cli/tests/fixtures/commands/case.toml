@@ -29,17 +29,26 @@ path = "quiet.expected"
 roles = ["expected"]
 sha256 = "81b2bd4ea98c8db66554fbc8d7637a1a69a130f331feb732b75caab4c4868fd5"
 
+[[files]]
+path = "run.expected"
+roles = ["expected"]
+sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
+
 [components]
 "cli.render.json" = "src/output/render/adapters/json/adapter.rs"
 "cli.render.markdown" = "src/output/render/adapters/markdown/adapter.rs"
 "cli.render.terminal" = "src/output/render/adapters/terminal/adapter.rs"
 "cli.render.quiet" = "src/output/render/adapters/quiet/adapter.rs"
+"cli.query.validate" = "src/resources/query/validate/command.rs"
+"cli.query.run" = "src/resources/query/run/command.rs"
 
 [operations]
 "cli.render.json" = 1
 "cli.render.markdown" = 1
 "cli.render.terminal" = 1
 "cli.render.quiet" = 1
+"cli.query.validate" = 1
+"cli.query.run" = 1
 
 [[points]]
 operation = "cli.render.json"
@@ -65,8 +74,22 @@ point = "cli.render.quiet"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "cli.query.validate"
+point = "cli.query.validate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "cli.query.run"
+point = "cli.query.run"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "cli.render.json" = ["exit-and-output"]
 "cli.render.markdown" = ["exit-and-output"]
 "cli.render.terminal" = ["exit-and-output"]
 "cli.render.quiet" = ["exit-and-output"]
+"cli.query.validate" = ["exit-and-output"]
+"cli.query.run" = ["exit-and-output"]

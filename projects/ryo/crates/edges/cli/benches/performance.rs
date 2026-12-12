@@ -210,6 +210,21 @@ command_case!(
     "quiet.expected"
 );
 
+command_case!(
+    RunCommand,
+    "cli.query.run",
+    "run",
+    &["--json"],
+    "run.expected"
+);
+command_case!(
+    ValidateCommand,
+    "cli.query.validate",
+    "validate",
+    &["--json"],
+    "validation.json.expected"
+);
+
 /// Run selected CLI operations through the common replay protocol.
 fn replay() -> Result<(), ReplayError> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands");
@@ -219,6 +234,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<MarkdownAnswer>(&capture)?;
     suite.run::<TerminalAnswer>(&capture)?;
     suite.run::<QuietAnswer>(&capture)?;
+    suite.run::<RunCommand>(&capture)?;
+    suite.run::<ValidateCommand>(&capture)?;
     suite.finish()
 }
 

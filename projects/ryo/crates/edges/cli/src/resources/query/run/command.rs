@@ -133,6 +133,15 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
     /// (while progress draws cleanly without an open pager), and only then opens the render's
     /// output stream (settling progress and spawning any pager) to print the finished `RunReport`.
     pub(crate) fn run(&self, arguments: &RunArguments) -> Outcome {
+        self.edge
+            .kit
+            .measure(crate::edge::CommandPoint::Run.into(), || {
+                self.deliver(arguments)
+            })
+    }
+
+    /// Execute the validated command and deliver its report to the chosen render.
+    fn deliver(&self, arguments: &RunArguments) -> Outcome {
         let render = self.edge.render.as_ref();
         let request = match super::schemas::request(
             self.edge.start.as_ref().to_owned(),

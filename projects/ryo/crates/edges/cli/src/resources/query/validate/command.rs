@@ -18,37 +18,42 @@ pub(crate) struct ValidateArguments {
 }
 
 /// Composed `query validate` command owning its validator use case, operator catalog, and render.
-pub(crate) struct ValidateCommand<'a, V, C> {
+pub(crate) struct ValidateCommand<'a, V, C, I> {
     /// Pre-wired standalone validator use case.
     validator: V,
     /// Pre-wired operator catalog for spelling validated operator names.
     operators: C,
+    /// Measuring kit supplied by the command composition root.
+    kit: I,
     /// Render adapter selected for this invocation.
     // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
     render: &'a dyn crate::output::render::interface::Render,
 }
 
-impl<'a, V, C> ValidateCommand<'a, V, C> {
+impl<'a, V, C, I> ValidateCommand<'a, V, C, I> {
     /// Constructs a composed `query validate` command from its wired collaborators.
     #[must_use = "invoke execute(), answer(), or run() on ValidateCommand"]
     pub(crate) fn new(
         validator: V,
         operators: C,
+        kit: I,
         // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
         render: &'a dyn crate::output::render::interface::Render,
     ) -> Self {
         Self {
             validator,
             operators,
+            kit,
             render,
         }
     }
 }
 
-impl<V, C> ValidateCommand<'_, V, C>
+impl<V, C, I> ValidateCommand<'_, V, C, I>
 where
     V: ValidateUseCase,
     C: OperatorCatalog,
+    I: instrumentation::Instruments,
 {
     /// Executes `request` once through the composed validator and spells its report into an answer.
     ///
@@ -85,9 +90,12 @@ where
     /// Runs `query validate`: checks its arguments through its schemas, calls its composed service
     /// once, and prints the answer in the format `--format` chose.
     pub(crate) fn run(&self, arguments: ValidateArguments) -> Outcome {
-        match self.answer(arguments) {
-            Ok(verdict) => self.render.present(&verdict, Outcome::Success),
-            Err(outcome) => outcome,
-        }
+        self.kit
+            .measure(crate::edge::CommandPoint::Validate.into(), || {
+                match self.answer(arguments) {
+                    Ok(verdict) => self.render.present(&verdict, Outcome::Success),
+                    Err(outcome) => outcome,
+                }
+            })
     }
 }

@@ -63,3 +63,23 @@ impl<I> fmt::Debug for Edge<I> {
             .finish_non_exhaustive()
     }
 }
+
+/// The command boundary selected after parsing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CommandPoint {
+    /// Execute a query and deliver its rows.
+    Run,
+    /// Validate and present a query.
+    Validate,
+}
+
+impl From<CommandPoint> for instrumentation::PointName {
+    fn from(point: CommandPoint) -> Self {
+        match point {
+            CommandPoint::Run => const { instrumentation::point_literal(b"cli.query.run") },
+            CommandPoint::Validate => {
+                const { instrumentation::point_literal(b"cli.query.validate") }
+            }
+        }
+    }
+}

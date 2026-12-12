@@ -63,7 +63,7 @@ impl<I: Instruments> LowerEnv for ValidateLower<I> {
 #[must_use = "invoke run() or answer() on the returned ValidateCommand"]
 pub(crate) fn build<I>(
     edge: &crate::edge::Edge<I>,
-) -> ValidateCommand<'_, impl ValidateUseCase, OperatorCatalogService<I>>
+) -> ValidateCommand<'_, impl ValidateUseCase, OperatorCatalogService<I>, I>
 where
     I: Instruments,
 {
@@ -105,5 +105,5 @@ where
         language,
         kit,
     );
-    ValidateCommand::new(validator, operators, edge.render.as_ref())
+    ValidateCommand::new(validator, operators, edge.kit.clone(), edge.render.as_ref())
 }
