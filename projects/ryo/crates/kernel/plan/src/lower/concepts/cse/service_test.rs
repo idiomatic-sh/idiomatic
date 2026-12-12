@@ -200,3 +200,87 @@ fn wrapper_projection_maps_aliased_columns_onto_widened_scan() {
     assert_eq!(select.sources[0].step, StepNumber::from(0_usize));
     assert!(matches!(select.condition, RowCondition::Every));
 }
+
+#[test]
+fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
+    // Rule 0 scans (id, file) and its consumer projects `id, file, "span" as "tag"` (a literal
+    // fallback because `span` is absent from `h`, while still preserving the unique key `id` so
+    // the old code would have taken `WidenReuse::Direct`). Rule 1 scans the same predicate
+    // projecting (id, file, span). Widening MUST insert a wrapper projection for Rule 0's scan on
+    // top of the widened scan so `h` never exposes `span` to the consumer.
+    let r0 = "let h = select id, file from \"syntax-tree\" where kind = \"alpha-root\";\n\
+              let tagged = select id, file, \"span\" as \"tag\" from h;\n\
+              emit tagged subject \"file\" key(\"tag\");";
+    let r1 = "let h = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
+              emit h subject \"file\" key(\"span\");";
+
+    let service = lower_service();
+    let pack = PackPrograms {
+        rules: vec![pack_rule(0, "r0", r0), pack_rule(1, "r1", r1)],
+        fragments: parse_modules(&[]),
+    };
+    let plan = service.lower(LowerRequest {
+        packs: &[pack],
+        hosted: &[],
+        declared: &[],
+        kinds: &sample_kinds(),
+    });
+    assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
+    assert_eq!(plan.rules.len(), 2);
+
+    let rules = [
+        worker_rule(0, 0, None, BindingSlice::Ordinary),
+        worker_rule(1, 1, None, BindingSlice::Ordinary),
+    ];
+    service.logical(&plan, &rules, |program, step_map| {
+        let prepare = ryo_operators::PrepareService::new(
+            ryo_operators::KernelsService::new(
+                ryo_operators::CompareService::new(instrumentation::Off),
+                instrumentation::Off,
+            ),
+            instrumentation::Off,
+        );
+        let mut dict =
+            ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+        let prepared = ryo_operators::Prepare::prepare(&prepare, program, &[], &mut dict)
+            .expect("merged program must prepare cleanly");
+
+        let r0_h_step = plan.rules[0]
+            .steps
+            .iter()
+            .position(|call| matches!(call, OperatorCall::Select(_)))
+            .expect("rule 0 scan step");
+        let r0_h_node = node(
+            &step_map,
+            BindingNumber(Count::from(0_usize)),
+            StepNumber::from(r0_h_step),
+        );
+        let r1_h_step = plan.rules[1]
+            .steps
+            .iter()
+            .position(|call| matches!(call, OperatorCall::Select(_)))
+            .expect("rule 1 scan step");
+        let r1_h_node = node(
+            &step_map,
+            BindingNumber(Count::from(1_usize)),
+            StepNumber::from(r1_h_step),
+        );
+        let h_cols = ryo_table::table::service::columns(ryo_operators::prepare::service::shape(
+            &prepared, r0_h_node,
+        ));
+        assert_eq!(
+            h_cols.len(),
+            2,
+            "rule 0 scan must keep its 2-column wrapper shape so `span` is not captured"
+        );
+        assert!(
+            !h_cols.iter().any(|col| col.name.as_ref() == "span"),
+            "wrapper shape must not expose widened column `span` to literal-fallback consumer"
+        );
+        assert_eq!(
+            ryo_operators::prepare::service::inputs(&prepared, r0_h_node),
+            &[r1_h_node],
+            "rule 0's wrapper must read the shared widened scan"
+        );
+    });
+}

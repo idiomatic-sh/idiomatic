@@ -1,7 +1,9 @@
 //! Predicate canonicalization and source-alias alpha-normalization for cross-rule CSE.
 
 use crate::expansion::concepts::state::service::remap_call;
-use crate::lower::concepts::canonical::types::{ColTextDisjunct, ColTextGroup, ExprRank};
+use crate::lower::concepts::canonical::types::{
+    ColTextDisjunct, ColTextGroup, ExprRank, UnwrittenMode,
+};
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::service::expression;
 use ryo_operators::operator_catalog::service::items as select_items;
@@ -22,16 +24,11 @@ pub(crate) fn canonical_alias(index: Count) -> SourceAlias {
 
 /// Reports whether `alias` is already the canonical positional alias `$index`.
 fn is_canonical_alias(alias: &SourceAlias, index: Count) -> Presence {
-    let SourceAlias::Written(name) = alias else {
-        return Presence::Absent;
-    };
-    let Some(suffix) = name.as_ref().strip_prefix('$') else {
-        return Presence::Absent;
-    };
-    let Ok(parsed) = suffix.parse::<usize>() else {
-        return Presence::Absent;
-    };
-    if parsed == usize::from(index) {
+    if let SourceAlias::Written(name) = alias
+        && let Some(suffix) = name.as_ref().strip_prefix('$')
+        && let Ok(parsed) = suffix.parse::<usize>()
+        && parsed == usize::from(index)
+    {
         Presence::Present
     } else {
         Presence::Absent
@@ -40,13 +37,11 @@ fn is_canonical_alias(alias: &SourceAlias, index: Count) -> Presence {
 
 /// Reports whether `select` already has canonical positional `$0..$k` aliases.
 pub(crate) fn select_has_canonical_aliases(select: &SelectArguments) -> Presence {
-    if !select.sources.is_empty()
-        && select
-            .sources
-            .iter()
-            .enumerate()
-            .all(|(idx, src)| is_canonical_alias(&src.alias, Count::from(idx)) == Presence::Present)
-    {
+    let all_canon = !select.sources.is_empty()
+        && select.sources.iter().enumerate().all(|(idx, src)| {
+            is_canonical_alias(&src.alias, Count::from(idx)) == Presence::Present
+        });
+    if all_canon {
         Presence::Present
     } else {
         Presence::Absent
@@ -656,54 +651,67 @@ pub(crate) fn all_select_columns(
 /// Rewrite aliases across `select`'s items, condition, and probe, canonicalizing predicate trees.
 fn rewrite_select_body(
     select: &mut SelectArguments,
-    rewrite: &impl Fn(&SourceAlias) -> SourceAlias,
+    rewrite: &impl Fn(&ExpressionColumn) -> SourceAlias,
 ) {
+    let map_col = |col: &ExpressionColumn| ExpressionColumn {
+        column: col.column.clone(),
+        alias: rewrite(col),
+    };
     if let SelectedColumns::Items(shared) = &select.columns {
         let items: Vec<SelectItem> = select_items(shared)
             .iter()
             .map(|item| SelectItem {
                 name: item.name.clone(),
-                value: rewrite_expr_aliases(&item.value, rewrite),
+                value: map_expr_columns(&item.value, &map_col),
             })
             .collect();
         select.columns = SelectedColumns::Items(items.into());
     }
     if let RowCondition::Tested(cond) = &select.condition {
-        let rewritten = rewrite_expr_aliases(expression(cond), rewrite);
+        let rewritten = map_expr_columns(expression(cond), &map_col);
         select.condition = RowCondition::Tested(canonicalize_expr(&rewritten).into());
     }
     if let ProbeMark::Filtered(expr) = &select.probe {
-        let rewritten = rewrite_expr_aliases(expr, rewrite);
+        let rewritten = map_expr_columns(expr, &map_col);
         select.probe = ProbeMark::Filtered(Box::new(canonicalize_expr(&rewritten)));
     }
 }
 
-/// Alpha-normalize source aliases and canonicalize predicates in place on `select`.
-pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments) {
-    if select.sources.len() == 1_usize {
-        if let Some(first_src) = select.sources.first() {
-            let orig_alias = first_src.alias.clone();
-            let valid_aliases = all_select_columns(select, &|col| {
-                if col.alias == SourceAlias::Unwritten || col.alias == orig_alias {
-                    Presence::Present
+/// Alpha-normalize source aliases and canonicalize predicates in place according to `mode`.
+pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments, mode: UnwrittenMode<'_>) {
+    if let [first_src] = select.sources.as_slice() {
+        let orig_alias = first_src.alias.clone();
+        let valid_aliases = all_select_columns(select, &|col| {
+            if col.alias == SourceAlias::Unwritten || col.alias == orig_alias {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        });
+        if valid_aliases == Presence::Present {
+            let canon = canonical_alias(Count::from(0_usize));
+            if let [src] = select.sources.as_mut_slice() {
+                src.alias = canon.clone();
+            }
+            rewrite_select_body(select, &|col| {
+                let rewritable = (col.alias == orig_alias && orig_alias != SourceAlias::Unwritten)
+                    || (col.alias == SourceAlias::Unwritten
+                        && match mode {
+                            UnwrittenMode::CheckedShape(shape) => {
+                                ryo_table::table::service::columns(shape)
+                                    .iter()
+                                    .any(|field| field.name == col.column)
+                            }
+                            UnwrittenMode::PreserveAll => false,
+                            UnwrittenMode::NormalizeForKey => true,
+                        });
+                if rewritable {
+                    canon.clone()
                 } else {
-                    Presence::Absent
+                    col.alias.clone()
                 }
             });
-            if valid_aliases == Presence::Present {
-                let canon = canonical_alias(Count::from(0_usize));
-                if let Some(src) = select.sources.first_mut() {
-                    src.alias = canon.clone();
-                }
-                rewrite_select_body(select, &|alias| {
-                    if *alias == SourceAlias::Unwritten || *alias == orig_alias {
-                        canon.clone()
-                    } else {
-                        alias.clone()
-                    }
-                });
-                return;
-            }
+            return;
         }
     } else if select.sources.len() >= 2_usize {
         let mut alias_map: FxHashMap<AliasName, SourceAlias> = FxHashMap::default();
@@ -726,11 +734,11 @@ pub(crate) fn canonicalize_select_in_place(select: &mut SelectArguments) {
             for (idx, src) in select.sources.iter_mut().enumerate() {
                 src.alias = canonical_alias(Count::from(idx));
             }
-            rewrite_select_body(select, &|alias| match alias {
+            rewrite_select_body(select, &|col| match &col.alias {
                 SourceAlias::Written(name) => alias_map
                     .get(name)
                     .cloned()
-                    .unwrap_or_else(|| alias.clone()),
+                    .unwrap_or_else(|| col.alias.clone()),
                 SourceAlias::Unwritten => SourceAlias::Unwritten,
             });
             return;
@@ -763,7 +771,7 @@ pub(crate) fn canonicalize_call_for_key(call: &OperatorCall) -> OperatorCall {
     if select_has_canonical_aliases(select) == Presence::Present {
         return remapped;
     }
-    canonicalize_select_in_place(select);
+    canonicalize_select_in_place(select, UnwrittenMode::NormalizeForKey);
     remapped
 }
 

@@ -539,9 +539,9 @@ impl<E: LowerEnv> Lower for LowerService<E> {
             self.passes.mark(&mut expanded.steps);
             let unique_keys = self.collect_unique_keys(&plan.relations);
             unfold_base_projections(&mut expanded.steps, &plan.relations, &unique_keys);
-            intern_steps(&mut shared_data, &mut expanded.steps.as_mut().calls);
             {
                 let inner = expanded.steps.as_mut();
+                intern_steps(&mut shared_data, &mut inner.calls, &inner.shapes);
                 inner.calls.shrink_to_fit();
                 inner.inputs.shrink_to_fit();
                 inner.shapes.shrink_to_fit();
