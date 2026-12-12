@@ -8,7 +8,11 @@ image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d
 source = "python_modules/dagster/dagster/_core/storage/event_log/sql_event_log.py"
 workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments plus RUF200 lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
+[entry_clocks]
+"plan.lower" = "plan.lower"
+
 [components]
+"plan.lower" = "src/lower/service.rs"
 "plan.query-pack" = "src/lower/concepts/judge/service.rs"
 "plan.reachable-steps" = "src/lower/concepts/split/service.rs"
 "plan.passes.semijoins" = "src/passes/concepts/select_marks/service.rs"

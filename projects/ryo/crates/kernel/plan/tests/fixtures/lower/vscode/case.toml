@@ -8,7 +8,11 @@ image_sha256 = "dd76ea3ec344357e8ad7a3f824f60a8da71165b4794de6676112dadbeee09b4d
 source = "src/vs/editor/common/model/textModel.ts"
 workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transitive fragments plus eslint.no-debugger lowered, marked, kind-checked, partitioned, logically merged, and judged."
 
+[entry_clocks]
+"plan.lower" = "plan.lower"
+
 [components]
+"plan.lower" = "src/lower/service.rs"
 "plan.query-pack" = "src/lower/concepts/judge/service.rs"
 "plan.reachable-steps" = "src/lower/concepts/split/service.rs"
 "plan.passes.semijoins" = "src/passes/concepts/select_marks/service.rs"
