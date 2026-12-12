@@ -219,8 +219,11 @@ fn original_function_file_points() {
         names
             .lines()
             .chain([
+                "ryo_operators::kernels::concepts::select::service::build_selection",
+                "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
                 "ryo_operators::kernels::service::kernel",
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
+                "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
                 "ryo_operators::prepare::concepts::binding::service::build_graph",
             ])
             .collect::<Vec<_>>()

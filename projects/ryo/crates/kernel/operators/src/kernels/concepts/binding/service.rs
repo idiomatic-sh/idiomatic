@@ -283,6 +283,7 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
     ) -> Result<PreparedStep, OperatorFault> {
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
         use crate::compare::concepts::binding::service::{begin_select, step_select};
+        use crate::kernels::concepts::select::interface::SelectionPlanning as _;
         use crate::kernels::concepts::select::service as select_kernel;
         use crate::kernels::service::{compare_of, instruments_of};
         let operation = call(program, node);
@@ -315,7 +316,7 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                                     }
                                     BoundColumns::Items(items) => items,
                                 };
-                                break Ok(BoundOperation::Select(select_kernel::build_selection(
+                                break Ok(BoundOperation::Select(self.build_selection(
                                     program,
                                     node,
                                     inputs,

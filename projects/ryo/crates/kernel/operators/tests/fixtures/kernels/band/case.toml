@@ -16,10 +16,16 @@ roles = ["expected"]
 sha256 = "5617fd5694128c92eb15245004a82f5c8fbde9565eb8f71621be5144f29a8893"
 
 [components]
+"kernel.plan-candidates" = "src/operator_catalog/concepts/select_execution/service.rs"
+"kernel.multiplicity" = "src/kernels/concepts/select_uniqueness/service.rs"
+"kernel.plan-select" = "src/kernels/concepts/select/service.rs"
 "kernel.run-pair" = "src/kernels/concepts/band/service.rs"
 "item.select" = "src/operator_catalog/collections/operators/select/item.rs"
 
 [operations]
+"kernel.plan-candidates" = 1
+"kernel.multiplicity" = 1
+"kernel.plan-select" = 1
 "kernel.run-pair" = 1
 "item.select" = 1
 band = 1
@@ -88,3 +94,24 @@ point = "ryo_operators::kernels::concepts::band::service::run_pair"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "kernel.plan-select"
+point = "ryo_operators::kernels::concepts::select::service::build_selection"
+calls = 1
+counts = {}
+outcomes = { Admitted = 1 }
+
+[[points]]
+operation = "kernel.multiplicity"
+point = "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity"
+calls = 1
+counts = {}
+outcomes = { All = 1 }
+
+[[points]]
+operation = "kernel.plan-candidates"
+point = "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"
+calls = 1
+counts = {}
+outcomes = { Pair = 1 }

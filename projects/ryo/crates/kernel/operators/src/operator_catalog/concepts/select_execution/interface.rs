@@ -1,0 +1,10 @@
+//! Select the candidate source for one complete predicate.
+use crate::compare::types::Scalar;
+use crate::operator_catalog::collections::operators::select::types::Candidates;
+use ryo_table::Count;
+
+/// Planning decision made once when binding a selection.
+pub(crate) trait CandidatePlanning {
+    /// Select the candidate source for one complete predicate.
+    fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates;
+}

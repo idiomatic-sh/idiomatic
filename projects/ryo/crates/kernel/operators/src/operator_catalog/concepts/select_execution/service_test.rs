@@ -114,8 +114,11 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
 #[test]
 fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
-    use super::service::{PairDirection, candidates, pair_direction};
+    use super::interface::CandidatePlanning as _;
+    use super::service::{PairDirection, pair_direction};
     use crate::compare::types::{Membership, Scalar};
+    let kit = instrumentation::recording::Recorder::default();
+    let kernels = test_worker::kernels(kit.clone());
 
     let file_eq = Scalar::Compare(
         Comparator::Equal,
@@ -141,7 +144,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(node_eq),
     );
     assert!(matches!(
-        candidates(&condition, 2.into()),
+        kernels.plan_candidates(&condition, 2.into()),
         Candidates::Pair { left, right } if left == 1.into() && right == 2.into()
     ));
 
@@ -162,7 +165,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(single_member),
     );
     assert!(matches!(
-        candidates(&single_cond, 1.into()),
+        kernels.plan_candidates(&single_cond, 1.into()),
         Candidates::Member { column, keys }
             if column == 1.into()
                 && keys.as_ref()
@@ -171,6 +174,26 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
                         crate::compare::types::LiteralWord(9)
                     ]
     ));
+
+    assert!(matches!(
+        kernels.plan_candidates(&single_cond, 3.into()),
+        Candidates::All
+    ));
+    let literal = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+        Box::new(Scalar::Value(CellKind::Number, 9.into())),
+    );
+    assert!(matches!(
+        kernels.plan_candidates(&literal, 1.into()),
+        Candidates::Literal { column, key } if column == 0.into() && key == 9.into()
+    ));
+    let snapshot = kit.snapshot().expect("all candidate decisions closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates"];
+    assert_eq!(point.calls, 4);
+    for outcome in ["All", "Literal", "Member", "Pair"] {
+        assert_eq!(point.outcomes[outcome], 1);
+    }
 
     // Smaller-side drive: rhs (1 row) < lhs (3 rows) drives Reversed for Unmarked,
     // while Probed(1) stays Forward.
