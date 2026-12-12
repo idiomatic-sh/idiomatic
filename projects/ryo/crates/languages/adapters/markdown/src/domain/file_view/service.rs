@@ -48,14 +48,7 @@ impl FileView for FileViewService {
     }
 
     fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let bytes: &'f [u8] = syntax.text.into();
-        let slice = bytes
-            .get(from..to)
-            .map(|slice| std::str::from_utf8(slice).unwrap_or_default())
-            .unwrap_or_default();
-        NameText::from(slice)
+        syntax.text.row_text(start, end)
     }
 
     fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f> {

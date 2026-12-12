@@ -81,15 +81,7 @@ pub(crate) fn comment_text(tree: &Tree<'_>, symbols: &mut Symbols, at: Position)
 
 /// The comment at `at` as the file writes it, delimiters included.
 fn comment_source<'a>(tree: &Tree<'a>, at: Position) -> NameText<'a> {
-    let from = usize::try_from(u32::from(start(tree, at))).unwrap_or(usize::MAX);
-    let to = usize::try_from(u32::from(end(tree, at))).unwrap_or(usize::MAX);
-    let source: &[u8] = tree.source.into();
-    NameText::from(
-        source
-            .get(from..to)
-            .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-            .unwrap_or_default(),
-    )
+    tree.source.row_text(start(tree, at), end(tree, at))
 }
 
 /// Whether the comment at `at` is documentation, as rustdoc reads it.
@@ -201,18 +193,7 @@ pub(crate) fn ancestors<'a>(
 
 /// The name of the text between `from` and `to` of the file, which is not a token of its own.
 pub(crate) fn written(tree: &Tree<'_>, symbols: &mut Symbols, from: Offset, to: Offset) -> Symbol {
-    let source: &[u8] = tree.source.into();
-    let bytes = source
-        .get(
-            usize::try_from(u32::from(from)).unwrap_or(usize::MAX)
-                ..usize::try_from(u32::from(to)).unwrap_or(usize::MAX),
-        )
-        .unwrap_or(&[]);
-    SymbolTableService.intern_derived(
-        symbols,
-        tree.source,
-        NameText::from(std::str::from_utf8(bytes).unwrap_or_default()),
-    )
+    SymbolTableService.intern_derived(symbols, tree.source, tree.source.row_text(from, to))
 }
 
 /// Pushes the token at `at` onto the name being made.

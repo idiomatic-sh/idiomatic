@@ -113,18 +113,7 @@ pub(crate) fn child(tree: &WalkedTree<'_>, at: Position, wanted: Kind) -> Option
 #[must_use = "returns the source slice written for the tree element"]
 pub(crate) fn written<'f>(tree: &WalkedTree<'f>, at: Position) -> Text<'f> {
     let span = tree.table.span_of(at);
-    let (start, end) = (
-        usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX),
-        usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX),
-    );
-    let source = <&[u8]>::from(tree.source);
-    Text(
-        source
-            .get(start..end)
-            // the bytes of a node that are not text have no text, which the reader takes as an empty name: the row keeps its place either way
-            .map(|bytes| std::str::from_utf8(bytes).unwrap_or_default())
-            .unwrap_or_default(),
-    )
+    Text(<&str>::from(tree.source.row_text(span.start, span.end)))
 }
 
 /// The start of the element at `at`.

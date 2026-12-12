@@ -39,13 +39,7 @@ impl FileView for FileViewService {
     }
 
     fn between<'f>(&self, syntax: &JsonSyntax<'f>, start: Offset, end: Offset) -> ElementText<'f> {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let raw: &'f [u8] = syntax.text.into();
-        // The bytes of an element that are not valid UTF-8 have no text, which a row takes as an empty name.
-        ElementText(raw.get(from..to).map_or(Default::default(), |bytes| {
-            std::str::from_utf8(bytes).unwrap_or_default()
-        }))
+        ElementText(<&str>::from(syntax.text.row_text(start, end)))
     }
 
     fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f> {

@@ -20,13 +20,10 @@ impl Patterns for PatternsService {
         symbols: &mut WordSink<'_>,
         element: &PatternElementFact,
     ) -> Symbol {
-        let bytes = <&[u8]>::from(tree.source);
-        let start = usize::try_from(u32::from(element.span.start)).unwrap_or(usize::MAX);
-        let end = usize::try_from(u32::from(element.span.end)).unwrap_or(usize::MAX);
-        let slice = bytes.get(start..end).map_or(Default::default(), |raw| {
-            std::str::from_utf8(raw).unwrap_or_default()
-        });
-        SyntaxReadingService.derived(symbols, NameText::from(slice))
+        SyntaxReadingService.derived(
+            symbols,
+            tree.source.row_text(element.span.start, element.span.end),
+        )
     }
 
     fn role(&self, element: &PatternElementFact) -> PatternRole {
