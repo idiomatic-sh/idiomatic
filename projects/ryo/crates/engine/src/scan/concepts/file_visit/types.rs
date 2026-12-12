@@ -22,17 +22,32 @@ use ryo_table::{Count, ReservedWords, Tables};
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
 
-/// One 64-bit word inside an [`AskedFirstIndex`] bitmask.
+/// One 64-bit word inside an [`UpfrontRelationIndex`] bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AskedMaskWord(pub u64);
+pub(crate) struct UpfrontMaskWord(pub u64);
 
-/// Precomputed per-binding bitmask over `Screens::asked_first()` for zero-allocation upfront relation collection.
+/// Whether an [`UpfrontRelationIndex`] was precomputed during `share`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum UpfrontIndexState {
+    /// Not precomputed (for manually constructed test groups); fall back to scanning `reads.filled`.
+    #[default]
+    Unindexed,
+    /// Precomputed over every binding in the group during `share`.
+    Built,
+}
+
+/// Precomputed per-binding bitmask over upfront-eligible non-semantic relations (`NodeTable`,
+/// `absent_coverage`, `engine_kind`, `RowScope::Project`) for zero-allocation upfront collection.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct AskedFirstIndex {
-    /// Number of [`AskedMaskWord`] entries per dense binding ordinal (`0` when `asked_first` is empty).
+pub(crate) struct UpfrontRelationIndex {
+    /// Whether this index was precomputed during `share`.
+    pub state: UpfrontIndexState,
+    /// Sorted unique list of upfront-eligible relations referenced by this group.
+    pub relations: Box<[Relation]>,
+    /// Number of [`UpfrontMaskWord`] entries per dense binding ordinal (`0` when `relations` is empty).
     pub words_per_binding: Count,
     /// Flat row-major bitmask table indexed by `binding * words_per_binding + word_idx`.
-    pub bits: Box<[AskedMaskWord]>,
+    pub bits: Box<[UpfrontMaskWord]>,
 }
 
 /// Key identifying one compatible `(load, target)` group prepared during `share`.
@@ -107,8 +122,8 @@ pub(crate) struct PreparedGroup {
     pub cut_places: FxHashSet<BindingPlace>,
     /// Deduplicated crossing output registry for unrestricted crossings in this group.
     pub crossings: CrossingRegistry,
-    /// Per-binding bitmask over `screens.asked_first()` precomputed once during `share`.
-    pub asked_first_index: AskedFirstIndex,
+    /// Per-binding bitmask over upfront-eligible non-semantic relations precomputed once during `share`.
+    pub upfront_index: UpfrontRelationIndex,
     /// Static last-rule-turn node release schedule precomputed once during `share`.
     pub release_schedule: ReleaseSchedule,
     /// Number of requirement bindings prepared in this group.

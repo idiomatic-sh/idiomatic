@@ -251,7 +251,7 @@ where
         }
     }
 
-    fn fills_are_complete(file: &mut MarkdownFile<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &MarkdownFile<'_>) -> FillCompleteness {
         if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {

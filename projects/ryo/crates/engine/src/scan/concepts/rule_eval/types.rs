@@ -10,13 +10,13 @@ use crate::scan::concepts::file_relations::types::{
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, HostSource};
+use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
 use ryo_operators::{PlanNodeId, PreparedProgram};
 use ryo_programs::BoundEmit;
 use ryo_relations::{FileId, LanguageName, Symbol};
 use ryo_symbols::Dictionary;
-use ryo_table::{Count, RowCount, Tables};
+use ryo_table::{RowCount, Tables};
 use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
 
@@ -56,8 +56,6 @@ where
     pub node: PlanNodeId,
     /// Initial incomplete reads computed before running.
     pub incomplete: &'a [IncompleteRead],
-    /// Snapshot length of `cache.partials_snapshot()` before running.
-    pub partials_before: Count,
     /// Borrowed per-rule evaluation context.
     pub ctx: &'a NodeEvalContext<'a, S>,
     /// Shared per-file catalog relation cache.
@@ -111,6 +109,8 @@ where
     pub syntax_rejected: Presence,
     /// Run-wide paths.
     pub paths: &'a [SourcePath<'a>],
+    /// Language classification of the visited file.
+    pub file_language: FileLanguage,
 }
 
 /// Bundled plan, node, and evaluation context for one operator node evaluation.

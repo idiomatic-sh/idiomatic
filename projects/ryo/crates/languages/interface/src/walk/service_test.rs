@@ -102,7 +102,7 @@ impl Fillers for CountingWalk {
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn named(_: &mut Self::File<'_>, request: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {
             request.relations.iter().map(|_| Err(WalkError::Unsupported)).collect()
         }

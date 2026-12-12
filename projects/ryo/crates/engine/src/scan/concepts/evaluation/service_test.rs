@@ -313,7 +313,7 @@ fn empty_group() -> PreparedGroup {
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
@@ -402,7 +402,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(places.len()),
         requirement_programs: Count::from(0_usize),
@@ -918,7 +918,7 @@ impl ryo_language::FactSource for CountingFacts {
         ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Whole)
     }
 
-    fn fills_are_complete(&mut self) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self) -> ryo_language::FillCompleteness {
         ryo_language::FillCompleteness::Incomplete
     }
 
@@ -1098,6 +1098,68 @@ fn make_two_load_frozen<'p>(
     (frozen, keys)
 }
 
+struct ChecksReadingFunctionScreen;
+impl Screen for ChecksReadingFunctionScreen {
+    fn prepare_screens(
+        &self,
+        _: &Programs,
+        _: &ScreenRequirements,
+        _: &BoundPrograms,
+        _: &[RuleOrdinal],
+        _: ScreenTarget<'_>,
+        _: &mut impl Intern,
+    ) -> Screens {
+        Screens::empty()
+    }
+    fn contents<F>(
+        &self,
+        _: &Screens,
+        _: &[BindingNumber],
+        _: &F,
+        _: &mut ScreenScratch,
+        _: &mut [Verdict],
+    ) where
+        F: ScreenFile,
+    {
+    }
+    fn checks<F>(
+        &self,
+        _: &Screens,
+        _: &[BindingNumber],
+        file: &F,
+        _: &mut ScreenScratch,
+        _: &mut [Verdict],
+    ) where
+        F: ScreenFile,
+    {
+        let _rows = file.facts(Relation::Function);
+    }
+}
+
+struct ChecksFunctionPassEnv;
+impl ScreeningPassEnv for ChecksFunctionPassEnv {
+    type Screen = ChecksReadingFunctionScreen;
+    type Symbols = SymbolTableService;
+    type Instruments = Off;
+}
+
+fn two_load_enabled(places: [BindingPlace; 2]) -> [EnabledRule; 2] {
+    [
+        EnabledRule {
+            binding: places[0],
+            syntax: SyntaxGate::AnySyntax,
+            rows: RowKeeping::EveryRow,
+            request: RequestPlace::from(0_u32),
+        },
+        EnabledRule {
+            binding: places[1],
+            syntax: SyntaxGate::AnySyntax,
+            rows: RowKeeping::EveryRow,
+            request: RequestPlace::from(1_u32),
+        },
+    ]
+}
+
 #[test]
 fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     use crate::scan::concepts::screening_pass::interface::ScreeningPass as _;
@@ -1114,8 +1176,10 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     ];
     let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("src/shared.ext")]);
     let (frozen, keys) = make_two_load_frozen(lang, &places, &bindings, &paths, &hosts);
-    let mut scratch = open_two_load_scratch(&frozen, &places);
-    let tree = build_single_root_tree();
+    let (mut scratch, tree) = (
+        open_two_load_scratch(&frozen, &places),
+        build_single_root_tree(),
+    );
     let mut facts = CountingFacts {
         fill_calls: 0_usize,
         named_calls: 0_usize,
@@ -1148,36 +1212,31 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
         RootPath::from("/repo".to_owned()),
     );
     let empty_projects: [EmptyProject; 0] = [];
-    let enabled = [
-        EnabledRule {
-            binding: places[0],
-            syntax: SyntaxGate::AnySyntax,
-            rows: RowKeeping::EveryRow,
-            request: RequestPlace::from(0_u32),
-        },
-        EnabledRule {
-            binding: places[1],
-            syntax: SyntaxGate::AnySyntax,
-            rows: RowKeeping::EveryRow,
-            request: RequestPlace::from(1_u32),
-        },
-    ];
+    let enabled = two_load_enabled(places);
     let file = make_two_load_file(paths[0], lang, &enabled, &observe, &empty_projects, &root);
     let demand = FileDemand {
         named: vec![&TWO_LOAD_NAMED_SCHEMA],
         ..FileDemand::default()
     };
-    let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
-    let file_lend = match &mut lent_opt {
-        Some(lf) => crate::scan::concepts::screening_pass::types::FileLend::Lent(lf.as_walk()),
-        None => crate::scan::concepts::screening_pass::types::FileLend::NotLent,
-    };
+    let pass = ScreeningPassService::<ChecksFunctionPassEnv>::new(
+        ChecksReadingFunctionScreen,
+        SymbolTableService,
+        Off,
+    );
+    let file_lend = crate::scan::concepts::screening_pass::types::FileLend::Lent(
+        lent_opt.as_mut().expect("lent").as_walk(),
+    );
     let screened = pass.pass(&file, file_lend, &mut scratch);
     assert_eq!(screened.rules().len(), 2_usize);
     assert_eq!(lent_opt.as_ref().expect("lent").facts.fill_calls, 1_usize);
     assert_both_groups_have_shared_function_row(&mut scratch, &frozen.catalog, keys);
 
-    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let eval_svc = EvaluationService::new(
+        ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off),
+        EmptyRunner,
+        OperatorCatalogService::new(Off),
+        Off,
+    );
     let (mut findings, mut sink) = (FileAnswers::default(), |_: SinkEvent<'_, '_, TestStore>| {
         Ok(())
     });

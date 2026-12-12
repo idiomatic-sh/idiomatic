@@ -4,7 +4,6 @@ use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
-use ryo_language::FillCompleteness;
 use ryo_plan::BindingNumber;
 use ryo_relations::LanguageName;
 use ryo_table::Count;
@@ -32,8 +31,6 @@ pub(crate) struct UpfrontFillContext<'a, P, O> {
     pub binding_nums: &'a [BindingNumber],
     /// Contents-pass verdicts matching `entries`.
     pub verdicts: &'a [Verdict],
-    /// Whether every fill of this file is guaranteed complete.
-    pub fills_complete: FillCompleteness,
     /// Producing language name for provider diagnostics.
     pub language_name: &'a LanguageName,
     /// Source file byte length.

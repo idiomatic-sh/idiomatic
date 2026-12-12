@@ -102,3 +102,99 @@ fn the_linked_languages_declare_their_directories() {
         );
     }
 }
+
+/// Minimal empty `FileProject` double for walking standalone sample files across all languages.
+struct EmptyFileProject(ryo_language::ProjectSearchScope);
+
+impl ryo_language::FileProject for EmptyFileProject {
+    fn entry(&self, _path: &std::path::Path) -> ryo_language::ObservedEntryState {
+        ryo_language::ObservedEntryState::Unknown
+    }
+
+    fn entries(&self, _paths: &[ryo_language::FilePath]) -> ryo_language::ObservedEntries {
+        ryo_language::ObservedEntries::default()
+    }
+
+    fn search_scope(&self) -> &ryo_language::ProjectSearchScope {
+        &self.0
+    }
+}
+
+/// Returns a clean, syntax-complete `(path, source)` sample for each registered language name.
+fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
+    match name {
+        "css" => ("sample.css", b"body { color: red; }\n"),
+        "go" => ("sample.go", b"package main\nfunc main() {}\n"),
+        "html" => (
+            "sample.html",
+            b"<!doctype html><html><body>hi</body></html>\n",
+        ),
+        "json" => ("sample.json", b"{\"ok\": true}\n"),
+        "markdown" => ("sample.md", b"# Heading\n\nParagraph.\n"),
+        "python" => ("sample.py", b"def f(x):\n    return x + 1\n"),
+        "rust" => ("sample.rs", b"fn f(x: i32) -> i32 { x + 1 }\n"),
+        "toml" => ("sample.toml", b"[pkg]\nname = \"demo\"\n"),
+        "typescript" => (
+            "sample.ts",
+            b"export function f(x: number): number { return x + 1; }\n",
+        ),
+        other => panic!(
+            "unrecognized registered language `{other}`: add a clean sample to enforce the uniform lazy fills_are_complete contract"
+        ),
+    }
+}
+
+/// Every registered language must report `FillCompleteness::Complete` on a syntax-complete file
+/// without unconditionally forcing eager upfront semantic fills.
+#[test]
+fn all_registered_languages_report_complete_fills_on_clean_syntax() {
+    use ryo_language::{
+        ByteSlice, FieldRequest, FileId, FileTree, FillCompleteness, LanguageNaming, NoteRequest,
+        ProjectSearchScope, RelationNeeds, SourcePath, Symbols, SyntaxCompleteness, VisitRequest,
+        WalkRequest,
+    };
+
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("all registered languages link");
+    let languages = registered.languages();
+    let project = EmptyFileProject(ProjectSearchScope::Undeclared);
+
+    for connection in &languages.0 {
+        let lang_name: &str = connection.name().as_ref();
+        let (path, source) = clean_sample_for(lang_name);
+        let mut reader = connection.walk().open();
+        let mut tree = FileTree::default();
+        let mut symbols = Symbols::default();
+        let mut saw_visit = false;
+        let visit_req = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(path),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source),
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                fields: FieldRequest::Unwanted,
+            },
+            needs: RelationNeeds(&[]),
+            named: &[],
+            project: &project,
+        };
+        reader
+            .visit(visit_req, &mut tree, &mut symbols, &mut |file, _| {
+                saw_visit = true;
+                assert_eq!(
+                    file.completeness.syntax,
+                    SyntaxCompleteness::Complete,
+                    "clean sample for `{lang_name}` must parse with SyntaxCompleteness::Complete"
+                );
+                assert_eq!(
+                    file.facts.fills_are_complete(),
+                    FillCompleteness::Complete,
+                    "language `{lang_name}` must report FillCompleteness::Complete on a clean file without forcing eager upfront fills"
+                );
+            })
+            .unwrap_or_else(|err| panic!("walk failed for `{lang_name}`: {err:?}"));
+        assert!(saw_visit, "walk consumer must run for `{lang_name}`");
+    }
+}

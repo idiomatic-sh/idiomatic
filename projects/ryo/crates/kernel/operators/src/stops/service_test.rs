@@ -58,7 +58,7 @@ fn stop(work: &mut Work<Off>) -> StopAnswer {
 }
 
 #[test]
-fn stops_no_rows_leaf() {
+fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     let schema = shape(&[("name", CellKind::Symbol)]);
     let table = TestTable::from_rows(&schema, &[]);
     let base = OperatorCall::Base(0.into());
@@ -70,19 +70,26 @@ fn stops_no_rows_leaf() {
         Off,
     )
     .unwrap();
-    assert_eq!(stop(&mut work), StopAnswer::Empty);
+    work.input.fail_next_fill = true;
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Proceed,
+        "unfilled base relation must not be eagerly filled by StopsService::stopped"
+    );
+    assert!(
+        work.input.fail_next_fill,
+        "StopsService must never invoke PlanInputs::fill on an unfilled relation"
+    );
+    work.input.fail_next_fill = false;
     assert!(matches!(
         worker::execute(&mut work).unwrap(),
         NodeTable::Empty
     ));
-    assert_eq!(
-        u64::from(crate::run::service::counts(&work.worker).step_runs),
-        0
-    );
+    assert_eq!(stop(&mut work), StopAnswer::Empty);
 }
 
 #[test]
-fn stops_literal_absent_leaf() {
+fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
     let schema = shape(&[("name", CellKind::Symbol)]);
     let source = TestTable::from_rows(&schema, &[&[48]]);
     let call = select(equals("name", "field"));
@@ -96,6 +103,11 @@ fn stops_literal_absent_leaf() {
     .unwrap();
     work.input.fail_next_fill = true;
     assert_eq!(stop(&mut work), StopAnswer::Proceed);
+    assert!(
+        work.input.fail_next_fill,
+        "StopsService must not trigger a provider fill for an unfilled literal leaf"
+    );
+    work.input.fail_next_fill = false;
     assert!(matches!(
         worker::execute(&mut work).unwrap(),
         NodeTable::Empty
@@ -104,8 +116,11 @@ fn stops_literal_absent_leaf() {
         u64::from(crate::run::service::counts(&work.worker).step_runs),
         1
     );
-    crate::run::service::ended(&mut work.worker);
     assert_eq!(stop(&mut work), StopAnswer::Empty);
+    crate::run::service::ended(&mut work.worker);
+    work.input.fail_next_fill = true;
+    assert_eq!(stop(&mut work), StopAnswer::Proceed);
+    assert!(work.input.fail_next_fill);
 }
 
 #[test]
@@ -215,4 +230,165 @@ fn a_file_reads_only_the_tests_decided_for_it() {
             );
         }
     }
+}
+
+/// Join `(Base(semantic_rel), Select(syntax_tree, kind = "RareKind"))` must prove empty via
+/// absent syntax kind without filling `semantic_rel`, and when kind is present but selective
+/// syntax predicate yields 0 rows, must evaluate syntax first and never fill `semantic_rel`.
+#[test]
+fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
+    use ryo_symbols::Intern as _;
+    use ryo_tree::TreeWrite as _;
+
+    let sem_schema = shape(&[("id", CellKind::Node), ("val", CellKind::Symbol)]);
+    let tree_schema = shape(&[
+        ("id", CellKind::Node),
+        ("kind", CellKind::Symbol),
+        ("text", CellKind::Symbol),
+    ]);
+    let tree_input = TreeInput {
+        relation: 1.into(),
+        catalog: ryo_relations::Relation::SyntaxTree,
+        slot: 1.into(),
+        form: TreeForm::Elements,
+        columns: &[0.into(), 1.into(), 2.into()],
+    };
+    let join_call = crate::test_streams::join("id", "id", &[("id", "l", "id")]);
+
+    // Case 1: Absent syntax kind stops in StopsService without filling semantic relation 0.
+    let base_sem = OperatorCall::Base(0.into());
+    let rare_syntax = select(equals("kind", "RareKind"));
+    let mut work_absent = worker::restore_graph(
+        &[
+            (&base_sem, &[PlanInput::Relation(0.into())]),
+            (&rare_syntax, &[PlanInput::Tree(tree_input)]),
+            (
+                &join_call,
+                &[PlanInput::Node(0.into()), PlanInput::Node(1.into())],
+            ),
+        ],
+        &[sem_schema.clone(), tree_schema.clone()],
+        vec![
+            TestTable::from_rows(&sem_schema, &[&[0, 0]]),
+            TestTable::from_rows(&tree_schema, &[]),
+        ],
+        Off,
+    )
+    .unwrap();
+    work_absent.input.extent = crate::NativeExtent::Whole;
+    let rare_id =
+        crate::Resources::symbols(&mut work_absent.context).intern(b"RareKind".as_slice().into());
+    work_absent.input.grammar_kinds = TestTable::vocabulary([u64::from(u32::from(rare_id)).into()]);
+    work_absent.input.fail_next_fill = true;
+    assert_eq!(stop(&mut work_absent), StopAnswer::Empty);
+    assert!(
+        work_absent.input.fail_next_fill,
+        "StopsService must prove join empty via syntax kind without filling semantic relation 0"
+    );
+    assert!(matches!(
+        worker::execute(&mut work_absent).unwrap(),
+        NodeTable::Empty
+    ));
+    assert!(work_absent.input.fail_next_fill);
+
+    // Case 2: Syntax kind present, selective text filter yields 0 rows -> join evaluates syntax
+    // side first and short-circuits without filling semantic relation 0.
+    let selective_syntax = select(PlanExpression::And(crate::ExpressionPair {
+        left: Box::new(equals("kind", "PresentKind")),
+        right: Box::new(equals("text", "missing_word")),
+    }));
+    let mut work_runtime = worker::restore_graph(
+        &[
+            (&base_sem, &[PlanInput::Relation(0.into())]),
+            (&selective_syntax, &[PlanInput::Tree(tree_input)]),
+            (
+                &join_call,
+                &[PlanInput::Node(0.into()), PlanInput::Node(1.into())],
+            ),
+        ],
+        &[sem_schema.clone(), tree_schema.clone()],
+        vec![
+            TestTable::from_rows(&sem_schema, &[&[0, 0]]),
+            TestTable::from_rows(&tree_schema, &[]),
+        ],
+        Off,
+    )
+    .unwrap();
+    work_runtime.input.extent = crate::NativeExtent::Whole;
+    let present_id = crate::Resources::symbols(&mut work_runtime.context)
+        .intern(b"PresentKind".as_slice().into());
+    work_runtime.input.grammar_kinds =
+        TestTable::vocabulary([u64::from(u32::from(present_id)).into()]);
+    work_runtime.context.bytes = b"other_word".to_vec();
+    work_runtime.input.text_policy = vec![crate::TextCarriage::Carries];
+    let mut write = ryo_tree::tree_write::service::writer(&mut work_runtime.input.tree, 1.into());
+    write.enter_node(0.into(), 0.into(), 0.into());
+    write.leave_node(10.into());
+    let _tree = ryo_tree::tree_write::service::finished(&mut write);
+    work_runtime.input.fail_next_fill = true;
+    assert_eq!(stop(&mut work_runtime), StopAnswer::Proceed);
+    assert!(work_runtime.input.fail_next_fill);
+    assert!(matches!(
+        worker::execute(&mut work_runtime).unwrap(),
+        NodeTable::Empty
+    ));
+    assert!(
+        work_runtime.input.fail_next_fill,
+        "join must evaluate selective syntax side before unfilled semantic relation 0"
+    );
+}
+
+#[test]
+fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
+    let schema = shape(&[("name", CellKind::Symbol)]);
+    let empty_seed = TestTable::from_rows(&schema, &[]);
+    let populated_seed = TestTable::from_rows(&schema, &[&[48]]);
+    let base = OperatorCall::Base(0.into());
+    let project = OperatorCall::Project(crate::ProjectArguments {
+        from: 0.into(),
+        columns: vec!["name".to_owned().into()],
+    });
+    let mut work = worker::restore_graph(
+        &[
+            (&base, &[PlanInput::Relation(0.into())]),
+            (&project, &[PlanInput::Node(0.into())]),
+        ],
+        &[schema.clone()],
+        vec![empty_seed.clone()],
+        Off,
+    )
+    .unwrap();
+
+    // Install an empty table into producer node 0 (simulating an empty first worklist seed).
+    crate::run::service::install(
+        &mut work.worker,
+        0.into(),
+        NodeTable::Materialized(crate::run::types::TableHandle::Owned(empty_seed)),
+        crate::StepScope::PerFile,
+    );
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Empty,
+        "consumer must report Empty while producer node 0 is stored empty"
+    );
+
+    // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
+    crate::run::service::install(
+        &mut work.worker,
+        0.into(),
+        NodeTable::Materialized(crate::run::types::TableHandle::Owned(populated_seed)),
+        crate::StepScope::PerFile,
+    );
+    assert_eq!(
+        stop(&mut work),
+        StopAnswer::Proceed,
+        "consumer must not keep stale cached Empty derived from mutable stored() state"
+    );
+
+    // Clearing file memo drops frame entries and resets stop epoch without zeroing run counters.
+    crate::run::service::clear_file_memo(&mut work.worker);
+    assert!(matches!(
+        crate::run::service::table(&work.worker, 0.into()),
+        NodeTable::Absent
+    ));
 }

@@ -239,7 +239,7 @@ impl FactSource for LazyCheckFacts {
         }
         FactAnswer::Answered(FillExtent::Whole)
     }
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(
@@ -261,11 +261,10 @@ impl FactSource for LazyCheckFacts {
 
 #[test]
 fn not_lent_produces_complete_lend_state_and_empty_projections() {
-    let mut lend = FileLend::<NoFactSource>::NotLent;
-    let state = lend_completeness(&mut lend);
+    let lend = FileLend::<NoFactSource>::NotLent;
+    let state = lend_completeness(&lend);
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
-    assert_eq!(state.fills_complete, FillCompleteness::Complete);
 
     let pass = ScreeningPassService::<TestPassEnv>::new(
         RecordingScreen {
@@ -309,7 +308,7 @@ fn make_lazy_check_group_and_worker(
         refusals: FxHashMap::default(),
         cut_places: FxHashSet::default(),
         crossings: CrossingRegistry::default(),
-        asked_first_index: crate::scan::concepts::file_visit::types::AskedFirstIndex::default(),
+        upfront_index: crate::scan::concepts::file_visit::types::UpfrontRelationIndex::default(),
         release_schedule: crate::scan::concepts::file_visit::types::ReleaseSchedule::default(),
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
@@ -317,10 +316,7 @@ fn make_lazy_check_group_and_worker(
     let worker_group = GroupWorkerState::<Store> {
         buffers: ryo_operators::run::service::open(factory, WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::intern::service::layer(&FrozenDictionary::default()),
-        fact_cache: FileFactCache::new(
-            Count::from(CatalogService.all().len()),
-            FillCompleteness::Complete,
-        ),
+        fact_cache: FileFactCache::new(Count::from(CatalogService.all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: ryo_table::table::service::reserved_words(CellWord::from(0_u64)),
@@ -369,7 +365,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         notes: &notes,
     };
     let mut lend = FileLend::Lent(LentWalk::from_numbered(&mut num_file, &mut symbols));
-    let lend_state = lend_completeness(&mut lend);
+    let lend_state = lend_completeness(&lend);
     let view_inputs = GroupViewInputs {
         file_id: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -382,6 +378,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         vocab: FieldVocabulary::Fixed,
         reader_store: &reader_store,
         hosted: &hosted,
+        file_language: FileLanguage::Claimed(ryo_language::LanguageNumber::from(0_u32)),
     };
     let lang = LanguageName::from("test".to_owned());
     let lazy_rows = with_checks_view_for_test(

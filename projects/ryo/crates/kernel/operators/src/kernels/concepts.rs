@@ -9,6 +9,7 @@ pub(crate) mod ordered_sets;
 pub(crate) mod partitions;
 pub(crate) mod recipe;
 pub(crate) mod select;
+pub(crate) mod select_order;
 pub(crate) mod storage;
 pub(crate) mod traversal;
 pub(crate) mod unary;

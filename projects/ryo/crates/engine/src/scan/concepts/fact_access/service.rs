@@ -64,7 +64,7 @@ where
         FactSource::fill(self, relation, demand, words, out)
     }
 
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FactSource::fills_are_complete(self)
     }
 
@@ -113,7 +113,7 @@ impl FactAccess for NoFactSource {
         FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
     }
 

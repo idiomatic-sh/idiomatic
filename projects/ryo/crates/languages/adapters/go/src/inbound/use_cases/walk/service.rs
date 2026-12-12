@@ -321,7 +321,7 @@ impl Fillers for GoWalk<()> {
         go_coverage(relation)
     }
 
-    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
         file_fills_are_complete(file)
     }
 
@@ -407,7 +407,7 @@ where
         go_coverage(relation)
     }
 
-    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
         file_fills_are_complete(&file.file)
     }
 

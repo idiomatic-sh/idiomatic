@@ -28,7 +28,7 @@ impl Fillers for MissingCapabilities {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 

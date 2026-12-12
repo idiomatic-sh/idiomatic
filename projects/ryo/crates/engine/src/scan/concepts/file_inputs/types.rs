@@ -6,9 +6,9 @@ use crate::scan::concepts::file_relations::types::{
 };
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, HostSource};
+use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
-use ryo_language::{FillCompleteness, SourcePath};
+use ryo_language::SourcePath;
 use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
 use ryo_programs::BoundPrograms;
 use ryo_relations::{FileId, LanguageName, Relation};
@@ -86,8 +86,6 @@ where
     pub lazy_failed_relations: RefCell<Vec<Relation>>,
     /// Set if a lazy first-use fill failed validation or violated provider invariants.
     pub lazy_state: Cell<LazyFillState>,
-    /// Whether this file allows lazy first-use fills (`Complete` allows lazy fills).
-    pub completeness: FillCompleteness,
 }
 
 /// Bundled read-only parameters for [`super::service::fill_catalog_relation`].
@@ -186,6 +184,10 @@ where
     pub refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
     /// Static per-language walk metadata (expansion inclusion and absent coverage).
     pub walk: &'a LanguageWalkSnapshot,
+    /// Language classification of the visited file (`Unclaimed` vs `Claimed`).
+    pub file_language: FileLanguage,
+    /// Catalog relations actually demanded through `PlanInputs::fill` or `PlanInputs::facts`.
+    pub demanded_catalog: RefCell<Vec<Relation>>,
 }
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and

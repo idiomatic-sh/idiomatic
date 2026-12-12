@@ -321,7 +321,7 @@ impl Fillers for MockWalk {
         fn coverage(relation: Relation) -> Coverage {
             if relation == Relation::TokenLink { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(_: &mut Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn notes(_: &mut Self::File<'_>, _: &FileTree, _: ByteSlice<'_>, _: &mut Bytes) {}
         fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary() -> WalkVocabulary { WalkVocabulary::default() }

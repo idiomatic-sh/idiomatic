@@ -160,6 +160,7 @@ fn a_retained_table_takes_no_pooled_column() {
 #[test]
 fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
     let pool = ColumnPoolService::new(Off);
+    let initial_share = pool.share(WorkerShare(Count::from(1)));
 
     // Put a capacity-32 (class 5) and a capacity-64 (class 6) column into the pool.
     let small = Vec::<CellWord>::with_capacity(32);
@@ -173,6 +174,8 @@ fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
     let col = taken.into_vec().pop().expect("one column");
     assert_eq!(col.as_ptr(), fit_ptr);
     assert_eq!(pool.current_pooled_cells(), CellBudget(32));
+    drop(initial_share);
+    assert_eq!(pool.tracked_threads(), Count::from(0));
 
     // Out-of-order PoolShare drops keep the remaining active share limit and restore POOL_CELLS at end.
     let share_two = pool.share(WorkerShare(Count::from(2)));
@@ -183,6 +186,20 @@ fn take_avoids_undersized_class_and_pool_share_handles_out_of_order_drop() {
     assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS / 4));
     drop(share_four);
     assert_eq!(pool.current_limit(), CellBudget(POOL_CELLS));
+    assert_eq!(pool.tracked_threads(), Count::from(0));
+}
+
+#[test]
+fn give_from_shareless_thread_drops_without_inserting() {
+    let pool = ColumnPoolService::new(Off);
+    let worker_pool = pool.clone();
+    let handle = std::thread::spawn(move || {
+        worker_pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(64)]));
+        assert_eq!(worker_pool.current_pooled_cells(), CellBudget(0));
+    });
+    if let Err(payload) = handle.join() {
+        panic!("share-less worker thread panicked: {payload:?}");
+    }
     assert_eq!(pool.tracked_threads(), Count::from(0));
 }
 

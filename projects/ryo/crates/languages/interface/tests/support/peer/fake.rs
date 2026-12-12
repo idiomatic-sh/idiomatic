@@ -51,7 +51,7 @@ impl Fillers for SecondWalk {
     fn coverage(_: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(&mut (): &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&(): &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(

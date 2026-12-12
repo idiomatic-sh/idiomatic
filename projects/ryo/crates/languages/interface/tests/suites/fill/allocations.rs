@@ -148,7 +148,7 @@ impl Fillers for PooledFillWalk {
         fn coverage(relation: Relation) -> Coverage {
             if matches!(relation, Relation::Function | Relation::TokenLink) { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+        fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.extra_partials.is_some() { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
         fn named(_: &mut Self::File<'_>, request: NamedRequest<'_, '_>, _: &mut [&mut dyn TableFill]) -> Vec<Result<FileRows, WalkError>> {

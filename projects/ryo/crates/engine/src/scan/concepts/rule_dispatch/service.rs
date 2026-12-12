@@ -213,17 +213,22 @@ where
     );
 }
 
-/// Collects all catalog, project-layout, and named partial reads for one enabled binding.
+/// Collects project-layout and declared named partial reads relevant to one enabled binding.
+///
+/// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
+/// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
+/// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
 fn collect_rule_partials<S, P, O>(
     key: GroupKey,
     layout: BindingLayout,
-    worker_group: &GroupWorkerState<S>,
+    group: &crate::scan::concepts::file_visit::types::PreparedGroup,
+    binding_num: ryo_plan::BindingNumber,
     loop_ctx: &RuleLoopContext<'_, S, P, O>,
 ) -> Vec<PartialRead>
 where
     S: Tables,
 {
-    let mut partials = worker_group.fact_cache.partials_snapshot();
+    let mut partials = Vec::new();
     if let BindingLayout::Selected(layout_idx) = layout
         && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
             group: key,
@@ -232,8 +237,18 @@ where
     {
         partials.extend(extra.iter().cloned());
     }
-    if let Some(named_res) = loop_ctx.group_named.get(&key) {
-        partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
+    if let Some(named_res) = loop_ctx.group_named.get(&key)
+        && !named_res.partials.is_empty()
+    {
+        if let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) {
+            for entry in &named_res.partials {
+                if reads.declared.contains(&entry.relation) {
+                    partials.push(entry.value.clone());
+                }
+            }
+        } else {
+            partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
+        }
     }
     partials
 }
@@ -376,7 +391,7 @@ where
         };
 
         let cov_start = self.instruments.enter(ScanPoint::RuleCoverage.into());
-        let partials = collect_rule_partials(key, layout, worker_group, loop_ctx);
+        let partials = collect_rule_partials(key, layout, group, binding_num, loop_ctx);
         self.instruments.leave(cov_start, &[]);
 
         let is_cut = if matches!(
@@ -647,6 +662,7 @@ where
             project_tables: project_map,
             syntax_rejected: target.loop_ctx.syntax_rejected,
             paths: target.paths,
+            file_language: target.key.language,
         };
         let cut = ryo_programs::bound_cut(&target.group.bound, target.binding_num);
         match cut {

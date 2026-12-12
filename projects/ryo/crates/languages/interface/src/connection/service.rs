@@ -279,7 +279,7 @@ macro_rules! file_source_answers {
                 outcome.answer
             }
 
-            fn fills_are_complete(&mut self) -> FillCompleteness {
+            fn fills_are_complete(&self) -> FillCompleteness {
                 W::fills_are_complete(self.file)
             }
 

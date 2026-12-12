@@ -51,7 +51,7 @@ macro_rules! stub_walk {
             fn coverage(_: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_: &mut ()) -> FillCompleteness {
+            fn fills_are_complete(_: &()) -> FillCompleteness {
                 FillCompleteness::Complete
             }
             fn named(

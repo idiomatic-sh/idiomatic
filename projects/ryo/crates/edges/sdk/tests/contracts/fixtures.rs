@@ -180,7 +180,7 @@ impl Fillers for DemoWalk {
         }
     }
 
-    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
@@ -419,7 +419,7 @@ impl Fillers for BetaWalk {
         }
     }
 
-    fn fills_are_complete(_file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 

@@ -311,7 +311,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                     .iter()
                     .filter(|call| **call == PortCall::Read(address))
                     .count(),
-                1 + usize::from(probe_before_frame && !rows.is_empty()),
+                1,
                 "{trace:?}"
             );
             assert!(!trace.contains(&PortCall::Cell(address)));

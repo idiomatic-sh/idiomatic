@@ -94,7 +94,7 @@ impl FactSource for MockFacts {
     ) -> FactAnswer {
         FactAnswer::Answered(ryo_language::FillExtent::Whole)
     }
-    fn fills_are_complete(&mut self) -> FillCompleteness {
+    fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named(

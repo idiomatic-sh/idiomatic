@@ -304,7 +304,7 @@ impl Fillers for TypeScriptWalk<()> {
         coverage_of(relation)
     }
 
-    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(file)
     }
 
@@ -368,7 +368,7 @@ where
         coverage_of(relation)
     }
 
-    fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(&file.view)
     }
 

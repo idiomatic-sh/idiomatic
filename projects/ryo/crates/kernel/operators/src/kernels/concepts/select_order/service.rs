@@ -1,0 +1,257 @@
+//! Choose evaluation order for two-source `Select`, `AsOf`, and `OrderedMatch` steps so selective
+//! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
+
+use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::operator_catalog::types::OperatorCall as Call;
+use crate::prepare::types::{
+    BoundNode, BoundSource, FaultRisk, NodeProfile, PreparedProgram, Producer, ScanSelectivity,
+    TraversalCost,
+};
+use crate::run::types::FileBuffers;
+use ryo_table::Tables;
+
+/// Whether a join producer reads directly from a raw unfiltered native syntax tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TreeProducer {
+    /// Producer is a direct `Tree` or `Base(Tree)` scan.
+    RawTree,
+    /// Producer is another operator or non-tree relation.
+    Other,
+}
+
+/// Whether a join producer is an unfiltered, not-yet-filled provider relation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnfilledRelation {
+    /// Producer reads an unfiltered non-tree relation not yet present in `buffers.fills`.
+    Unfilled,
+    /// Producer is already filled, is a native tree, or is a filtered derived step.
+    Other,
+}
+
+/// Whether a join condition restricts a single source with an indexable bucket filter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BucketFilter {
+    /// Condition carries a single-source indexable literal or member filter.
+    Present,
+    /// No single-source indexable bucket filter applies to this source.
+    Absent,
+}
+
+/// Choose the partner source ordinal (0 or 1) for a two-source select.
+pub(crate) fn partner_ordinal(probe: &ProbeMark) -> SourceOrdinal {
+    match probe {
+        ProbeMark::Probed(id) if usize::from(*id) < 2 => *id,
+        ProbeMark::Unmarked | ProbeMark::Filtered(_) | ProbeMark::Probed(_) => 1.into(),
+    }
+}
+
+/// Choose the driving (kept) input ordinal for a two-source select given `partner`.
+pub(crate) fn kept_ordinal(partner: SourceOrdinal) -> SourceOrdinal {
+    if usize::from(partner) == 0 {
+        1.into()
+    } else {
+        0.into()
+    }
+}
+
+/// Arrange the two opened select readers in schema order (`[0, 1]`) after partner probing.
+pub(crate) fn order_pair_readers<R>(partner: SourceOrdinal, kept: R, matched: R) -> [R; 2] {
+    if usize::from(partner) == 0 {
+        [matched, kept]
+    } else {
+        [kept, matched]
+    }
+}
+
+/// Static profile of producer `ordinal` on `node`.
+fn producer_profile(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    ordinal: SourceOrdinal,
+) -> NodeProfile {
+    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    match node.producers.get(usize::from(ordinal)) {
+        Some(Producer::Node(id)) => program
+            .as_ref()
+            .nodes
+            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
+            .map_or(
+                NodeProfile {
+                    heavy_traversal: TraversalCost::Light,
+                    unfiltered_scan: ScanSelectivity::Selective,
+                    subgraph_may_fault: FaultRisk::MayFault,
+                    file_domain: FileDomain::General,
+                },
+                |up| up.profile,
+            ),
+        Some(Producer::Relation(_)) => NodeProfile {
+            heavy_traversal: TraversalCost::Light,
+            unfiltered_scan: ScanSelectivity::Unfiltered,
+            subgraph_may_fault: FaultRisk::Clean,
+            file_domain: FileDomain::General,
+        },
+        Some(Producer::Hosted(_)) => NodeProfile {
+            heavy_traversal: TraversalCost::Light,
+            unfiltered_scan: ScanSelectivity::Selective,
+            subgraph_may_fault: FaultRisk::MayFault,
+            file_domain: FileDomain::General,
+        },
+        _ => NodeProfile::default(),
+    }
+}
+
+/// Whether producer `ordinal` of `node` is a raw unfiltered native tree or `Base(Tree)`.
+fn is_tree_producer(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    ordinal: SourceOrdinal,
+) -> TreeProducer {
+    let idx = usize::from(ordinal);
+    let raw = match (node.sources.get(idx), node.producers.get(idx)) {
+        (Some(BoundSource::Tree { .. }), Some(Producer::Relation(_))) => true,
+        (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
+            program
+                .as_ref()
+                .nodes
+                .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)
+                .is_some_and(|up| {
+                    matches!(up.call, Call::Base(_))
+                        && matches!(up.sources.as_slice(), [BoundSource::Tree { .. }])
+                })
+        }
+        _ => false,
+    };
+    if raw {
+        TreeProducer::RawTree
+    } else {
+        TreeProducer::Other
+    }
+}
+
+/// Check whether `condition` contains a single-source indexable literal/member constraint on `ordinal`.
+fn has_bucket_filter(
+    condition: &crate::compare::types::Scalar,
+    ordinal: SourceOrdinal,
+) -> BucketFilter {
+    use crate::operator_catalog::concepts::select_execution::service::{
+        flatten_conjuncts, single_source_candidate,
+    };
+    let mut conjuncts = Vec::new();
+    flatten_conjuncts(condition, &mut conjuncts);
+    if conjuncts
+        .into_iter()
+        .any(|conj| single_source_candidate(conj, ordinal).is_some())
+    {
+        BucketFilter::Present
+    } else {
+        BucketFilter::Absent
+    }
+}
+
+/// Whether producer `ordinal` of `node` is an unfiltered, not-yet-filled non-tree relation.
+fn unfilled_relation_producer<S>(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    buffers: &FileBuffers<S>,
+    ordinal: SourceOrdinal,
+) -> UnfilledRelation
+where
+    S: Tables,
+{
+    let idx = usize::from(ordinal);
+    let relation = match (node.sources.get(idx), node.producers.get(idx)) {
+        (Some(BoundSource::Tree { .. }), _) => None,
+        (_, Some(Producer::Relation(id))) => Some(*id),
+        (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod_id))) if up_id == prod_id => {
+            program
+                .as_ref()
+                .nodes
+                .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)
+                .and_then(|up| {
+                    if matches!(up.call, Call::Base(_))
+                        && !matches!(up.sources.as_slice(), [BoundSource::Tree { .. }])
+                        && let [Producer::Relation(id)] = up.producers.as_slice()
+                    {
+                        Some(*id)
+                    } else {
+                        None
+                    }
+                })
+        }
+        _ => None,
+    };
+    if relation.is_some_and(|id| !buffers.as_ref().fills.contains(&id)) {
+        UnfilledRelation::Unfilled
+    } else {
+        UnfilledRelation::Other
+    }
+}
+
+/// Choose the partner (second-evaluated) ordinal for a two-source `Select`, swapping evaluation
+/// order only when one side strictly dominates the other for short-circuiting or keyed probing:
+/// 1. Unfiltered raw native tree on default-first side vs a selective non-heavy partner;
+/// 2. Unfiltered not-yet-filled provider relation on default-first side vs a selective non-heavy partner;
+/// 3. Heavy graph/axis traversal on default-first side vs a non-heavy, non-unfiltered partner.
+pub(crate) fn choose_pair_partner<S>(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    buffers: &FileBuffers<S>,
+    condition: &crate::compare::types::Scalar,
+    probe: &ProbeMark,
+) -> SourceOrdinal
+where
+    S: Tables,
+{
+    let default_partner = partner_ordinal(probe);
+    let default_first = kept_ordinal(default_partner);
+    let p_first = producer_profile(program, node, default_first);
+    let p_second = producer_profile(program, node, default_partner);
+    if p_first.subgraph_may_fault == FaultRisk::MayFault
+        || p_second.subgraph_may_fault == FaultRisk::MayFault
+    {
+        return default_partner;
+    }
+    let first_raw_tree = is_tree_producer(program, node, default_first) == TreeProducer::RawTree
+        && has_bucket_filter(condition, default_first) == BucketFilter::Absent;
+    let first_unfilled_rel = unfilled_relation_producer(program, node, buffers, default_first)
+        == UnfilledRelation::Unfilled;
+    let second_is_selective = p_second.heavy_traversal == TraversalCost::Light
+        && (p_second.unfiltered_scan == ScanSelectivity::Selective
+            || (is_tree_producer(program, node, default_partner) == TreeProducer::RawTree
+                && has_bucket_filter(condition, default_partner) == BucketFilter::Present));
+    if (p_first.heavy_traversal == TraversalCost::Heavy || first_raw_tree || first_unfilled_rel)
+        && second_is_selective
+    {
+        default_first
+    } else {
+        default_partner
+    }
+}
+
+/// Choose which input ordinal (`0` or `1`) to evaluate first for `AsOf` / `OrderedMatch`.
+pub(crate) fn choose_paired_first<S>(
+    program: &PreparedProgram,
+    node: &BoundNode,
+    buffers: &FileBuffers<S>,
+) -> SourceOrdinal
+where
+    S: Tables,
+{
+    let p0 = producer_profile(program, node, 0.into());
+    let p1 = producer_profile(program, node, 1.into());
+    if p0.subgraph_may_fault == FaultRisk::MayFault || p1.subgraph_may_fault == FaultRisk::MayFault
+    {
+        return 0.into();
+    }
+    let first_unfilled_rel =
+        unfilled_relation_producer(program, node, buffers, 0.into()) == UnfilledRelation::Unfilled;
+    if (p0.heavy_traversal == TraversalCost::Heavy || first_unfilled_rel)
+        && p1.heavy_traversal == TraversalCost::Light
+        && p1.unfiltered_scan == ScanSelectivity::Selective
+    {
+        1.into()
+    } else {
+        0.into()
+    }
+}
