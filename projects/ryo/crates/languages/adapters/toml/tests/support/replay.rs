@@ -73,6 +73,11 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         StringLiteral => ("fill.string_literal", "string_literal", "input.toml"),
         SyntaxError => ("fill.syntax_error", "syntax_error", "input.toml"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Entry at "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows" => ("rows.entry", "entry", "input.toml"),
+        SequenceElement at "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows" => ("rows.sequence_element", "sequence_element", "input.toml"),
+        StringLiteral at "ryo_toml::domain::walked_values::service::WalkedValuesService.string_literal_rows" => ("rows.string_literal", "string_literal", "input.toml"),
+    );
     suite.finish()
 }
 

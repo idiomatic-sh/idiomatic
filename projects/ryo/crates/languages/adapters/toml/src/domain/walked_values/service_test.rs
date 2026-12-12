@@ -78,11 +78,12 @@ fn subject((token, raw, decoded): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
+    let values = WalkedValuesService::new(&crate::fixtures::contract::QuietKit);
     let pos = Some(Position::from(1_u32));
     (
-        i64::from(WalkedValuesService.integer(&syntax, pos)),
-        i64::from(WalkedValuesService.radix(&syntax, pos)),
-        WalkedValuesService.boolean(&syntax, pos),
+        i64::from(values.integer(&syntax, pos)),
+        i64::from(values.radix(&syntax, pos)),
+        values.boolean(&syntax, pos),
     )
 }
 

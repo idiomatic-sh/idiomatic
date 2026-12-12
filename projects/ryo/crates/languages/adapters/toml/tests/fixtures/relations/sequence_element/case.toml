@@ -13,9 +13,11 @@ roles = ["expected"]
 sha256 = "72abc76d4f376d5e739feddd54d060f950051934e778b519262334c7ad89a35e"
 
 [components]
+"rows.sequence_element" = "src/domain/walked_values/service.rs"
 "fill.sequence_element" = "src/domain/relations/collections/relations/sequence_element/item.rs"
 
 [operations]
+"rows.sequence_element" = 1
 "fill.sequence_element" = 1
 
 [[points]]
@@ -25,10 +27,26 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"rows.sequence_element" = ["decoded-rows"]
 "fill.sequence_element" = ["decoded-rows"]
 
 [[points]]
 operation = "fill.sequence_element"
 point = "ryo_toml::domain::walked_documents::service::FileViews.build"
+calls = 1
+counts = {}
+
+[entry_clocks]
+"rows.sequence_element" = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
+
+[[points]]
+operation = "rows.sequence_element"
+point = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.sequence_element"
+point = "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows"
 calls = 1
 counts = {}

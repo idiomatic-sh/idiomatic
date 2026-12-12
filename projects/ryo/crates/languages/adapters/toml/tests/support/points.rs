@@ -101,6 +101,7 @@ fn assert_lifo_and_paired(events: &[Event], expected_runs: usize) {
 
 /// Runs the TOML instrumentation points check across valid and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_value_writers()?;
     let log = PointLog::default();
     let linked =
         ryo_toml::linked(log.clone()).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
@@ -151,4 +152,129 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let after_declined = log.snapshot()?;
     assert_lifo_and_paired(&after_declined, sources.len());
     Ok(())
+}
+
+/// A string-only demand bypasses the document model. All later entry and
+/// sequence rounds reuse one model, even when a value could only be read in part.
+fn check_value_writers() -> Result<(), String> {
+    use super::{contract::all_columns, tables_fake::ColumnSink};
+    use ryo_language::{
+        Catalog as _, CatalogService, FactAnswer, FillExtent, FillerSentence, Missing, PartialRows,
+        Relation,
+    };
+    let complete = FactAnswer::Answered(FillExtent::Asked);
+    let partial = |cause: &str| {
+        FactAnswer::Partial(PartialRows {
+            cause: FillerSentence::from(cause.to_owned()),
+            missing: Missing::Any,
+        })
+    };
+    let unreadable = partial(
+        "the key has no value TOML reads: it is missing, or the library reads it only as a string it refuses",
+    );
+    let cases = [
+        (
+            "title = 'one'\narray = [1, 'two']\n",
+            2,
+            2,
+            2,
+            complete.clone(),
+            complete.clone(),
+        ),
+        (
+            "empty = \"\"\n",
+            1,
+            1,
+            0,
+            complete.clone(),
+            complete.clone(),
+        ),
+        ("missing =\n", 0, 1, 0, complete.clone(), unreadable.clone()),
+        (
+            "bad = \"\\q\"\n",
+            0,
+            1,
+            0,
+            partial(
+                "the library refused the string's escapes, or did not decode this file in this worker",
+            ),
+            unreadable,
+        ),
+    ];
+    for (source, strings, entries, elements, string_answer, entry_answer) in cases {
+        let log = PointLog::default();
+        let linked =
+            ryo_toml::linked(log.clone()).map_err(|err| format!("value writer link: {err}"))?;
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("values.toml"),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(source.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        let batches = [
+            (Relation::StringLiteral, strings, &string_answer),
+            (Relation::Entry, entries, &entry_answer),
+            (Relation::SequenceElement, elements, &complete),
+        ];
+        linked
+            .walk()
+            .open()
+            .visit(
+                request,
+                &mut FileTree::default(),
+                &mut Symbols::default(),
+                &mut |file, _| {
+                    for (relation, count, wanted) in batches {
+                        let demand = all_columns(CatalogService.kinds(relation).len());
+                        let mut first = ColumnSink::default();
+                        let mut again = ColumnSink::default();
+                        for rows in [&mut first, &mut again] {
+                            let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
+                            assert_eq!(&answer, wanted, "{relation:?} on {source}");
+                            assert_eq!(
+                                rows.columns.first().map(Vec::len),
+                                Some(count),
+                                "{relation:?} on {source}"
+                            );
+                        }
+                        assert_eq!(
+                            first.columns, again.columns,
+                            "repeat {relation:?} on {source}"
+                        );
+                    }
+                },
+            )
+            .map_err(|err| format!("value writer walk failed: {err:?}"))?;
+        let events = log.snapshot()?;
+        assert_value_order(&events, source);
+    }
+    Ok(())
+}
+
+/// The syntax-only writer precedes one model build shared by all modelled batches.
+fn assert_value_order(events: &[Event], source: &str) {
+    const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";
+    const STRING: &str =
+        "ryo_toml::domain::walked_values::service::WalkedValuesService.string_literal_rows";
+    const ENTRY: &str = "ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows";
+    const ELEMENT: &str =
+        "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows";
+    assert_lifo_and_paired(events, 1);
+    let measured: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Enter(name) if [STRING, ENTRY, ELEMENT, BUILD].contains(name) => Some(*name),
+            Event::Enter(_) | Event::Leave(..) => None,
+        })
+        .collect();
+    assert_eq!(
+        measured,
+        [STRING, STRING, BUILD, ENTRY, ENTRY, ELEMENT, ELEMENT],
+        "batch order for {source}"
+    );
 }
