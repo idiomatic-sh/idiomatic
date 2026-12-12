@@ -95,6 +95,8 @@ pub(crate) struct PairContext<'a, C> {
     pub bucketed: [Option<ColumnNumber>; 2],
     /// Single-file vs cross-file execution phase.
     pub phase: PairPhase,
+    /// Piece-routing reach for each side's primary join key column (`EveryPiece` when non-population).
+    pub reaches: [ryo_table::KeyReach; 2],
 }
 
 /// Decomposition of a two-source select predicate for single-source pushdown and equijoin execution.

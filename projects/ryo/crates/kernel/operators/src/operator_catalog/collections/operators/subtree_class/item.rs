@@ -243,6 +243,20 @@ where
     Ok(classes)
 }
 
+/// Return the first row matching `(column, key)` via `find` so piece-routable tables stay zero-copy.
+fn first_matching_row(
+    table: &impl TableRead,
+    column: ryo_table::ColumnNumber,
+    key: CellWord,
+) -> Option<RowNumber> {
+    let mut found = None;
+    let _hit = table.find(column, key, |row| {
+        found = Some(row);
+        ryo_table::RowHit::Hit
+    });
+    found
+}
+
 /// Discover only the subtrees rooted at input rows, then project their classes in input order.
 pub(crate) fn run<S>(
     arguments: &SubtreeClassArguments,
@@ -281,11 +295,13 @@ where
             let std::collections::hash_map::Entry::Vacant(entry) = members.entry(root) else {
                 continue;
             };
-            let member = if let Some(at) = leaves.rows_of(leaf_id, u64::from(root).into()).0.first()
+            let member = if let Some(at) =
+                first_matching_row(leaves, leaf_id, u64::from(root).into())
             {
-                Member::Leaf(*at)
-            } else if let Some(at) = nodes.rows_of(node_id, u64::from(root).into()).0.first() {
-                let mut children = edges.rows_of(parent, u64::from(root).into()).0.to_vec();
+                Member::Leaf(at)
+            } else if let Some(at) = first_matching_row(nodes, node_id, u64::from(root).into()) {
+                let mut children = Vec::new();
+                edges.matching(parent, u64::from(root).into(), &mut children);
                 children.sort_unstable_by(|left, right| {
                     steps
                         .iter()
@@ -296,7 +312,7 @@ where
                 for &row in &children {
                     next.push(NodeId::from(u64::from(child.at(row))));
                 }
-                Member::Inner(*at, children)
+                Member::Inner(at, children)
             } else {
                 Member::Unknown
             };

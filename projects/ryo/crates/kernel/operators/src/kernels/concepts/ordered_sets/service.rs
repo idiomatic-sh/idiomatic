@@ -195,30 +195,56 @@ pub(crate) fn finish_antijoin<D, S, P, R>(
     arguments: &AntijoinArguments,
     left: &impl TableRead,
     right: &impl TableRead,
+    right_table: Option<&S::Table>,
 ) -> Result<(), OperatorFault>
 where
     S: Tables,
     P: crate::run::interface::PlanInputs<S>,
 {
+    use crate::kernels::concepts::band::schema::PairPhase;
+    use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
+    use crate::operator_catalog::concepts::arguments::types::FileDomain;
     let [left_shape, right_shape] = node.source_shapes.as_slice() else {
         return Err(OperatorFault::MissingInput);
     };
-    let file_domain = if matches!(run.inputs.phase(), crate::run::types::RunPhase::File(_))
-        && node.profile.file_domain
-            == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
-    {
-        crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
+    let (file_domain, phase) = match run.inputs.phase() {
+        crate::run::types::RunPhase::File(_) => {
+            if node.profile.file_domain == FileDomain::SingleFileClean {
+                (FileDomain::SingleFileClean, PairPhase::SingleFileClean)
+            } else {
+                (FileDomain::General, PairPhase::SingleFile)
+            }
+        }
+        crate::run::types::RunPhase::AfterLastFile(_) => {
+            (FileDomain::General, PairPhase::CrossFile)
+        }
+    };
+    if arguments.left_on.len() != arguments.right_on.len() {
+        return Err(OperatorFault::ShapeMismatch);
+    }
+    let right_reaches: Vec<ryo_table::KeyReach> = if phase == PairPhase::CrossFile
+        && let Some(tbl) = right_table
+        && let Ok(ords) = crate::operator_catalog::concepts::columns::service::ordinals(
+            right_shape,
+            &arguments.right_on,
+        ) {
+        let store = &run.buffers.as_ref().store;
+        ords.into_iter().map(|col| store.reach(tbl, col)).collect()
     } else {
-        crate::operator_catalog::concepts::arguments::types::FileDomain::General
+        Vec::new()
     };
     let mut out = lazy_writer(run.buffers, run.node, 0.into())?;
-    let answer = operators::antijoin::item::run_with_elision(
+    let answer = operators::antijoin::item::run_with_context(
         arguments,
         left,
         right,
         left_shape,
         right_shape,
-        file_domain,
+        AntijoinContext {
+            file_domain,
+            phase,
+            right_reaches: &right_reaches,
+        },
         &mut out,
     );
     let result = finish_lazy(out, answer)?;

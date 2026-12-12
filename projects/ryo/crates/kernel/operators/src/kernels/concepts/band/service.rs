@@ -19,7 +19,10 @@ use crate::operator_catalog::concepts::select_execution::service::{
 };
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
-use ryo_table::{CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, RowNumber, TableRead};
+use ryo_table::{
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, Count, KeyReach, RowHit, RowNumber,
+    TableRead,
+};
 use std::hash::Hasher as _;
 
 /// Hashed equality partition key for one sorted-band row.
@@ -253,6 +256,9 @@ const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
 
 /// Maximum contiguous single-source row count scanned linearly in `collect_filtered_rows`.
 const SMALL_FILTER_SCAN_LIMIT: usize = 16;
+
+/// Minimum `EveryPiece` cross-file partner row count required to flip to build-small / scan-large.
+const ASYMMETRIC_SCAN_MIN_PARTNER: usize = 4_096;
 
 /// Zero-allocation recursive check for any top-level inequality conjunct eligible for sorted-band.
 fn has_band_inequality(expr: &Scalar) -> ryo_tree::Presence {
@@ -581,12 +587,13 @@ fn strip_bucketed<'b, 'a>(
     )
 }
 
-/// Collect the rows of `source` that satisfy `preds`, using `rows_of` when an indexable predicate exists.
+/// Collect the rows of `source` that satisfy `preds`, using piece-routed lookups when an indexable predicate exists.
 fn collect_filtered_rows<S>(
     source: &S,
     side: BandSide,
     preds: &[&Scalar],
     columns: &[Vec<S::Cursor<'_>>],
+    phase: PairPhase,
     eval: &mut impl FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 ) -> Result<Vec<RowNumber>, OperatorFault>
 where
@@ -602,26 +609,35 @@ where
     }) = best_single_candidate(preds, side)
     {
         let skip_index = usize::from(source.rows()) <= SMALL_FILTER_SCAN_LIMIT
-            && match &candidate {
-                Candidates::Literal { column, .. } | Candidates::Member { column, .. } => columns
-                    .get(usize::from(side_ordinal(side)))
-                    .and_then(|cols| {
-                        cols.get(usize::try_from(u32::from(*column)).unwrap_or(usize::MAX))
-                    })
-                    .is_some_and(|cursor| {
-                        matches!(cursor.direct_slice(), ryo_table::DirectSlice::Contiguous(_))
-                    }),
-                Candidates::All | Candidates::Pair { .. } => false,
-            };
+            && (phase == PairPhase::CrossFile
+                || match &candidate {
+                    Candidates::Literal { column, .. } | Candidates::Member { column, .. } => {
+                        columns
+                            .get(usize::from(side_ordinal(side)))
+                            .and_then(|cols| {
+                                cols.get(usize::try_from(u32::from(*column)).unwrap_or(usize::MAX))
+                            })
+                            .is_some_and(|cursor| {
+                                matches!(
+                                    cursor.direct_slice(),
+                                    ryo_table::DirectSlice::Contiguous(_)
+                                )
+                            })
+                    }
+                    Candidates::All | Candidates::Pair { .. } => false,
+                });
         if !skip_index {
             let mut initial = Vec::new();
             match candidate {
                 Candidates::Literal { column, key } => {
-                    initial.extend_from_slice(source.rows_of(column, key).0);
+                    source.matching(column, key, &mut initial);
                 }
                 Candidates::Member { column, keys } => {
                     for &key in keys.as_ref() {
-                        initial.extend_from_slice(source.rows_of(column, key.0.into()).0);
+                        let _hit = source.find(column, key.0.into(), |row| {
+                            initial.push(row);
+                            RowHit::Miss
+                        });
                     }
                     initial.sort_unstable();
                     initial.dedup();
@@ -1134,6 +1150,7 @@ where
         plan.shape.kept_side,
         &kept_filters,
         ctx.columns,
+        ctx.phase,
         eval,
     )?;
     if kept_rows.is_empty() {
@@ -1149,6 +1166,7 @@ where
         plan.shape.probed_side,
         &probed_filters,
         ctx.columns,
+        ctx.phase,
         eval,
     )?;
     if probed_rows.is_empty() {
@@ -1322,6 +1340,44 @@ where
     LocalHashIndex { rows, runs }
 }
 
+/// Whether `PartnerProbe::TableIndex` borrows postings via `rows_of` or routes pieces via `matching`/`find`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableProbeMode {
+    /// Borrow `&[RowNumber]` directly via `partner.rows_of` (zero-copy on single-file and `EveryPiece`).
+    BorrowRows,
+    /// Route through `partner.matching` / `partner.find` (`FilePieces` population; avoids materialization).
+    MatchPieces,
+}
+
+/// Whether a driver row in a `StopOnFirst` scan-partner join has already found its first match.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DriverMatch {
+    /// No partner row has matched this driver row yet.
+    Unmatched,
+    /// Earliest matching partner row has already been recorded.
+    Matched,
+}
+
+/// Matched `(driver, left, right)` tuple buffered during `StopOnFirst` scan-partner execution.
+#[derive(Clone, Copy)]
+struct MatchedSemiPair {
+    /// Driving row number used to restore exact ascending driver order.
+    driver: RowNumber,
+    /// Left source row number.
+    left: RowNumber,
+    /// Right source row number.
+    right: RowNumber,
+}
+
+/// Whether a partner-side streaming scan should continue or stop early (`remaining == 0`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanStep {
+    /// Keep scanning remaining partner rows.
+    Continue,
+    /// All surviving driver rows have been matched (`StopOnFirst` early exit).
+    Done,
+}
+
 /// Partner lookup strategy selected for one equijoin execution.
 enum PartnerProbe<'a, S, C> {
     /// Linearly scan a tiny partner table without building a postings or hash index.
@@ -1333,7 +1389,7 @@ enum PartnerProbe<'a, S, C> {
         /// Optional pre-filtered partner row ordinals.
         filtered: Option<Vec<RowNumber>>,
     },
-    /// Probe `partner.rows_of(partner_col, key)` with optional pre-filtered row bitmap.
+    /// Probe `partner.rows_of` (or `matching`/`find` for `FilePieces`) with optional row bitmap.
     TableIndex {
         /// Partner table reader.
         partner: &'a S,
@@ -1341,6 +1397,8 @@ enum PartnerProbe<'a, S, C> {
         partner_col: ColumnNumber,
         /// Optional pre-filtered partner row bitmap (eliding `partner_checks`).
         bitmap: Option<RowBitmap>,
+        /// Borrow `rows_of` vs piece-routed `matching`/`find`.
+        mode: TableProbeMode,
     },
     /// Probe a local single-column or composite hash index built over filtered partner rows.
     LocalIndex {
@@ -1348,6 +1406,17 @@ enum PartnerProbe<'a, S, C> {
         driver_cols: Vec<&'a C>,
         /// Compact local partner index.
         index: LocalHashIndex,
+    },
+    /// Build a tiny `LocalHashIndex` on the smaller driver side and stream-scan the large `EveryPiece` partner.
+    ScanPartner {
+        /// Partner table reader streamed sequentially in ascending `RowNumber` order.
+        partner: &'a S,
+        /// Driver-side cursors hashed to build the small local index.
+        driver_cols: Vec<&'a C>,
+        /// Partner-side cursors hashed per streamed partner row.
+        partner_cols: Vec<&'a C>,
+        /// Optional pre-filtered partner row ordinals (in ascending order).
+        filtered: Option<Vec<RowNumber>>,
     },
 }
 
@@ -1435,6 +1504,10 @@ struct PartnerChoiceInput<'a, 'b, S> {
     driver_est: Count,
     /// Distinct non-`File` cross equalities available for composite local indexing.
     non_file_pairs: &'b [CrossEquality],
+    /// Single-file vs cross-file execution phase.
+    phase: PairPhase,
+    /// Piece-routing reach for `partner` on `partner_col`.
+    partner_reach: KeyReach,
 }
 
 /// Oriented join key column lists for driver and partner sides.
@@ -1496,9 +1569,9 @@ where
         let _hit = partner.find(partner_col, key, |_| {
             visits += 1;
             if visits > SKEW_BUCKET_THRESHOLD {
-                ryo_table::RowHit::Hit
+                RowHit::Hit
             } else {
-                ryo_table::RowHit::Miss
+                RowHit::Miss
             }
         });
         if visits > SKEW_BUCKET_THRESHOLD {
@@ -1515,6 +1588,7 @@ fn linear_partner_cursor<'c, S>(
     columns: &[Vec<S::Cursor<'c>>],
     partner_count: Count,
     driver_est: Count,
+    phase: PairPhase,
 ) -> Option<S::Cursor<'c>>
 where
     S: TableRead + 'c,
@@ -1528,11 +1602,68 @@ where
     }
     let p_cols = side_cursors(columns, partner_side, &[partner_col])?;
     let &partner_key = p_cols.first()?;
-    matches!(
-        partner_key.direct_slice(),
-        ryo_table::DirectSlice::Contiguous(_)
-    )
+    (phase == PairPhase::CrossFile
+        || matches!(
+            partner_key.direct_slice(),
+            ryo_table::DirectSlice::Contiguous(_)
+        ))
     .then_some(*partner_key)
+}
+
+/// Build a `PartnerProbe::ScanPartner` choice when an asymmetric cross-file `EveryPiece` join
+/// should index the smaller driver side and stream-scan `partner` sequentially instead of building
+/// a whole-table `ColumnIndex` on `partner`.
+fn maybe_scan_partner<'a, 'c, S>(
+    input: &PartnerChoiceInput<'a, '_, S>,
+    columns: &'a [Vec<S::Cursor<'c>>],
+    effective_partner_len: Count,
+    filtered: Option<Vec<RowNumber>>,
+    checks: Vec<FlatCheck<'a, S::Cursor<'c>>>,
+) -> Option<ChosenPartner<'a, S, S::Cursor<'c>>>
+where
+    S: TableRead + 'c,
+{
+    let partner_len = usize::from(effective_partner_len);
+    if input.phase != PairPhase::CrossFile
+        || input.partner_reach != KeyReach::EveryPiece
+        || partner_len < ASYMMETRIC_SCAN_MIN_PARTNER
+        || usize::from(input.driver_est).saturating_mul(4) >= partner_len
+    {
+        return None;
+    }
+    let key_cols = if input.non_file_pairs.len() >= 2 {
+        oriented_pairs(input.direction, input.non_file_pairs)
+    } else {
+        OrientedKeyColumns {
+            driver: vec![input.driving_col],
+            partner: vec![input.partner_col],
+        }
+    };
+    let d_cols = side_cursors(columns, input.driver_side, &key_cols.driver)?;
+    let p_cols = side_cursors(columns, input.partner_side, &key_cols.partner)?;
+    let key_match = if d_cols.len() == 1 {
+        KeyMatchKind::ExactSingle
+    } else {
+        KeyMatchKind::HashedComposite
+    };
+    Some(ChosenPartner {
+        probe: PartnerProbe::ScanPartner {
+            partner: input.partner,
+            driver_cols: d_cols,
+            partner_cols: p_cols,
+            filtered,
+        },
+        checks,
+        key_match,
+    })
+}
+
+/// Select `TableProbeMode` for `TableIndex`: route `FilePieces` populations through `matching`/`find`.
+const fn table_probe_mode(partner_reach: KeyReach) -> TableProbeMode {
+    match partner_reach {
+        KeyReach::FilePieces => TableProbeMode::MatchPieces,
+        KeyReach::EveryPiece => TableProbeMode::BorrowRows,
+    }
 }
 
 /// Choose the partner lookup strategy when `p_rows` already prefiltered the partner table.
@@ -1552,6 +1683,7 @@ where
         columns,
         Count::from(p_len),
         input.driver_est,
+        input.phase,
     ) {
         return ChosenPartner {
             probe: PartnerProbe::LinearScan {
@@ -1592,12 +1724,22 @@ where
             };
         }
     }
+    if let Some(scan) = maybe_scan_partner(
+        input,
+        columns,
+        Count::from(p_len),
+        Some(p_rows.clone()),
+        Vec::new(),
+    ) {
+        return scan;
+    }
     let bitmap = build_row_bitmap(Count::from(partner_total), &p_rows);
     ChosenPartner {
         probe: PartnerProbe::TableIndex {
             partner: input.partner,
             partner_col: input.partner_col,
             bitmap: Some(bitmap),
+            mode: table_probe_mode(input.partner_reach),
         },
         checks: Vec::new(),
         key_match: KeyMatchKind::ExactSingle,
@@ -1632,6 +1774,7 @@ where
         columns,
         Count::from(partner_total),
         input.driver_est,
+        input.phase,
     ) {
         return Ok(Some(ChosenPartner {
             probe: PartnerProbe::LinearScan {
@@ -1642,6 +1785,15 @@ where
             checks: compile_checks(input.partner_preds, columns),
             key_match: KeyMatchKind::ExactSingle,
         }));
+    }
+    if let Some(scan) = maybe_scan_partner(
+        &input,
+        columns,
+        Count::from(partner_total),
+        None,
+        compile_checks(input.partner_preds, columns),
+    ) {
+        return Ok(Some(scan));
     }
     let has_high_card_key = input
         .non_file_pairs
@@ -1662,6 +1814,7 @@ where
             input.partner_side,
             input.partner_preds,
             columns,
+            input.phase,
             eval,
         )?;
         if p_rows.is_empty() {
@@ -1688,6 +1841,7 @@ where
             partner: input.partner,
             partner_col: input.partner_col,
             bitmap: None,
+            mode: table_probe_mode(input.partner_reach),
         },
         checks: compile_checks(input.partner_preds, columns),
         key_match: KeyMatchKind::ExactSingle,
@@ -1729,7 +1883,14 @@ where
         && usize::from(lhs.rows()) > SMALL_FILTER_SCAN_LIMIT
         && best_single_candidate(&left_preds, BandSide::Left).is_some()
     {
-        let rows = collect_filtered_rows(lhs, BandSide::Left, &left_preds, ctx.columns, eval)?;
+        let rows = collect_filtered_rows(
+            lhs,
+            BandSide::Left,
+            &left_preds,
+            ctx.columns,
+            ctx.phase,
+            eval,
+        )?;
         if rows.is_empty() {
             return Ok(None);
         }
@@ -1741,7 +1902,14 @@ where
         && usize::from(rhs.rows()) > SMALL_FILTER_SCAN_LIMIT
         && best_single_candidate(&right_preds, BandSide::Right).is_some()
     {
-        let rows = collect_filtered_rows(rhs, BandSide::Right, &right_preds, ctx.columns, eval)?;
+        let rows = collect_filtered_rows(
+            rhs,
+            BandSide::Right,
+            &right_preds,
+            ctx.columns,
+            ctx.phase,
+            eval,
+        )?;
         if rows.is_empty() {
             return Ok(None);
         }
@@ -1886,6 +2054,10 @@ where
     } else {
         compile_checks(&driver_preds, ctx.columns)
     };
+    let partner_reach = match partner_side {
+        BandSide::Left => ctx.reaches[0],
+        BandSide::Right => ctx.reaches[1],
+    };
     let Some(chosen) = choose_partner_probe(
         PartnerChoiceInput {
             direction: sides.direction,
@@ -1898,6 +2070,8 @@ where
             partner_prefiltered,
             driver_est: Count::from(driver_est),
             non_file_pairs: &non_file_pairs,
+            phase: ctx.phase,
+            partner_reach,
         },
         ctx.columns,
         eval,
@@ -2006,6 +2180,401 @@ where
     })
 }
 
+/// Collect surviving driver rows in ascending order after applying `driver_checks` if needed.
+fn collect_driver_rows<S, E>(
+    driver: &S,
+    driver_side: BandSide,
+    driver_prefiltered: Option<Vec<RowNumber>>,
+    driver_checks: &[FlatCheck<'_, S::Cursor<'_>>],
+    eval: &mut E,
+) -> Result<Vec<RowNumber>, OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    if let Some(filtered) = driver_prefiltered {
+        return Ok(filtered);
+    }
+    if driver_checks.is_empty() {
+        return Ok(row_numbers(driver.rows())?.collect());
+    }
+    let mut cur = [RowNumber::from(0); 2];
+    let mut kept = Vec::new();
+    for d_row in row_numbers(driver.rows())? {
+        set_side(&mut cur, driver_side, d_row);
+        if eval_checks(driver_checks, &cur, eval)? == FlatVerdict::Holds {
+            kept.push(d_row);
+        }
+    }
+    Ok(kept)
+}
+
+/// Mutable buffers accumulated while streaming `partner` against a small `driver_index`.
+struct ScanPartnerState {
+    /// Per-driver-entry match flags used for `StopOnFirst` deduplication and early exit.
+    matched: Vec<DriverMatch>,
+    /// Count of surviving driver entries not yet matched (`StopOnFirst`).
+    remaining: Count,
+    /// Matched `(left, right)` pairs buffered for `(left, right)` sorting (`Exhaustive`).
+    matched_pairs: Vec<MatchedPair>,
+    /// Earliest matching partner pair per driver row (`StopOnFirst`).
+    semi_pairs: Vec<MatchedSemiPair>,
+    /// Reusable active row pair `[left, right]`.
+    cur: [RowNumber; 2],
+}
+
+/// Probe `driver_index` for one streamed `partner` row `p_row` and record accepted matches.
+fn probe_streamed_partner_row<S, E>(
+    plan: &EquijoinPlan<'_, S, S::Cursor<'_>>,
+    driver_index: &LocalHashIndex,
+    partner_cols: &[&S::Cursor<'_>],
+    p_row: RowNumber,
+    state: &mut ScanPartnerState,
+    eval: &mut E,
+) -> Result<ScanStep, OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    let Some(key) = hash_columns(partner_cols, p_row) else {
+        return Ok(ScanStep::Continue);
+    };
+    let Some(range) = driver_index.runs.get(&key) else {
+        return Ok(ScanStep::Continue);
+    };
+    set_side(&mut state.cur, plan.partner_side, p_row);
+    if !plan.partner_checks.is_empty()
+        && eval_checks(&plan.partner_checks, &state.cur, eval)? != FlatVerdict::Holds
+    {
+        return Ok(ScanStep::Continue);
+    }
+    let start = usize::from(range.start);
+    let end = usize::from(range.end);
+    for pos in start..end {
+        if plan.stop == ProbeStop::StopOnFirst
+            && state.matched.get(pos) == Some(&DriverMatch::Matched)
+        {
+            continue;
+        }
+        let Some(&d_row) = driver_index.rows.get(pos) else {
+            continue;
+        };
+        set_side(&mut state.cur, plan.driver_side, d_row);
+        if !plan.cross_checks.is_empty()
+            && eval_checks(&plan.cross_checks, &state.cur, eval)? != FlatVerdict::Holds
+        {
+            continue;
+        }
+        match plan.stop {
+            ProbeStop::Exhaustive => {
+                state.matched_pairs.push(MatchedPair {
+                    left: state.cur[0],
+                    right: state.cur[1],
+                });
+            }
+            ProbeStop::StopOnFirst => {
+                if let Some(slot) = state.matched.get_mut(pos) {
+                    *slot = DriverMatch::Matched;
+                }
+                state.semi_pairs.push(MatchedSemiPair {
+                    driver: d_row,
+                    left: state.cur[0],
+                    right: state.cur[1],
+                });
+                let left = usize::from(state.remaining).saturating_sub(1);
+                state.remaining = Count::from(left);
+                if left == 0 {
+                    return Ok(ScanStep::Done);
+                }
+            }
+        }
+    }
+    Ok(ScanStep::Continue)
+}
+
+/// Build a tiny `LocalHashIndex` on the surviving driver rows and stream-scan `partner` in
+/// ascending `RowNumber` order, preserving exact `Exhaustive` `(left, right)` and `StopOnFirst`
+/// ascending-driver + earliest-partner semantics while skipping `NULL` keys.
+fn execute_scan_partner<S, E>(
+    mut plan: EquijoinPlan<'_, S, S::Cursor<'_>>,
+    partner: &S,
+    driver_cols: &[&S::Cursor<'_>],
+    partner_cols: &[&S::Cursor<'_>],
+    partner_filtered: Option<Vec<RowNumber>>,
+    eval: &mut E,
+    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
+) -> Result<(), OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    let kept_rows = collect_driver_rows(
+        plan.driver,
+        plan.driver_side,
+        plan.driver_prefiltered.take(),
+        &plan.driver_checks,
+        eval,
+    )?;
+    if kept_rows.is_empty() {
+        return Ok(());
+    }
+    let driver_index = build_local_index(driver_cols, &kept_rows);
+    if driver_index.rows.is_empty() {
+        return Ok(());
+    }
+    let mut state = ScanPartnerState {
+        matched: if plan.stop == ProbeStop::StopOnFirst {
+            vec![DriverMatch::Unmatched; driver_index.rows.len()]
+        } else {
+            Vec::new()
+        },
+        remaining: Count::from(driver_index.rows.len()),
+        matched_pairs: Vec::new(),
+        semi_pairs: Vec::new(),
+        cur: [RowNumber::from(0); 2],
+    };
+    if let Some(p_rows) = partner_filtered {
+        for p_row in p_rows {
+            if probe_streamed_partner_row(
+                &plan,
+                &driver_index,
+                partner_cols,
+                p_row,
+                &mut state,
+                eval,
+            )? == ScanStep::Done
+            {
+                break;
+            }
+        }
+    } else {
+        for p_row in row_numbers(partner.rows())? {
+            if probe_streamed_partner_row(
+                &plan,
+                &driver_index,
+                partner_cols,
+                p_row,
+                &mut state,
+                eval,
+            )? == ScanStep::Done
+            {
+                break;
+            }
+        }
+    }
+    drop(driver_index);
+    if plan.stop == ProbeStop::StopOnFirst {
+        state.semi_pairs.sort_unstable_by_key(|pair| pair.driver);
+        for pair in state.semi_pairs {
+            emit([pair.left, pair.right], eval)?;
+        }
+        Ok(())
+    } else {
+        emit_reordered_pairs(state.matched_pairs, eval, emit)
+    }
+}
+
+/// Mutable output scratch shared across driver rows in [`execute_equijoin_plan`].
+struct DriverRunState {
+    /// Buffered pairs restored into `(lhs, rhs)` order when reversed.
+    matched_pairs: Vec<MatchedPair>,
+    /// Reusable active row pair `[left, right]`.
+    cur: [RowNumber; 2],
+}
+
+/// Driving row paired with its non-null lookup key for `FilePieces` `find` probes.
+#[derive(Clone, Copy)]
+struct DriverProbeKey {
+    /// Driving row number.
+    row: RowNumber,
+    /// Non-null join key word.
+    key: CellWord,
+}
+
+/// Probe a `FilePieces` partner for the earliest matching row via `find` without filling `match_buf`.
+fn emit_first_piece_match<S, E>(
+    plan: &EquijoinPlan<'_, S, S::Cursor<'_>>,
+    partner: &S,
+    partner_col: ColumnNumber,
+    driver: DriverProbeKey,
+    state: &mut DriverRunState,
+    eval: &mut E,
+    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
+) -> Result<(), OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    let mut first_row = None;
+    let _hit = partner.find(partner_col, driver.key, |row| {
+        first_row = Some(row);
+        RowHit::Hit
+    });
+    if let Some(p_row) = first_row {
+        set_side(&mut state.cur, plan.driver_side, driver.row);
+        let _step = accept_partner_row(
+            plan,
+            &mut state.cur,
+            p_row,
+            eval,
+            &mut state.matched_pairs,
+            emit,
+        )?;
+    }
+    Ok(())
+}
+
+/// Walk `p_rows` for one driver row, honoring `bitmap` and `StopOnFirst` short-circuiting.
+fn emit_partner_slice<S, E>(
+    plan: &EquijoinPlan<'_, S, S::Cursor<'_>>,
+    d_row: RowNumber,
+    p_rows: &[RowNumber],
+    bitmap: Option<&RowBitmap>,
+    state: &mut DriverRunState,
+    eval: &mut E,
+    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
+) -> Result<(), OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    if p_rows.is_empty() {
+        return Ok(());
+    }
+    set_side(&mut state.cur, plan.driver_side, d_row);
+    for &p_row in p_rows {
+        if let Some(mask) = bitmap
+            && bitmap_contains(mask, p_row) == RowPresence::Absent
+        {
+            continue;
+        }
+        if accept_partner_row(
+            plan,
+            &mut state.cur,
+            p_row,
+            eval,
+            &mut state.matched_pairs,
+            emit,
+        )? == PartnerStep::Stop
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Driver row paired with its pre-filter status for [`visit_equijoin_driver`].
+#[derive(Clone, Copy)]
+struct DriverStep {
+    /// Driving row number.
+    row: RowNumber,
+    /// Whether `plan.driver_checks` must still be evaluated on `row`.
+    filter: DriverFilter,
+}
+
+/// Evaluate one driver row against `plan.probe`, emitting or buffering all accepted matches.
+fn visit_equijoin_driver<S, E>(
+    plan: &EquijoinPlan<'_, S, S::Cursor<'_>>,
+    driving_key: S::Cursor<'_>,
+    step: DriverStep,
+    match_buf: &mut Vec<RowNumber>,
+    state: &mut DriverRunState,
+    eval: &mut E,
+    emit: &mut impl FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault>,
+) -> Result<(), OperatorFault>
+where
+    S: TableRead,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
+{
+    let d_row = step.row;
+    if step.filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
+        set_side(&mut state.cur, plan.driver_side, d_row);
+        if eval_checks(&plan.driver_checks, &state.cur, eval)? != FlatVerdict::Holds {
+            return Ok(());
+        }
+    }
+    let (p_rows, bitmap) = match &plan.probe {
+        PartnerProbe::LinearScan {
+            partner_key,
+            partner_len,
+            filtered,
+        } => {
+            let key = driving_key.at(d_row);
+            if u64::from(key) == u64::MAX {
+                return Ok(());
+            }
+            set_side(&mut state.cur, plan.driver_side, d_row);
+            return scan_linear_partner(
+                *partner_key,
+                *partner_len,
+                filtered.as_deref(),
+                key,
+                eval,
+                |p_row, row_eval| {
+                    accept_partner_row(
+                        plan,
+                        &mut state.cur,
+                        p_row,
+                        row_eval,
+                        &mut state.matched_pairs,
+                        emit,
+                    )
+                },
+            );
+        }
+        PartnerProbe::TableIndex {
+            partner,
+            partner_col,
+            bitmap,
+            mode,
+        } => {
+            let key = driving_key.at(d_row);
+            if u64::from(key) == u64::MAX {
+                return Ok(());
+            }
+            match mode {
+                TableProbeMode::BorrowRows => {
+                    (partner.rows_of(*partner_col, key).0, bitmap.as_ref())
+                }
+                TableProbeMode::MatchPieces => {
+                    if plan.stop == ProbeStop::StopOnFirst
+                        && bitmap.is_none()
+                        && plan.partner_checks.is_empty()
+                        && plan.cross_checks.is_empty()
+                    {
+                        return emit_first_piece_match(
+                            plan,
+                            *partner,
+                            *partner_col,
+                            DriverProbeKey { row: d_row, key },
+                            state,
+                            eval,
+                            emit,
+                        );
+                    }
+                    partner.matching(*partner_col, key, match_buf);
+                    (match_buf.as_slice(), bitmap.as_ref())
+                }
+            }
+        }
+        PartnerProbe::LocalIndex { driver_cols, index } => {
+            let Some(key) = hash_columns(driver_cols, d_row) else {
+                return Ok(());
+            };
+            let Some(range) = index.runs.get(&key) else {
+                return Ok(());
+            };
+            let slice = index
+                .rows
+                .get(usize::from(range.start)..usize::from(range.end))
+                .unwrap_or(&[]);
+            (slice, None)
+        }
+        PartnerProbe::ScanPartner { .. } => return Ok(()),
+    };
+    emit_partner_slice(plan, d_row, p_rows, bitmap, state, eval, emit)
+}
+
 /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
 fn execute_equijoin_plan<S, E>(
     plan: EquijoinPlan<'_, S, S::Cursor<'_>>,
@@ -2016,106 +2585,75 @@ where
     S: TableRead,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault>,
 {
+    if let PartnerProbe::ScanPartner {
+        partner,
+        driver_cols,
+        partner_cols,
+        filtered,
+    } = plan.probe
+    {
+        let scan_plan = EquijoinPlan {
+            probe: PartnerProbe::TableIndex {
+                partner,
+                partner_col: plan.driving_col,
+                bitmap: None,
+                mode: TableProbeMode::BorrowRows,
+            },
+            ..plan
+        };
+        return execute_scan_partner(
+            scan_plan,
+            partner,
+            &driver_cols,
+            &partner_cols,
+            filtered,
+            eval,
+            emit,
+        );
+    }
     let driver_prefiltered = plan.driver_prefiltered;
     let plan = EquijoinPlan {
         driver_prefiltered: None,
         ..plan
     };
     let driving_key = plan.driver.column(plan.driving_col);
-    let mut matched_pairs: Vec<MatchedPair> = Vec::new();
-    let mut cur = [RowNumber::from(0); 2];
-
-    let mut visit_driver =
-        |d_row: RowNumber, filter: DriverFilter, eval_fn: &mut E| -> Result<(), OperatorFault> {
-            if filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
-                set_side(&mut cur, plan.driver_side, d_row);
-                if eval_checks(&plan.driver_checks, &cur, eval_fn)? != FlatVerdict::Holds {
-                    return Ok(());
-                }
-            }
-            let (p_rows, bitmap) = match &plan.probe {
-                PartnerProbe::LinearScan {
-                    partner_key,
-                    partner_len,
-                    filtered,
-                } => {
-                    let key = driving_key.at(d_row);
-                    if u64::from(key) == u64::MAX {
-                        return Ok(());
-                    }
-                    set_side(&mut cur, plan.driver_side, d_row);
-                    return scan_linear_partner(
-                        *partner_key,
-                        *partner_len,
-                        filtered.as_deref(),
-                        key,
-                        eval_fn,
-                        |p_row, row_eval| {
-                            accept_partner_row(
-                                &plan,
-                                &mut cur,
-                                p_row,
-                                row_eval,
-                                &mut matched_pairs,
-                                emit,
-                            )
-                        },
-                    );
-                }
-                PartnerProbe::TableIndex {
-                    partner,
-                    partner_col,
-                    bitmap,
-                } => {
-                    let key = driving_key.at(d_row);
-                    if u64::from(key) == u64::MAX {
-                        return Ok(());
-                    }
-                    (partner.rows_of(*partner_col, key).0, bitmap.as_ref())
-                }
-                PartnerProbe::LocalIndex { driver_cols, index } => {
-                    let Some(key) = hash_columns(driver_cols, d_row) else {
-                        return Ok(());
-                    };
-                    let Some(range) = index.runs.get(&key) else {
-                        return Ok(());
-                    };
-                    let slice = index
-                        .rows
-                        .get(usize::from(range.start)..usize::from(range.end))
-                        .unwrap_or(&[]);
-                    (slice, None)
-                }
-            };
-            if p_rows.is_empty() {
-                return Ok(());
-            }
-            set_side(&mut cur, plan.driver_side, d_row);
-            for &p_row in p_rows {
-                if let Some(mask) = bitmap
-                    && bitmap_contains(mask, p_row) == RowPresence::Absent
-                {
-                    continue;
-                }
-                if accept_partner_row(&plan, &mut cur, p_row, eval_fn, &mut matched_pairs, emit)?
-                    == PartnerStep::Stop
-                {
-                    break;
-                }
-            }
-            Ok(())
-        };
-
+    let mut match_buf: Vec<RowNumber> = Vec::new();
+    let mut state = DriverRunState {
+        matched_pairs: Vec::new(),
+        cur: [RowNumber::from(0); 2],
+    };
     if let Some(filtered) = driver_prefiltered {
         for d_row in filtered {
-            visit_driver(d_row, DriverFilter::AlreadyFiltered, eval)?;
+            visit_equijoin_driver(
+                &plan,
+                driving_key,
+                DriverStep {
+                    row: d_row,
+                    filter: DriverFilter::AlreadyFiltered,
+                },
+                &mut match_buf,
+                &mut state,
+                eval,
+                emit,
+            )?;
         }
     } else {
         for d_row in row_numbers(plan.driver.rows())? {
-            visit_driver(d_row, DriverFilter::CheckDriver, eval)?;
+            visit_equijoin_driver(
+                &plan,
+                driving_key,
+                DriverStep {
+                    row: d_row,
+                    filter: DriverFilter::CheckDriver,
+                },
+                &mut match_buf,
+                &mut state,
+                eval,
+                emit,
+            )?;
         }
     }
-    emit_reordered_pairs(matched_pairs, eval, emit)
+    emit_reordered_pairs(state.matched_pairs, eval, emit)
 }
 
 /// Run a two-source Cartesian select after pushing single-source filters onto both sides.
@@ -2133,12 +2671,26 @@ where
 {
     let PairSources { lhs, rhs } = *sources;
     let left_preds = strip_bucketed(&split.left, BandSide::Left, ctx.bucketed[0]);
-    let left_rows = collect_filtered_rows(lhs, BandSide::Left, &left_preds, ctx.columns, eval)?;
+    let left_rows = collect_filtered_rows(
+        lhs,
+        BandSide::Left,
+        &left_preds,
+        ctx.columns,
+        ctx.phase,
+        eval,
+    )?;
     if left_rows.is_empty() {
         return Ok(());
     }
     let right_preds = strip_bucketed(&split.right, BandSide::Right, ctx.bucketed[1]);
-    let right_rows = collect_filtered_rows(rhs, BandSide::Right, &right_preds, ctx.columns, eval)?;
+    let right_rows = collect_filtered_rows(
+        rhs,
+        BandSide::Right,
+        &right_preds,
+        ctx.columns,
+        ctx.phase,
+        eval,
+    )?;
     if right_rows.is_empty() {
         return Ok(());
     }

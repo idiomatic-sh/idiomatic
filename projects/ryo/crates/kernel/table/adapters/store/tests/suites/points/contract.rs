@@ -98,6 +98,9 @@ fn exercise_pack_population_and_answers(
         RowHit::Hit
     });
     let _full_col = store.read(&pop_ok).column(ColumnNumber::from(0));
+    let _full_rows = store
+        .read(&pop_ok)
+        .rows_of(ColumnNumber::from(1), CellWord::from(10_u64));
 
     let mut ans = store.write_answers(prepared, RowCount::from(1));
     ans.answer(

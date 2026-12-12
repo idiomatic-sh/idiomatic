@@ -285,10 +285,53 @@ fn dense(keys: &[IndexKey], layout: DenseLayout, spare: &mut IndexSpare) -> Colu
     .into()
 }
 
+/// Estimates initial hash capacity for an oversized (`> SCRATCH_CAPACITY`) sparse index using a
+/// stack-allocated sample so high-cardinality columns avoid repeated rehashes without bloating
+/// low-cardinality columns.
+fn estimate_large_sparse_reserve(keys: &[IndexKey]) -> Count {
+    const SAMPLE_LEN: usize = 512;
+    let total = keys.len();
+    let step = (total / SAMPLE_LEN).max(1);
+    let mut sample = [0_u64; SAMPLE_LEN];
+    let mut taken = 0_usize;
+    for slot in &mut sample {
+        let Some(&key) = keys.get(taken.saturating_mul(step)) else {
+            break;
+        };
+        *slot = u64::from(key);
+        taken += 1;
+    }
+    let slice = sample.get_mut(..taken).unwrap_or(&mut []);
+    slice.sort_unstable();
+    let mut distinct = usize::from(!slice.is_empty());
+    for pair in slice.windows(2) {
+        if let [prev, next] = pair
+            && prev != next
+        {
+            distinct += 1;
+        }
+    }
+    let reserve = if distinct <= 64 {
+        distinct.saturating_mul(4).max(256)
+    } else if distinct <= 480 {
+        SCRATCH_CAPACITY
+    } else if distinct <= 510 {
+        (total / 8).max(SCRATCH_CAPACITY)
+    } else {
+        total
+    };
+    Count::from(reserve)
+}
+
 /// Chains source rows by key, then writes each posting in input order.
 fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
-    let mut spans = take_map(spare, Count::from(keys.len()));
-    let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
+    let mut spans = if keys.len() <= SCRATCH_CAPACITY {
+        take_map(spare, Count::from(keys.len()))
+    } else {
+        let mut map = FxHashMap::default();
+        map.reserve(usize::from(estimate_large_sparse_reserve(keys)));
+        map
+    };
     let order = take_order(spare);
     order.reserve_exact(keys.len());
     for (&key, ordinal) in numbered_rows(keys.iter()) {
@@ -309,11 +352,13 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
             }
         }
     }
+    let mut rows = take_fitting_buffer(spare, Count::from(keys.len()));
     rows.reserve_exact(keys.len().saturating_sub(rows.len()));
     rows.resize(keys.len(), RowNumber::from(0));
     let mut offset = 0_u32;
     let mut unfilled = rows.as_mut_slice();
-    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(order.iter())) {
+    for ((key, &first_link), ordinal) in numbered_rows(keys.iter().zip(spare.as_ref().order.iter()))
+    {
         // A key's first source row links to itself. Lay out its group exactly once.
         if first_link != ordinal {
             continue;
@@ -331,10 +376,11 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
                 *only = row;
             }
         } else {
+            let order_slice = spare.as_ref().order.as_slice();
             for output in posting.iter_mut().rev() {
                 *output = row;
                 if let Some(&previous) =
-                    order.get(usize::try_from(u32::from(row)).unwrap_or_default())
+                    order_slice.get(usize::try_from(u32::from(row)).unwrap_or_default())
                 {
                     row = previous;
                 }
@@ -342,6 +388,9 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         }
         span.start = offset.into();
         offset += length;
+    }
+    if spare.as_ref().order.capacity() > SCRATCH_CAPACITY {
+        spare.as_mut().order = Vec::new();
     }
     PostingStorage {
         base: IndexKey::from(0),

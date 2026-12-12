@@ -535,3 +535,175 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     assert_eq!(pairs, vec![(1, 0)]);
     Ok(())
 }
+
+/// Raw-word cursor used to test large asymmetric antijoin scans without local `Vec<CellWord>`.
+#[derive(Clone, Copy)]
+struct RawWordCursor<'a>(&'a [u64]);
+
+impl ryo_table::ColumnRead for RawWordCursor<'_> {
+    fn at(&self, row: ryo_table::RowNumber) -> ryo_table::CellWord {
+        ryo_table::CellWord::from(self.0[usize::try_from(u32::from(row)).unwrap()])
+    }
+    fn direct_slice(&self) -> ryo_table::DirectSlice<'_> {
+        ryo_table::DirectSlice::Translated
+    }
+}
+
+/// Raw-word table that panics if postings (`rows_of` / `find` / `matching`) are invoked.
+struct ZeroPostingsRawTable<'a> {
+    kinds: &'a [ryo_table::CellKind],
+    cols: &'a [&'a [u64]],
+    rows: usize,
+}
+
+impl ryo_table::StoredRead for ZeroPostingsRawTable<'_> {
+    fn width(&self) -> ryo_table::Count {
+        self.cols.len().into()
+    }
+    fn rows(&self) -> ryo_table::RowCount {
+        self.rows.into()
+    }
+    fn kind(&self, column: ryo_table::ColumnNumber) -> ryo_table::CellKind {
+        self.kinds[usize::try_from(u32::from(column)).unwrap()]
+    }
+    fn cell(
+        &self,
+        row: ryo_table::RowNumber,
+        column: ryo_table::ColumnNumber,
+    ) -> ryo_table::CellWord {
+        ryo_table::CellWord::from(
+            self.cols[usize::try_from(u32::from(column)).unwrap()]
+                [usize::try_from(u32::from(row)).unwrap()],
+        )
+    }
+}
+
+impl ryo_table::TableColumns for ZeroPostingsRawTable<'_> {
+    type Cursor<'a>
+        = RawWordCursor<'a>
+    where
+        Self: 'a;
+    fn column(&self, column: ryo_table::ColumnNumber) -> Self::Cursor<'_> {
+        RawWordCursor(self.cols[usize::try_from(u32::from(column)).unwrap()])
+    }
+}
+
+impl ryo_table::TableRead for ZeroPostingsRawTable<'_> {
+    fn matching(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _key: ryo_table::CellWord,
+        _into: &mut Vec<ryo_table::RowNumber>,
+    ) {
+        panic!("asymmetric EveryPiece antijoin must bypass matching postings build");
+    }
+    fn rows_of(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _value: ryo_table::CellWord,
+    ) -> ryo_table::MatchedRows<'_> {
+        panic!("asymmetric EveryPiece antijoin must bypass rows_of postings build");
+    }
+    fn find(
+        &self,
+        _column: ryo_table::ColumnNumber,
+        _value: ryo_table::CellWord,
+        _accept: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+    ) -> ryo_table::RowHit {
+        panic!("asymmetric EveryPiece antijoin must bypass find postings build");
+    }
+}
+
+#[test]
+fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_matches_null()
+-> Result<(), crate::OperatorFault> {
+    use crate::kernels::concepts::band::schema::PairPhase;
+    use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
+    use crate::operator_catalog::concepts::arguments::types::FileDomain;
+    use ryo_table::{CellKind, KeyReach, Shape, ShapeColumn, TableWrite as _, Tables as _};
+
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: "k".to_owned().into(),
+            kind: CellKind::Symbol,
+        },
+        ShapeColumn {
+            name: "tag".to_owned().into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let left_k = [10_u64, u64::MAX, 20, 30, 10, 40];
+    let left_tag = [0_u64, 1, 2, 3, 4, 5];
+    let mut right_k = vec![9_999_u64; 5_000];
+    let right_tag = vec![0_u64; 5_000];
+    right_k[500] = 20_u64;
+    right_k[2_500] = u64::MAX;
+
+    let left = ZeroPostingsRawTable {
+        kinds: &[CellKind::Symbol, CellKind::Number],
+        cols: &[&left_k, &left_tag],
+        rows: left_k.len(),
+    };
+    let right = ZeroPostingsRawTable {
+        kinds: &[CellKind::Symbol, CellKind::Number],
+        cols: &[&right_k, &right_tag],
+        rows: right_k.len(),
+    };
+    let args = crate::AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["k".to_owned().into()],
+        right_on: vec!["k".to_owned().into()],
+    };
+    let mut store = crate::test_tables::Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    let mut writer = store.write(&prepared, 6.into());
+    super::item::run_with_context(
+        &args,
+        &left,
+        &right,
+        &shape,
+        &shape,
+        AntijoinContext {
+            file_domain: FileDomain::General,
+            phase: PairPhase::CrossFile,
+            right_reaches: &[KeyReach::EveryPiece],
+        },
+        &mut writer,
+    )?;
+    assert_eq!(
+        writer.finish().rows_as_words(),
+        vec![vec![10, 0], vec![30, 3], vec![10, 4], vec![40, 5]]
+    );
+
+    let mut right_all = vec![9_999_u64; 5_000];
+    right_all[0] = 10_u64;
+    right_all[1] = u64::MAX;
+    right_all[2] = 20_u64;
+    right_all[3] = 30_u64;
+    right_all[4] = 40_u64;
+    let right_early = ZeroPostingsRawTable {
+        kinds: &[CellKind::Symbol, CellKind::Number],
+        cols: &[&right_all, &right_tag],
+        rows: right_all.len(),
+    };
+    let mut early_writer = store.write(&prepared, 6.into());
+    super::item::run_with_context(
+        &args,
+        &left,
+        &right_early,
+        &shape,
+        &shape,
+        AntijoinContext {
+            file_domain: FileDomain::General,
+            phase: PairPhase::CrossFile,
+            right_reaches: &[KeyReach::EveryPiece],
+        },
+        &mut early_writer,
+    )?;
+    assert_eq!(
+        early_writer.finish().rows_as_words(),
+        Vec::<Vec<u64>>::new()
+    );
+    Ok(())
+}

@@ -476,3 +476,47 @@ fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() 
     assert_eq!(row_lookup::get(&built, IndexKey::from(0_u64)).0, []);
     row_lookup::give_back(built, &mut spare);
 }
+
+#[test]
+fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order() {
+    let indexes = crate::IndexBuilder::new(instrumentation::Off);
+    let mut spare = IndexSpare::default();
+
+    // High-cardinality oversized (> 65_536) sparse keys: exact lookups + oversized `order` released.
+    let total = 70_000_usize;
+    let high_keys: Vec<IndexKey> = (0..total)
+        .map(|idx| IndexKey::from((u64::try_from(idx).expect("fits u64") << 32_u32) | 3_u64))
+        .collect();
+    let high_index = indexes.build(high_keys.into_iter(), &mut spare);
+    assert_eq!(
+        spare.as_ref().order.capacity(),
+        0,
+        "oversized sparse order scratch must be freed promptly"
+    );
+    assert_eq!(
+        row_lookup::get(&high_index, IndexKey::from(3_u64)).0,
+        &[RowNumber::from(0)]
+    );
+    assert_eq!(
+        row_lookup::get(&high_index, IndexKey::from((69_999_u64 << 32_u32) | 3_u64)).0,
+        &[RowNumber::from(69_999)]
+    );
+    row_lookup::give_back(high_index, &mut spare);
+
+    // Low-cardinality oversized sparse keys (wide spread prevents dense CSR): small map reservation.
+    let low_keys: Vec<IndexKey> = (0..total)
+        .map(|idx| IndexKey::from((u64::try_from(idx % 4).expect("fits u64")) << 40_u32))
+        .collect();
+    let low_index = indexes.build(low_keys.into_iter(), &mut spare);
+    assert_eq!(
+        row_lookup::get(&low_index, IndexKey::from(2_u64 << 40_u32))
+            .0
+            .len(),
+        total / 4
+    );
+    assert!(
+        low_index.as_ref().spans.capacity() <= 512,
+        "low-cardinality oversized sparse index must not over-reserve millions of buckets"
+    );
+    row_lookup::give_back(low_index, &mut spare);
+}

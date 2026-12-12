@@ -209,3 +209,228 @@ fn same_rows_reuses_shared_words_id_across_renumber_and_repack() {
         PopulationEquality::Different
     );
 }
+
+/// Local instruments counter tracking `StorePoint::PopulationFull` enters.
+#[derive(Clone, Default)]
+struct FullPopCounter(Arc<std::sync::atomic::AtomicUsize>);
+
+impl instrumentation::Instruments for FullPopCounter {
+    type Start = ();
+    fn enter(&self, point: instrumentation::PointName) -> Self::Start {
+        if point == crate::tables::types::StorePoint::PopulationFull.into() {
+            let _prev = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn leave(&self, _start: Self::Start, _counts: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _point: instrumentation::PointName, _outcome: instrumentation::OutcomeName) {}
+}
+
+/// Packs two multi-encoding pieces for zero-materialization population cursor tests.
+fn pack_mixed_pieces(
+    store: &mut crate::tables::concepts::store::types::Store<
+        ColumnPoolService<FullPopCounter>,
+        FullPopCounter,
+    >,
+    prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
+) -> (PackedTable, PackedTable) {
+    let mut w1 = store.write(prepared, RowCount::from(3));
+    for idx in 0_u64..3 {
+        w1.row(&[
+            CellWord::from(1_u64),
+            CellWord::from((1_u64 << 32_u32) + 10 + idx),
+            CellWord::from(100 + idx),
+            CellWord::from(500 + idx * 7),
+        ]);
+    }
+    let t1 = w1.finish();
+    let p1 = store
+        .pack(
+            &t1,
+            CellWord::from(1_u64),
+            [
+                PackedColumn::Original,
+                PackedColumn::Original,
+                PackedColumn::Original,
+                PackedColumn::Original,
+            ],
+        )
+        .expect("pack p1");
+    let mut w2 = store.write(prepared, RowCount::from(2));
+    w2.row(&[
+        CellWord::from(2_u64),
+        CellWord::from((2_u64 << 32_u32) + 5),
+        CellWord::from(1_u64 << 45_u32),
+        CellWord::from(u64::MAX),
+    ]);
+    w2.row(&[
+        CellWord::from(2_u64),
+        CellWord::from((2_u64 << 32_u32) + 9),
+        CellWord::from(7_u64),
+        CellWord::from(99_999_u64),
+    ]);
+    let t2 = w2.finish();
+    let p2 = store
+        .pack(
+            &t2,
+            CellWord::from(2_u64),
+            [
+                PackedColumn::Original,
+                PackedColumn::Original,
+                PackedColumn::Original,
+                PackedColumn::Original,
+            ],
+        )
+        .expect("pack p2");
+    store.release(t1);
+    store.release(t2);
+    (p1, p2)
+}
+
+#[test]
+fn population_empty_and_single_piece_decode_without_materializing() {
+    use crate::tables::concepts::worker_column::types::ColumnCursor;
+    use ryo_table::{ColumnRead as _, StoredRead as _, TableColumns as _};
+    use std::sync::atomic::Ordering;
+
+    let kit = FullPopCounter::default();
+    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[
+        ("file", CellKind::File),
+        ("node", CellKind::Node),
+        ("seq", CellKind::Number),
+        ("val", CellKind::Number),
+    ]);
+    let prepared = store.prepare(&shape);
+
+    let empty_pop = store.population(&prepared, &[]).expect("empty pop");
+    let empty_reader = store.read(&empty_pop);
+    let empty_col = empty_reader.column(ColumnNumber::from(0));
+    assert!(matches!(empty_col.cursor(), ColumnCursor::Empty));
+    assert_eq!(empty_col.at(RowNumber::from(0)), CellWord::from(u64::MAX));
+    assert_eq!(
+        empty_reader.cell(RowNumber::from(0), ColumnNumber::from(0)),
+        CellWord::from(u64::MAX)
+    );
+
+    let (p1, _p2) = pack_mixed_pieces(&mut store, &prepared);
+    let one_pop = store.population(&prepared, &[&p1]).expect("one pop");
+    let one_reader = store.read(&one_pop);
+    let one_col_const = one_reader.column(ColumnNumber::from(0));
+    let one_col_seq = one_reader.column(ColumnNumber::from(2));
+    assert!(matches!(one_col_const.cursor(), ColumnCursor::Packed(..)));
+    assert_eq!(one_col_const.at(RowNumber::from(0)), CellWord::from(1_u64));
+    assert_eq!(
+        one_col_const.at(RowNumber::from(3)),
+        CellWord::from(u64::MAX),
+        "out-of-bounds column().at() on Constant 1-piece population must return NULL_WORD"
+    );
+    assert_eq!(one_col_seq.at(RowNumber::from(2)), CellWord::from(102_u64));
+    assert_eq!(
+        one_col_seq.at(RowNumber::from(3)),
+        CellWord::from(u64::MAX),
+        "out-of-bounds column().at() on Sequence 1-piece population must return NULL_WORD"
+    );
+    assert_eq!(
+        one_reader.cell(RowNumber::from(2), ColumnNumber::from(2)),
+        CellWord::from(102_u64)
+    );
+    assert_eq!(
+        one_reader.cell(RowNumber::from(3), ColumnNumber::from(0)),
+        CellWord::from(u64::MAX),
+        "out-of-bounds cell on Constant 1-piece population must return NULL_WORD"
+    );
+    assert_eq!(kit.0.load(Ordering::Relaxed), 0);
+    store.release(empty_pop);
+    store.release(one_pop);
+}
+
+#[test]
+fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
+    use crate::tables::concepts::worker_column::types::ColumnCursor;
+    use ryo_table::{ColumnRead as _, RowHit, StoredRead as _, TableColumns as _, TableRead as _};
+    use std::sync::atomic::Ordering;
+
+    let kit = FullPopCounter::default();
+    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = test_shape(&[
+        ("file", CellKind::File),
+        ("node", CellKind::Node),
+        ("seq", CellKind::Number),
+        ("val", CellKind::Number),
+    ]);
+    let prepared = store.prepare(&shape);
+    let (p1, p2) = pack_mixed_pieces(&mut store, &prepared);
+    let multi = store.population(&prepared, &[&p1, &p2]).expect("multi pop");
+    assert_eq!(
+        store.reach(&multi, ColumnNumber::from(0)),
+        KeyReach::FilePieces
+    );
+    assert_eq!(
+        store.reach(&multi, ColumnNumber::from(1)),
+        KeyReach::FilePieces
+    );
+    assert_eq!(
+        store.reach(&multi, ColumnNumber::from(2)),
+        KeyReach::EveryPiece
+    );
+
+    let reader = store.read(&multi);
+    let cols: Vec<_> = (0_u32..4)
+        .map(|col| reader.column(ColumnNumber::from(col)))
+        .collect();
+    for col in &cols {
+        assert!(matches!(col.cursor(), ColumnCursor::Population { .. }));
+    }
+    let expected: [[u64; 4]; 5] = [
+        [1, (1 << 32) + 10, 100, 500],
+        [1, (1 << 32) + 11, 101, 507],
+        [1, (1 << 32) + 12, 102, 514],
+        [2, (2 << 32) + 5, 1 << 45, u64::MAX],
+        [2, (2 << 32) + 9, 7, 99_999],
+    ];
+    for (row_idx, want_row) in expected.iter().enumerate() {
+        let row = RowNumber::from(u32::try_from(row_idx).expect("fits u32"));
+        for (col_idx, &want) in want_row.iter().enumerate() {
+            let col = ColumnNumber::from(u32::try_from(col_idx).expect("fits u32"));
+            assert_eq!(cols[col_idx].at(row), CellWord::from(want));
+            assert_eq!(reader.cell(row, col), CellWord::from(want));
+        }
+    }
+    assert_eq!(cols[0].at(RowNumber::from(5)), CellWord::from(u64::MAX));
+    assert_eq!(cols[2].at(RowNumber::from(5)), CellWord::from(u64::MAX));
+    assert_eq!(
+        reader.cell(RowNumber::from(5), ColumnNumber::from(0)),
+        CellWord::from(u64::MAX)
+    );
+    assert_eq!(
+        reader.cell(RowNumber::from(0), ColumnNumber::from(9)),
+        CellWord::from(u64::MAX)
+    );
+    assert!(matches!(
+        reader.column(ColumnNumber::from(9)).cursor(),
+        ColumnCursor::Empty
+    ));
+
+    let mut matched = Vec::new();
+    reader.matching(
+        ColumnNumber::from(1),
+        CellWord::from((2_u64 << 32_u32) + 9),
+        &mut matched,
+    );
+    assert_eq!(matched, vec![RowNumber::from(4)]);
+    let mut seen = None;
+    let hit = reader.find(ColumnNumber::from(0), CellWord::from(2_u64), |row| {
+        seen = Some(row);
+        RowHit::Hit
+    });
+    assert_eq!(hit, RowHit::Hit);
+    assert_eq!(seen, Some(RowNumber::from(3)));
+    assert_eq!(
+        kit.0.load(Ordering::Relaxed),
+        0,
+        "column(), cell(), and FilePieces matching()/find() must never trigger PopulationFull"
+    );
+    store.release(multi);
+}
